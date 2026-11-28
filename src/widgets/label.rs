@@ -180,7 +180,7 @@ pub(crate) fn draw_proportional_label(
         origin.x,
         origin.y,
         width.ceil() + 1.0,
-        frame.cell_metrics().height,
+        clip.height.max(frame.cell_metrics().height),
     );
     frame.clipped(clip, |frame| {
         frame.draw_paragraph(&label, rect, theme);

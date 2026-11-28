@@ -1664,9 +1664,14 @@ impl Store {
                         cells as f32 * metrics.width
                     }
                 };
-                // Proportional text is a line of the UI font tall.
+                // Proportional text is a line of the UI font tall, scaled with its font.
                 let height = match text.proportional {
-                    true => room.ui_line,
+                    true => match text.scale {
+                        Some(factor) if factor.is_finite() && factor > 0.0 => {
+                            (room.ui_line * factor).ceil().max(1.0)
+                        }
+                        _ => room.ui_line,
+                    },
                     false => metrics.height,
                 };
                 let style = Style::new().with_height(Length::Fixed(height));

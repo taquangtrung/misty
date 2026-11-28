@@ -104,9 +104,9 @@ const MARK_PX: f32 = 2.0;
 /// Spacing, padding, and font scale for a [`SectionHeader`].
 const SECTION_HEADER_CHEVRON_PX: f32 = 10.0;
 const SECTION_HEADER_GAP_PX: f32 = 6.0;
-const SECTION_HEADER_PADDING_PX: (f32, f32) = (8.0, 3.0);
-const SECTION_HEADER_SCALE: f32 = 0.85;
-const SECTION_HEADER_SPACE_ABOVE_PX: f32 = 8.0;
+const SECTION_HEADER_PADDING_PX: (f32, f32) = (8.0, 5.0);
+const SECTION_HEADER_SCALE: f32 = 0.95;
+const SECTION_HEADER_SPACE_ABOVE_PX: f32 = 10.0;
 
 /// Disclosure chevrons for a collapsible [`SectionHeader`].
 const OPEN_CHEVRON: &str = "\u{25be}";
@@ -180,11 +180,15 @@ pub struct Section<'a, A> {
     title: Cow<'a, str>,
 }
 
-/// A sidebar or panel section header: an uppercase title band with an
-/// optional disclosure chevron, count pill, and trailing controls. Made by
+/// A sidebar or panel section header: a styled title band with an optional
+/// disclosure chevron, count label, and trailing controls. Made by
 /// [`section_header`].
 pub struct SectionHeader<'a, A> {
-    /// A short count or summary shown in a pill at the right.
+    /// Background fill token for the header band, if any.
+    background: Option<ThemeToken>,
+    /// Corner rounding for the header band.
+    corners: Corners,
+    /// A short count or summary shown at the right.
     count: Option<Cow<'a, str>>,
     /// An optional icon or element placed before the title.
     leading: Option<Element<'a, A>>,
@@ -194,14 +198,22 @@ pub struct SectionHeader<'a, A> {
     on_press: Option<Callback<A, Press>>,
     /// Whether the section is expanded, collapsed, or not collapsible.
     open: Option<bool>,
-    /// Whether to draw breathing room and a top rule above the header.
+    /// Horizontal and vertical padding inside the header band, in logical pixels.
+    padding: (f32, f32),
+    /// Relative font scale for the title and count.
+    scale: f32,
+    /// Whether to add breathing room above the header.
     separated: bool,
-    /// The section title, displayed uppercase.
+    /// The section title.
     title: Cow<'a, str>,
+    /// Foreground color token for the title.
+    title_color: ThemeToken,
     /// Hover text explaining the section or its action.
     tooltip: Option<Cow<'a, str>>,
     /// Controls placed at the right end of the header.
     trailing: Vec<Element<'a, A>>,
+    /// Whether to transform the title to uppercase.
+    uppercase: bool,
 }
 
 /// One row of a section: a label and what describes it at the left, what
@@ -538,7 +550,20 @@ impl<'a, A: 'static> From<Section<'a, A>> for Element<'a, A> {
 // ========================================================================
 
 impl<'a, A: 'static> SectionHeader<'a, A> {
-    /// Show a compact count or summary pill at the right of the header.
+    /// Set or clear the background fill token of the header band.
+    pub fn background(self, background: impl Into<Option<ThemeToken>>) -> Self {
+        Self {
+            background: background.into(),
+            ..self
+        }
+    }
+
+    /// Set the corner rounding of the header band.
+    pub fn corners(self, corners: Corners) -> Self {
+        Self { corners, ..self }
+    }
+
+    /// Show a compact count or summary at the right of the header.
     pub fn count(self, count: impl Into<Cow<'a, str>>) -> Self {
         Self {
             count: Some(count.into()),
@@ -578,9 +603,33 @@ impl<'a, A: 'static> SectionHeader<'a, A> {
         }
     }
 
-    /// Add a gap and horizontal rule above the header to separate sections.
+    /// Set horizontal and vertical padding inside the header band, in logical pixels.
+    pub fn padding_px(self, horizontal: f32, vertical: f32) -> Self {
+        Self {
+            padding: (horizontal, vertical),
+            ..self
+        }
+    }
+
+    /// Scale the title and count font size relative to the theme's UI font.
+    pub fn scale(self, factor: f32) -> Self {
+        Self {
+            scale: factor,
+            ..self
+        }
+    }
+
+    /// Add spacing (and a top rule when transparent) above the header.
     pub fn separated(self, separated: bool) -> Self {
         Self { separated, ..self }
+    }
+
+    /// Set the foreground color token of the title.
+    pub fn title_color(self, title_color: ThemeToken) -> Self {
+        Self {
+            title_color,
+            ..self
+        }
     }
 
     /// Show `tooltip` when the pointer rests on the header.
@@ -596,6 +645,11 @@ impl<'a, A: 'static> SectionHeader<'a, A> {
         self.trailing.push(control.into());
         self
     }
+
+    /// Control whether the title is transformed to uppercase.
+    pub fn uppercase(self, uppercase: bool) -> Self {
+        Self { uppercase, ..self }
+    }
 }
 
 impl<'a, A: 'static> From<SectionHeader<'a, A>> for Element<'a, A> {
@@ -607,30 +661,37 @@ impl<'a, A: 'static> From<SectionHeader<'a, A>> for Element<'a, A> {
                 false => CLOSED_CHEVRON,
             };
             parts.push(
-                Element::from(ui(glyph).muted().scale(SECTION_HEADER_SCALE))
+                Element::from(ui(glyph).muted().scale(header.scale))
                     .width(Extent::Px(SECTION_HEADER_CHEVRON_PX)),
             );
         }
         if let Some(leading) = header.leading {
             parts.push(leading);
         }
+        let title_text: Cow<'a, str> = match header.uppercase {
+            true => Cow::Owned(header.title.to_uppercase()),
+            false => header.title,
+        };
         parts.push(
             Element::from(
-                ui(header.title.to_uppercase())
-                    .muted()
+                ui(title_text)
+                    .color(header.title_color)
                     .emphasized()
-                    .scale(SECTION_HEADER_SCALE),
+                    .scale(header.scale),
             )
             .grow(1.0),
         );
         if let Some(count) = header.count {
-            parts.push(Element::from(ui(count).muted().scale(SECTION_HEADER_SCALE)));
+            parts.push(Element::from(ui(count).muted().scale(header.scale)));
         }
         parts.extend(header.trailing);
         let mut bar = row(parts)
             .align(Align::Center)
             .gap(Space::Px(SECTION_HEADER_GAP_PX))
-            .padding_px(SECTION_HEADER_PADDING_PX.0, SECTION_HEADER_PADDING_PX.1);
+            .padding_px(header.padding.0, header.padding.1);
+        if let Some(background) = header.background {
+            bar = bar.background(background).corners(header.corners);
+        }
         if let Some(apply) = header.on_press {
             bar = bar
                 .hover_border(ThemeToken::Border)
@@ -646,8 +707,13 @@ impl<'a, A: 'static> From<SectionHeader<'a, A>> for Element<'a, A> {
         if header.separated {
             let gap = column(Vec::<Element<'_, A>>::new())
                 .height(Extent::Px(SECTION_HEADER_SPACE_ABOVE_PX));
-            let line = rule(ThemeToken::Border, Extent::Hairline);
-            return column([gap, line, bar]).gap(Space::Px(0.0));
+            return match header.background {
+                Some(_) => column([gap, bar]).gap(Space::Px(0.0)),
+                None => {
+                    let line = rule(ThemeToken::Border, Extent::Hairline);
+                    column([gap, line, bar]).gap(Space::Px(0.0))
+                }
+            };
         }
         bar
     }
@@ -913,15 +979,21 @@ pub fn section<'a, A: 'static>(title: impl Into<Cow<'a, str>>) -> Section<'a, A>
 /// A sidebar or panel section header titled `title`.
 pub fn section_header<'a, A: 'static>(title: impl Into<Cow<'a, str>>) -> SectionHeader<'a, A> {
     SectionHeader {
+        background: Some(ThemeToken::Surface),
+        corners: Corners::Control,
         count: None,
         leading: None,
         on_pointer_press: None,
         on_press: None,
         open: None,
+        padding: SECTION_HEADER_PADDING_PX,
+        scale: SECTION_HEADER_SCALE,
         separated: false,
         title: title.into(),
+        title_color: ThemeToken::Foreground,
         tooltip: None,
         trailing: Vec::new(),
+        uppercase: true,
     }
 }
 
@@ -1530,6 +1602,72 @@ mod tests {
         assert!(
             drawn.contains(CLOSED_CHEVRON),
             "closed chevron after toggle in {drawn:?}"
+        );
+    }
+
+    struct StyledHeaderDemo {
+        scale: f32,
+        theme: Theme,
+    }
+
+    impl App for StyledHeaderDemo {
+        fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            let header = section_header("Agents")
+                .uppercase(false)
+                .scale(self.scale)
+                .background(ThemeToken::Raised)
+                .corners(Corners::Box)
+                .padding_px(10.0, 6.0)
+                .title_color(ThemeToken::Accent);
+            column([header.into()])
+        }
+
+        fn theme(&self) -> &Theme {
+            &self.theme
+        }
+    }
+
+    #[test]
+    fn test_section_header_honors_case_and_scale_height() {
+        let small = TreeWindow::new(
+            StyledHeaderDemo {
+                scale: 0.8,
+                theme: Theme::dark(),
+            },
+            "small",
+            400,
+            200,
+        );
+        let large = TreeWindow::new(
+            StyledHeaderDemo {
+                scale: 1.6,
+                theme: Theme::dark(),
+            },
+            "large",
+            400,
+            200,
+        );
+        let drawn = large.drawn_text().join(" ");
+        assert!(drawn.contains("Agents"), "mixed case kept in {drawn:?}");
+        assert!(!drawn.contains("AGENTS"), "not uppercased in {drawn:?}");
+
+        let small_h = small
+            .frame()
+            .draw
+            .fills()
+            .iter()
+            .map(|fill| fill.rect.height)
+            .fold(0.0_f32, f32::max);
+        let large_h = large
+            .frame()
+            .draw
+            .fills()
+            .iter()
+            .map(|fill| fill.rect.height)
+            .fold(0.0_f32, f32::max);
+        assert!(
+            large_h > small_h,
+            "scaled-up header ({large_h}) must be taller than scaled-down ({small_h})"
         );
     }
 
