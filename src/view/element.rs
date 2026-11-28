@@ -905,6 +905,26 @@ pub fn row<'a, A>(children: impl IntoIterator<Item = Element<'a, A>>) -> Element
     Element::container(Direction::Row, children.into_iter().collect(), Vec::new())
 }
 
+/// A row with `start` at its left edge and `end` at its right, the room
+/// between them left empty, as a header or a toolbar lays out its parts
+/// (as a GTK header bar packs its start and end): the end stays at the
+/// edge however many parts the start has, and is the last to give up
+/// room when the row is narrow. Each side is a row of its own, a cell
+/// between its parts, centered down the bar.
+pub fn bar<'a, A>(
+    start: impl IntoIterator<Item = Element<'a, A>>,
+    end: impl IntoIterator<Item = Element<'a, A>>,
+) -> Element<'a, A> {
+    // A row in a row grows to share the room as its controls do: each
+    // side here takes only what it holds, and the gap between takes the rest.
+    row([
+        row(start).align(Align::Center).grow(0.0),
+        column(Vec::new()).grow(1.0),
+        row(end).align(Align::Center).grow(0.0).shrink(0.0),
+    ])
+    .align(Align::Center)
+}
+
 /// A container laying `fields` out as a form: top to bottom, each control
 /// beside its label in a label column as wide as the widest label. The
 /// label is drawn by the form, muted, and also names the control for

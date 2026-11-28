@@ -1532,4 +1532,49 @@ mod tests {
             "closed chevron after toggle in {drawn:?}"
         );
     }
+
+    /// An untitled page whose header is a bar: `facts` labels and a path
+    /// button at its start, a `Tree` button at its end.
+    struct Barred {
+        facts: usize,
+        theme: Theme,
+    }
+
+    impl App for Barred {
+        fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            let mut start: Vec<Element<'_, Self>> =
+                vec![button("Path").compact().on_click(|_: &mut Self| {}).into()];
+            start.extend((0..self.facts).map(|_| text("12 processes").into()));
+            let end = [button("Tree").compact().on_click(|_: &mut Self| {}).into()];
+            untitled_page()
+                .header(super::super::element::bar(start, end))
+                .filled(column([text("Body").into()]))
+                .into()
+        }
+
+        fn theme(&self) -> &Theme {
+            &self.theme
+        }
+    }
+
+    #[test]
+    fn test_a_bar_keeps_its_end_at_the_right_edge_however_much_its_start_holds() {
+        let tree_right = |facts: usize| {
+            let barred = Barred {
+                facts,
+                theme: Theme::dark(),
+            };
+            let window = TreeWindow::new(barred, "barred", 600, 300);
+            let tree = crate::testing::access_tree(window.frame(), "barred");
+            let (_, node) = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| node.role() == Role::Button && node.label() == Some("Tree"))
+                .expect("the Tree button");
+            node.bounds().expect("bounds").x1 as f32
+        };
+        let alone = tree_right(0);
+        assert!(alone > 500.0, "at the right of a 600 wide window: {alone}");
+        assert_eq!(tree_right(3), alone, "facts at the start do not move it");
+    }
 }
