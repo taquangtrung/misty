@@ -62,7 +62,7 @@ use accesskit::{Node, Role, SortDirection as AccessSortDirection};
 use super::super::app::context::EventCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Lent, Outcome, Widget};
+use super::super::app::widget::{Lent, Response, Widget};
 use super::super::base::clock;
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
@@ -1633,7 +1633,7 @@ impl<S: TableSource + ?Sized> Widget for Lent<'_, Table, &S> {
     }
 }
 
-impl Outcome for TableResponse {
+impl Response for TableResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

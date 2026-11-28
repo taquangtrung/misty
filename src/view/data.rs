@@ -32,7 +32,7 @@ use super::super::app::context::EventCx;
 use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::cell::{Cell, CellHighlight, CellSource, Cursor};
 use super::super::base::clock;
 use super::super::base::geometry::{Point, Rect};
@@ -969,7 +969,7 @@ impl Control for TableBox {
     }
 }
 
-impl Outcome for TableReply {
+impl Response for TableReply {
     fn is_ignored(&self) -> bool {
         self.response.is_ignored()
     }
@@ -1703,7 +1703,7 @@ impl<R, C, S> Answered<R, C, S> {
     }
 }
 
-impl<R: Outcome, C, S> Outcome for Answered<R, C, S> {
+impl<R: Response, C, S> Response for Answered<R, C, S> {
     /// Whether the widget left the input unused and the element handed
     /// the app no key of its own either.
     fn is_ignored(&self) -> bool {
@@ -1729,7 +1729,7 @@ impl<'a, A, R> RowKeys<'a, A, R> {
     /// `accepts` takes, on a row the cursor is on.
     fn take(
         keys: Option<&Self>,
-        response: &impl Outcome,
+        response: &impl Response,
         input: &Input,
         row: Option<R>,
     ) -> Option<(R, Key)> {

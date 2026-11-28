@@ -14,7 +14,7 @@ use super::super::app::context::EventCx;
 use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::box_style::{Border, BoxStyle};
 use super::super::base::color::{Rgb, Rgba};
 use super::super::base::geometry::{Point, Rect};
@@ -436,7 +436,7 @@ impl Control for Checkbox {
     }
 }
 
-impl Outcome for CheckboxResponse {
+impl Response for CheckboxResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

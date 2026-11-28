@@ -59,7 +59,7 @@ use super::super::app::control::MeasureCx;
 use super::super::app::focus::{FocusId, FocusTree, Route};
 use super::super::app::frame::Frame;
 use super::super::app::ime::ImeFocus;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::box_style::{Border, BoxStyle};
 use super::super::base::clock;
 use super::super::base::geometry::{Point, Rect};

@@ -31,7 +31,7 @@ use accesskit::{Node, Role};
 use super::super::app::context::EventCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::clock;
 use super::super::base::color::Rgb;
 use super::super::base::geometry::{Point, Rect};
@@ -719,7 +719,7 @@ impl Widget for ScrollView {
     }
 }
 
-impl Outcome for ScrollViewResponse {
+impl Response for ScrollViewResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

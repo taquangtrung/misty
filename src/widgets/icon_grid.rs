@@ -45,7 +45,7 @@ use accesskit::{Node, Role};
 use super::super::app::context::EventCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Lent, Outcome, Widget};
+use super::super::app::widget::{Lent, Response, Widget};
 use super::super::base::box_style::{Border, BoxStyle};
 use super::super::base::clock;
 use super::super::base::color::Rgba;
@@ -788,7 +788,7 @@ impl<S: GridSource + ?Sized> Widget for Lent<'_, IconGrid, GridData<'_, S>> {
     }
 }
 
-impl Outcome for IconGridResponse {
+impl Response for IconGridResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

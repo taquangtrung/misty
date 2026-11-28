@@ -57,7 +57,7 @@ use accesskit::{Action, Node, Role};
 use super::super::app::context::EventCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Lent, Outcome, Widget};
+use super::super::app::widget::{Lent, Response, Widget};
 use super::super::base::box_style::BoxStyle;
 use super::super::base::clock;
 use super::super::base::color::Rgba;
@@ -1036,7 +1036,7 @@ impl<S: ListSource + ?Sized> Widget for Lent<'_, List, &S> {
     }
 }
 
-impl Outcome for ListResponse {
+impl Response for ListResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

@@ -193,7 +193,7 @@ pub use app::notify::{Notification, NotificationEvent, NotifyError, Urgency};
 pub use app::single_instance::{Claim, SingleInstance, SingleInstanceError};
 #[cfg(feature = "tray")]
 pub use app::tray::{Tray, TrayEntry, TrayError, TrayEvent, TrayItem, TrayOptions, TraySubmenu};
-pub use app::widget::{Lent, Outcome, Widget};
+pub use app::widget::{Lent, Response, Widget};
 pub use app::window::{
     Decorations, GeometryError, OptionAsAlt, Position, ShowPolicy, Size, WindowGeometry,
     WindowLevel, WindowOptions,

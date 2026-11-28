@@ -16,7 +16,7 @@
 
 use super::super::app::context::EventCx;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::color::Rgb;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::list::scroll_to_show;
@@ -362,7 +362,7 @@ impl CompletionRow {
 // CompletionListResponse Implementations
 // ========================================================================
 
-impl Outcome for CompletionListResponse {
+impl Response for CompletionListResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

@@ -17,7 +17,7 @@ use super::super::app::context::EventCx;
 use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::clock;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{KeyCode, Mods};
@@ -699,7 +699,7 @@ impl TitleBox {
     }
 }
 
-impl Outcome for TitleReply {
+impl Response for TitleReply {
     fn is_ignored(&self) -> bool {
         match self {
             Self::Bar(response) => response.is_ignored(),
@@ -1168,7 +1168,7 @@ impl<K: Clone + PartialEq + 'static> Control for TabsBox<K> {
     }
 }
 
-impl Outcome for TabsReply {
+impl Response for TabsReply {
     fn is_ignored(&self) -> bool {
         match self {
             Self::Context(..) => false,

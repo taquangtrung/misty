@@ -14,7 +14,7 @@
 
 use super::super::app::context::EventCx;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Lent, Outcome, Widget};
+use super::super::app::widget::{Lent, Response, Widget};
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::split::{
@@ -272,7 +272,7 @@ impl Widget for Lent<'_, SplitView, &mut SplitTree> {
     }
 }
 
-impl Outcome for SplitViewResponse {
+impl Response for SplitViewResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

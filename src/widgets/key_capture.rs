@@ -12,7 +12,7 @@ use super::super::app::context::EventCx;
 use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::styled::{Span, StyledText};
@@ -230,7 +230,7 @@ impl Control for KeyCapture {
     }
 }
 
-impl Outcome for KeyCaptureResponse {
+impl Response for KeyCaptureResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

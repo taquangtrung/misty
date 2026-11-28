@@ -23,7 +23,7 @@
 
 use super::super::app::context::EventCx;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods, vim_arrow};
 use super::super::base::theme::Theme;
@@ -414,7 +414,7 @@ impl Widget for Viewport {
     }
 }
 
-impl Outcome for ViewportResponse {
+impl Response for ViewportResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

@@ -50,7 +50,7 @@ use accesskit::{Node, Role};
 use super::super::app::context::EventCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::clock;
 use super::super::base::color::Rgb;
 use super::super::base::geometry::{Point, Rect};
@@ -1043,7 +1043,7 @@ impl<K: Clone + Eq + Hash> Widget for TreeView<K> {
     }
 }
 
-impl<K> Outcome for TreeViewResponse<K> {
+impl<K> Response for TreeViewResponse<K> {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

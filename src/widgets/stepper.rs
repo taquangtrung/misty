@@ -18,7 +18,7 @@ use super::super::app::context::EventCx;
 use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::box_style::Border;
 use super::super::base::color::{Rgb, Rgba};
 use super::super::base::geometry::{Point, Rect};
@@ -490,7 +490,7 @@ impl Control for Stepper {
     }
 }
 
-impl Outcome for StepperResponse {
+impl Response for StepperResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

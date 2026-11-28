@@ -43,7 +43,7 @@ use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::clock;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
@@ -978,7 +978,7 @@ impl<I: Copy> Widget for Menu<I> {
     }
 }
 
-impl<I> Outcome for MenuResponse<I> {
+impl<I> Response for MenuResponse<I> {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

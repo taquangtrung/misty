@@ -23,7 +23,7 @@ use super::super::app::context::EventCx;
 use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::Rect;
 use super::super::base::key::Key;
 use super::super::base::theme::Theme;
@@ -556,7 +556,7 @@ impl<A> Control for CanvasBox<A> {
 // Used Implementations
 // ========================================================================
 
-impl Outcome for Used {
+impl Response for Used {
     fn is_ignored(&self) -> bool {
         !self.0
     }

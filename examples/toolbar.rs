@@ -26,7 +26,7 @@ use misty::widgets::{
 };
 use misty::{
     AccessAction, AppContext, Application, Control, Error, EventCx, FocusId, FocusTree, Frame,
-    IconSet, ImeFocus, Input, Key, KeyCode, MeasureCx, Mods, Outcome, Point, Rect, Route, Size,
+    IconSet, ImeFocus, Input, Key, KeyCode, MeasureCx, Mods, Point, Rect, Response, Route, Size,
     Span, StyledText, Theme, ThemeToken, Widget, WindowId, WindowOptions,
 };
 

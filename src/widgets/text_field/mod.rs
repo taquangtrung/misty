@@ -58,7 +58,7 @@ use super::super::app::control::MeasureCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::ime::{Preedit, PreeditChange};
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::box_style::{Border, BoxStyle};
 use super::super::base::clock;
 use super::super::base::color::Rgba;
@@ -993,7 +993,7 @@ impl Control for TextField {
     }
 }
 
-impl Outcome for TextFieldResponse {
+impl Response for TextFieldResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

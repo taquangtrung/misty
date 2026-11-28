@@ -17,7 +17,7 @@ use super::super::app::context::EventCx;
 use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::clock;
 use super::super::base::confirmation::{
     CANCEL_LABEL, CANCEL_LETTER, Confirmation, NO_ALIAS, YES_ALIAS,
@@ -1453,7 +1453,7 @@ impl Control for ToastCards {
     }
 }
 
-impl Outcome for CardsAnswer {
+impl Response for CardsAnswer {
     fn is_ignored(&self) -> bool {
         self.response.is_ignored()
     }

@@ -47,7 +47,7 @@ use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::clock;
 use super::super::base::color::Rgb;
 use super::super::base::cursor::CursorIcon;
@@ -946,7 +946,7 @@ impl Widget for TitleBar {
     }
 }
 
-impl Outcome for TitleBarResponse {
+impl Response for TitleBarResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

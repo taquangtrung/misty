@@ -70,7 +70,7 @@ pub struct Lent<'a, W, M> {
 /// widget used the input, so a dispatcher such as
 /// [`FocusTree::dispatch`](crate::FocusTree::dispatch) stops there or
 /// offers it to the widget below.
-pub trait Outcome {
+pub trait Response {
     /// Whether the widget left the input alone.
     fn is_ignored(&self) -> bool;
 
@@ -92,7 +92,7 @@ pub trait Outcome {
 pub trait Widget {
     /// What reacting to an input answers: whether the widget used it, and
     /// what the app should act on (an item chosen, a tab closed).
-    type Response: Outcome;
+    type Response: Response;
 
     /// What drawing returns: the area left for the app's content, where
     /// the widget landed (for a focus trap), or nothing.
@@ -138,10 +138,10 @@ pub trait Widget {
 }
 
 // ========================================================================
-// Outcome Implementations
+// Response Implementations
 // ========================================================================
 
-impl Outcome for () {
+impl Response for () {
     /// A widget that takes no input leaves every input alone.
     fn is_ignored(&self) -> bool {
         true

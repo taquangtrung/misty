@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 
 use super::super::app::context::EventCx;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::clock;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, key_label};
@@ -492,7 +492,7 @@ impl Widget for WhichKey {
     }
 }
 
-impl Outcome for WhichKeyResponse {
+impl Response for WhichKeyResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

@@ -8,7 +8,7 @@ use super::super::app::context::EventCx;
 use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::color::{Rgb, Rgba};
 use super::super::base::geometry::Rect;
 use super::super::base::theme::Theme;
@@ -162,7 +162,7 @@ impl Control for ColorField {
     }
 }
 
-impl Outcome for ColorFieldResponse {
+impl Response for ColorFieldResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

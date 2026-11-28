@@ -36,7 +36,7 @@ use misty::widgets::{
 };
 use misty::{
     AppContext, Application, Control, FileOperation, Frame, IconSet, Input, Key, KeyCode,
-    MeasureCx, Mods, Outcome, Point, Rect, Span, StyledText, Svg, TextColor, Theme, ThemeToken,
+    MeasureCx, Mods, Point, Rect, Response, Span, StyledText, Svg, TextColor, Theme, ThemeToken,
     Widget, WindowId, WindowOptions, fuzzy_highlight, fuzzy_score,
 };
 

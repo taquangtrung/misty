@@ -55,7 +55,7 @@ use super::super::app::control::MeasureCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::ime::{Preedit, PreeditChange};
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::clock;
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
@@ -1285,7 +1285,7 @@ impl Control for TextArea {
     }
 }
 
-impl Outcome for TextAreaResponse {
+impl Response for TextAreaResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

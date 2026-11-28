@@ -27,7 +27,7 @@ use accesskit::{Node, Role};
 use super::super::app::context::EventCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Lent, Outcome, Widget};
+use super::super::app::widget::{Lent, Response, Widget};
 use super::super::base::box_style::{Border, BoxStyle};
 use super::super::base::clock;
 use super::super::base::color::Rgba;
@@ -677,7 +677,7 @@ impl<S: ByteSource + ?Sized> Widget for Lent<'_, HexView, &S> {
     }
 }
 
-impl Outcome for HexViewResponse {
+impl Response for HexViewResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

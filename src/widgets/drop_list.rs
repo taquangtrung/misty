@@ -19,7 +19,7 @@
 
 use super::super::app::context::EventCx;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::list::scroll_to_show;
 use super::super::base::styled::{StyledText, TextColor};
@@ -336,7 +336,7 @@ impl DropRow {
 // DropListResponse Implementations
 // ========================================================================
 
-impl Outcome for DropListResponse {
+impl Response for DropListResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

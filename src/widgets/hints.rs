@@ -24,7 +24,7 @@ use thiserror::Error;
 use super::super::app::context::EventCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{KeyCode, Mods};
 use super::super::base::styled::{Span, StyledText};
@@ -322,7 +322,7 @@ impl Widget for Hints {
     }
 }
 
-impl Outcome for HintsResponse {
+impl Response for HintsResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

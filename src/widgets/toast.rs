@@ -21,7 +21,7 @@ use std::time::Instant;
 
 use super::super::app::context::EventCx;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Lent, Outcome, Widget};
+use super::super::app::widget::{Lent, Response, Widget};
 use super::super::base::clock;
 use super::super::base::color::Rgb;
 use super::super::base::geometry::{Point, Rect};
@@ -448,7 +448,7 @@ impl Toasts {
     }
 }
 
-impl Outcome for ToastsResponse {
+impl Response for ToastsResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

@@ -34,7 +34,7 @@ use super::super::app::context::EventCx;
 use super::super::app::control::MeasureCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::confirmation::{
     CANCEL_LABEL, CANCEL_LETTER, Confirmation, NO_ALIAS, YES_ALIAS,
 };
@@ -724,7 +724,7 @@ impl<T: Clone> Widget for Dialog<T> {
     }
 }
 
-impl<T> Outcome for DialogResponse<T> {
+impl<T> Response for DialogResponse<T> {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

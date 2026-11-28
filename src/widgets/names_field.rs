@@ -8,7 +8,7 @@ use super::super::app::context::EventCx;
 use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::Rect;
 use super::super::base::theme::Theme;
 use super::super::input::event::Input;
@@ -144,7 +144,7 @@ impl Control for NamesField {
     }
 }
 
-impl Outcome for NamesFieldResponse {
+impl Response for NamesFieldResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }

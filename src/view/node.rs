@@ -22,7 +22,7 @@ use super::super::app::control::Control;
 use super::super::app::control::MeasureCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::theme::Theme;
 use super::super::input::event::Input;

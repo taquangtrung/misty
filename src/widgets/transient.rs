@@ -23,7 +23,7 @@
 
 use super::super::app::context::EventCx;
 use super::super::app::frame::Frame;
-use super::super::app::widget::{Outcome, Widget};
+use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::styled::{Span, StyledText, TextColor};
@@ -634,7 +634,7 @@ impl TransientSwitch {
 // TransientResponse Implementations
 // ========================================================================
 
-impl Outcome for TransientResponse {
+impl Response for TransientResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }
