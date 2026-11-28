@@ -20,7 +20,7 @@ use std::rc::Rc;
 
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::Mods;
-use super::super::base::theme::ThemeToken;
+use super::super::base::theme::{ControlSize, Spacing, ThemeToken};
 use super::super::input::event::{PointerButton, WheelInput};
 use super::super::render::font::CellMetrics;
 use super::super::render::layout::{Align, Edges, Justify, Length};
@@ -198,6 +198,10 @@ pub(crate) struct Sizing {
     pub(crate) min_height: Option<Extent>,
     /// The narrowest it may be.
     pub(crate) min_width: Option<Extent>,
+    /// The size of controls whose bar inset
+    /// ([`ControlSpacing::bar_inset`](crate::ControlSpacing::bar_inset)) it
+    /// has above and below, on top of its other padding, if any.
+    pub(crate) bar_inset: Option<ControlSize>,
     /// Whether it has the theme's page inset ([`Spacing::page_inset`]) at
     /// its left and right, on top of its other padding.
     ///
@@ -384,12 +388,12 @@ impl<A> Default for Extras<'_, A> {
 
 /// The theme's paddings an element may take, in logical pixels, as layout
 /// reads them from the theme.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct ThemePadding {
-    /// [`Spacing::page_inset`](crate::Spacing::page_inset).
-    pub(crate) page_inset: u16,
     /// [`Shape::row_padding`](crate::Shape::row_padding).
     pub(crate) row_padding: u16,
+    /// The theme's spacing: its page inset and its bars' insets.
+    pub(crate) spacing: Spacing,
 }
 
 // ========================================================================
@@ -402,10 +406,13 @@ impl Sizing {
     pub(crate) fn padding(&self, theme: ThemePadding, scale: f64) -> Edges {
         let (mut across, mut down) = self.padding_px.unwrap_or((0.0, 0.0));
         if self.page_inset {
-            across += f32::from(theme.page_inset);
+            across += f32::from(theme.spacing.page_inset);
         }
         if self.row_padding {
             down += f32::from(theme.row_padding);
+        }
+        if let Some(size) = self.bar_inset {
+            down += f32::from(theme.spacing.control(size).bar_inset);
         }
         let scale = scale as f32;
         Edges::symmetric(across * scale, down * scale)

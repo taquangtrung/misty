@@ -13,7 +13,7 @@ use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::Mods;
 use super::super::base::split::Axis;
 use super::super::base::styled::{Span, StyledText, TextColor, TextSize};
-use super::super::base::theme::{Emphasis, ThemeToken};
+use super::super::base::theme::{ControlSize, Emphasis, ThemeToken};
 use super::super::input::event::WheelInput;
 use super::super::render::layout::{Align, Justify};
 use super::super::widgets::drag::FileDropped;
@@ -441,6 +441,17 @@ impl<'a, A> Element<'a, A> {
     /// and right, on top of its other padding: a page's bands and content.
     pub(crate) fn page_inset(mut self) -> Self {
         self.extras().sizing.page_inset = true;
+        self
+    }
+
+    /// This element with the theme's bar inset for controls of `size`
+    /// ([`ControlSpacing::bar_inset`](crate::ControlSpacing::bar_inset))
+    /// above and below, on top of its other padding: a row of controls the
+    /// app builds as a bar, which then stands as tall as a bar of them
+    /// ([`MeasureCx::bar_height`](crate::MeasureCx::bar_height)), its
+    /// controls never touching its edges.
+    pub fn bar_inset(mut self, size: ControlSize) -> Self {
+        self.extras().sizing.bar_inset = Some(size);
         self
     }
 

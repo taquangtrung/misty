@@ -55,7 +55,7 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use super::super::base::theme::ThemeToken;
+use super::super::base::theme::{ControlSize, ThemeToken};
 use super::super::render::layout::Align;
 use super::controls::Callback;
 use super::element::{Element, Text, column, row, text};
@@ -252,8 +252,9 @@ impl<'a, A: 'static> Page<'a, A> {
     }
 
     /// This page with `down` above and below its header and its footer, in
-    /// place of the rows misty leaves: for an app that sizes those bands
-    /// itself, as `Space::Cells(0.0)` leaves a header as tall as what it
+    /// place of the room misty leaves (the compact bar inset for the
+    /// header, half a row for the footer): for an app that sizes those bands
+    /// itself, as `Space::Cells(0.0)` leaves a band as tall as what it
     /// holds.
     pub fn band_padding(mut self, down: Space) -> Self {
         self.parts.band_padding = Some(down);
@@ -262,9 +263,11 @@ impl<'a, A: 'static> Page<'a, A> {
 
     /// This page with `header` across its top, over its heading and a
     /// line, as the footer is across its foot: whatever the app builds
-    /// there, as tall as it is. A header saying where the page is, or
-    /// summing up what it shows (a count, a sort, a filter), rather than
-    /// a [`page`]'s title, which names it.
+    /// there, with the theme's compact bar inset above and below, so a row
+    /// of compact controls stands as tall as a bar of them
+    /// ([`MeasureCx::bar_height`](crate::MeasureCx::bar_height)). A header
+    /// saying where the page is, or summing up what it shows (a count, a
+    /// sort, a filter), rather than a [`page`]'s title, which names it.
     pub fn header(mut self, header: impl Into<Element<'a, A>>) -> Self {
         self.parts.header = Some(header.into());
         self
@@ -357,9 +360,19 @@ impl<'a, A: 'static> PageParts<'a, A> {
         padded(band, self.side_padding, Space::Cells(BAND_PADDING_ROWS))
     }
 
-    /// The header or the footer, with the page's room at its sides and the
-    /// app's above and below, if it set it.
-    fn pad_app_band(&self, band: Element<'a, A>) -> Element<'a, A> {
+    /// The header, with the page's room at its sides and above and below
+    /// the app's, if it set it, else the compact bar inset.
+    fn pad_header(&self, band: Element<'a, A>) -> Element<'a, A> {
+        match self.band_padding {
+            Some(down) => padded(column([band]), self.side_padding, down),
+            None => padded(column([band]), self.side_padding, Space::Cells(0.0))
+                .bar_inset(ControlSize::Compact),
+        }
+    }
+
+    /// The footer, with the page's room at its sides and the app's above and
+    /// below, if it set it, else half a row.
+    fn pad_footer(&self, band: Element<'a, A>) -> Element<'a, A> {
         let down = self.band_padding.unwrap_or(Space::Cells(BAND_PADDING_ROWS));
         padded(column([band]), self.side_padding, down)
     }
@@ -396,7 +409,7 @@ impl<'a, A: 'static> PageParts<'a, A> {
         .grow(1.0);
         let mut parts = Vec::new();
         if let Some(header) = self.header.take() {
-            parts.push(self.pad_app_band(header));
+            parts.push(self.pad_header(header));
             parts.push(divider());
         }
         if has_heading {
@@ -406,7 +419,7 @@ impl<'a, A: 'static> PageParts<'a, A> {
         parts.push(body);
         if let Some(footer) = self.footer.take() {
             parts.push(divider());
-            parts.push(self.pad_app_band(footer));
+            parts.push(self.pad_footer(footer));
         }
         column(parts).gap(Space::Cells(0.0)).grow(1.0)
     }
@@ -1275,6 +1288,52 @@ mod tests {
             .find(|(_, node)| node.role() == Role::Button)
             .unwrap();
         node.bounds().unwrap().y0 as f32
+    }
+
+    /// An untitled page whose header holds one compact button.
+    struct CompactHeader {
+        theme: Theme,
+    }
+
+    impl App for CompactHeader {
+        fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            untitled_page()
+                .header(button("Go").compact().on_click(|_: &mut Self| {}))
+                .filled(column([text("Body").into()]))
+                .into()
+        }
+
+        fn theme(&self) -> &Theme {
+            &self.theme
+        }
+    }
+
+    #[test]
+    fn test_a_header_of_compact_controls_is_a_compact_bar_of_them() {
+        let theme = Theme::dark();
+        let window = TreeWindow::new(
+            CompactHeader {
+                theme: theme.clone(),
+            },
+            "compact",
+            600,
+            400,
+        );
+        let tree = crate::testing::access_tree(window.frame(), "compact");
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::Button)
+            .unwrap();
+        let face = node.bounds().unwrap();
+        let cx = crate::MeasureCx::new(window.frame(), &theme);
+        let inset = f32::from(theme.spacing.compact.bar_inset);
+        assert_eq!(face.y0 as f32, inset, "the bar's inset above it");
+        assert_eq!(
+            (face.y1 - face.y0) as f32,
+            cx.control_height(ControlSize::Compact)
+        );
+        assert_eq!(face.y1 as f32 + inset, cx.bar_height(ControlSize::Compact));
     }
 
     #[test]

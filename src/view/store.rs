@@ -494,8 +494,8 @@ impl Store {
             bar_room: None,
             metrics: frame.cell_metrics(),
             padding: ThemePadding {
-                page_inset: theme.spacing.page_inset,
                 row_padding: theme.shape.row_padding,
+                spacing: theme.spacing,
             },
             scale: frame.scale_factor(),
             measure: MeasureCx::new(frame, theme),
