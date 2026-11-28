@@ -26,6 +26,7 @@ use accesskit::{Action, Node, Role};
 
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
+use super::super::app::control::MeasureCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Outcome, Widget};
@@ -33,11 +34,11 @@ use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::notice::Severity;
 use super::super::base::styled::{Span, StyledText, TextColor};
-use super::super::base::theme::{Theme, ThemeToken};
+use super::super::base::theme::{ControlSize, Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::layout::{Align, Edges, Element, Justify, Length, Style};
 use super::super::render::paragraph::{Paragraph, ParagraphLayout};
-use super::button::{ButtonFace, ButtonVariant, face_height};
+use super::button::{ButtonFace, ButtonVariant};
 use super::label::{draw_label, draw_styled_label, label_width};
 use super::popup::{Popup, draw_backdrop};
 
@@ -552,7 +553,7 @@ impl<T: Clone> Widget for Dialog<T> {
             .max(0.0)
             .floor();
         let padding = cell.round() + inset;
-        let button_height = face_height(metrics);
+        let button_height = MeasureCx::new(frame, theme).control_height(ControlSize::Regular);
         let buttons = self
             .buttons
             .iter()

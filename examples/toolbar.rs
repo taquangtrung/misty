@@ -475,7 +475,6 @@ impl Application for Demo {
         frame.clear(theme.background.into());
         self.focus.begin_frame();
         let metrics = frame.cell_metrics();
-        let scale_factor = frame.scale_factor();
         let measure = MeasureCx::new(frame, theme);
         let area = frame.bounds();
         let left = area.x + MARGIN * metrics.width;
@@ -489,7 +488,7 @@ impl Application for Demo {
         // told by hand; a widget with one id is synced.
         c.toolbar
             .set_focused(focus.is_focused(TOOLBAR) || focus.is_focused(TOOLBAR_MENU));
-        let height = c.toolbar.height(metrics, scale_factor);
+        let height = c.toolbar.height(&measure);
         let rect = Rect::new(left, y, width, height);
         focus.register(TOOLBAR, rect);
         let toolbar_menu = c.toolbar.draw(frame, rect, theme);

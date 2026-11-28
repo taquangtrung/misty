@@ -13,7 +13,7 @@
 //! is drawn at a width, for the app to lay its rows out, in the
 //! [`MeasureCx`] of the frame it is drawn in.
 
-use super::super::base::theme::{LabelFont, Spacing, Theme};
+use super::super::base::theme::{ControlSize, LabelFont, Spacing, Theme};
 use super::super::render::font::CellMetrics;
 use super::frame::Frame;
 use super::widget::Widget;
@@ -75,6 +75,22 @@ impl MeasureCx {
     /// `logical` pixels in physical ones, whole.
     pub fn px(&self, logical: u16) -> f32 {
         (f32::from(logical) * self.scale_factor as f32).round()
+    }
+
+    /// How tall a control of `size` is: a line of its label and the room
+    /// above and below it, in whole physical pixels.
+    pub fn control_height(&self, size: ControlSize) -> f32 {
+        let room = self.spacing.control(size);
+        self.label_line.round() + 2.0 * self.px(room.down)
+    }
+
+    /// How tall a bar of controls of `size` is: a control and the bar's
+    /// inset above and below it, so what it holds fits by construction. A
+    /// toolbar, a page's header, and an app's own bar of controls of one
+    /// size are all this tall.
+    pub fn bar_height(&self, size: ControlSize) -> f32 {
+        let room = self.spacing.control(size);
+        self.control_height(size) + 2.0 * self.px(room.bar_inset)
     }
 }
 

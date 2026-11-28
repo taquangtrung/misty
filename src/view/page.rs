@@ -1299,7 +1299,10 @@ mod tests {
         let inset = |page_inset| {
             Padded {
                 theme: Theme {
-                    spacing: Spacing { page_inset },
+                    spacing: Spacing {
+                        page_inset,
+                        ..Spacing::STANDARD
+                    },
                     ..Theme::dark()
                 },
                 ..Padded::untitled()

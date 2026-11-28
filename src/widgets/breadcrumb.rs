@@ -37,10 +37,10 @@ use super::super::app::widget::{Outcome, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::strings::Strings;
-use super::super::base::theme::Theme;
+use super::super::base::theme::{ControlSize, Theme};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::image::Svg;
-use super::button::{ButtonFace, ButtonVariant, face_height, hover_light};
+use super::button::{ButtonFace, ButtonVariant, hover_light};
 use super::label::{draw_label, label_width};
 use super::menu::{Menu, MenuEntry, MenuItem, MenuResponse};
 use super::popup::PopupSide;
@@ -241,7 +241,8 @@ impl Breadcrumb {
     /// How tall it is drawn in `cx`: as tall as a button or the address
     /// field, whichever is taller, so editing does not move what is below.
     pub fn height(&self, cx: &MeasureCx) -> f32 {
-        face_height(cx.cell).max(self.address.measure(f32::INFINITY, cx))
+        cx.control_height(ControlSize::Regular)
+            .max(self.address.measure(f32::INFINITY, cx))
     }
 
     /// Describes the breadcrumb as last drawn to screen readers as `id`:

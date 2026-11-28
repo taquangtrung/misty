@@ -23,18 +23,18 @@ use accesskit::{Action, HasPopup, Node, Role};
 
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
+use super::super::app::control::MeasureCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Outcome, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods, key_label};
 use super::super::base::strings::{Strings, fill};
-use super::super::base::theme::Theme;
+use super::super::base::theme::{ControlSize, Theme};
 use super::super::input::event::{Input, PointerButton};
-use super::super::render::font::CellMetrics;
 use super::super::render::icon::logical;
 use super::super::render::image::Svg;
-use super::button::{ButtonFace, ButtonVariant, face_height, hover_light};
+use super::button::{ButtonFace, ButtonVariant, hover_light};
 use super::command::CommandRegistry;
 use super::menu::{Menu, MenuEntry, MenuItem, MenuResponse};
 use super::popup::PopupSide;
@@ -42,10 +42,6 @@ use super::popup::PopupSide;
 // ========================================================================
 // Constants
 // ========================================================================
-
-/// The room above and below the buttons, in logical pixels, so the bar
-/// stands a little taller than its buttons.
-const BAR_PADDING: f32 = 4.0;
 
 /// What the "more" button shows.
 const MORE_GLYPH: &str = "\u{2026}";
@@ -273,11 +269,10 @@ impl<I: Copy + PartialEq> Toolbar<I> {
             .any(|(_, button)| button.id == id && button.active)
     }
 
-    /// How tall it is drawn with `metrics` on a display scaled by
-    /// `scale_factor`: as tall as a button, with a little room above and
-    /// below.
-    pub fn height(&self, metrics: CellMetrics, scale_factor: f64) -> f32 {
-        face_height(metrics) + 2.0 * logical(BAR_PADDING, scale_factor)
+    /// How tall it is drawn in `cx`: a bar of regular buttons
+    /// ([`MeasureCx::bar_height`]).
+    pub fn height(&self, cx: &MeasureCx) -> f32 {
+        cx.bar_height(ControlSize::Regular)
     }
 
     /// How wide its items are drawn in `frame` and `theme` with none
@@ -820,11 +815,11 @@ impl<I: Copy + PartialEq> Widget for Toolbar<I> {
         if self.strings != theme.strings {
             self.strings = theme.strings.clone();
         }
-        let metrics = frame.cell_metrics();
+        let cx = MeasureCx::new(frame, theme);
         let scale_factor = frame.scale_factor();
-        let bar_height = self.height(metrics, scale_factor).min(area.height);
+        let bar_height = self.height(&cx).min(area.height);
         let bar = Rect::new(area.x, area.y, area.width, bar_height);
-        let height = face_height(metrics).min(bar_height);
+        let height = cx.control_height(ControlSize::Regular).min(bar_height);
         let row = Rect::new(
             area.x,
             (area.y + (bar_height - height) / 2.0).round(),

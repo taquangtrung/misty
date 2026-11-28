@@ -317,13 +317,44 @@ pub struct ShapeShadow {
 }
 
 /// How much room misty's layouts leave around what they hold, in whole
-/// logical pixels.
+/// logical pixels: pixels rather than lines or cells, so the room stays put
+/// when the font changes and only the text inside grows.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Spacing {
+    /// The room of a compact control and of a bar of them: a header's, a
+    /// dense toolbar's.
+    pub compact: ControlSpacing,
     /// The blank space at each side of a page's heading, content, and
     /// footer ([`page`](crate::view::page)), which a page's own
     /// [`Page::side_padding`](crate::view::Page::side_padding) overrides.
     pub page_inset: u16,
+    /// The room of a regular control and of a bar of them: a form's, a
+    /// dialog's, a toolbar's.
+    pub regular: ControlSpacing,
+}
+
+/// The room of one size of control, in whole logical pixels: inside it
+/// around its label, and inside a bar of them above and below.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ControlSpacing {
+    /// The blank space at each side of a control's label (and icon).
+    pub across: u16,
+    /// The blank space above and below the controls in a bar of them, inside
+    /// the bar's edges, so a control's fill and focus ring never touch them.
+    pub bar_inset: u16,
+    /// The blank space above and below a control's label.
+    pub down: u16,
+}
+
+/// A size of control: what a button's [`compact`](crate::view::Button::compact)
+/// chooses, and a bar of them takes.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum ControlSize {
+    /// Tight, for a bar along a page or a pane: a header, a dense toolbar.
+    Compact,
+    /// The size of a form's and a dialog's controls.
+    #[default]
+    Regular,
 }
 
 // ========================================================================
@@ -613,8 +644,29 @@ impl Shape {
 
 impl Spacing {
     /// The room the built-in themes leave: about two text columns at each
-    /// side of a page.
-    pub const STANDARD: Self = Self { page_inset: 18 };
+    /// side of a page, a regular control's label a little more than half a
+    /// column in from its sides, a compact one's closer.
+    pub const STANDARD: Self = Self {
+        compact: ControlSpacing {
+            across: 5,
+            bar_inset: 2,
+            down: 2,
+        },
+        page_inset: 18,
+        regular: ControlSpacing {
+            across: 8,
+            bar_inset: 4,
+            down: 4,
+        },
+    };
+
+    /// The room of controls of `size`.
+    pub fn control(&self, size: ControlSize) -> ControlSpacing {
+        match size {
+            ControlSize::Compact => self.compact,
+            ControlSize::Regular => self.regular,
+        }
+    }
 }
 
 // ========================================================================

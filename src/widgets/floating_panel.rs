@@ -24,15 +24,15 @@ use accesskit::{Action, Node, Role};
 
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
+use super::super::app::control::MeasureCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Outcome, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
-use super::super::base::theme::Theme;
+use super::super::base::theme::{ControlSize, Theme};
 use super::super::input::event::{ButtonInput, Input, PointerButton};
 use super::super::render::icon::{Icon, logical};
-use super::button::face_height;
 use super::label::draw_label;
 
 // ========================================================================
@@ -432,7 +432,9 @@ impl Widget for FloatingPanel {
         let scale = scale_factor as f32;
         let metrics = frame.cell_metrics();
         let rect = self.place(area, scale);
-        let header_height = face_height(metrics).min(rect.height);
+        let header_height = MeasureCx::new(frame, theme)
+            .control_height(ControlSize::Regular)
+            .min(rect.height);
         let header = Rect::new(rect.x, rect.y, rect.width, header_height);
         let close = self.closable.then(|| {
             Rect::new(

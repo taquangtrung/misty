@@ -31,7 +31,7 @@ use super::super::base::color::{Rgb, Rgba};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::motion::{DEFAULT_HOVER_FADE, HoverFade};
-use super::super::base::theme::{Theme, ThemeToken};
+use super::super::base::theme::{ControlSize, Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::font::CellMetrics;
 use super::super::render::icon::logical;
@@ -42,18 +42,6 @@ use super::label::{draw_label, label_width};
 // ========================================================================
 // Constants
 // ========================================================================
-
-/// The share of a row added above and below a button's label.
-const PADDING_ROWS: f32 = 0.25;
-
-/// The share of a row added above and below a compact button's label.
-const COMPACT_PADDING_ROWS: f32 = 0.1;
-
-/// The blank cells on each side of a labelled button's content.
-const PADDING_CELLS: f32 = 1.0;
-
-/// The blank cells on each side of a compact labelled button's content.
-const COMPACT_PADDING_CELLS: f32 = 0.55;
 
 /// The blank cells between a button's icon and its label.
 const ICON_GAP_CELLS: f32 = 0.5;
@@ -553,9 +541,10 @@ impl Widget for Button {
     /// [`Button::width`] says (cut to `area`), and returns where it was
     /// drawn.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) -> Rect {
-        let metrics = frame.cell_metrics();
         let width = self.width(frame, theme).min(area.width);
-        let height = face_height_for(metrics, self.compact).min(area.height);
+        let height = MeasureCx::new(frame, theme)
+            .control_height(size_of(self.compact))
+            .min(area.height);
         let y = (area.y + (area.height - height) / 2.0).round();
         let rect = Rect::new(area.x, y, width, height);
         self.fade.set_duration(theme.motion.hover_fade);
@@ -605,7 +594,7 @@ impl Control for Button {
 
     /// A row and a little padding, whatever the width.
     fn measure(&self, _width: f32, cx: &MeasureCx) -> f32 {
-        face_height_for(cx.cell, self.compact)
+        cx.control_height(size_of(self.compact))
     }
 
     /// An activation: a push button clicked or a toggle flipped. A toggle's
@@ -629,18 +618,15 @@ impl Outcome for ButtonResponse {
 // ========================================================================
 
 impl ButtonFace<'_> {
-    /// How wide the button is drawn: its content with padding on both
-    /// sides, or a square as tall as [`face_height`] without a label.
+    /// How wide the button is drawn: its content with the theme's room for
+    /// its size on both sides, or a square as tall as it is without a label.
     pub(crate) fn width(&self, frame: &Frame, theme: &Theme) -> f32 {
-        let metrics = frame.cell_metrics();
+        let cx = MeasureCx::new(frame, theme);
+        let size = size_of(self.compact);
         if self.label.is_empty() {
-            return face_height_for(metrics, self.compact);
+            return cx.control_height(size);
         }
-        let pad_cells = match self.compact {
-            true => COMPACT_PADDING_CELLS,
-            false => PADDING_CELLS,
-        };
-        let padding = pad_cells * metrics.width;
+        let padding = cx.px(cx.spacing.control(size).across);
         (self.content_width(frame, theme) + 2.0 * padding).ceil()
     }
 
@@ -680,12 +666,13 @@ impl ButtonFace<'_> {
             frame.draw_box(rect, &style);
         }
         let metrics = frame.cell_metrics();
+        let line = MeasureCx::new(frame, theme).label_line;
         let content = self.content_width(frame, theme);
         let mut x = (rect.x + (rect.width - content).max(0.0) / 2.0).round();
-        let y = (rect.y + (rect.height - metrics.height) / 2.0).round();
+        let y = (rect.y + (rect.height - line) / 2.0).round();
         frame.clipped(rect, |frame| {
             if let Some(icon) = self.icon {
-                let side = metrics.height.round();
+                let side = line.round();
                 let ink = match self.neutral_icon && self.enabled {
                     true => theme.foreground,
                     false => ink,
@@ -715,13 +702,13 @@ impl ButtonFace<'_> {
             return;
         };
         let scale_factor = frame.scale_factor();
-        let metrics = frame.cell_metrics();
+        let line = MeasureCx::new(frame, theme).label_line;
         let left = label_width(frame, theme, &self.label[..start]);
         let width = label_width(frame, theme, &self.label[start..start + letter.len_utf8()]);
         let stroke = logical(SHORTCUT_STROKE, scale_factor).max(1.0);
         let rect = Rect::new(
             (at.x + left).round(),
-            (at.y + metrics.height - stroke).round(),
+            (at.y + line - stroke).round(),
             width.round().max(1.0),
             stroke,
         );
@@ -737,12 +724,13 @@ impl ButtonFace<'_> {
     /// The width of the icon and label side by side, without padding.
     fn content_width(&self, frame: &Frame, theme: &Theme) -> f32 {
         let metrics = frame.cell_metrics();
+        let line = MeasureCx::new(frame, theme).label_line;
         let label = match self.label.is_empty() {
             true => 0.0,
             false => label_width(frame, theme, self.label),
         };
         let icon = match self.icon {
-            Some(_) => metrics.height.round() + self.icon_gap(metrics),
+            Some(_) => line.round() + self.icon_gap(metrics),
             None => 0.0,
         };
         icon + label
@@ -855,19 +843,12 @@ pub(crate) fn natural_width(
     face.width(frame, theme)
 }
 
-/// How tall a button is with `metrics`: a row and a little padding above
-/// and below.
-pub(crate) fn face_height(metrics: CellMetrics) -> f32 {
-    face_height_for(metrics, false)
-}
-
-/// How tall a regular or `compact` button is with `metrics`.
-fn face_height_for(metrics: CellMetrics, compact: bool) -> f32 {
-    let pad_rows = match compact {
-        true => COMPACT_PADDING_ROWS,
-        false => PADDING_ROWS,
-    };
-    (metrics.height * (1.0 + 2.0 * pad_rows)).round()
+/// The size of a button `compact` or not.
+pub(crate) fn size_of(compact: bool) -> ControlSize {
+    match compact {
+        true => ControlSize::Compact,
+        false => ControlSize::Regular,
+    }
 }
 
 // ========================================================================
@@ -879,7 +860,9 @@ mod tests {
     use super::*;
     use crate::app::offscreen;
     use crate::base::key::parse_key;
+    use crate::base::theme::LabelFont;
     use crate::input::event::ButtonInput;
+    use crate::render::font::FaceWeights;
     use crate::testing::{TestWindow, ui_text};
     use crate::widgets::toolbar::{ToolButton, Toolbar, ToolbarItem};
 
@@ -1037,21 +1020,23 @@ mod tests {
 
     #[test]
     fn test_faces_keep_their_widths_and_height_and_a_toolbar_its_natural_width() {
-        // Pinned before tree buttons took icons, so the faces a toolbar
-        // lays out by stay as they were: a label padded a cell each side,
-        // an icon a row square half a cell from its label, and a row and
-        // a half tall.
+        // The faces a toolbar lays out by: a label the theme's room in from
+        // each side, an icon a label line square half a cell from its
+        // label, and a label line tall with the theme's room above and
+        // below.
         let window = TestWindow::new(400, 60);
         let frame = window.frame();
         let theme = Theme::dark();
         let metrics = frame.cell_metrics();
+        let cx = MeasureCx::new(&frame, &theme);
+        let room = theme.spacing.regular;
         let svg = Svg::parse(SQUARE).expect("a valid svg");
         let width = |button: Button| button.width(&frame, &theme);
         let label = |text: &str| label_width(&frame, &theme, text);
-        let padded = |content: f32| (content + 2.0 * metrics.width).ceil();
-        let icon = metrics.height.round() + (0.5 * metrics.width).round();
-        let height = (metrics.height * 1.5).round();
-        assert_eq!(face_height(metrics), height);
+        let padded = |content: f32| (content + 2.0 * cx.px(room.across)).ceil();
+        let icon = cx.label_line.round() + (0.5 * metrics.width).round();
+        let height = cx.label_line.round() + 2.0 * cx.px(room.down);
+        assert_eq!(cx.control_height(ControlSize::Regular), height);
         assert_eq!(width(Button::new("Save")), padded(label("Save")));
         assert_eq!(width(Button::icon(svg.clone())), height, "a square");
         assert_eq!(
@@ -1079,6 +1064,52 @@ mod tests {
         assert_eq!(
             toolbar.natural_width(&frame, &theme),
             faces + metrics.width.round() + 3.0 * 2.0
+        );
+    }
+
+    #[test]
+    fn test_a_button_is_its_label_line_and_the_theme_s_room_whatever_the_font() {
+        // Sized by the font its label is drawn in, never the grid's when they
+        // differ, and padded in pixels that stay put as the font grows.
+        let mut frame = offscreen::plain_frame(400, 200);
+        let cell = frame.cell_metrics().height;
+        let mut theme = Theme::dark();
+        let mut faces = Vec::new();
+        for ui_size in [9.0, 13.0, 20.0] {
+            frame.set_ui_font(ui_size, FaceWeights::DEFAULT, None);
+            for label_font in [LabelFont::Proportional, LabelFont::Cells] {
+                theme.label_font = label_font;
+                let cx = MeasureCx::new(&frame, &theme);
+                let line = match label_font {
+                    LabelFont::Proportional => frame.ui_line_height(),
+                    LabelFont::Cells => cell,
+                };
+                assert_eq!(cx.label_line, line, "{label_font:?} at {ui_size}");
+                for size in [ControlSize::Regular, ControlSize::Compact] {
+                    let room = theme.spacing.control(size);
+                    let mut button = Button::new("Save");
+                    button.show_compact(size == ControlSize::Compact);
+                    let height = button.measure(f32::INFINITY, &cx);
+                    assert_eq!(height, line.round() + 2.0 * f32::from(room.down));
+                    let inset = cx.bar_height(size) - height;
+                    assert_eq!(inset, 2.0 * f32::from(room.bar_inset));
+                    assert!(inset > 0.0, "a bar's controls never touch its edges");
+                }
+                if label_font == LabelFont::Proportional {
+                    faces.push(cx.control_height(ControlSize::Regular));
+                }
+            }
+        }
+        assert!(faces[0] < faces[1] && faces[1] < faces[2], "{faces:?}");
+        let cx = MeasureCx {
+            scale_factor: 2.0,
+            ..MeasureCx::new(&frame, &theme)
+        };
+        let room = theme.spacing.regular;
+        assert_eq!(
+            cx.control_height(ControlSize::Regular),
+            cx.label_line.round() + 4.0 * f32::from(room.down),
+            "its room in logical pixels, doubled at twice the scale"
         );
     }
 
