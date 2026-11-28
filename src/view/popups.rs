@@ -22,7 +22,7 @@ use super::super::base::clock;
 use super::super::base::geometry::Rect;
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::notice::{Notifier, ProgressId, Severity, ToastId};
-use super::super::base::theme::Theme;
+use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::Input;
 use super::super::render::font::CellMetrics;
 use super::super::render::paragraph::Paragraph;
@@ -74,6 +74,8 @@ pub struct Dialog<'a, A> {
 /// A button that opens a menu of commands with ids of type `I` under it,
 /// as an element. Made by [`menu`].
 pub struct Menu<'a, A, I> {
+    /// Whether the button uses compact inline padding, as in headers and toolbars.
+    compact: bool,
     /// Whether it takes input.
     enabled: bool,
     /// The menu's items and separators, top to bottom.
@@ -82,6 +84,8 @@ pub struct Menu<'a, A, I> {
     label: Cow<'a, str>,
     /// What choosing an item runs, with its id.
     on_choose: Option<Callback<A, I>>,
+    /// Optional label color for a ghost menu button at rest.
+    tone: Option<ThemeToken>,
     /// How the button looks.
     variant: ButtonVariant,
 }
@@ -663,6 +667,23 @@ impl<'a, A, I> Menu<'a, A, I> {
         }
     }
 
+    /// This menu's button in compact inline padding, for headers and toolbars.
+    pub fn compact(self) -> Self {
+        Self {
+            compact: true,
+            ..self
+        }
+    }
+
+    /// This menu's label in `tone` when rendered as a ghost button at rest;
+    /// [`ThemeToken::Muted`] lifts to the foreground under the pointer.
+    pub fn tone(self, tone: ThemeToken) -> Self {
+        Self {
+            tone: Some(tone),
+            ..self
+        }
+    }
+
     /// This menu's button in the look `variant` rather than the default
     /// filled one, as [`Button::variant`](super::Button::variant) gives a
     /// button: `ButtonVariant::Ghost` for one that reads as text until the
@@ -709,6 +730,8 @@ impl<A: 'static, I: Copy + PartialEq + 'static> Spec<A> for Menu<'_, A, I> {
         rect: Rect,
         theme: &Theme,
     ) -> Drawn {
+        widget.button.show_compact(self.compact);
+        widget.button.show_tone(self.tone);
         widget.button.show_variant(self.variant);
         let layer = widget.draw(frame, rect, theme);
         Drawn {
@@ -716,6 +739,17 @@ impl<A: 'static, I: Copy + PartialEq + 'static> Spec<A> for Menu<'_, A, I> {
             layer,
             over: None,
         }
+    }
+
+    /// Its button's label and padding, as the widget draws them.
+    fn natural_width(&self, frame: &Frame, theme: &Theme) -> Option<f32> {
+        Some(button::natural_width(
+            frame,
+            theme,
+            &self.label,
+            None,
+            self.compact,
+        ))
     }
 
     /// Describes the button as `id` and, while open, the menu as the node
@@ -1467,10 +1501,12 @@ pub fn menu<'a, A, I: Copy>(
     entries: Vec<MenuEntry<I>>,
 ) -> Menu<'a, A, I> {
     Menu {
+        compact: false,
         enabled: true,
         entries,
         label: label.into(),
         on_choose: None,
+        tone: None,
         variant: ButtonVariant::Default,
     }
 }

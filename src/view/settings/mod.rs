@@ -268,7 +268,8 @@ impl<'a, A: 'static> From<SettingRow<'a, A>> for Item<'a, A> {
             let clear = report(row.on_change.clone(), row.setting.id(), |()| {
                 SettingEdit::Cleared
             });
-            let reset = button(&row.strings.settings_reset).on_click(move |app| clear(app, ()));
+            let reset =
+                button(row.strings.settings_reset.as_ref()).on_click(move |app| clear(app, ()));
             shown = shown.trailing(reset);
         }
         shown

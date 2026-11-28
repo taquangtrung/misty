@@ -31,7 +31,7 @@ use super::super::base::color::{Rgb, Rgba};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::motion::{DEFAULT_HOVER_FADE, HoverFade};
-use super::super::base::theme::Theme;
+use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::font::CellMetrics;
 use super::super::render::icon::logical;
@@ -46,8 +46,14 @@ use super::label::{draw_label, label_width};
 /// The share of a row added above and below a button's label.
 const PADDING_ROWS: f32 = 0.25;
 
+/// The share of a row added above and below a compact button's label.
+const COMPACT_PADDING_ROWS: f32 = 0.1;
+
 /// The blank cells on each side of a labelled button's content.
 const PADDING_CELLS: f32 = 1.0;
+
+/// The blank cells on each side of a compact labelled button's content.
+const COMPACT_PADDING_CELLS: f32 = 0.55;
 
 /// The blank cells between a button's icon and its label.
 const ICON_GAP_CELLS: f32 = 0.5;
@@ -75,6 +81,9 @@ pub struct Button {
     /// Whether the app schedules its hover fade (see
     /// [`Button::about_to_wait`]); until it does, the hover shows at once.
     animated: bool,
+    /// Whether the button uses compact inline padding, as in headers and
+    /// toolbars.
+    compact: bool,
     /// Whether it takes input; a disabled button is drawn muted.
     enabled: bool,
     /// The light of the pointer over it, fading in and out.
@@ -94,6 +103,8 @@ pub struct Button {
     neutral_icon: bool,
     /// Whether a left press on it is held.
     pressed: bool,
+    /// Optional label color for an inactive ghost button.
+    tone: Option<ThemeToken>,
     /// The help shown while the pointer rests on it, if any.
     tooltip: Option<String>,
     /// How it looks.
@@ -148,6 +159,8 @@ pub struct ButtonProps<'a> {
 pub(crate) struct ButtonFace<'a> {
     /// Whether it is a toggle pressed in.
     pub(crate) active: bool,
+    /// Whether it uses compact inline padding.
+    pub(crate) compact: bool,
     /// Whether it takes input; drawn muted when not.
     pub(crate) enabled: bool,
     /// Whether it is lined with the accent, as its owner's focused button.
@@ -168,6 +181,8 @@ pub(crate) struct ButtonFace<'a> {
     /// The letter that chooses it, underlined in the label where the label
     /// has it, as desktop dialogs mark their keys.
     pub(crate) shortcut: Option<char>,
+    /// Optional label color for an inactive ghost button.
+    pub(crate) tone: Option<ThemeToken>,
     /// How it looks.
     pub(crate) variant: ButtonVariant,
 }
@@ -182,6 +197,7 @@ impl Button {
         Self {
             active: None,
             animated: false,
+            compact: false,
             enabled: true,
             fade: HoverFade::new(DEFAULT_HOVER_FADE),
             focused: false,
@@ -191,6 +207,7 @@ impl Button {
             layout: None,
             neutral_icon: false,
             pressed: false,
+            tone: None,
             tooltip: None,
             variant: ButtonVariant::Default,
         }
@@ -210,6 +227,24 @@ impl Button {
     pub fn with_icon(self, icon: Svg) -> Self {
         Self {
             icon: Some(icon),
+            ..self
+        }
+    }
+
+    /// This button in compact inline padding, for headers, breadcrumbs, and
+    /// dense toolbars.
+    pub fn compact(self) -> Self {
+        Self {
+            compact: true,
+            ..self
+        }
+    }
+
+    /// This button's label in `tone` when rendered as a ghost button at rest;
+    /// [`ThemeToken::Muted`] lifts to the foreground under the pointer.
+    pub fn with_tone(self, tone: ThemeToken) -> Self {
+        Self {
+            tone: Some(tone),
             ..self
         }
     }
@@ -302,6 +337,18 @@ impl Button {
             self.tooltip = name.map(str::to_owned);
         }
         self.neutral_icon = true;
+    }
+
+    /// Switches compact padding on or off, as a tree's button is told each
+    /// frame.
+    pub(crate) fn show_compact(&mut self, compact: bool) {
+        self.compact = compact;
+    }
+
+    /// Sets the label tone of a ghost button, as a tree's button is told each
+    /// frame.
+    pub(crate) fn show_tone(&mut self, tone: Option<ThemeToken>) {
+        self.tone = tone;
     }
 
     /// Puts it in the look `variant`, as a tree's button is told at each
@@ -437,6 +484,7 @@ impl Button {
     fn face(&self) -> ButtonFace<'_> {
         ButtonFace {
             active: self.is_active(),
+            compact: self.compact,
             enabled: self.enabled,
             focus_ring: false,
             hover: match self.animated {
@@ -448,6 +496,7 @@ impl Button {
             neutral_icon: self.neutral_icon,
             pressed: self.pressed && self.hovered,
             shortcut: None,
+            tone: self.tone,
             variant: self.variant,
         }
     }
@@ -506,7 +555,7 @@ impl Widget for Button {
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) -> Rect {
         let metrics = frame.cell_metrics();
         let width = self.width(frame, theme).min(area.width);
-        let height = face_height(metrics).min(area.height);
+        let height = face_height_for(metrics, self.compact).min(area.height);
         let y = (area.y + (area.height - height) / 2.0).round();
         let rect = Rect::new(area.x, y, width, height);
         self.fade.set_duration(theme.motion.hover_fade);
@@ -556,7 +605,7 @@ impl Control for Button {
 
     /// A row and a little padding, whatever the width.
     fn measure(&self, _width: f32, metrics: CellMetrics, _scale_factor: f64) -> f32 {
-        face_height(metrics)
+        face_height_for(metrics, self.compact)
     }
 
     /// An activation: a push button clicked or a toggle flipped. A toggle's
@@ -585,9 +634,13 @@ impl ButtonFace<'_> {
     pub(crate) fn width(&self, frame: &Frame, theme: &Theme) -> f32 {
         let metrics = frame.cell_metrics();
         if self.label.is_empty() {
-            return face_height(metrics);
+            return face_height_for(metrics, self.compact);
         }
-        let padding = PADDING_CELLS * metrics.width;
+        let pad_cells = match self.compact {
+            true => COMPACT_PADDING_CELLS,
+            false => PADDING_CELLS,
+        };
+        let padding = pad_cells * metrics.width;
         (self.content_width(frame, theme) + 2.0 * padding).ceil()
     }
 
@@ -716,7 +769,14 @@ impl ButtonFace<'_> {
                 (Some(theme.selection), theme.accent)
             }
             (true, ButtonVariant::Default) => (Some(theme.hover), theme.foreground),
-            (true, ButtonVariant::Ghost) => (lit.then_some(theme.hover), theme.foreground),
+            (true, ButtonVariant::Ghost) => {
+                let ink = match self.tone {
+                    Some(ThemeToken::Muted) if lit => theme.foreground,
+                    Some(token) => theme.color(token),
+                    None => theme.foreground,
+                };
+                (lit.then_some(theme.hover), ink)
+            }
             (true, ButtonVariant::Primary) => (Some(theme.accent), theme.background),
             (true, ButtonVariant::Danger) => (Some(theme.danger), theme.on_danger),
         }
@@ -724,7 +784,8 @@ impl ButtonFace<'_> {
 
     /// How opaque the foreground laid over the fill is, or `None` for no
     /// tint: a press (or a filled toggle pressed in) tints more than the
-    /// pointer resting over it. A ghost button's hover is its fill.
+    /// pointer resting over it. A ghost button's hover is its fill, unless
+    /// it is an active toggle, which tints over its selection fill.
     fn tint(&self) -> Option<u8> {
         if !self.enabled {
             return None;
@@ -739,6 +800,9 @@ impl ButtonFace<'_> {
         }
         match self.variant {
             ButtonVariant::Danger | ButtonVariant::Default | ButtonVariant::Primary => {
+                Some((f32::from(HOVER_TINT) * self.hover).round() as u8)
+            }
+            ButtonVariant::Ghost if self.active => {
                 Some((f32::from(HOVER_TINT) * self.hover).round() as u8)
             }
             ButtonVariant::Ghost => None,
@@ -767,9 +831,16 @@ pub(crate) fn hover_light(hovered: bool) -> f32 {
 /// How wide a button showing `label` and `icon` is drawn in `frame` with
 /// `theme` when it has the room, as [`Button::width`] measures one: its
 /// face's width, whatever its state or look.
-pub(crate) fn natural_width(frame: &Frame, theme: &Theme, label: &str, icon: Option<&Svg>) -> f32 {
+pub(crate) fn natural_width(
+    frame: &Frame,
+    theme: &Theme,
+    label: &str,
+    icon: Option<&Svg>,
+    compact: bool,
+) -> f32 {
     let face = ButtonFace {
         active: false,
+        compact,
         enabled: true,
         focus_ring: false,
         hover: 0.0,
@@ -778,6 +849,7 @@ pub(crate) fn natural_width(frame: &Frame, theme: &Theme, label: &str, icon: Opt
         neutral_icon: true,
         pressed: false,
         shortcut: None,
+        tone: None,
         variant: ButtonVariant::Default,
     };
     face.width(frame, theme)
@@ -786,7 +858,16 @@ pub(crate) fn natural_width(frame: &Frame, theme: &Theme, label: &str, icon: Opt
 /// How tall a button is with `metrics`: a row and a little padding above
 /// and below.
 pub(crate) fn face_height(metrics: CellMetrics) -> f32 {
-    (metrics.height * (1.0 + 2.0 * PADDING_ROWS)).round()
+    face_height_for(metrics, false)
+}
+
+/// How tall a regular or `compact` button is with `metrics`.
+fn face_height_for(metrics: CellMetrics, compact: bool) -> f32 {
+    let pad_rows = match compact {
+        true => COMPACT_PADDING_ROWS,
+        false => PADDING_ROWS,
+    };
+    (metrics.height * (1.0 + 2.0 * pad_rows)).round()
 }
 
 // ========================================================================
@@ -1060,5 +1141,41 @@ mod tests {
             theme.background,
             "a ghost under the pointer is filled"
         );
+    }
+
+    #[test]
+    fn test_compact_button_is_narrower_and_shorter_than_default() {
+        let window = TestWindow::new(300, 60);
+        let mut regular = Button::new("System").with_variant(ButtonVariant::Ghost);
+        let mut compact = Button::new("System")
+            .with_variant(ButtonVariant::Ghost)
+            .compact();
+        let regular_rect = draw(&window, &mut regular);
+        let compact_rect = draw(&window, &mut compact);
+        assert!(compact_rect.width < regular_rect.width);
+        assert!(compact_rect.height < regular_rect.height);
+    }
+
+    #[test]
+    fn test_muted_ghost_lifts_to_foreground_on_hover_and_active_ghost_toggle_tints() {
+        let theme = Theme::dark();
+        let at_rest = Button::new("System")
+            .with_variant(ButtonVariant::Ghost)
+            .with_tone(ThemeToken::Muted);
+        assert_eq!(at_rest.face().colors(&theme), (None, theme.muted));
+
+        let mut hovered = at_rest.clone();
+        hovered.hovered = true;
+        assert_eq!(
+            hovered.face().colors(&theme),
+            (Some(theme.hover), theme.foreground)
+        );
+
+        let mut active = Button::new("Flat")
+            .with_variant(ButtonVariant::Ghost)
+            .toggle(true);
+        assert_eq!(active.face().tint(), None);
+        active.hovered = true;
+        assert!(active.face().tint().is_some());
     }
 }

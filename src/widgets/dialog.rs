@@ -428,6 +428,7 @@ impl<T: Clone> Dialog<T> {
         };
         let face = ButtonFace {
             active: false,
+            compact: false,
             enabled: true,
             focus_ring: !self.content_focused && index == self.focus,
             hover: match self.button_at_pointer() == Some(index) {
@@ -439,6 +440,7 @@ impl<T: Clone> Dialog<T> {
             neutral_icon: false,
             pressed: false,
             shortcut: button.shortcut,
+            tone: None,
             variant,
         };
         face.draw(frame, rect, theme);

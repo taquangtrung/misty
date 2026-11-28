@@ -777,6 +777,7 @@ impl Crumb {
     fn face(&self, ring: bool, hovered: bool, pressed: bool) -> ButtonFace<'_> {
         ButtonFace {
             active: false,
+            compact: false,
             enabled: true,
             focus_ring: ring,
             hover: hover_light(hovered),
@@ -785,6 +786,7 @@ impl Crumb {
             neutral_icon: false,
             pressed,
             shortcut: None,
+            tone: None,
             variant: ButtonVariant::Ghost,
         }
     }
@@ -799,6 +801,7 @@ impl Crumb {
 fn ellipsis_face(ring: bool, hovered: bool) -> ButtonFace<'static> {
     ButtonFace {
         active: false,
+        compact: false,
         enabled: true,
         focus_ring: ring,
         hover: hover_light(hovered),
@@ -807,6 +810,7 @@ fn ellipsis_face(ring: bool, hovered: bool) -> ButtonFace<'static> {
         neutral_icon: false,
         pressed: false,
         shortcut: None,
+        tone: None,
         variant: ButtonVariant::Ghost,
     }
 }

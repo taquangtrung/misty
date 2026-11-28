@@ -865,6 +865,7 @@ impl<I: Copy + PartialEq> Widget for Toolbar<I> {
             if let Some(rect) = layout.more {
                 let face = ButtonFace {
                     active: self.menu.is_open(),
+                    compact: false,
                     enabled: true,
                     focus_ring: ring(Stop::More),
                     hover: hover_light(lit(Stop::More)),
@@ -873,6 +874,7 @@ impl<I: Copy + PartialEq> Widget for Toolbar<I> {
                     neutral_icon: false,
                     pressed: false,
                     shortcut: None,
+                    tone: None,
                     variant: ButtonVariant::Ghost,
                 };
                 // The square button is narrower than the glyph with padding:
@@ -1014,6 +1016,7 @@ impl<I> ToolButton<I> {
     fn face(&self, ring: bool, hovered: bool, pressed: bool) -> ButtonFace<'_> {
         ButtonFace {
             active: self.active,
+            compact: false,
             enabled: self.enabled,
             focus_ring: ring,
             hover: hover_light(hovered),
@@ -1022,6 +1025,7 @@ impl<I> ToolButton<I> {
             neutral_icon: false,
             pressed,
             shortcut: None,
+            tone: None,
             variant: ButtonVariant::Ghost,
         }
     }

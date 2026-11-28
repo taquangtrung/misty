@@ -13,6 +13,7 @@
 //! borrows the app, so a callback cannot borrow from it too. One that needs
 //! a value from `view` moves an owned copy in.
 
+use std::borrow::Cow;
 use std::convert::Infallible;
 use std::rc::Rc;
 
@@ -22,7 +23,7 @@ use super::super::app::frame::Frame;
 use super::super::app::widget::Widget;
 use super::super::base::geometry::Rect;
 use super::super::base::key::{Key, KeyCode, Mods};
-use super::super::base::theme::Theme;
+use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::Input;
 use super::super::render::font::CellMetrics;
 use super::super::render::image::Svg;
@@ -52,17 +53,21 @@ pub(crate) type Callback<A, V> = Rc<dyn Fn(&mut A, V)>;
 pub struct Button<'a, A> {
     /// Whether a toggle is pressed in, or `None` for a push button.
     active: Option<bool>,
+    /// Whether it uses compact inline padding, as in headers and toolbars.
+    compact: bool,
     /// Whether it takes input.
     enabled: bool,
     /// The icon left of its label, if any.
     icon: Option<&'a Svg>,
     /// What it says; empty for an icon-only button.
-    label: &'a str,
+    label: Cow<'a, str>,
     /// What an icon-only button is called: its tooltip and its name for
     /// screen readers.
     name: Option<&'a str>,
     /// What a click runs.
     on_click: Option<Callback<A, ()>>,
+    /// Optional label color for a ghost button at rest.
+    tone: Option<ThemeToken>,
     /// How it looks.
     variant: ButtonVariant,
 }
@@ -207,6 +212,24 @@ impl<'a, A> Button<'a, A> {
         }
     }
 
+    /// This button in compact inline padding, for headers, breadcrumbs, and
+    /// dense toolbars.
+    pub fn compact(self) -> Self {
+        Self {
+            compact: true,
+            ..self
+        }
+    }
+
+    /// This button's label in `tone` when rendered as a ghost button at rest;
+    /// [`ThemeToken::Muted`] lifts to the foreground under the pointer.
+    pub fn tone(self, tone: ThemeToken) -> Self {
+        Self {
+            tone: Some(tone),
+            ..self
+        }
+    }
+
     /// This button in the look `variant` rather than the default filled
     /// one, alike for a label, an icon, or both: `ButtonVariant::Ghost` is
     /// flat at rest and takes the theme's subtle hover fill only under the
@@ -240,14 +263,14 @@ impl<A: 'static> Spec<A> for Button<'_, A> {
                  tooltip; build an icon-only button with `view::icon_button(icon, name)`"
             );
         }
-        button::Button::new(self.label)
+        button::Button::new(self.label.as_ref())
     }
 
     fn props<'b>(&'b self, _name: Option<&'b str>) -> ButtonProps<'b> {
         ButtonProps {
             active: self.active,
             enabled: self.enabled && self.on_click.is_some(),
-            label: self.label,
+            label: &self.label,
         }
     }
 
@@ -263,13 +286,21 @@ impl<A: 'static> Spec<A> for Button<'_, A> {
         theme: &Theme,
     ) -> Drawn {
         widget.show_icon(self.icon, self.name);
+        widget.show_compact(self.compact);
+        widget.show_tone(self.tone);
         widget.show_variant(self.variant);
         widget.draw(frame, rect, theme).into()
     }
 
     /// Its label, icon, and padding, as the widget draws them.
     fn natural_width(&self, frame: &Frame, theme: &Theme) -> Option<f32> {
-        Some(button::natural_width(frame, theme, self.label, self.icon))
+        Some(button::natural_width(
+            frame,
+            theme,
+            &self.label,
+            self.icon,
+            self.compact,
+        ))
     }
 
     fn describe(&self, widget: &button::Button, frame: &mut Frame, id: FocusId) {
@@ -957,14 +988,16 @@ impl<'a, A: 'static> From<TextArea<'a, A>> for Element<'a, A> {
 /// buttons packs to their sizes; [`Element::grow`] or [`Element::width`]
 /// gives it a share of the row or a width instead, its face still drawn
 /// at the left of that room.
-pub fn button<'a, A>(label: &'a str) -> Button<'a, A> {
+pub fn button<'a, A>(label: impl Into<Cow<'a, str>>) -> Button<'a, A> {
     Button {
         active: None,
+        compact: false,
         enabled: true,
         icon: None,
-        label,
+        label: label.into(),
         name: None,
         on_click: None,
+        tone: None,
         variant: ButtonVariant::Default,
     }
 }
