@@ -3,7 +3,8 @@
 //! primary action, the danger color of a destructive one, or a ghost
 //! (flat) button that is filled only under the pointer, as in a toolbar.
 //! Made with [`Button::toggle`], it stays pressed in or out, as a
-//! view-mode button or an "Aa" match-case switch does.
+//! view-mode button or an "Aa" match-case switch does; pressed in, it is
+//! filled and outlined in the accent, its label in the text color.
 //!
 //! Keys, while the app says the button is focused: Space or Enter
 //! activates it. A left press on it shows it pressed in, and releasing the
@@ -48,6 +49,10 @@ const ICON_GAP_CELLS: f32 = 0.5;
 
 /// How thick the line under a shortcut letter is, in logical pixels.
 const SHORTCUT_STROKE: f32 = 1.0;
+
+/// How thick the accent outline of a toggle pressed in is, in logical
+/// pixels.
+const ACTIVE_STROKE: f32 = 1.0;
 
 /// How opaque the foreground laid over a button under the pointer is, out
 /// of 255.
@@ -164,8 +169,8 @@ pub(crate) struct ButtonFace<'a> {
     /// What it says; may be empty.
     pub(crate) label: &'a str,
     /// Whether the icon is drawn in the theme's text color (muted while
-    /// disabled) rather than in the label's, which a toggle pressed in
-    /// draws in the accent.
+    /// disabled) rather than in the label's, which a ghost tone or a
+    /// filled look may color.
     pub(crate) neutral_icon: bool,
     /// Whether it is held down under the pointer.
     pub(crate) pressed: bool,
@@ -651,6 +656,17 @@ impl ButtonFace<'_> {
             };
             frame.draw_box(rect, &style);
         }
+        if self.is_outlined() {
+            let style = BoxStyle {
+                border: Some(Border {
+                    color: Rgba::from(theme.accent),
+                    width: logical(ACTIVE_STROKE, scale_factor).max(1.0),
+                }),
+                fill: theme.accent.with_alpha(0),
+                ..theme.shape.highlight(theme.accent, scale_factor)
+            };
+            frame.draw_box(rect, &style);
+        }
         if self.focus_ring {
             let ring = theme.accent;
             let style = BoxStyle {
@@ -752,7 +768,7 @@ impl ButtonFace<'_> {
                 (Some(theme.hover), theme.muted)
             }
             (true, ButtonVariant::Default | ButtonVariant::Ghost) if self.active => {
-                (Some(theme.selection), theme.accent)
+                (Some(theme.hover), theme.foreground)
             }
             (true, ButtonVariant::Default) => (Some(theme.hover), theme.foreground),
             (true, ButtonVariant::Ghost) => {
@@ -771,7 +787,7 @@ impl ButtonFace<'_> {
     /// How opaque the foreground laid over the fill is, or `None` for no
     /// tint: a press (or a filled toggle pressed in) tints more than the
     /// pointer resting over it. A ghost button's hover is its fill, unless
-    /// it is an active toggle, which tints over its selection fill.
+    /// it is an active toggle, which tints over its own fill.
     fn tint(&self) -> Option<u8> {
         if !self.enabled {
             return None;
@@ -793,6 +809,14 @@ impl ButtonFace<'_> {
             }
             ButtonVariant::Ghost => None,
         }
+    }
+
+    /// Whether it is outlined in the accent: a toggle pressed in, enabled,
+    /// whose fill is the quiet hover fill rather than a color of its own.
+    fn is_outlined(&self) -> bool {
+        self.active
+            && self.enabled
+            && matches!(self.variant, ButtonVariant::Default | ButtonVariant::Ghost)
     }
 
     /// Whether its fill is only there for the pointer over it: a ghost
@@ -1115,8 +1139,13 @@ mod tests {
     fn test_a_tree_s_icon_keeps_the_text_color_where_the_label_takes_the_accent() {
         let theme = Theme::dark();
         let svg = Svg::parse(SQUARE).expect("a valid svg");
-        let mut own = Button::icon(svg.clone()).toggle(true);
-        let mut tree = Button::new("").toggle(true);
+        let accent = |button: Button| {
+            button
+                .with_variant(ButtonVariant::Ghost)
+                .with_tone(ThemeToken::Accent)
+        };
+        let mut own = accent(Button::icon(svg.clone()));
+        let mut tree = accent(Button::new(""));
         tree.show_icon(Some(&svg), Some("Grid"));
         let row = |index: f32| Rect::new(10.0, 10.0 + 40.0 * index, 300.0, 40.0);
         let Some(snapshot) = offscreen::render(400, 100, |frame| {
@@ -1162,8 +1191,11 @@ mod tests {
         snapshot.assert_pixel(x, y, theme.accent, "primary: the accent");
         let (x, y) = corner(&ghost);
         snapshot.assert_pixel(x, y, theme.background, "a ghost at rest");
-        let (x, y) = corner(&active);
-        snapshot.assert_pixel(x, y, theme.selection, "a toggle pressed in");
+        let rect = active.layout.expect("drawn");
+        let (x, y) = (rect.x + 4.0, rect.y + rect.height / 2.0);
+        snapshot.assert_pixel(x, y, theme.hover, "a toggle pressed in: the hover fill");
+        let (x, y) = (rect.x + rect.width / 2.0, rect.y);
+        snapshot.assert_pixel(x, y, theme.accent, "a toggle pressed in: an accent outline");
         let (x, y) = corner(&lit);
         assert_ne!(
             snapshot.pixel(x, y),
