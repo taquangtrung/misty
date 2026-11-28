@@ -301,6 +301,10 @@ pub struct Shape {
     pub row_padding: u16,
     /// The shadow a floating box casts; `None` for none.
     pub shadow: Option<ShapeShadow>,
+    /// The room between two filled tabs of a tab strip, each drawn as a pill
+    /// that leaves half of it at either side; 0 for pills that meet. See
+    /// [`Shape::tab_pill`].
+    pub tab_gap: u16,
 }
 
 /// The shadow a floating box casts, in whole logical pixels.
@@ -532,6 +536,7 @@ impl Shape {
         highlight_inset: 0,
         row_padding: 0,
         shadow: None,
+        tab_gap: 0,
     };
 
     /// Boxes with softly rounded corners and a one-pixel border, controls
@@ -545,6 +550,7 @@ impl Shape {
         highlight_inset: 4,
         row_padding: 4,
         shadow: Some(ShapeShadow::SOFT),
+        tab_gap: 2,
     };
 
     /// How thick box borders are on a display scaled by `scale_factor`, in
@@ -617,6 +623,25 @@ impl Shape {
             row.y + edge,
             (row.width - 2.0 * side).max(0.0),
             (row.height - 2.0 * edge).max(0.0),
+        )
+    }
+
+    /// Where a filled tab's pill goes in its `slot`, on a display scaled by
+    /// `scale_factor`: in from its sides by half of [`Shape::tab_gap`], so
+    /// two tabs side by side stand the gap apart, and a pixel from its top
+    /// and bottom when there is a gap; the whole slot without one.
+    pub fn tab_pill(&self, slot: Rect, scale_factor: f64) -> Rect {
+        if self.tab_gap == 0 {
+            return slot;
+        }
+        let scale = scale_factor as f32;
+        let side = (f32::from(self.tab_gap) * scale / 2.0).round();
+        let edge = scale.round().max(1.0);
+        Rect::new(
+            slot.x + side,
+            slot.y + edge,
+            (slot.width - 2.0 * side).max(0.0),
+            (slot.height - 2.0 * edge).max(0.0),
         )
     }
 
@@ -824,6 +849,28 @@ mod tests {
             Rect::new(18.0, 22.0, 184.0, 26.0),
             "8 pixels in and 2 off the edges at twice the scale"
         );
+    }
+
+    #[test]
+    fn test_two_tabs_side_by_side_stand_the_shape_s_tab_gap_apart() {
+        let (a, b) = (
+            Rect::new(0.0, 0.0, 100.0, 30.0),
+            Rect::new(100.0, 0.0, 100.0, 30.0),
+        );
+        let gap = |shape: Shape, scale: f64| {
+            let (left, right) = (shape.tab_pill(a, scale), shape.tab_pill(b, scale));
+            right.x - (left.x + left.width)
+        };
+        assert_eq!(gap(Shape::MODERN, 1.0), f32::from(Shape::MODERN.tab_gap));
+        assert_eq!(
+            gap(Shape::MODERN, 2.0),
+            2.0 * f32::from(Shape::MODERN.tab_gap)
+        );
+        assert!(
+            gap(Shape::MODERN, 1.0) < 2.0 * f32::from(Shape::MODERN.highlight_inset),
+            "a tab is not a list row"
+        );
+        assert_eq!(Shape::GRID.tab_pill(a, 1.0), a, "a gap of 0 meets");
     }
 
     #[test]

@@ -870,7 +870,7 @@ impl TabStrip {
                         false => theme.surface.mix(theme.background, PILL_SHARE),
                     };
                     let scale_factor = frame.scale_factor();
-                    let pill = theme.shape.highlight_band(slot.body, scale_factor);
+                    let pill = theme.shape.tab_pill(slot.body, scale_factor);
                     frame.draw_box(pill, &theme.shape.highlight(fill, scale_factor));
                 }
             }
@@ -1880,6 +1880,10 @@ mod tests {
         snapshot.assert_pixel(a.x + a.width / 2.0, a.y + 3.0, pill, "a quiet tab's pill");
         let line = theme.surface.mix(theme.foreground, SEPARATOR_SHARE);
         snapshot.assert_pixel(b.x, middle, line, "the line between a and b");
+        // The pills stand the shape's tab gap apart, not a list row's inset
+        // from each side: a's pill reaches to within half of it of b.
+        let half = f32::from(theme.shape.tab_gap) / 2.0;
+        snapshot.assert_pixel(b.x - half - 1.0, a.y + 3.0, pill, "a's pill up to the gap");
     }
 
     #[test]

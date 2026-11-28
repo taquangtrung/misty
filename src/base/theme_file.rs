@@ -355,6 +355,7 @@ fn apply_shape(shape: &mut Shape, node: &KdlNode) -> Result<(), ThemeFileError> 
             "control-radius" => shape.control_radius = length(child, &path)?,
             "corner-radius" => shape.corner_radius = length(child, &path)?,
             "highlight-inset" => shape.highlight_inset = length(child, &path)?,
+            "tab-gap" => shape.tab_gap = length(child, &path)?,
             "row-padding" => shape.row_padding = length(child, &path)?,
             "shadow-blur" => shadow(shape).blur = length(child, &path)?,
             "shadow-offset" => {
