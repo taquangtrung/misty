@@ -132,7 +132,8 @@ pub use page::{
 };
 pub use pick::{QuickPick, quick_pick};
 pub use popups::{
-    ContextMenu, Dialog, Menu, Toasts, WhichKey, context_menu, dialog, menu, toasts, which_key,
+    ContextMenu, Dialog, Menu, Toasts, WhichKey, confirm, context_menu, dialog, menu, toasts,
+    which_key,
 };
 pub use props::{Corners, ElementSize, Extent, PointerDrag, Press, Space};
 pub use settings::{

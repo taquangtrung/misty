@@ -3005,6 +3005,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::base::confirmation::Confirmation;
     use crate::base::key::{Key, KeyCode, Mods};
     use crate::base::notice::{Notice, Notifier, Severity};
     use crate::input::event::{ButtonInput, PointerButton};
@@ -3015,7 +3016,7 @@ mod tests {
     use crate::view::custom::canvas;
     use crate::view::data::list;
     use crate::view::element::{column, field, form, overlay, row, text};
-    use crate::view::popups::{ToastCards, context_menu, dialog, menu, toasts, which_key};
+    use crate::view::popups::{ToastCards, confirm, context_menu, dialog, menu, toasts, which_key};
     use crate::view::props::PointerDrag;
     use crate::widgets::button::ButtonVariant;
     use crate::widgets::list_view::ListSource;
@@ -3858,6 +3859,41 @@ mod tests {
         assert_eq!(window.app().chosen, Some(0), "k chose Keep");
         window.press("d");
         assert_eq!(window.app().chosen, Some(1), "d chose Discard");
+    }
+
+    #[test]
+    fn test_a_confirmation_answers_to_its_letters_and_esc_cancels_it() {
+        static ASKED: std::sync::LazyLock<Confirmation> = std::sync::LazyLock::new(|| {
+            Confirmation::destructive("Discard Changes?", "Lost for good.", "Discard")
+        });
+        let mut window = window(200, |probe| {
+            let asking = confirm(
+                &ASKED,
+                |probe: &mut Probe| probe.chosen = Some(1),
+                |probe: &mut Probe| probe.chosen = Some(0),
+            );
+            column([value_slider(probe)]).overlay_if(probe.extra, asking)
+        });
+        window.update(|probe| probe.extra = true);
+        assert!(
+            window
+                .drawn_text()
+                .iter()
+                .any(|text| text == Severity::Warning.glyph()),
+            "a destructive one warns"
+        );
+        for (key, chosen) in [
+            ("d", 1),
+            ("c", 0),
+            ("y", 1),
+            ("n", 0),
+            ("RET", 1),
+            ("<esc>", 0),
+        ] {
+            window.update(|probe| probe.chosen = None);
+            window.press(key);
+            assert_eq!(window.app().chosen, Some(chosen), "{key}");
+        }
     }
 
     #[test]

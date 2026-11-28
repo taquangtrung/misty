@@ -100,7 +100,9 @@
 //! A [`Checkbox`](widgets::Checkbox) turns an option on or off, drawn as a box or a switch,
 //! and a [`RadioGroup`](widgets::RadioGroup) picks one of a few options.
 //! A [`Dialog`](widgets::Dialog) asks a question with buttons, laid out by the [`layout`]
-//! engine. A [`Slider`](widgets::Slider) picks a number along a track and a [`Stepper`](widgets::Stepper)
+//! engine; a [`Confirmation`] is the question asked before an action, which
+//! [`Dialog::confirm`](widgets::Dialog::confirm) and [`view::confirm`] ask in one
+//! standard form. A [`Slider`](widgets::Slider) picks a number along a track and a [`Stepper`](widgets::Stepper)
 //! steps one with minus and plus buttons, both inside a [`NumberRange`](widgets::NumberRange).
 //! [`view::settings_page`] lays out an app's settings and keybindings on the
 //! page kit, every control reachable from the keyboard. A [`SystemClipboard`] carries text to and from other apps.
@@ -199,6 +201,7 @@ pub use app::window::{
 pub use base::appearance::{Appearance, ColorScheme};
 pub use base::box_style::{Border, BoxStyle, Shadow};
 pub use base::color::{HexColorError, Rgb, Rgba};
+pub use base::confirmation::Confirmation;
 pub use base::cursor::CursorIcon;
 pub use base::fuzzy::{
     FuzzyMatch, highlight as fuzzy_highlight, ranges as fuzzy_ranges, score as fuzzy_score,

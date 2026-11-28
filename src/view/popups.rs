@@ -19,6 +19,9 @@ use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Outcome, Widget};
 use super::super::base::clock;
+use super::super::base::confirmation::{
+    CANCEL_LABEL, CANCEL_LETTER, Confirmation, NO_ALIAS, YES_ALIAS,
+};
 use super::super::base::geometry::Rect;
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::notice::{Notifier, ProgressId, Severity, ToastId};
@@ -156,11 +159,22 @@ struct DialogField<'a, A> {
 struct Choice<'a, A> {
     /// What it says.
     label: &'a str,
+    /// How it looks and the letters that choose it.
+    look: ChoiceLook,
     /// What choosing it runs.
     on_click: Callback<A, ()>,
+}
+
+/// How a dialog's button looks and the letters that choose it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct ChoiceLook {
+    /// A second letter that chooses it, unshown.
+    alias: Option<char>,
+    /// Whether choosing it destroys something.
+    danger: bool,
     /// Whether it is the answer the dialog proposes.
     primary: bool,
-    /// The letter that chooses it too.
+    /// The letter that chooses it too, underlined.
     shortcut: Option<char>,
 }
 
@@ -169,9 +183,8 @@ struct Choice<'a, A> {
 pub(crate) struct DialogBox {
     /// The body it was made with.
     body: Vec<Paragraph>,
-    /// Its buttons: each one's label, whether it is primary, and its
-    /// shortcut letter.
-    buttons: Vec<(String, bool, Option<char>)>,
+    /// Its buttons: each one's label and look.
+    buttons: Vec<(String, ChoiceLook)>,
     /// The dialog, its buttons handing back their index.
     dialog: dialog::Dialog<usize>,
     /// The text field in the dialog's content room, and the text the app
@@ -189,8 +202,8 @@ pub(crate) struct DialogBox {
 pub(crate) struct DialogProps<'a> {
     /// The body.
     body: &'a [Paragraph],
-    /// Each button's label, whether it is primary, and its shortcut letter.
-    buttons: Vec<(&'a str, bool, Option<char>)>,
+    /// Each button's label and look.
+    buttons: Vec<(&'a str, ChoiceLook)>,
     /// The text field's text and placeholder, for a dialog with one.
     field: Option<(&'a str, &'a str)>,
     /// What kind of message it is.
@@ -322,7 +335,8 @@ impl<'a, A> Dialog<'a, A> {
     /// buttons, running `apply` when chosen. The app closes the dialog in
     /// `apply` when the answer should close it.
     pub fn button(mut self, label: &'a str, apply: impl Fn(&mut A) + 'static) -> Self {
-        self.buttons.push(choice(label, apply, false));
+        self.buttons
+            .push(choice(label, apply, ChoiceLook::default()));
         self
     }
 
@@ -330,7 +344,11 @@ impl<'a, A> Dialog<'a, A> {
     /// adds, drawn in the accent as the answer it proposes; the first such
     /// button has the focus when the dialog opens.
     pub fn primary(mut self, label: &'a str, apply: impl Fn(&mut A) + 'static) -> Self {
-        self.buttons.push(choice(label, apply, true));
+        let look = ChoiceLook {
+            primary: true,
+            ..ChoiceLook::default()
+        };
+        self.buttons.push(choice(label, apply, look));
         self
     }
 
@@ -339,7 +357,7 @@ impl<'a, A> Dialog<'a, A> {
     /// has it.
     pub fn key(mut self, letter: char) -> Self {
         if let Some(last) = self.buttons.last_mut() {
-            last.shortcut = Some(letter);
+            last.look.shortcut = Some(letter);
         }
         self
     }
@@ -422,7 +440,7 @@ impl<A: 'static> Spec<A> for Dialog<'_, A> {
             buttons: self
                 .buttons
                 .iter()
-                .map(|choice| (choice.label, choice.primary, choice.shortcut))
+                .map(|choice| (choice.label, choice.look))
                 .collect(),
             field: self
                 .field
@@ -511,7 +529,7 @@ impl Widget for DialogBox {
                 }
                 TextFieldResponse::Ignored => {}
             }
-            let primary = self.buttons.iter().position(|(_, primary, _)| *primary);
+            let primary = self.buttons.iter().position(|(_, look)| look.primary);
             if let (Some(index), Some(key)) = (primary, input.key())
                 && key == Key::new(KeyCode::Enter, Mods::NONE)
             {
@@ -562,9 +580,7 @@ impl Control for DialogBox {
     fn sync(&mut self, props: DialogProps<'_>) {
         let same_buttons = self.buttons.len() == props.buttons.len()
             && self.buttons.iter().zip(&props.buttons).all(
-                |((label, primary, shortcut), (new_label, new_primary, new_shortcut))| {
-                    label == new_label && primary == new_primary && shortcut == new_shortcut
-                },
+                |((label, look), (new_label, new_look))| label == new_label && look == new_look,
             );
         if let (Some((field, given)), Some((text, placeholder))) = (&mut self.field, props.field) {
             if given != text {
@@ -600,7 +616,7 @@ impl Control for DialogBox {
         self.buttons = props
             .buttons
             .iter()
-            .map(|(label, primary, shortcut)| ((*label).to_owned(), *primary, *shortcut))
+            .map(|(label, look)| ((*label).to_owned(), *look))
             .collect();
         let made = dialog::Dialog::new(props.title, self.body.clone());
         let made = match props.severity {
@@ -611,20 +627,26 @@ impl Control for DialogBox {
             true => made.with_content(1),
             false => made,
         };
-        self.dialog = self.buttons.iter().enumerate().fold(
-            made,
-            |dialog, (index, (label, primary, shortcut))| {
-                let button = DialogButton::new(index, label.as_str());
-                let button = match shortcut {
-                    Some(letter) => button.with_shortcut(*letter),
-                    None => button,
-                };
-                dialog.with_button(match primary {
-                    true => button.primary(),
-                    false => button,
-                })
-            },
-        );
+        self.dialog =
+            self.buttons
+                .iter()
+                .enumerate()
+                .fold(made, |dialog, (index, (label, look))| {
+                    let button = DialogButton::new(index, label.as_str());
+                    let button = match look.shortcut {
+                        Some(letter) => button.with_shortcut(letter),
+                        None => button,
+                    };
+                    let button = match look.alias {
+                        Some(letter) => button.with_alias(letter),
+                        None => button,
+                    };
+                    dialog.with_button(match (look.danger, look.primary) {
+                        (true, _) => button.danger(),
+                        (false, true) => button.primary(),
+                        (false, false) => button,
+                    })
+                });
     }
 
     /// Nothing: a dialog floats over the window rather than taking room in
@@ -1489,6 +1511,42 @@ pub fn dialog<'a, A>(title: &'a str, body: Vec<Paragraph>) -> Dialog<'a, A> {
     }
 }
 
+/// The dialog asking `confirmation`, as [`dialog`] makes one: its yes runs
+/// `on_yes` and its Cancel, or Esc, runs `on_cancel`, each of which closes
+/// it. The yes is focused and pressed by its first letter or `y`, Cancel by
+/// `c` or `n`; a destructive one is marked a warning and its yes drawn in
+/// the danger color, as [`Dialog::confirm`](crate::widgets::Dialog::confirm)
+/// draws one.
+pub fn confirm<'a, A>(
+    confirmation: &'a Confirmation,
+    on_yes: impl Fn(&mut A) + 'static,
+    on_cancel: impl Fn(&mut A) + Clone + 'static,
+) -> Dialog<'a, A> {
+    let body = confirmation
+        .paragraphs()
+        .map(|paragraph| Paragraph::plain(paragraph, ThemeToken::Foreground.into()))
+        .collect();
+    let destructive = confirmation.is_destructive();
+    let yes = ChoiceLook {
+        alias: Some(YES_ALIAS),
+        danger: destructive,
+        primary: true,
+        shortcut: Some(confirmation.yes_letter()),
+    };
+    let cancel = ChoiceLook {
+        alias: Some(NO_ALIAS),
+        shortcut: Some(CANCEL_LETTER),
+        ..ChoiceLook::default()
+    };
+    let mut asked = dialog(confirmation.title(), body).on_close(on_cancel.clone());
+    asked.buttons.push(choice(confirmation.yes(), on_yes, yes));
+    asked.buttons.push(choice(CANCEL_LABEL, on_cancel, cancel));
+    match destructive {
+        true => asked.severity(Severity::Warning),
+        false => asked,
+    }
+}
+
 /// A button saying `label` that opens a menu of `entries` under it (Enter,
 /// Space, or a click), its first item highlighted when opened by a key. The
 /// open menu keeps the keyboard: Up and Down move the highlight, Enter or
@@ -1623,13 +1681,16 @@ pub fn toasts<'a, A>(
     }
 }
 
-/// A dialog button saying `label`, running `apply`, primary when `primary`.
-fn choice<'a, A>(label: &'a str, apply: impl Fn(&mut A) + 'static, primary: bool) -> Choice<'a, A> {
+/// A dialog button saying `label`, running `apply`, looking as `look` says.
+fn choice<'a, A>(
+    label: &'a str,
+    apply: impl Fn(&mut A) + 'static,
+    look: ChoiceLook,
+) -> Choice<'a, A> {
     Choice {
         label,
+        look,
         on_click: Rc::new(move |app: &mut A, ()| apply(app)),
-        primary,
-        shortcut: None,
     }
 }
 

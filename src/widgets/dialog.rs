@@ -9,6 +9,11 @@
 //! on a link in the body hands back its target; a click elsewhere does
 //! nothing, so a stray click never answers a question.
 //!
+//! [`Dialog::confirm`] makes the standard dialog for a [`Confirmation`]:
+//! its yes, pressed by its first letter or `y`, and Cancel, by `c` or `n`,
+//! the yes focused and, for a destructive one, drawn in the danger color
+//! under a warning's mark.
+//!
 //! A dialog built [`Dialog::with_content`] keeps room under its body for a
 //! widget of the app's, such as a [`List`](crate::widgets::List) to choose from or
 //! toggle rows in. The dialog draws its box around the room and says where
@@ -30,6 +35,9 @@ use super::super::app::control::MeasureCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Outcome, Widget};
+use super::super::base::confirmation::{
+    CANCEL_LABEL, CANCEL_LETTER, Confirmation, NO_ALIAS, YES_ALIAS,
+};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::notice::Severity;
@@ -99,6 +107,12 @@ pub struct Dialog<T> {
 /// One button of a [`Dialog`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DialogButton<T> {
+    /// A second letter that chooses it, not underlined: the `y` and `n`
+    /// every confirmation takes, on buttons whose own letter is their
+    /// label's.
+    alias: Option<char>,
+    /// Whether choosing it destroys something: drawn in the danger color.
+    danger: bool,
     /// What it says.
     label: String,
     /// Whether it is the answer the dialog proposes, drawn in the accent.
@@ -162,6 +176,36 @@ enum Part {
 // ========================================================================
 
 impl<T: Clone> Dialog<T> {
+    /// The dialog asking `confirmation`: its title and message, its yes
+    /// handing back `yes` and its Cancel `cancel`, the yes focused. A
+    /// destructive one is marked a warning and its yes drawn in the danger
+    /// color; a key-only user answers by the letters on the buttons, or by
+    /// `y` and `n`.
+    pub fn confirm(confirmation: &Confirmation, yes: T, cancel: T) -> Self {
+        let body = confirmation
+            .paragraphs()
+            .map(|paragraph| Paragraph::plain(paragraph, ThemeToken::Foreground.into()))
+            .collect();
+        let shown = DialogButton::new(yes, confirmation.yes())
+            .with_shortcut(confirmation.yes_letter())
+            .with_alias(YES_ALIAS);
+        let shown = match confirmation.is_destructive() {
+            true => shown.danger(),
+            false => shown.primary(),
+        };
+        let dialog = Self::new(confirmation.title(), body)
+            .with_button(shown)
+            .with_button(
+                DialogButton::new(cancel, CANCEL_LABEL)
+                    .with_shortcut(CANCEL_LETTER)
+                    .with_alias(NO_ALIAS),
+            );
+        match confirmation.is_destructive() {
+            true => dialog.with_severity(Severity::Warning),
+            false => dialog,
+        }
+    }
+
     /// A dialog headed `title` showing the paragraphs of `body`, with no
     /// buttons yet.
     pub fn new(title: impl Into<String>, body: Vec<Paragraph>) -> Self {
@@ -419,13 +463,15 @@ impl<T: Clone> Dialog<T> {
         }
     }
 
-    /// Draws button `index` in `rect`: the primary one filled with the
-    /// accent, the focused one outlined in it.
+    /// Draws button `index` in `rect`: a destructive one filled with the
+    /// danger color, the primary one with the accent, the focused one
+    /// outlined.
     fn draw_button(&self, frame: &mut Frame, index: usize, rect: Rect, theme: &Theme) {
         let button = &self.buttons[index];
-        let variant = match button.primary {
-            true => ButtonVariant::Primary,
-            false => ButtonVariant::Default,
+        let variant = match (button.danger, button.primary) {
+            (true, _) => ButtonVariant::Danger,
+            (false, true) => ButtonVariant::Primary,
+            (false, false) => ButtonVariant::Default,
         };
         let face = ButtonFace {
             active: false,
@@ -495,6 +541,11 @@ impl<T: Clone> Dialog<T> {
         self.buttons
             .iter()
             .find(|button| button.shortcut.map(lower) == Some(lower(typed)))
+            .or_else(|| {
+                self.buttons
+                    .iter()
+                    .find(|button| button.alias.map(lower) == Some(lower(typed)))
+            })
     }
 
     /// The button under the pointer, as last drawn.
@@ -687,10 +738,30 @@ impl<T> DialogButton<T> {
     /// A button saying `label` that hands back `value`.
     pub fn new(value: T, label: impl Into<String>) -> Self {
         Self {
+            alias: None,
+            danger: false,
             label: label.into(),
             primary: false,
             shortcut: None,
             value,
+        }
+    }
+
+    /// This button chosen by typing `letter` too, unshown: a second
+    /// shortcut, as every confirmation's `y` and `n` are.
+    pub fn with_alias(self, letter: char) -> Self {
+        Self {
+            alias: Some(letter),
+            ..self
+        }
+    }
+
+    /// This button as the answer the dialog proposes, which destroys
+    /// something: drawn in the danger color, focused when the dialog opens.
+    pub fn danger(self) -> Self {
+        Self {
+            danger: true,
+            ..self.primary()
         }
     }
 
@@ -743,6 +814,25 @@ mod tests {
 
     fn press(dialog: &mut Dialog<&'static str>, spec: &str) -> DialogResponse<&'static str> {
         dialog.handle_key(parse_key(spec).expect("a valid key"))
+    }
+
+    #[test]
+    fn test_a_confirmation_focuses_its_yes_and_answers_to_its_letters_and_y_and_n() {
+        let asked = Confirmation::destructive("Discard Changes?", "Lost for good.", "Discard");
+        let mut dialog = Dialog::confirm(&asked, "yes", "no");
+        assert_eq!(dialog.focused(), Some(&"yes"));
+        assert_eq!(dialog.severity, Some(Severity::Warning), "it warns");
+        assert!(dialog.buttons[0].danger, "its yes in the danger color");
+        for (key, answer) in [("d", "yes"), ("y", "yes"), ("c", "no"), ("n", "no")] {
+            assert_eq!(
+                press(&mut dialog, key),
+                DialogResponse::Activated(answer),
+                "{key}"
+            );
+        }
+        let safe = Dialog::confirm(&Confirmation::new("Rename?", "", "Rename"), 1, 0);
+        assert_eq!(safe.severity, None, "a safe one only asks");
+        assert!(!safe.buttons[0].danger && safe.buttons[0].primary);
     }
 
     #[test]

@@ -18,6 +18,7 @@ pub(crate) mod box_style;
 pub(crate) mod cell;
 pub(crate) mod clock;
 pub(crate) mod color;
+pub(crate) mod confirmation;
 pub(crate) mod cursor;
 pub(crate) mod fuzzy;
 pub(crate) mod geometry;
