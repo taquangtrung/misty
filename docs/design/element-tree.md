@@ -174,8 +174,9 @@ pub trait Control: Widget {
     /// Copies `props` into the widget, keeping its own state (caret, scroll).
     fn sync(&mut self, props: Self::Props<'_>);
     /// Its height for `width` (`f32::INFINITY`: any width), in the frame's
-    /// metrics.
-    fn measure(&self, width: f32, metrics: CellMetrics, scale_factor: f64) -> f32;
+    /// `MeasureCx`: its cells, the line its labels are set on, its scale,
+    /// and the theme's spacing.
+    fn measure(&self, width: f32, cx: &MeasureCx) -> f32;
     /// The value `response` reports as changed, or `None`.
     fn changed(&self, response: Self::Response) -> Option<Self::Value>;
 }

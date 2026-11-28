@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
-use super::super::app::control::Control;
+use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Outcome, Widget};
@@ -26,7 +26,6 @@ use super::super::base::spinner;
 use super::super::base::split::{Axis, SplitId, SplitTree};
 use super::super::base::theme::Theme;
 use super::super::input::event::{Input, PointerButton};
-use super::super::render::font::CellMetrics;
 use super::super::render::icon::{logical, outline};
 use super::super::render::image::IconSet;
 use super::super::widgets::drag::Dropped;
@@ -650,8 +649,8 @@ impl Control for TitleBox {
         self.bar.set_open_menu(props.open_menu);
     }
 
-    fn measure(&self, _width: f32, metrics: CellMetrics, _scale_factor: f64) -> f32 {
-        self.bar.bar_height(metrics)
+    fn measure(&self, _width: f32, cx: &MeasureCx) -> f32 {
+        self.bar.bar_height(cx.cell)
     }
 
     /// The close button's click, and a menu asked for, opening under the
@@ -1146,8 +1145,8 @@ impl<K: Clone + PartialEq + 'static> Control for TabsBox<K> {
         Widget::set_focused(&mut self.strip, props.focused);
     }
 
-    fn measure(&self, _width: f32, metrics: CellMetrics, _scale_factor: f64) -> f32 {
-        self.strip.bar_height(metrics)
+    fn measure(&self, _width: f32, cx: &MeasureCx) -> f32 {
+        self.strip.bar_height(cx.cell)
     }
 
     /// What the strip's answer asks of the app, naming tabs by its keys.
@@ -1431,8 +1430,8 @@ impl Control for StatusBox {
     /// Nothing: the line and the notifier are lent at each draw.
     fn sync(&mut self, (): ()) {}
 
-    fn measure(&self, _width: f32, metrics: CellMetrics, scale_factor: f64) -> f32 {
-        status_bar::StatusBar::height(metrics, scale_factor)
+    fn measure(&self, _width: f32, cx: &MeasureCx) -> f32 {
+        status_bar::StatusBar::height(cx.cell, cx.scale_factor)
     }
 
     fn changed(&self, response: StatusBarResponse) -> Option<StatusBarResponse> {

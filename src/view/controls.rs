@@ -18,6 +18,7 @@ use std::convert::Infallible;
 use std::rc::Rc;
 
 use super::super::app::access::AccessAction;
+use super::super::app::control::MeasureCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::Widget;
@@ -25,7 +26,6 @@ use super::super::base::geometry::Rect;
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::Input;
-use super::super::render::font::CellMetrics;
 use super::super::render::image::Svg;
 use super::super::widgets::button::{self, ButtonProps, ButtonResponse, ButtonVariant};
 use super::super::widgets::checkbox::{self, CheckboxProps, CheckboxResponse};
@@ -964,8 +964,8 @@ impl<A: 'static> Spec<A> for TextArea<'_, A> {
         None
     }
 
-    fn fixed_height(&self, metrics: CellMetrics) -> Option<f32> {
-        self.rows.map(|rows| (rows as f32 * metrics.height).round())
+    fn fixed_height(&self, cx: &MeasureCx) -> Option<f32> {
+        self.rows.map(|rows| (rows as f32 * cx.cell.height).round())
     }
 
     fn caret(&self, widget: &text_area::TextArea) -> Option<Rect> {

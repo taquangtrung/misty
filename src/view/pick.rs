@@ -10,14 +10,13 @@ use std::time::Instant;
 
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
-use super::super::app::control::Control;
+use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::Widget;
 use super::super::base::geometry::Rect;
 use super::super::base::theme::Theme;
 use super::super::input::event::Input;
-use super::super::render::font::CellMetrics;
 use super::super::render::image::IconSet;
 use super::super::widgets::picker::{Picker, Reply};
 use super::super::widgets::quick_pick;
@@ -193,7 +192,7 @@ impl<O: 'static, P: 'static> Control for PickBox<O, P> {
     fn sync(&mut self, (): ()) {}
 
     /// Nothing: the picker places itself in the window.
-    fn measure(&self, _width: f32, _metrics: CellMetrics, _scale_factor: f64) -> f32 {
+    fn measure(&self, _width: f32, _cx: &MeasureCx) -> f32 {
         0.0
     }
 

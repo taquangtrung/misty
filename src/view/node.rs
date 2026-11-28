@@ -19,13 +19,13 @@ use std::time::Instant;
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
 use super::super::app::control::Control;
+use super::super::app::control::MeasureCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Outcome, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::theme::Theme;
 use super::super::input::event::Input;
-use super::super::render::font::CellMetrics;
 use super::super::widgets::drag::Dropped;
 use super::super::widgets::select::LIST_NODE;
 use super::props::Payload;
@@ -271,9 +271,9 @@ pub(crate) trait Spec<A> {
         (None, None)
     }
 
-    /// The height the element is held to with `metrics`, or `None` for the
-    /// height its widget measures.
-    fn fixed_height(&self, _metrics: CellMetrics) -> Option<f32> {
+    /// The height the element is held to in `cx`, or `None` for the height
+    /// its widget measures.
+    fn fixed_height(&self, _cx: &MeasureCx) -> Option<f32> {
         None
     }
 
@@ -294,13 +294,7 @@ pub(crate) trait Spec<A> {
     /// How tall the element measures `widget` to be `width` pixels wide,
     /// when the element rather than its widget knows (a canvas sized from
     /// the app's state), or `None` to ask the widget.
-    fn measure_widget(
-        &self,
-        _widget: &Self::Widget,
-        _width: f32,
-        _metrics: CellMetrics,
-        _scale: f64,
-    ) -> Option<f32> {
+    fn measure_widget(&self, _widget: &Self::Widget, _width: f32, _cx: &MeasureCx) -> Option<f32> {
         None
     }
 }
@@ -351,7 +345,7 @@ pub(crate) trait Node<A> {
     fn natural_width(&self, frame: &Frame, theme: &Theme) -> Option<f32>;
 
     /// How tall `widget` is `width` pixels wide.
-    fn measure(&self, widget: &dyn Stored, width: f32, metrics: CellMetrics, scale: f64) -> f32;
+    fn measure(&self, widget: &dyn Stored, width: f32, cx: &MeasureCx) -> f32;
 
     /// Draws `widget` in `rect`, returning where the focus tree registers
     /// it and its popup.
@@ -471,11 +465,11 @@ impl<A, S: Spec<A>> Node<A> for S {
         Spec::natural_width(self, frame, theme)
     }
 
-    fn measure(&self, widget: &dyn Stored, width: f32, metrics: CellMetrics, scale: f64) -> f32 {
+    fn measure(&self, widget: &dyn Stored, width: f32, cx: &MeasureCx) -> f32 {
         let widget = downcast::<S::Widget>(widget);
-        self.fixed_height(metrics)
-            .or_else(|| self.measure_widget(widget, width, metrics, scale))
-            .unwrap_or_else(|| widget.measure(width, metrics, scale))
+        self.fixed_height(cx)
+            .or_else(|| self.measure_widget(widget, width, cx))
+            .unwrap_or_else(|| widget.measure(width, cx))
     }
 
     fn draw(&self, widget: &mut dyn Stored, frame: &mut Frame, rect: Rect, theme: &Theme) -> Drawn {

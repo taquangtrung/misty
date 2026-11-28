@@ -54,6 +54,7 @@ use accesskit::{Node, Role, TextPosition, TextSelection};
 use super::super::app::access::node_id;
 use super::super::app::context::EventCx;
 use super::super::app::control::Control;
+use super::super::app::control::MeasureCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::ime::{Preedit, PreeditChange};
@@ -973,13 +974,13 @@ impl Control for TextField {
     }
 
     /// One row, plus the frame when it has one, whatever the width.
-    fn measure(&self, _width: f32, metrics: CellMetrics, scale_factor: f64) -> f32 {
+    fn measure(&self, _width: f32, cx: &MeasureCx) -> f32 {
         match self.framed {
             true => {
-                let frame = logical(BORDER, scale_factor) + logical(PADDING_Y, scale_factor);
-                (metrics.height + 2.0 * frame).round()
+                let frame = logical(BORDER, cx.scale_factor) + logical(PADDING_Y, cx.scale_factor);
+                (cx.cell.height + 2.0 * frame).round()
             }
-            false => metrics.height,
+            false => cx.cell.height,
         }
     }
 

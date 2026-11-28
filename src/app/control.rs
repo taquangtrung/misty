@@ -10,10 +10,73 @@
 //! the view state only the control knows (the caret, the scroll, an open
 //! list, a drag); [`Control::changed`] reads the value a response reports,
 //! for the app to store; and [`Control::measure`] says how tall the control
-//! is drawn at a width, for the app to lay its rows out.
+//! is drawn at a width, for the app to lay its rows out, in the
+//! [`MeasureCx`] of the frame it is drawn in.
 
+use super::super::base::theme::{LabelFont, Spacing, Theme};
 use super::super::render::font::CellMetrics;
+use super::frame::Frame;
 use super::widget::Widget;
+
+// ========================================================================
+// Data Structures
+// ========================================================================
+
+/// What a control is measured in: the grid's cells, the line its labels
+/// are set on, the display's scale, and the theme's spacing. Taken from the
+/// frame and theme it is drawn with ([`MeasureCx::new`]), so a control
+/// measures as tall as it draws.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeasureCx {
+    /// The grid's cells, which text on the cell grid is measured in.
+    pub cell: CellMetrics,
+    /// How tall a line of a control's label is, in physical pixels: the
+    /// line of the theme's [`LabelFont`], a cell's on the grid and the UI
+    /// font's ([`Frame::ui_line_height`]) in the proportional font.
+    pub label_line: f32,
+    /// The display's scale factor, from logical pixels to physical.
+    pub scale_factor: f64,
+    /// The theme's spacing, in logical pixels.
+    pub spacing: Spacing,
+}
+
+// ========================================================================
+// MeasureCx Implementations
+// ========================================================================
+
+impl MeasureCx {
+    /// What controls drawn in `frame` with `theme` are measured in.
+    pub fn new(frame: &Frame, theme: &Theme) -> Self {
+        let cell = frame.cell_metrics();
+        let label_line = match theme.label_font {
+            LabelFont::Cells => cell.height,
+            LabelFont::Proportional => frame.ui_line_height(),
+        };
+        Self {
+            cell,
+            label_line,
+            scale_factor: frame.scale_factor(),
+            spacing: theme.spacing,
+        }
+    }
+
+    /// What a control is measured in on the grid alone, with `cell`'s
+    /// metrics at `scale_factor`: its labels a cell tall, the standard
+    /// spacing. For a widget measured outside a frame, as a test does.
+    pub fn cells(cell: CellMetrics, scale_factor: f64) -> Self {
+        Self {
+            cell,
+            label_line: cell.height,
+            scale_factor,
+            spacing: Spacing::STANDARD,
+        }
+    }
+
+    /// `logical` pixels in physical ones, whole.
+    pub fn px(&self, logical: u16) -> f32 {
+        (f32::from(logical) * self.scale_factor as f32).round()
+    }
+}
 
 // ========================================================================
 // Traits
@@ -38,10 +101,10 @@ pub trait Control: Widget {
     /// before handing the control an input or drawing it.
     fn sync(&mut self, props: Self::Props<'_>);
 
-    /// How tall the control is drawn `width` pixels wide with `metrics` at
-    /// `scale_factor`; `f32::INFINITY` asks the height at any width. Every
-    /// control takes all three, so an app measures each the same way.
-    fn measure(&self, width: f32, metrics: CellMetrics, scale_factor: f64) -> f32;
+    /// How tall the control is drawn `width` pixels wide in `cx`;
+    /// `f32::INFINITY` asks the height at any width. Every control takes the
+    /// same context, so an app measures each the same way.
+    fn measure(&self, width: f32, cx: &MeasureCx) -> f32;
 
     /// The value `response` reports as changed, for the app to store; `None`
     /// for a response that changed nothing.

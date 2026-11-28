@@ -23,8 +23,8 @@ use misty::accesskit::{Node, Role};
 use misty::widgets::TextField;
 use misty::{
     AccessAction, AppContext, Application, Control, Error, FocusId, FocusTree, Frame, ImeFocus,
-    Input, Key, KeyCode, Mods, Outcome, Point, Rect, Route, Size, Span, StyledText, Theme,
-    ThemeToken, Widget, WindowId, WindowOptions,
+    Input, Key, KeyCode, MeasureCx, Mods, Outcome, Point, Rect, Route, Size, Span, StyledText,
+    Theme, ThemeToken, Widget, WindowId, WindowOptions,
 };
 
 // ========================================================================
@@ -194,7 +194,7 @@ impl Application for Demo {
         frame.clear(self.theme.background.into());
         self.focus.begin_frame();
         let metrics = frame.cell_metrics();
-        let scale_factor = frame.scale_factor();
+        let measure = MeasureCx::new(frame, &self.theme);
         let area = frame.bounds();
         let left = area.x + MARGIN * metrics.width;
         let field_x = left + LABEL_COLS * metrics.width;
@@ -202,7 +202,7 @@ impl Application for Demo {
         let mut y = area.y + MARGIN * metrics.height;
         for (index, (id, label)) in FIELDS.into_iter().enumerate() {
             let field = &mut self.fields[index];
-            let height = field.measure(field_width, metrics, scale_factor);
+            let height = field.measure(field_width, &measure);
             let rect = Rect::new(field_x, y, field_width, height);
             let label_y = (y + (height - metrics.height) / 2.0).round();
             let text = StyledText::plain(label, ThemeToken::Muted.into());

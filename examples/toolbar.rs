@@ -26,8 +26,8 @@ use misty::widgets::{
 };
 use misty::{
     AccessAction, AppContext, Application, Control, Error, EventCx, FocusId, FocusTree, Frame,
-    IconSet, ImeFocus, Input, Key, KeyCode, Mods, Outcome, Point, Rect, Route, Size, Span,
-    StyledText, Theme, ThemeToken, Widget, WindowId, WindowOptions,
+    IconSet, ImeFocus, Input, Key, KeyCode, MeasureCx, Mods, Outcome, Point, Rect, Route, Size,
+    Span, StyledText, Theme, ThemeToken, Widget, WindowId, WindowOptions,
 };
 
 // ========================================================================
@@ -476,6 +476,7 @@ impl Application for Demo {
         self.focus.begin_frame();
         let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
+        let measure = MeasureCx::new(frame, theme);
         let area = frame.bounds();
         let left = area.x + MARGIN * metrics.width;
         let width = (area.width - 2.0 * MARGIN * metrics.width).max(0.0);
@@ -498,7 +499,7 @@ impl Application for Demo {
         // Two ids as well: the trail and its open menu.
         c.breadcrumb
             .set_focused(focus.is_focused(CRUMBS) || focus.is_focused(CRUMBS_MENU));
-        let height = c.breadcrumb.height(metrics, scale_factor);
+        let height = c.breadcrumb.height(&measure);
         let rect = Rect::new(left, y, width, height);
         focus.register(CRUMBS, rect);
         let crumbs_menu = c.breadcrumb.draw(frame, rect, theme);
@@ -506,7 +507,7 @@ impl Application for Demo {
         y += height + gap;
 
         focus.sync(OPTIONS, &mut c.options);
-        let height = c.options.measure(width, metrics, scale_factor);
+        let height = c.options.measure(width, &measure);
         let rect = c
             .options
             .draw(frame, Rect::new(left, y, width, height), theme);

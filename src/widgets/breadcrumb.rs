@@ -30,7 +30,7 @@ use accesskit::{Action, HasPopup, Node, Role};
 
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
-use super::super::app::control::Control;
+use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Outcome, Widget};
@@ -39,7 +39,6 @@ use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::strings::Strings;
 use super::super::base::theme::Theme;
 use super::super::input::event::{Input, PointerButton};
-use super::super::render::font::CellMetrics;
 use super::super::render::image::Svg;
 use super::button::{ButtonFace, ButtonVariant, face_height, hover_light};
 use super::label::{draw_label, label_width};
@@ -239,11 +238,10 @@ impl Breadcrumb {
         self.menu.is_open()
     }
 
-    /// How tall it is drawn with `metrics` on a display scaled by
-    /// `scale_factor`: as tall as a button or the address field, whichever
-    /// is taller, so editing does not move what is below.
-    pub fn height(&self, metrics: CellMetrics, scale_factor: f64) -> f32 {
-        face_height(metrics).max(self.address.measure(f32::INFINITY, metrics, scale_factor))
+    /// How tall it is drawn in `cx`: as tall as a button or the address
+    /// field, whichever is taller, so editing does not move what is below.
+    pub fn height(&self, cx: &MeasureCx) -> f32 {
+        face_height(cx.cell).max(self.address.measure(f32::INFINITY, cx))
     }
 
     /// Describes the breadcrumb as last drawn to screen readers as `id`:
@@ -624,7 +622,7 @@ impl Widget for Breadcrumb {
             self.strings = theme.strings.clone();
         }
         let metrics = frame.cell_metrics();
-        let height = self.height(metrics, frame.scale_factor()).min(area.height);
+        let height = self.height(&MeasureCx::new(frame, theme)).min(area.height);
         let row = Rect::new(area.x, area.y, area.width, height);
         if self.editing {
             self.address.draw(frame, row, theme);
@@ -726,8 +724,8 @@ impl Control for Breadcrumb {
     }
 
     /// One row of crumbs, whatever the width.
-    fn measure(&self, _width: f32, metrics: CellMetrics, scale_factor: f64) -> f32 {
-        self.height(metrics, scale_factor)
+    fn measure(&self, _width: f32, cx: &MeasureCx) -> f32 {
+        self.height(cx)
     }
 
     /// The index of the segment the user went to.

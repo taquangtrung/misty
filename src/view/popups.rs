@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
-use super::super::app::control::Control;
+use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Outcome, Widget};
@@ -24,7 +24,6 @@ use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::notice::{Notifier, ProgressId, Severity, ToastId};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::Input;
-use super::super::render::font::CellMetrics;
 use super::super::render::paragraph::Paragraph;
 use super::super::widgets::button::{self, ButtonProps, ButtonResponse, ButtonVariant};
 use super::super::widgets::dialog::{self, DialogButton, DialogResponse};
@@ -630,7 +629,7 @@ impl Control for DialogBox {
 
     /// Nothing: a dialog floats over the window rather than taking room in
     /// it.
-    fn measure(&self, _width: f32, _metrics: CellMetrics, _scale_factor: f64) -> f32 {
+    fn measure(&self, _width: f32, _cx: &MeasureCx) -> f32 {
         0.0
     }
 
@@ -871,8 +870,8 @@ impl<I: Copy + PartialEq> Control for MenuButton<I> {
         }
     }
 
-    fn measure(&self, width: f32, metrics: CellMetrics, scale_factor: f64) -> f32 {
-        self.button.measure(width, metrics, scale_factor)
+    fn measure(&self, width: f32, cx: &MeasureCx) -> f32 {
+        self.button.measure(width, cx)
     }
 
     fn changed(&self, response: MenuResponse<I>) -> Option<I> {
@@ -1046,7 +1045,7 @@ impl<I: Copy + PartialEq> Control for ContextBox<I> {
     }
 
     /// Nothing: the menu floats over the window.
-    fn measure(&self, _width: f32, _metrics: CellMetrics, _scale_factor: f64) -> f32 {
+    fn measure(&self, _width: f32, _cx: &MeasureCx) -> f32 {
         0.0
     }
 
@@ -1245,7 +1244,7 @@ impl Control for WhichBox {
     }
 
     /// Nothing: the hints float over the window.
-    fn measure(&self, _width: f32, _metrics: CellMetrics, _scale_factor: f64) -> f32 {
+    fn measure(&self, _width: f32, _cx: &MeasureCx) -> f32 {
         0.0
     }
 
@@ -1417,7 +1416,7 @@ impl Control for ToastCards {
     }
 
     /// Nothing: the cards float over the window.
-    fn measure(&self, _width: f32, _metrics: CellMetrics, _scale_factor: f64) -> f32 {
+    fn measure(&self, _width: f32, _cx: &MeasureCx) -> f32 {
         0.0
     }
 

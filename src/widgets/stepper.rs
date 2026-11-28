@@ -15,7 +15,7 @@ use accesskit::{Action, Node, Role};
 
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
-use super::super::app::control::Control;
+use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Outcome, Widget};
@@ -477,8 +477,8 @@ impl Control for Stepper {
     }
 
     /// A row, plus its box's border and padding, whatever the width.
-    fn measure(&self, _width: f32, metrics: CellMetrics, scale_factor: f64) -> f32 {
-        Self::box_height(metrics, scale_factor)
+    fn measure(&self, _width: f32, cx: &MeasureCx) -> f32 {
+        Self::box_height(cx.cell, cx.scale_factor)
     }
 
     /// The value the user stepped it to.

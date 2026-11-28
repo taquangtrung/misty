@@ -35,9 +35,9 @@ use misty::widgets::{
     TextFieldResponse,
 };
 use misty::{
-    AppContext, Application, Control, FileOperation, Frame, IconSet, Input, Key, KeyCode, Mods,
-    Outcome, Point, Rect, Span, StyledText, Svg, TextColor, Theme, ThemeToken, Widget, WindowId,
-    WindowOptions, fuzzy_highlight, fuzzy_score,
+    AppContext, Application, Control, FileOperation, Frame, IconSet, Input, Key, KeyCode,
+    MeasureCx, Mods, Outcome, Point, Rect, Span, StyledText, Svg, TextColor, Theme, ThemeToken,
+    Widget, WindowId, WindowOptions, fuzzy_highlight, fuzzy_score,
 };
 
 // ========================================================================
@@ -452,7 +452,7 @@ impl Application for FilesDemo {
         frame.clear(self.theme.background.into());
         let bounds = frame.bounds();
         let metrics = frame.cell_metrics();
-        let scale_factor = frame.scale_factor();
+        let measure = MeasureCx::new(frame, &self.theme);
         let status_height = STATUS_ROWS * metrics.height;
         let mut list_area = Rect::new(
             bounds.x,
@@ -461,7 +461,7 @@ impl Application for FilesDemo {
             (bounds.height - status_height).max(0.0),
         );
         if let Some(field) = &mut self.filter {
-            let height = field.measure(bounds.width, metrics, scale_factor);
+            let height = field.measure(bounds.width, &measure);
             list_area.height = (list_area.height - height).max(0.0);
             let rect = Rect::new(
                 bounds.x,
@@ -478,7 +478,7 @@ impl Application for FilesDemo {
             && let Some(row) = self.list.row_rect(self.list.state().cursor())
         {
             let x = row.x + (ICON_SIDE_CELLS * metrics.width).round() + metrics.height;
-            let height = field.measure(row.x + row.width - x, metrics, scale_factor);
+            let height = field.measure(row.x + row.width - x, &measure);
             let y = (row.y + (row.height - height) / 2.0).round();
             let rect = Rect::new(x, y, (row.x + row.width - x).max(0.0), height);
             field.draw(frame, rect, &self.theme);

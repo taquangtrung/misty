@@ -20,7 +20,7 @@ use accesskit::{Action, Node as AccessNode, Role};
 
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
-use super::super::app::control::Control;
+use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Outcome, Widget};
@@ -28,7 +28,6 @@ use super::super::base::geometry::Rect;
 use super::super::base::key::Key;
 use super::super::base::theme::Theme;
 use super::super::input::event::Input;
-use super::super::render::font::CellMetrics;
 use super::controls::Callback;
 use super::element::{Element, Kind};
 use super::node::{Call, Drawn, Spec};
@@ -124,7 +123,7 @@ type ImeCaret<'a, W> = Box<dyn Fn(&W) -> Option<Rect> + 'a>;
 
 /// How tall a custom element's widget is for a width, with the frame's
 /// cell size and scale factor.
-type Measure<'a, W> = Box<dyn Fn(&W, f32, CellMetrics, f64) -> f32 + 'a>;
+type Measure<'a, W> = Box<dyn Fn(&W, f32, &MeasureCx) -> f32 + 'a>;
 
 /// What a custom element's widget's response runs on the app's state,
 /// read with the widget as it is after the response.
@@ -174,7 +173,7 @@ impl<'a, A, W: Widget + 'static> Custom<'a, A, W> {
     /// physical pixels, with the frame's cell size and scale factor,
     /// rather than taking the room its column leaves; a fixed size is
     /// [`Element::height`].
-    pub fn measure(mut self, measure: impl Fn(&W, f32, CellMetrics, f64) -> f32 + 'a) -> Self {
+    pub fn measure(mut self, measure: impl Fn(&W, f32, &MeasureCx) -> f32 + 'a) -> Self {
         self.measure = Some(Box::new(measure));
         self
     }
@@ -312,15 +311,9 @@ impl<A: 'static, W: Widget + 'static> Spec<A> for Custom<'_, A, W> {
         self.ime_caret.as_ref()?(&widget.widget)
     }
 
-    fn measure_widget(
-        &self,
-        widget: &Embedded<A, W>,
-        width: f32,
-        metrics: CellMetrics,
-        scale: f64,
-    ) -> Option<f32> {
+    fn measure_widget(&self, widget: &Embedded<A, W>, width: f32, cx: &MeasureCx) -> Option<f32> {
         let measure = self.measure.as_ref()?;
-        Some(measure(&widget.widget, width, metrics, scale))
+        Some(measure(&widget.widget, width, cx))
     }
 }
 
@@ -374,7 +367,7 @@ impl<A, W: Widget> Control for Embedded<A, W> {
 
     /// Never asked: a custom element is measured by its own closure, or
     /// takes the room left.
-    fn measure(&self, _width: f32, _metrics: CellMetrics, _scale_factor: f64) -> f32 {
+    fn measure(&self, _width: f32, _cx: &MeasureCx) -> f32 {
         0.0
     }
 
@@ -502,13 +495,7 @@ impl<A: 'static> Spec<A> for Canvas<'_, A> {
         !self.ringless
     }
 
-    fn measure_widget(
-        &self,
-        _widget: &CanvasBox<A>,
-        width: f32,
-        _metrics: CellMetrics,
-        _scale: f64,
-    ) -> Option<f32> {
+    fn measure_widget(&self, _widget: &CanvasBox<A>, width: f32, _cx: &MeasureCx) -> Option<f32> {
         let measure = self.measure.as_ref()?;
         Some(measure(width))
     }
@@ -556,7 +543,7 @@ impl<A> Control for CanvasBox<A> {
 
     /// Never asked: a canvas is measured by its own closure, or takes the
     /// room left.
-    fn measure(&self, _width: f32, _metrics: CellMetrics, _scale_factor: f64) -> f32 {
+    fn measure(&self, _width: f32, _cx: &MeasureCx) -> f32 {
         0.0
     }
 

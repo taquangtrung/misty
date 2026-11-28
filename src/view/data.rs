@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
-use super::super::app::control::Control;
+use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Outcome, Widget};
@@ -40,7 +40,6 @@ use super::super::base::key::Key;
 use super::super::base::list::ListState;
 use super::super::base::theme::Theme;
 use super::super::input::event::Input;
-use super::super::render::font::CellMetrics;
 use super::super::widgets::icon_grid::{GridSource, IconGrid, IconGridResponse};
 use super::super::widgets::list_keys::ListKeys;
 use super::super::widgets::list_view::{self, ListResponse, ListSource, RowDrop};
@@ -605,7 +604,7 @@ impl Control for ListBox {
     }
 
     /// Nothing: a list takes the height its column leaves.
-    fn measure(&self, _width: f32, _metrics: CellMetrics, _scale_factor: f64) -> f32 {
+    fn measure(&self, _width: f32, _cx: &MeasureCx) -> f32 {
         0.0
     }
 
@@ -951,7 +950,7 @@ impl Control for TableBox {
     }
 
     /// Nothing: a table takes the height its column leaves.
-    fn measure(&self, _width: f32, _metrics: CellMetrics, _scale_factor: f64) -> f32 {
+    fn measure(&self, _width: f32, _cx: &MeasureCx) -> f32 {
         0.0
     }
 
@@ -1250,7 +1249,7 @@ impl<K: Clone + Eq + Hash + 'static> Control for TreeBox<K> {
     }
 
     /// Nothing: a tree takes the height its column leaves.
-    fn measure(&self, _width: f32, _metrics: CellMetrics, _scale_factor: f64) -> f32 {
+    fn measure(&self, _width: f32, _cx: &MeasureCx) -> f32 {
         0.0
     }
 
@@ -1447,7 +1446,7 @@ impl<K: Clone + Eq + Hash + Send + 'static> Control for GridBox<K> {
     }
 
     /// Nothing: a grid takes the height its column leaves.
-    fn measure(&self, _width: f32, _metrics: CellMetrics, _scale_factor: f64) -> f32 {
+    fn measure(&self, _width: f32, _cx: &MeasureCx) -> f32 {
         0.0
     }
 
@@ -1595,8 +1594,8 @@ impl Control for CellsBox {
     }
 
     /// As tall as the source's rows.
-    fn measure(&self, _width: f32, metrics: CellMetrics, _scale_factor: f64) -> f32 {
-        self.rows as f32 * metrics.height
+    fn measure(&self, _width: f32, cx: &MeasureCx) -> f32 {
+        self.rows as f32 * cx.cell.height
     }
 
     fn changed(&self, (): ()) -> Option<()> {

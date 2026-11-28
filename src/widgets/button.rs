@@ -21,7 +21,7 @@ use accesskit::{Action, Node, Role};
 
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
-use super::super::app::control::Control;
+use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Outcome, Widget};
@@ -604,8 +604,8 @@ impl Control for Button {
     }
 
     /// A row and a little padding, whatever the width.
-    fn measure(&self, _width: f32, metrics: CellMetrics, _scale_factor: f64) -> f32 {
-        face_height_for(metrics, self.compact)
+    fn measure(&self, _width: f32, cx: &MeasureCx) -> f32 {
+        face_height_for(cx.cell, self.compact)
     }
 
     /// An activation: a push button clicked or a toggle flipped. A toggle's

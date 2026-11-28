@@ -14,7 +14,7 @@ use accesskit::{Action, Node, Role};
 
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
-use super::super::app::control::Control;
+use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Outcome, Widget};
@@ -471,8 +471,8 @@ impl<T: Clone + PartialEq> Control for RadioGroup<T> {
     }
 
     /// A line per option, whatever the width.
-    fn measure(&self, _width: f32, metrics: CellMetrics, _scale_factor: f64) -> f32 {
-        self.lines_height(metrics)
+    fn measure(&self, _width: f32, cx: &MeasureCx) -> f32 {
+        self.lines_height(cx.cell)
     }
 
     /// The value of the option the user chose.

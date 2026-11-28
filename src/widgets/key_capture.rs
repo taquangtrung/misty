@@ -9,7 +9,7 @@ use accesskit::{Action, Node, Role};
 
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
-use super::super::app::control::Control;
+use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Outcome, Widget};
@@ -18,7 +18,6 @@ use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::styled::{Span, StyledText};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
-use super::super::render::font::CellMetrics;
 use super::label::{draw_keycap_in, draw_styled_label};
 
 // ========================================================================
@@ -218,8 +217,8 @@ impl Control for KeyCapture {
     }
 
     /// One row, whatever the width.
-    fn measure(&self, _width: f32, metrics: CellMetrics, _scale_factor: f64) -> f32 {
-        metrics.height.ceil()
+    fn measure(&self, _width: f32, cx: &MeasureCx) -> f32 {
+        cx.cell.height.ceil()
     }
 
     /// What the user asked of the keys.

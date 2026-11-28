@@ -176,7 +176,7 @@ pub use accesskit;
 pub use app::access::AccessAction;
 pub use app::application::{AppContext, Application};
 pub use app::context::EventCx;
-pub use app::control::Control;
+pub use app::control::{Control, MeasureCx};
 #[cfg(feature = "dialogs")]
 pub use app::file_dialog::FileDialog;
 pub use app::focus::{FocusId, FocusTree, Route};

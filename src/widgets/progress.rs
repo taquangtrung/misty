@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use accesskit::{Node, Role};
 
 use super::super::app::context::EventCx;
-use super::super::app::control::Control;
+use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::Widget;
@@ -20,7 +20,6 @@ use super::super::base::geometry::Rect;
 use super::super::base::motion::FRAME_INTERVAL;
 use super::super::base::theme::Theme;
 use super::super::input::event::Input;
-use super::super::render::font::CellMetrics;
 use super::super::render::icon::logical;
 
 // ========================================================================
@@ -208,8 +207,8 @@ impl Control for ProgressBar {
     }
 
     /// A row, whatever the width.
-    fn measure(&self, _width: f32, metrics: CellMetrics, _scale_factor: f64) -> f32 {
-        metrics.height
+    fn measure(&self, _width: f32, cx: &MeasureCx) -> f32 {
+        cx.cell.height
     }
 
     /// Never: the bar takes no input.

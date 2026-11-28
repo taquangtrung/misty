@@ -55,6 +55,7 @@ use accesskit::{Node as AccessNode, Role};
 
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
+use super::super::app::control::MeasureCx;
 use super::super::app::focus::{FocusId, FocusTree, Route};
 use super::super::app::frame::Frame;
 use super::super::app::ime::ImeFocus;
@@ -417,6 +418,8 @@ struct Room {
     padding: ThemePadding,
     /// The frame's scale factor.
     scale: f64,
+    /// What controls are measured in.
+    measure: MeasureCx,
     /// How tall a line of proportional text is
     /// ([`Frame::ui_line_height`]).
     ui_line: f32,
@@ -495,6 +498,7 @@ impl Store {
                 row_padding: theme.shape.row_padding,
             },
             scale: frame.scale_factor(),
+            measure: MeasureCx::new(frame, theme),
             ui_line: frame.ui_line_height(),
         };
         self.metrics = Some(room.metrics);
@@ -1646,7 +1650,7 @@ impl Store {
                         None => style,
                     };
                     layout::Element::measured(style, move |width| {
-                        control.measure(widget, width, metrics, room.scale)
+                        control.measure(widget, width, &room.measure)
                     })
                 }
                 None => layout::Element::leaf(style),

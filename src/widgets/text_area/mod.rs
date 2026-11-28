@@ -51,6 +51,7 @@ use accesskit::{Node, Role, TextPosition, TextSelection};
 use super::super::app::access::node_id;
 use super::super::app::context::EventCx;
 use super::super::app::control::Control;
+use super::super::app::control::MeasureCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::ime::{Preedit, PreeditChange};
@@ -1256,11 +1257,11 @@ impl Control for TextArea {
     /// plus the frame when it has one: what an area growing with its text
     /// takes. An app holding it to a few rows sizes it itself and lets it
     /// scroll.
-    fn measure(&self, width: f32, metrics: CellMetrics, scale_factor: f64) -> f32 {
+    fn measure(&self, width: f32, cx: &MeasureCx) -> f32 {
         let (inset_x, inset_y) = match self.framed {
             true => (
-                frame_inset_x(metrics, scale_factor),
-                logical(BORDER, scale_factor) + logical(PADDING_Y, scale_factor),
+                frame_inset_x(cx.cell, cx.scale_factor),
+                logical(BORDER, cx.scale_factor) + logical(PADDING_Y, cx.scale_factor),
             ),
             false => (0.0, 0.0),
         };
@@ -1268,11 +1269,11 @@ impl Control for TextArea {
         let rows = match self.proportional_rows(wraps.then_some(width - 2.0 * inset_x)) {
             Some(rows) => rows,
             None => {
-                let cols = wraps.then(|| metrics.cols_in(width - 2.0 * inset_x).max(1));
+                let cols = wraps.then(|| cx.cell.cols_in(width - 2.0 * inset_x).max(1));
                 wrap::rows(self.edit.text(), cols).len()
             }
         };
-        (rows as f32 * metrics.height + 2.0 * inset_y).ceil()
+        (rows as f32 * cx.cell.height + 2.0 * inset_y).ceil()
     }
 
     /// The text the user changed it to.
@@ -1544,13 +1545,21 @@ mod tests {
         };
         let area = TextArea::with_text("the quick brown fox");
         assert_eq!(
-            area.measure(100.0, metrics, 1.0),
+            area.measure(100.0, &MeasureCx::cells(metrics, 1.0)),
             40.0,
             "two rows of ten cells"
         );
-        assert_eq!(area.measure(f32::INFINITY, metrics, 1.0), 20.0, "one line");
+        assert_eq!(
+            area.measure(f32::INFINITY, &MeasureCx::cells(metrics, 1.0)),
+            20.0,
+            "one line"
+        );
         let area = area.with_wrap(false);
-        assert_eq!(area.measure(100.0, metrics, 1.0), 20.0, "no wrapping");
+        assert_eq!(
+            area.measure(100.0, &MeasureCx::cells(metrics, 1.0)),
+            20.0,
+            "no wrapping"
+        );
     }
 
     /// Where the caret before `offset` is in the window, in `area`'s
@@ -1613,12 +1622,12 @@ mod tests {
         assert!(lines > 1, "it wraps");
         assert_eq!(area.rows().len(), lines);
         assert_eq!(
-            area.measure(width, metrics, frame.scale_factor()),
+            area.measure(width, &MeasureCx::cells(metrics, frame.scale_factor())),
             (lines as f32 * metrics.height).ceil()
         );
         let cells = TextArea::with_text(text);
         assert_eq!(
-            cells.measure(width, metrics, frame.scale_factor()),
+            cells.measure(width, &MeasureCx::cells(metrics, frame.scale_factor())),
             (wrap::rows(text, Some(12)).len() as f32 * metrics.height).ceil(),
             "an area on cells is measured on cells"
         );

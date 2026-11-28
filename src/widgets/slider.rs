@@ -13,7 +13,7 @@ use accesskit::{Action, Node, Role};
 
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
-use super::super::app::control::Control;
+use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Outcome, Widget};
@@ -22,7 +22,6 @@ use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::theme::Theme;
 use super::super::input::event::{Input, PointerButton};
-use super::super::render::font::CellMetrics;
 use super::super::render::icon::logical;
 use super::number_range::{NumberRange, PAGE_STEPS};
 
@@ -404,8 +403,8 @@ impl Control for Slider {
     }
 
     /// A row, whatever the width.
-    fn measure(&self, _width: f32, metrics: CellMetrics, _scale_factor: f64) -> f32 {
-        metrics.height.round()
+    fn measure(&self, _width: f32, cx: &MeasureCx) -> f32 {
+        cx.cell.height.round()
     }
 
     /// The value the user moved it to.

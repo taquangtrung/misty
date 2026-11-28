@@ -5,14 +5,13 @@
 //! holds show again, one space apart, once it loses focus, or on Esc.
 
 use super::super::app::context::EventCx;
-use super::super::app::control::Control;
+use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Outcome, Widget};
 use super::super::base::geometry::Rect;
 use super::super::base::theme::Theme;
 use super::super::input::event::Input;
-use super::super::render::font::CellMetrics;
 use super::draft::{Draft, DraftEvent};
 
 // ========================================================================
@@ -132,8 +131,8 @@ impl Control for NamesField {
     }
 
     /// The field's height: one row and its frame.
-    fn measure(&self, width: f32, metrics: CellMetrics, scale_factor: f64) -> f32 {
-        self.draft.measure(width, metrics, scale_factor)
+    fn measure(&self, width: f32, cx: &MeasureCx) -> f32 {
+        self.draft.measure(width, cx)
     }
 
     /// The names the user typed.
