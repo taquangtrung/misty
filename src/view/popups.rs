@@ -709,6 +709,7 @@ impl<A: 'static, I: Copy + PartialEq + 'static> Spec<A> for Menu<'_, A, I> {
         MenuButtonProps {
             button: ButtonProps {
                 active: None,
+                compact: self.compact,
                 enabled: self.enabled && self.on_choose.is_some(),
                 label: &self.label,
             },
@@ -729,7 +730,6 @@ impl<A: 'static, I: Copy + PartialEq + 'static> Spec<A> for Menu<'_, A, I> {
         rect: Rect,
         theme: &Theme,
     ) -> Drawn {
-        widget.button.show_compact(self.compact);
         widget.button.show_tone(self.tone);
         widget.button.show_variant(self.variant);
         let layer = widget.draw(frame, rect, theme);

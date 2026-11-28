@@ -269,6 +269,7 @@ impl<A: 'static> Spec<A> for Button<'_, A> {
     fn props<'b>(&'b self, _name: Option<&'b str>) -> ButtonProps<'b> {
         ButtonProps {
             active: self.active,
+            compact: self.compact,
             enabled: self.enabled && self.on_click.is_some(),
             label: &self.label,
         }
@@ -286,7 +287,6 @@ impl<A: 'static> Spec<A> for Button<'_, A> {
         theme: &Theme,
     ) -> Drawn {
         widget.show_icon(self.icon, self.name);
-        widget.show_compact(self.compact);
         widget.show_tone(self.tone);
         widget.show_variant(self.variant);
         widget.draw(frame, rect, theme).into()

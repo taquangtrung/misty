@@ -134,6 +134,9 @@ pub enum ButtonResponse {
 pub struct ButtonProps<'a> {
     /// Whether a toggle button is pressed in, or `None` for a push button.
     pub active: Option<bool>,
+    /// Whether it is a compact button, which it is measured as before it is
+    /// first drawn.
+    pub compact: bool,
     /// Whether it takes input.
     pub enabled: bool,
     /// What it says; empty for an icon-only button.
@@ -325,12 +328,6 @@ impl Button {
             self.tooltip = name.map(str::to_owned);
         }
         self.neutral_icon = true;
-    }
-
-    /// Switches compact padding on or off, as a tree's button is told each
-    /// frame.
-    pub(crate) fn show_compact(&mut self, compact: bool) {
-        self.compact = compact;
     }
 
     /// Sets the label tone of a ghost button, as a tree's button is told each
@@ -586,6 +583,7 @@ impl Control for Button {
     /// disables it, and relabels it as `props` say.
     fn sync(&mut self, props: ButtonProps<'_>) {
         self.active = props.active;
+        self.compact = props.compact;
         self.set_enabled(props.enabled);
         if self.label != props.label {
             props.label.clone_into(&mut self.label);
@@ -1088,7 +1086,7 @@ mod tests {
                 for size in [ControlSize::Regular, ControlSize::Compact] {
                     let room = theme.spacing.control(size);
                     let mut button = Button::new("Save");
-                    button.show_compact(size == ControlSize::Compact);
+                    button.compact = size == ControlSize::Compact;
                     let height = button.measure(f32::INFINITY, &cx);
                     assert_eq!(height, line.round() + 2.0 * f32::from(room.down));
                     let inset = cx.bar_height(size) - height;
