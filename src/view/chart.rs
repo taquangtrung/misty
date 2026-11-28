@@ -55,17 +55,22 @@ pub fn meter<'a, A: 'static>(fraction: f32, tone: ThemeToken) -> Element<'a, A> 
     bar.height(Extent::Cells(1.0))
 }
 
-/// A line through `values` over time, the oldest at the left, scaled so
-/// `ceiling` (or the largest value, where that is larger) reaches the top
-/// and 0 the bottom, in the theme's `tone` color over a tint of it: a
-/// load's history. Three rows tall unless its height is set.
+/// A line through `values` over time on an axis of `capacity` readings,
+/// the newest at the right edge and each older one a step to its left, so
+/// a history still filling takes only its share at the right and the rest
+/// stays empty, as a system monitor's graph scrolls; past `capacity`, the
+/// line spans the whole width. Scaled so `ceiling` (or the largest value,
+/// where that is larger) reaches the top and 0 the bottom, in the theme's
+/// `tone` color over a tint of it: a load's history. Three rows tall unless
+/// its height is set.
 pub fn sparkline<'a, A: 'static>(
     values: &'a [f32],
+    capacity: usize,
     ceiling: f32,
     tone: ThemeToken,
 ) -> Element<'a, A> {
     let line: Element<'a, A> = canvas(move |frame, area, theme| {
-        let points = spark_points(area, values, ceiling);
+        let points = spark_points(area, values, capacity, ceiling);
         let (Some(first), Some(last)) = (points.first(), points.last()) else {
             return;
         };
@@ -99,17 +104,19 @@ fn meter_rects(area: Rect, fraction: f32) -> (Rect, Rect) {
 
 /// Where each of `values` falls in `area`, evenly across it, `ceiling`
 /// (or the largest value) at the top and 0 at the bottom.
-fn spark_points(area: Rect, values: &[f32], ceiling: f32) -> Vec<Point> {
+fn spark_points(area: Rect, values: &[f32], capacity: usize, ceiling: f32) -> Vec<Point> {
     let top = values.iter().copied().fold(ceiling, f32::max);
     if top <= 0.0 {
         return Vec::new();
     }
-    let steps = values.len().saturating_sub(1).max(1) as f32;
+    let step = area.width / capacity.max(values.len()).saturating_sub(1).max(1) as f32;
+    let right = area.x + area.width;
+    let last = values.len().saturating_sub(1);
     values
         .iter()
         .enumerate()
         .map(|(at, value)| {
-            let x = area.x + area.width * at as f32 / steps;
+            let x = right - step * (last - at) as f32;
             let share = value.clamp(0.0, top) / top;
             Point::new(x, area.y + area.height * (1.0 - share))
         })
@@ -137,7 +144,7 @@ mod tests {
     #[test]
     fn test_a_sparkline_spans_its_area_the_ceiling_at_the_top() {
         let area = Rect::new(0.0, 0.0, 100.0, 50.0);
-        let points = spark_points(area, &[0.0, 50.0, 100.0], 100.0);
+        let points = spark_points(area, &[0.0, 50.0, 100.0], 3, 100.0);
         assert_eq!(
             points,
             [
@@ -146,11 +153,23 @@ mod tests {
                 Point::new(100.0, 0.0)
             ]
         );
-        let over = spark_points(area, &[0.0, 200.0], 100.0);
+        let over = spark_points(area, &[0.0, 200.0], 2, 100.0);
         assert_eq!(over[1].y, 0.0, "a value past the ceiling raises it");
         assert!(
-            spark_points(area, &[0.0, 0.0], 0.0).is_empty(),
+            spark_points(area, &[0.0, 0.0], 2, 0.0).is_empty(),
             "nothing to scale"
         );
+    }
+
+    #[test]
+    fn test_a_history_still_filling_takes_only_its_share_at_the_right() {
+        let area = Rect::new(0.0, 0.0, 100.0, 50.0);
+        // Two readings of a line holding eleven: ten steps of 10 wide.
+        let points = spark_points(area, &[50.0, 100.0], 11, 100.0);
+        assert_eq!(points, [Point::new(90.0, 25.0), Point::new(100.0, 0.0)]);
+        let full: Vec<f32> = (0..20).map(|at| at as f32).collect();
+        let points = spark_points(area, &full, 11, 100.0);
+        assert_eq!(points[0].x, 0.0, "more than it holds spans the width");
+        assert_eq!(points[19].x, 100.0);
     }
 }
