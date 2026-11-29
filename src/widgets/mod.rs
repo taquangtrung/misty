@@ -74,7 +74,7 @@ pub(crate) mod which_key;
 /// The thickness of the accent ring around a focused control (a button,
 /// a checkbox, a slider), in logical pixels, so every control shows the
 /// focus alike.
-pub(crate) const FOCUS_STROKE: f32 = 2.0;
+pub(crate) const FOCUS_STROKE: f32 = 1.0;
 
 // ========================================================================
 // Public API
