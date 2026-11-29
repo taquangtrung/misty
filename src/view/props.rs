@@ -18,6 +18,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::rc::Rc;
 
+use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::Mods;
 use super::super::base::theme::{ControlSize, Spacing, ThemeToken};
@@ -126,6 +127,9 @@ pub struct ElementSize {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct PointerDrag {
+    /// The area the element's tree was drawn in, in physical pixels: the
+    /// window, unless the tree shares it.
+    pub(crate) area: Rect,
     /// The button held: [`PointerButton::Left`], or
     /// [`PointerButton::Middle`] for a middle drag (a pan), which a
     /// callback that only selects or strokes leaves alone.
@@ -134,9 +138,15 @@ pub struct PointerDrag {
     pub done: bool,
     /// The modifiers held.
     pub mods: Mods,
+    /// Where the element's top left was drawn in the window, in physical
+    /// pixels: with [`PointerDrag::point`], where the pointer is in the
+    /// window, whether or not the element has moved since it was drawn.
+    pub(crate) origin: Point,
     /// Where the pointer is now; it may lie outside the element, which
     /// keeps the pointer until the button is released.
     pub point: Point,
+    /// The display's scale factor, from logical pixels to physical.
+    pub(crate) scale: f64,
     /// Where the button was pressed.
     pub start: Point,
 }
@@ -146,6 +156,9 @@ pub struct PointerDrag {
 pub(crate) struct Extras<'a, A> {
     /// The name screen readers call it by, when it is pressable.
     pub(crate) access_name: Option<&'a str>,
+    /// The pointer's shape over it and while it is dragged, if not the
+    /// arrow.
+    pub(crate) cursor: Option<CursorIcon>,
     /// What dragging it carries, if it can be dragged.
     pub(crate) drag: Option<DragSource<'a>>,
     /// What dropping a dragged element on it takes, if anything.
@@ -368,6 +381,7 @@ impl<A> Default for Extras<'_, A> {
     fn default() -> Self {
         Self {
             access_name: None,
+            cursor: None,
             drag: None,
             drop: None,
             file_drop: None,

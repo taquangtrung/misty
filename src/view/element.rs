@@ -9,6 +9,7 @@ use std::any::Any;
 use std::borrow::Cow;
 use std::rc::Rc;
 
+use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::Mods;
 use super::super::base::split::Axis;
@@ -606,6 +607,14 @@ impl<'a, A> Element<'a, A> {
     /// [`Element::drag_source`] instead.
     pub fn on_pointer_drag(mut self, apply: impl Fn(&mut A, PointerDrag) + 'static) -> Self {
         self.extras().on_pointer_drag = Some(Rc::new(apply));
+        self
+    }
+
+    /// This element showing `icon` as the pointer while the pointer is
+    /// over it or drags it: a resize shape over a handle. It takes effect
+    /// on an element that takes the pointer.
+    pub(crate) fn cursor(mut self, icon: CursorIcon) -> Self {
+        self.extras().cursor = Some(icon);
         self
     }
 

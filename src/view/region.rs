@@ -15,6 +15,7 @@ use super::super::app::context::EventCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::Widget;
+use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{KeyCode, Mods};
 use super::super::base::theme::Theme;
@@ -73,6 +74,8 @@ pub(crate) struct RegionAnswer<A> {
 
 /// What a region handling an input may change besides itself.
 pub(crate) struct RegionCx<'c, 'w> {
+    /// The area the tree and its layers were last drawn in.
+    pub(crate) area: Rect,
     /// The window's context.
     pub(crate) cx: &'c mut EventCx<'w>,
     /// The window's one drag between elements.
@@ -158,7 +161,8 @@ impl RegionBox {
                     self.follow_move(extras, *point, origin, &mut answer);
                 }
                 let mods = rcx.cx.mods();
-                self.follow_pointer_drag(extras, input, origin, mods, &mut answer);
+                self.follow_pointer_drag(extras, input, origin, mods, rcx, &mut answer);
+                self.show_cursor(extras, rcx.cx);
                 match rcx.drag.handle_event(input, rcx.cx) {
                     DragResponse::Dropped(dropped) => {
                         self.held_click = None;
@@ -171,10 +175,11 @@ impl RegionBox {
                     }
                     DragResponse::Cancelled | DragResponse::Ignored => {}
                 }
-                self.release_held_click(extras, input, &mut answer);
+                self.release_held_click(extras, input, rcx, &mut answer);
             }
             Input::PointerLeft => {
                 self.follow_hover(extras, false, &mut answer);
+                self.show_cursor(extras, rcx.cx);
                 self.report_left(extras, &mut answer);
             }
             Input::Wheel(wheel) => {
@@ -245,6 +250,7 @@ impl RegionBox {
         &mut self,
         extras: &Extras<'_, A>,
         input: &Input,
+        rcx: &RegionCx<'_, '_>,
         answer: &mut RegionAnswer<A>,
     ) {
         let Input::PointerButton(button) = input else {
@@ -257,10 +263,13 @@ impl RegionBox {
             return;
         };
         let click = PointerDrag {
+            area: rcx.area,
             button: PointerButton::Left,
             done: true,
             mods,
+            origin: Point::new(self.rect.x, self.rect.y),
             point,
+            scale: rcx.scale,
             start: point,
         };
         answer
@@ -271,13 +280,14 @@ impl RegionBox {
 
     /// Reports a move, or the release, of the pointer drag under way to
     /// `on_pointer_drag` into `answer`, the points from `origin`, `mods`
-    /// the modifiers held.
+    /// the modifiers held, in the area and at the scale of `rcx`.
     fn follow_pointer_drag<A: 'static>(
         &mut self,
         extras: &Extras<'_, A>,
         input: &Input,
         origin: Point,
         mods: Mods,
+        rcx: &RegionCx<'_, '_>,
         answer: &mut RegionAnswer<A>,
     ) {
         let Some((start, pressed)) = self.dragging_from else {
@@ -296,8 +306,11 @@ impl RegionBox {
         let drag = PointerDrag {
             button: pressed,
             done,
+            area: rcx.area,
             mods,
+            origin,
             point: local(point, origin),
+            scale: rcx.scale,
             start,
         };
         answer
@@ -335,6 +348,18 @@ impl RegionBox {
         answer
             .calls
             .extend(call(extras.on_pointer_move.as_ref(), None));
+    }
+
+    /// Shows the region's pointer shape through `cx` while the pointer is
+    /// over it or drags it, and the arrow once it has left and let go.
+    fn show_cursor<A: 'static>(&self, extras: &Extras<'_, A>, cx: &mut EventCx<'_>) {
+        let Some(icon) = extras.cursor else {
+            return;
+        };
+        match self.hovered || self.dragging_from.is_some() {
+            true => cx.set_cursor(icon),
+            false => cx.set_cursor(CursorIcon::Default),
+        }
     }
 
     /// Notes whether the pointer is `over` the region, running `on_hover`

@@ -149,6 +149,8 @@ const CONTEXT_MENU_KEY: u8 = 10;
 /// widget by id, the focus, and the input method's place.
 #[derive(Default)]
 pub(crate) struct Store {
+    /// The area the tree and its layers were last drawn in.
+    area: Rect,
     /// Where the focused text control's caret was drawn last, if one is
     /// focused.
     caret: Option<Rect>,
@@ -576,6 +578,7 @@ impl Store {
             self.focus.register(id, rect);
         }
         self.scale = Some(room.scale);
+        self.area = bounds;
         self.draw_drops(flat, frame, theme);
         self.tooltip.draw(frame, bounds, theme);
         self.draw_hints(frame, bounds, theme);
@@ -812,6 +815,7 @@ impl Store {
             let control_drag = &mut self.control_drag;
             let drag_label = &mut self.drag_label;
             let scale = self.scale.unwrap_or(1.0);
+            let area = self.area;
             let route = self.focus.dispatch(input, |id, input| {
                 let Some(node) = places.get(&id).map(|index| &flat[*index]) else {
                     return false;
@@ -824,6 +828,7 @@ impl Store {
                         return false;
                     };
                     let mut rcx = RegionCx {
+                        area,
                         cx: &mut cx,
                         drag: &mut *drag,
                         drag_label: &mut *drag_label,
