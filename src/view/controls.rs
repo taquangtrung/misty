@@ -153,6 +153,9 @@ pub struct TextField<'a, A> {
     on_submit: Option<Callback<A, ()>>,
     /// What it shows while empty.
     placeholder: &'a str,
+    /// Whether its text is in the proportional font rather than on the
+    /// cell grid.
+    proportional: bool,
     /// Its text.
     text: &'a str,
 }
@@ -163,6 +166,9 @@ pub struct TextArea<'a, A> {
     on_change: Option<Callback<A, String>>,
     /// What it shows while empty.
     placeholder: &'a str,
+    /// Whether its text is in the proportional font rather than on the
+    /// cell grid.
+    proportional: bool,
     /// How many rows tall it is, or `None` to grow with its text.
     rows: Option<usize>,
     /// Its text.
@@ -780,6 +786,16 @@ impl<'a, A> TextField<'a, A> {
         }
     }
 
+    /// This input laying its text out in the proportional font, as a
+    /// desktop form's inputs are, rather than on the cell grid; fixed
+    /// when the element is first built.
+    pub fn proportional(self) -> Self {
+        Self {
+            proportional: true,
+            ..self
+        }
+    }
+
     /// What runs on the app's state with the new text when the user edits
     /// it.
     pub fn on_change(self, apply: impl Fn(&mut A, String) + 'static) -> Self {
@@ -821,6 +837,9 @@ impl<A: 'static> Spec<A> for TextField<'_, A> {
 
     fn create(&self) -> text_field::TextField {
         let mut field = text_field::TextField::new().with_frame();
+        if self.proportional {
+            field = field.with_proportional_font();
+        }
         field.set_masked(self.masked);
         field
     }
@@ -898,6 +917,16 @@ impl<'a, A> TextArea<'a, A> {
         }
     }
 
+    /// This input laying its text out in the proportional font, as a
+    /// desktop form's inputs are, rather than on the cell grid; fixed
+    /// when the element is first built.
+    pub fn proportional(self) -> Self {
+        Self {
+            proportional: true,
+            ..self
+        }
+    }
+
     /// This area `rows` rows tall, scrolling a longer text, rather than
     /// growing with its text.
     pub fn rows(self, rows: usize) -> Self {
@@ -924,7 +953,11 @@ impl<A: 'static> Spec<A> for TextArea<'_, A> {
     const KIND: &'static str = "text_area";
 
     fn create(&self) -> text_area::TextArea {
-        text_area::TextArea::new().with_frame()
+        let area = text_area::TextArea::new().with_frame();
+        match self.proportional {
+            true => area.with_proportional_font(),
+            false => area,
+        }
     }
 
     fn props<'b>(&'b self, name: Option<&'b str>) -> TextAreaProps<'b> {
@@ -1086,6 +1119,7 @@ pub fn text_field<'a, A>(text: &'a str) -> TextField<'a, A> {
         on_change: None,
         on_submit: None,
         placeholder: "",
+        proportional: false,
         text,
     }
 }
@@ -1097,6 +1131,7 @@ pub fn text_area<'a, A>(text: &'a str, version: u64) -> TextArea<'a, A> {
     TextArea {
         on_change: None,
         placeholder: "",
+        proportional: false,
         rows: None,
         text,
         version,
@@ -1145,6 +1180,8 @@ mod tests {
         clicks: usize,
         /// The keys no element took.
         keys: Vec<Key>,
+        /// Whether the field is in the proportional font.
+        proportional: bool,
         /// The field's text.
         query: String,
         /// The queries submitted.
@@ -1160,6 +1197,10 @@ mod tests {
                 .on_submit(|app: &mut Self| app.submitted.push(app.query.clone()));
             let field = match self.cancels {
                 true => field.on_cancel(|app: &mut Self| app.cancelled += 1),
+                false => field,
+            };
+            let field = match self.proportional {
+                true => field.proportional(),
                 false => field,
             };
             column([
@@ -1182,11 +1223,18 @@ mod tests {
 
     /// A window showing a finder whose field takes Esc when `cancels`.
     fn window(cancels: bool) -> TreeWindow<Finder> {
+        finder_window(cancels, false)
+    }
+
+    /// A window showing a finder whose field takes Esc when `cancels` and
+    /// is in the proportional font when `proportional`.
+    fn finder_window(cancels: bool, proportional: bool) -> TreeWindow<Finder> {
         let finder = Finder {
             cancels,
             cancelled: 0,
             clicks: 0,
             keys: Vec::new(),
+            proportional,
             query: String::new(),
             submitted: Vec::new(),
             theme: Theme::dark(),
@@ -1215,5 +1263,15 @@ mod tests {
         let mut window = window(false);
         window.press("<esc>");
         assert_eq!(window.app().keys, [Key::new(KeyCode::Esc, Mods::NONE)]);
+    }
+
+    #[test]
+    fn test_a_proportional_field_sets_narrow_letters_closer_than_the_grid() {
+        let caret_after_narrow_letters = |proportional| {
+            let mut window = finder_window(false, proportional);
+            window.type_text("iiiiiiii");
+            window.ime_area().expect("the caret").x
+        };
+        assert!(caret_after_narrow_letters(true) < caret_after_narrow_letters(false));
     }
 }
