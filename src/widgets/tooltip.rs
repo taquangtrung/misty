@@ -321,12 +321,31 @@ impl Widget for Tooltip {
 // ========================================================================
 
 /// `text` broken into lines no wider than `room` as `width` measures them:
-/// at spaces where it can, inside a word too long for a line, at most
-/// [`MAX_LINES`] of them with the last ending in an ellipsis when it cut.
+/// at each line break it holds, then at spaces where it can, inside a word
+/// too long for a line, at most [`MAX_LINES`] of them with the last ending
+/// in an ellipsis when it cut.
 fn wrap(text: &str, room: f32, width: impl Fn(&str) -> f32) -> Vec<String> {
+    let mut lines: Vec<String> = text
+        .split('\n')
+        .flat_map(|paragraph| wrap_paragraph(paragraph, room, &width))
+        .collect();
+    if lines.len() > MAX_LINES {
+        lines.truncate(MAX_LINES);
+        let last = &mut lines[MAX_LINES - 1];
+        while !last.is_empty() && width(&format!("{last}…")) > room {
+            last.pop();
+        }
+        last.push('…');
+    }
+    lines
+}
+
+/// `paragraph`, which holds no line break, broken into lines no wider than
+/// `room`: at spaces where it can, inside a word too long for a line.
+fn wrap_paragraph(paragraph: &str, room: f32, width: impl Fn(&str) -> f32) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut line = String::new();
-    for word in text.split_inclusive(' ') {
+    for word in paragraph.split_inclusive(' ') {
         if width(format!("{line}{word}").trim_end()) <= room {
             line.push_str(word);
             continue;
@@ -344,14 +363,6 @@ fn wrap(text: &str, room: f32, width: impl Fn(&str) -> f32) -> Vec<String> {
     }
     if !line.trim_end().is_empty() || lines.is_empty() {
         lines.push(line.trim_end().to_owned());
-    }
-    if lines.len() > MAX_LINES {
-        lines.truncate(MAX_LINES);
-        let last = &mut lines[MAX_LINES - 1];
-        while !last.is_empty() && width(&format!("{last}…")) > room {
-            last.pop();
-        }
-        last.push('…');
     }
     lines
 }
@@ -455,6 +466,20 @@ mod tests {
         assert!(!tooltip.is_shown_at(start + DELAY * 3), "kept away");
         tooltip.hover_at(OTHER, "Open".into(), start + DELAY * 3);
         assert!(tooltip.is_shown_at(start + DELAY * 4), "shown for the next");
+    }
+
+    #[test]
+    fn test_a_line_break_starts_a_line_of_its_own() {
+        let width = |text: &str| text.chars().count() as f32;
+        assert_eq!(
+            wrap("claude: 2 working\ncodex: 1", 40.0, width),
+            ["claude: 2 working", "codex: 1"]
+        );
+        assert_eq!(
+            wrap("a\n\nb", 40.0, width),
+            ["a", "", "b"],
+            "an empty line kept"
+        );
     }
 
     #[test]
