@@ -54,7 +54,7 @@ use super::super::base::spinner;
 use super::super::base::strings;
 use super::super::base::styled::{Span, StyledText};
 use super::super::base::text;
-use super::super::base::theme::{LabelFont, Theme, ThemeToken};
+use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::font::CellMetrics;
 use super::super::render::icon::logical;
@@ -71,10 +71,6 @@ const PADDING_Y: f32 = 3.0;
 
 /// The thickness of the line along the bar's top, in logical pixels.
 const STROKE: f32 = 1.0;
-
-/// Upward optical shift for proportional label text inside a cell-height
-/// line, in logical pixels: sans-serif ascent+descent sits slightly low.
-const PROPORTIONAL_OPTICAL_SHIFT: f32 = 1.0;
 
 /// The blank cells at each end of the bar.
 const EDGE_CELLS: usize = 1;
@@ -356,11 +352,7 @@ impl StatusBar {
         let interior_y = bar.y + stroke;
         let interior_h = (bar.height - stroke).max(0.0);
         let top = interior_y + ((interior_h - metrics.height) / 2.0).round();
-        let optical_shift = match theme.label_font {
-            LabelFont::Cells => 0.0,
-            LabelFont::Proportional => logical(PROPORTIONAL_OPTICAL_SHIFT, scale_factor),
-        };
-        let at = |cell: usize| Point::new(bar.x + cell as f32 * metrics.width, top - optical_shift);
+        let at = |cell: usize| Point::new(bar.x + cell as f32 * metrics.width, top);
         // Measured as they are drawn, so each label fits the cells it is
         // laid out in whatever the label font.
         let cells = |segment: &StatusSegment| segment.width(frame, theme);

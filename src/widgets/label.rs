@@ -11,7 +11,7 @@ use super::super::app::frame::Frame;
 use super::super::base::cell::CellColor;
 use super::super::base::color::Rgb;
 use super::super::base::geometry::{Point, Rect};
-use super::super::base::styled::{Span, StyledText, TextColor};
+use super::super::base::styled::{Span, StyledText, TextColor, TextSize};
 use super::super::base::text;
 use super::super::base::theme::{LabelFont, Theme, ThemeToken};
 use super::super::render::paragraph::Paragraph;
@@ -173,7 +173,7 @@ pub(crate) fn draw_proportional_label(
     clip: Rect,
 ) -> f32 {
     let room = (clip.x + clip.width - origin.x + ROOM_SLACK).max(0.0);
-    let label = styled_paragraph(&fit_proportional(frame, text, room));
+    let label = label_paragraph(frame, text, room);
     let width = frame.paragraph_width(&label);
     // A pixel to spare, so rounding never wraps the label's last word.
     let rect = Rect::new(
@@ -186,6 +186,34 @@ pub(crate) fn draw_proportional_label(
         frame.draw_paragraph(&label, rect, theme);
     });
     width.min(room)
+}
+
+/// `text` as a label's paragraph, cut to fit `room`. A label wholly in a
+/// smaller size (a scaled text, laid out a scaled line tall) is set on a
+/// line as much smaller, so it fills the room it was given with its glyphs
+/// in the middle: a paragraph's lines are otherwise never shorter than its
+/// font's own, the small glyphs sitting low on a line too tall for them.
+fn label_paragraph(frame: &Frame, text: &StyledText, room: f32) -> Paragraph {
+    let label = styled_paragraph(&fit_proportional(frame, text, room));
+    match shrunk(text) {
+        Some(factor) => {
+            let font = frame.paragraph_font();
+            label.with_line_height(font.line_height / font.size * factor)
+        }
+        None => label,
+    }
+}
+
+/// The one smaller scale every span of `text` is set at, if there is one.
+fn shrunk(text: &StyledText) -> Option<f32> {
+    let mut factors = text.spans().iter().map(|span| match span.size {
+        TextSize::Scale(factor) if factor.is_finite() && factor > 0.0 && factor < 1.0 => {
+            Some(factor)
+        }
+        TextSize::Pixels(_) | TextSize::Scale(_) => None,
+    });
+    let first = factors.next().flatten()?;
+    factors.all(|factor| factor == Some(first)).then_some(first)
 }
 
 /// `text`'s spans, styles kept, as a paragraph.
@@ -251,6 +279,30 @@ mod tests {
     use super::*;
     use crate::app::offscreen;
     use crate::base::theme::ThemeToken;
+
+    #[test]
+    fn test_a_label_wholly_in_a_smaller_size_is_set_on_a_line_that_much_smaller() {
+        let frame = offscreen::plain_frame(900, 100);
+        let line = |text: &StyledText| {
+            frame.measure_paragraph(&label_paragraph(&frame, text, 900.0), 900.0)
+        };
+        let muted = TextColor::Token(ThemeToken::Muted);
+        let plain = StyledText::new().with(Span::new("2", muted));
+        let small = StyledText::new().with(Span::new("2", muted).size(TextSize::Scale(0.88)));
+        let full = line(&plain);
+        // As layout gives a scaled text room a scaled line tall.
+        assert!(
+            line(&small) <= (full * 0.88).ceil(),
+            "{} in {full}",
+            line(&small)
+        );
+        let mixed = small.clone().with(Span::new(" of 3", muted));
+        assert_eq!(
+            line(&mixed),
+            full,
+            "a size of its own in part: the font's line"
+        );
+    }
 
     #[test]
     fn test_a_label_set_to_end_at_its_clips_edge_keeps_its_last_character() {

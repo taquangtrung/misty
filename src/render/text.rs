@@ -20,7 +20,7 @@ use wgpu::{MultisampleState, RenderPass, TextureFormat};
 use super::super::base::geometry::Rect;
 use super::super::base::styled::FontFamily;
 use super::app_fonts::{self, Synced};
-use super::draw::{Face, InlineMetrics, SegmentAlign, TextRun, TextSegment, Wrapping};
+use super::draw::{Face, InlineMetrics, SegmentAlign, TextRun, TextSegment, WrapBits, Wrapping};
 use super::font::{CellMetrics, FaceWeights, Font};
 use super::gpu::GpuContext;
 use super::inline_font;
@@ -129,7 +129,7 @@ struct SegmentKey {
     weights: FaceWeights,
     /// How a paragraph wraps: the width's bits, the alignment, and the
     /// line height's bits.
-    wrap: Option<(u32, TextAlign, Option<u32>)>,
+    wrap: Option<WrapBits>,
 }
 
 /// What a segment's shaping depends on, borrowed from the frame to look up
@@ -150,7 +150,7 @@ struct SegmentQuery<'a> {
     weights: FaceWeights,
     /// How a paragraph wraps: the width's bits, the alignment, and the
     /// line height's bits.
-    wrap: Option<(u32, TextAlign, Option<u32>)>,
+    wrap: Option<WrapBits>,
 }
 
 /// A segment's text shaped once.
@@ -553,6 +553,12 @@ pub(crate) fn shape_text(
     // A wrapped paragraph is in the proportional family, in the weights
     // it was given, so a light grid font gives light paragraphs too. Its
     // icon glyphs stay in the grid font, where an app keeps them.
+    // A paragraph is shaped in the font it was measured in, so it is drawn
+    // on the lines it was laid out on, whatever the segment's font.
+    let metrics = match wrap.and_then(|wrap| wrap.font) {
+        Some((size, line)) => Metrics::new(f32::from_bits(size), f32::from_bits(line)),
+        None => metrics,
+    };
     // A paragraph's own line height is a multiple of its font size; each
     // run's line then scales from it as it does from the font's own.
     let metrics = match wrap.and_then(|wrap| wrap.line_height) {
@@ -972,6 +978,7 @@ mod tests {
         }];
         let wrap = Wrapping {
             align: TextAlign::Start,
+            font: None,
             line_height: None,
             width: 200.0,
         };

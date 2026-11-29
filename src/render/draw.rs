@@ -301,11 +301,18 @@ pub(crate) struct TextSegment {
     pub(crate) wrap: Option<Wrapping>,
 }
 
+/// What a [`Wrapping`]'s shape depends on, to key a cache with.
+pub(crate) type WrapBits = (u32, TextAlign, Option<(u32, u32)>, Option<u32>);
+
 /// How a paragraph's text wraps and aligns.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Wrapping {
     /// Where each line sits in the width.
     pub(crate) align: TextAlign,
+    /// The font the paragraph is set in, its size and line height in
+    /// physical pixels by their bits, which it is measured in and so is
+    /// drawn in too; `None` for the segment's.
+    pub(crate) font: Option<(u32, u32)>,
     /// How tall a line is as a multiple of its font size, by its bits, or
     /// `None` for the font's own line height.
     pub(crate) line_height: Option<u32>,
@@ -952,9 +959,14 @@ impl TextSegment {
 
 impl Wrapping {
     /// What the wrapping's shape depends on, to key a cache with: the
-    /// width's bits, the alignment, and the line height's bits.
-    pub(crate) fn bits(self) -> (u32, TextAlign, Option<u32>) {
-        (self.width.to_bits(), self.align, self.line_height)
+    /// width's bits, the alignment, the font, and the line height's bits.
+    pub(crate) fn bits(self) -> WrapBits {
+        (
+            self.width.to_bits(),
+            self.align,
+            self.font,
+            self.line_height,
+        )
     }
 }
 

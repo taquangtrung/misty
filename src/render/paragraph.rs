@@ -594,6 +594,18 @@ impl Hash for InlineBox {
 }
 
 // ========================================================================
+// ParagraphFont Implementations
+// ========================================================================
+
+impl ParagraphFont {
+    /// Its size and line height by their bits, as a [`Wrapping`] carries
+    /// them to the renderer.
+    pub(crate) fn bits(self) -> (u32, u32) {
+        (self.size.to_bits(), self.line_height.to_bits())
+    }
+}
+
+// ========================================================================
 // ParagraphLayout Implementations
 // ========================================================================
 
@@ -965,6 +977,7 @@ impl ParagraphQuery<'_> {
     fn wrapping(&self) -> Wrapping {
         Wrapping {
             align: self.paragraph.align,
+            font: Some(self.font.bits()),
             line_height: self.paragraph.line_height,
             width: self.width,
         }
@@ -1136,6 +1149,7 @@ fn lay_out_indented(
     let bottom = indented.first_bottom;
     let wrapping = |paragraph: &Paragraph, indent: f32| Wrapping {
         align: paragraph.align,
+        font: Some(font.bits()),
         line_height: paragraph.line_height,
         width: (rect.width - indent).max(0.0),
     };
@@ -1401,6 +1415,7 @@ fn render_indented(
     for (runs, piece, indent, down, cut) in pieces {
         let wrap = Wrapping {
             align: piece.align,
+            font: Some(font.bits()),
             line_height: piece.line_height,
             width: (width - indent).max(0.0),
         };

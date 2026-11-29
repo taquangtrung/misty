@@ -11,10 +11,11 @@ use glyphon::cosmic_text::{Color, SwashContent, SwashImage};
 
 use super::super::base::geometry::Rect;
 use super::super::base::transform::Transform;
-use super::draw::{PictureDraw, PictureSource, SegmentAlign, TextRun, TextSegment, Wrapping};
+use super::draw::{
+    PictureDraw, PictureSource, SegmentAlign, TextRun, TextSegment, WrapBits, Wrapping,
+};
 use super::font::FaceWeights;
 use super::image::{BYTES_PER_PIXEL, Image, ImageDraw};
-use super::paragraph::TextAlign;
 use super::shape_cache::ShapeCache;
 use super::text::{Fonts, ShapingFont, place_segment, shape_text};
 
@@ -99,7 +100,7 @@ struct RasterKey {
     weights: FaceWeights,
     /// How a paragraph wraps: the width's bits, the alignment, and the
     /// line height's bits.
-    wrap: Option<(u32, TextAlign, Option<u32>)>,
+    wrap: Option<WrapBits>,
 }
 
 /// What a segment's image depends on, borrowed from the frame to look up a
@@ -126,7 +127,7 @@ struct RasterQuery<'a> {
     weights: FaceWeights,
     /// How a paragraph wraps: the width's bits, the alignment, and the
     /// line height's bits.
-    wrap: Option<(u32, TextAlign, Option<u32>)>,
+    wrap: Option<WrapBits>,
 }
 
 // ========================================================================
