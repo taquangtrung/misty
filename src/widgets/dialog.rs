@@ -898,17 +898,17 @@ mod tests {
         );
         let middle = discard.y + discard.height / 2.0;
         snapshot.assert_pixel(discard.x, middle, theme.accent, "the focus ring");
-        snapshot.assert_pixel(discard.x + 4.0, middle, theme.hover, "inside the ring");
+        snapshot.assert_pixel(discard.x + 4.0, middle, theme.control, "inside the ring");
         snapshot.assert_pixel(
             cancel.x + 4.0,
             cancel.y + 4.0,
-            theme.hover,
+            theme.control,
             "a plain button",
         );
         snapshot.assert_pixel(
             cancel.x + 1.0,
             cancel.y + cancel.height / 2.0,
-            theme.hover,
+            theme.control,
             "no ring",
         );
     }

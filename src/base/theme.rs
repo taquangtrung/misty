@@ -121,6 +121,11 @@ pub struct Theme {
     /// The font menus, buttons, and bars set their labels in: the cell
     /// grid's monospace font, or the proportional one.
     pub label_font: LabelFont,
+    /// The fill of a push button at rest, enabled or not: a step off the
+    /// surfaces buttons sit on ([`Theme::background`], [`Theme::raised`]),
+    /// so a flat button still reads as a shape to press. The pointer over
+    /// it tints it toward [`Theme::foreground`].
+    pub control: Rgb,
     /// The color of the text cursor: a field's or an editor's caret, and a
     /// cell grid's cursor.
     pub cursor: Rgb,
@@ -213,6 +218,8 @@ pub enum ThemeToken {
     Background,
     /// [`Theme::border`].
     Border,
+    /// [`Theme::control`].
+    Control,
     /// [`Theme::cursor`].
     Cursor,
     /// [`Theme::cursor_line`].
@@ -374,6 +381,7 @@ impl Theme {
             background: DARK_BACKGROUND,
             background_alpha: u8::MAX,
             border: Rgb::new(0x45, 0x47, 0x5a),
+            control: Rgb::new(0x3a, 0x3c, 0x52),
             label_font: LabelFont::Proportional,
             cursor: DARK_CURSOR,
             cursor_line: Rgb::new(0x2a, 0x2b, 0x3c),
@@ -412,6 +420,7 @@ impl Theme {
             background: LIGHT_BACKGROUND,
             background_alpha: u8::MAX,
             border: Rgb::new(0xbc, 0xc0, 0xcc),
+            control: Rgb::new(0xe6, 0xe9, 0xef),
             label_font: LabelFont::Proportional,
             cursor: LIGHT_CURSOR,
             cursor_line: Rgb::new(0xe6, 0xe9, 0xef),
@@ -459,6 +468,7 @@ impl Theme {
             ThemeToken::Accent => self.accent,
             ThemeToken::Background => self.background,
             ThemeToken::Border => self.border,
+            ThemeToken::Control => self.control,
             ThemeToken::Cursor => self.cursor,
             ThemeToken::CursorLine => self.cursor_line,
             ThemeToken::Danger => self.danger,

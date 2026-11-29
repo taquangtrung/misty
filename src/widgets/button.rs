@@ -765,12 +765,12 @@ impl ButtonFace<'_> {
         match (self.enabled, self.variant) {
             (false, ButtonVariant::Ghost) => (None, theme.muted),
             (false, ButtonVariant::Danger | ButtonVariant::Default | ButtonVariant::Primary) => {
-                (Some(theme.hover), theme.muted)
+                (Some(theme.control), theme.muted)
             }
             (true, ButtonVariant::Default | ButtonVariant::Ghost) if self.active => {
                 (Some(theme.hover), theme.foreground)
             }
-            (true, ButtonVariant::Default) => (Some(theme.hover), theme.foreground),
+            (true, ButtonVariant::Default) => (Some(theme.control), theme.foreground),
             (true, ButtonVariant::Ghost) => {
                 let ink = match self.tone {
                     Some(ThemeToken::Muted) if lit => theme.foreground,
@@ -1201,6 +1201,28 @@ mod tests {
             snapshot.pixel(x, y),
             theme.background,
             "a ghost under the pointer is filled"
+        );
+    }
+
+    #[test]
+    fn test_a_plain_button_rests_on_the_control_fill_and_a_toggle_pressed_in_on_the_hover() {
+        let theme = Theme::dark();
+        assert_ne!(theme.control, theme.hover, "the two fills differ");
+        let plain = Button::new("Save");
+        assert_eq!(
+            plain.face().colors(&theme),
+            (Some(theme.control), theme.foreground)
+        );
+        let mut disabled = Button::new("Print").with_variant(ButtonVariant::Primary);
+        disabled.set_enabled(false);
+        assert_eq!(
+            disabled.face().colors(&theme),
+            (Some(theme.control), theme.muted)
+        );
+        let pressed_in = Button::new("Aa").toggle(true);
+        assert_eq!(
+            pressed_in.face().colors(&theme),
+            (Some(theme.hover), theme.foreground)
         );
     }
 

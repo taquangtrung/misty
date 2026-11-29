@@ -187,7 +187,7 @@ impl Theme {
     /// ```
     ///
     /// `base` is `"dark"` or `"light"`. The scalar colors are `accent`,
-    /// `background`, `border`, `cursor`, `cursor-line`, `danger`,
+    /// `background`, `border`, `control`, `cursor`, `cursor-line`, `danger`,
     /// `foreground`, `hover`, `match-text`, `muted`, `on-danger`, `raised`, `scrollbar`,
     /// `scrollbar-hover`, `search-current`, `search-match`, `selected-row`, `selection`,
     /// `surface`, and `warning` (a file that sets `selection` but not
@@ -505,6 +505,7 @@ fn scalar_slot<'a>(theme: &'a mut Theme, name: &str) -> Option<&'a mut Rgb> {
         "accent" => Some(&mut theme.accent),
         "background" => Some(&mut theme.background),
         "border" => Some(&mut theme.border),
+        "control" => Some(&mut theme.control),
         "cursor" => Some(&mut theme.cursor),
         "cursor-line" => Some(&mut theme.cursor_line),
         "danger" => Some(&mut theme.danger),
