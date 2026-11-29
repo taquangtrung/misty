@@ -1128,7 +1128,7 @@ impl<O, P> QuickPick<O, P> {
             false => QUIET_COLOR,
         };
         if !row.hint.is_empty() {
-            let hint = StyledText::plain(row.hint.as_str(), quiet);
+            let hint = highlighted(&row.hint, &shown.lit.hint, quiet);
             let hint_x = right - styled_label_width(frame, theme, &hint);
             let line = Rect::new(band.x, top, band.width, metrics.height);
             draw_styled_label(frame, theme, &hint, Point::new(hint_x, top), line);

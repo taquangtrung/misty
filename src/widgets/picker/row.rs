@@ -42,6 +42,8 @@ pub enum Field {
     Description,
     /// The second line.
     Detail,
+    /// The text at the line's right: a key chord.
+    Hint,
     /// The row's name, drawn first.
     Label,
 }
@@ -59,6 +61,8 @@ pub struct Highlights {
     pub description: Vec<usize>,
     /// In the detail.
     pub detail: Vec<usize>,
+    /// In the hint.
+    pub hint: Vec<usize>,
     /// In the label.
     pub label: Vec<usize>,
 }
@@ -125,6 +129,7 @@ impl Row {
         match field {
             Field::Description => &self.description,
             Field::Detail => &self.detail,
+            Field::Hint => &self.hint,
             Field::Label => &self.label,
         }
     }
@@ -139,6 +144,9 @@ impl MatchOn {
     pub const DESCRIPTION: Self = Self(1 << 1);
     /// A row's detail, the line under its label.
     pub const DETAIL: Self = Self(1 << 2);
+    /// A row's hint, at its line's right: the key chord a command palette
+    /// shows, so typing the chord finds the command.
+    pub const HINT: Self = Self(1 << 3);
     /// A row's label, its main text.
     pub const LABEL: Self = Self(1);
 
@@ -147,6 +155,7 @@ impl MatchOn {
         [
             (Self::LABEL, Field::Label),
             (Self::DESCRIPTION, Field::Description),
+            (Self::HINT, Field::Hint),
             (Self::DETAIL, Field::Detail),
         ]
         .into_iter()
@@ -174,6 +183,7 @@ impl Highlights {
         match field {
             Field::Description => &mut self.description,
             Field::Detail => &mut self.detail,
+            Field::Hint => &mut self.hint,
             Field::Label => &mut self.label,
         }
     }

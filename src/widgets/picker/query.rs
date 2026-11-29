@@ -700,6 +700,26 @@ mod tests {
     }
 
     #[test]
+    fn test_a_command_is_found_by_its_key_chord_in_the_hint() {
+        let command = row("Outline of This File").with_hint("C-S-o");
+        let on = MatchOn::LABEL | MatchOn::HINT;
+        let (_, lit) = Query::parse("c-s-o").score_row(&command, on).unwrap();
+        assert_eq!(lit.hint, [0, 1, 2, 3, 4]);
+        assert!(lit.label.is_empty());
+        assert!(
+            Query::parse("outline c-s")
+                .score_row(&command, on)
+                .is_some()
+        );
+        assert!(
+            Query::parse("c-s-o")
+                .score_row(&command, MatchOn::LABEL)
+                .is_none(),
+            "only where the hint is matched"
+        );
+    }
+
+    #[test]
     fn test_a_prepared_row_scores_as_the_row_does() {
         let cases = [
             ("Split Vertical", "split vertical"),

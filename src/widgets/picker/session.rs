@@ -1174,6 +1174,7 @@ fn merged(a: &Highlights, b: Highlights) -> Highlights {
     Highlights {
         description: join(&a.description, b.description),
         detail: join(&a.detail, b.detail),
+        hint: join(&a.hint, b.hint),
         label: join(&a.label, b.label),
     }
 }
