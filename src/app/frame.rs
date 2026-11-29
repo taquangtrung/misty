@@ -4,6 +4,7 @@
 //!
 //! [`Application::render`]: crate::Application::render
 
+use std::mem;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
@@ -726,6 +727,27 @@ impl Frame {
         self.in_overlay = was_in_overlay;
     }
 
+    /// Runs `draw` as its own overlay layer: base draws inside `draw` land
+    /// on the overlay first, and any nested [`Frame::overlay`] draws (such
+    /// as a control's open dropdown) are appended on top once `draw`
+    /// finishes, unclipped by any [`Frame::clipped`] inside `draw`.
+    pub(crate) fn overlay_layer(&mut self, draw: impl FnOnce(&mut Frame)) {
+        let mut layer_base = DrawList::default();
+        let mut layer_popups = DrawList::default();
+        layer_base.set_transform(self.transform);
+        layer_popups.set_transform(self.transform);
+        let outer_draw = mem::replace(&mut self.draw, layer_base);
+        let outer_overlay = mem::replace(&mut self.overlay, layer_popups);
+        let was_in_overlay = self.in_overlay;
+        self.in_overlay = false;
+        draw(self);
+        self.in_overlay = was_in_overlay;
+        let layer_base = mem::replace(&mut self.draw, outer_draw);
+        let layer_popups = mem::replace(&mut self.overlay, outer_overlay);
+        self.overlay.append(layer_base);
+        self.overlay.append(layer_popups);
+    }
+
     /// Fills the area inside `path` with `paint` (a theme color, or a
     /// [`LinearGradient`](crate::LinearGradient)), its edges antialiased,
     /// moved by the transforms of the [`Frame::with_transform`] calls it
@@ -1413,5 +1435,27 @@ mod tests {
             .zip(expected)
             .all(|(found, expected)| (found - expected).abs() < 1e-3);
         assert!(close, "{found:?}");
+    }
+
+    #[test]
+    fn test_overlay_layer_paints_nested_popups_above_later_siblings_and_unclipped() {
+        let mut frame = offscreen::plain_frame(SIDE, SIDE);
+        let clip = Rect::new(0.0, 0.0, 40.0, 40.0);
+        let popup = Rect::new(10.0, 10.0, 60.0, 60.0);
+        let sibling = Rect::new(5.0, 5.0, 20.0, 20.0);
+        frame.overlay_layer(|frame| {
+            frame.clipped(clip, |frame| {
+                frame.overlay(|frame| frame.fill_rect(popup, Rgba::rgb(255, 0, 0)));
+            });
+            frame.fill_rect(sibling, INK);
+        });
+        let fills = frame.overlay.fills();
+        assert_eq!(fills.len(), 2);
+        assert_eq!(fills[0].rect, sibling, "sibling draws in the layer base");
+        assert_eq!(fills[1].rect, popup, "nested overlay draws above siblings");
+        assert_eq!(
+            fills[1].clip, None,
+            "nested overlay is not clipped by the layer's scroll viewport"
+        );
     }
 }

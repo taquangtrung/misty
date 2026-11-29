@@ -555,6 +555,17 @@ impl DrawList {
         self.order.push(DrawKind::Text);
     }
 
+    /// Appends every draw in `other` after this list's, preserving `other`'s
+    /// draw order.
+    pub(crate) fn append(&mut self, mut other: Self) {
+        self.decorations.append(&mut other.decorations);
+        self.fills.append(&mut other.fills);
+        self.order.append(&mut other.order);
+        self.paths.append(&mut other.paths);
+        self.pictures.append(&mut other.pictures);
+        self.text.append(&mut other.text);
+    }
+
     /// This list with each transformed text segment replaced, in its
     /// place in paint order, by the picture `picture` makes of it, or left
     /// out when it makes none; `None` when no segment is transformed, for

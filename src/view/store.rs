@@ -553,10 +553,10 @@ impl Store {
                 self.contexts_covered = self.contexts.len();
                 self.drops_covered = self.drops.len();
             }
-            frame.overlay(|frame| {
-                if backdrop {
-                    draw_backdrop(frame, bounds, theme);
-                }
+            if backdrop {
+                draw_backdrop(frame, bounds, theme);
+            }
+            frame.overlay_layer(|frame| {
                 if entered {
                     self.focus.enter(root.id, bounds);
                 }
@@ -3079,7 +3079,9 @@ mod tests {
     use crate::render::paragraph::Paragraph;
     use crate::testing::{TreeWindow, access_tree};
     use crate::view::bars::{split, tab, tab_strip, title_bar};
-    use crate::view::controls::{button, checkbox, icon_button, progress, slider, text_field};
+    use crate::view::controls::{
+        button, checkbox, icon_button, progress, select, slider, text_field,
+    };
     use crate::view::custom::canvas;
     use crate::view::data::list;
     use crate::view::element::{column, field, form, heading, overlay, row, text};
@@ -4656,5 +4658,37 @@ mod tests {
         });
         window.about_to_wait();
         assert_eq!(window.app().notifier.toasts().iter().count(), 0, "expired");
+    }
+
+    #[test]
+    fn test_a_select_popup_inside_an_overlay_draws_above_later_buttons() {
+        const CHOICES: [(u8, &str); 3] = [(0, "Alpha"), (1, "Beta"), (2, "Gamma")];
+        let mut window = window(400, |probe| {
+            let chosen = probe.chosen.unwrap_or(0);
+            let body = column([
+                form([field(
+                    "Choice",
+                    select(&CHOICES, &chosen)
+                        .on_change(|probe: &mut Probe, value| probe.chosen = Some(value)),
+                )])
+                .scroll(),
+                button("Apply").into(),
+            ]);
+            column([text("under").monospace().into()]).overlay(overlay(body).modal())
+        });
+        window.click(Role::ComboBox, "Choice");
+        let texts = window.drawn_text();
+        let button_pos = texts
+            .iter()
+            .position(|label| label == "Apply")
+            .expect("the button in the overlay");
+        let popup_pos = texts
+            .iter()
+            .position(|label| label == "Gamma")
+            .expect("the open select popup option");
+        assert!(
+            popup_pos > button_pos,
+            "select popup draws after later controls in the overlay: {texts:?}"
+        );
     }
 }
