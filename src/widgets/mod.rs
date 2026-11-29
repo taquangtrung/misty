@@ -10,6 +10,7 @@ pub(crate) mod band;
 pub(crate) mod breadcrumb;
 pub(crate) mod button;
 pub(crate) mod checkbox;
+pub(crate) mod close_button;
 pub(crate) mod code_view;
 pub(crate) mod color_field;
 pub(crate) mod command;

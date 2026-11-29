@@ -11,16 +11,23 @@
 //! app gives a place it is centered, [`Floating::size`] in size.
 //!
 //! The body takes the room under the header; make it scroll
-//! ([`Element::scroll`]) when it may not fit.
+//! ([`Element::scroll`]) when it may not fit. [`Floating::on_close`] puts
+//! a close button at the header's right.
 
 use std::rc::Rc;
 
+use super::super::app::access::AccessAction;
+use super::super::app::focus::FocusId;
+use super::super::app::frame::Frame;
+use super::super::app::widget::Widget;
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
-use super::super::base::theme::{ControlSize, ThemeToken};
+use super::super::base::theme::{ControlSize, Theme, ThemeToken};
 use super::super::render::layout::Align;
-use super::controls::Callback;
-use super::element::{Element, column, row, text};
+use super::super::widgets::close_button::{CloseButton, CloseButtonResponse};
+use super::controls::{Callback, call};
+use super::element::{Element, Kind, column, row, text};
+use super::node::{Call, Drawn, Spec};
 use super::page::divider;
 use super::props::{Extent, PointerDrag, Space};
 
@@ -41,6 +48,9 @@ const DEFAULT_MIN_SIZE: (f32, f32) = (160.0, 96.0);
 /// The blank cells left and right of the header's title.
 const TITLE_INSET_CELLS: f32 = 1.0;
 
+/// The width of the header's close button, in cell columns.
+const CLOSE_CELLS: f32 = 3.0;
+
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -52,6 +62,8 @@ pub struct Floating<'a, A> {
     body: Element<'a, A>,
     /// The smallest it is resized to, in logical pixels.
     min_size: (f32, f32),
+    /// What its close button runs, if it has one.
+    on_close: Option<Callback<A, ()>>,
     /// What a move or a resize runs, with the new place.
     on_place: Option<Callback<A, Rect>>,
     /// Where the app put it, if it did.
@@ -60,6 +72,12 @@ pub struct Floating<'a, A> {
     size: (f32, f32),
     /// What its header says.
     title: &'a str,
+}
+
+/// A panel's close button as an element.
+struct Close<A> {
+    /// What pressing it runs.
+    on_close: Callback<A, ()>,
 }
 
 /// What dragging a part of a panel does.
@@ -110,6 +128,16 @@ impl<A> Floating<'_, A> {
         }
     }
 
+    /// What runs on the app's state when the user presses the close
+    /// button this puts at the header's right: close the panel. Without
+    /// one the header has no close button.
+    pub fn on_close(self, apply: impl Fn(&mut A) + 'static) -> Self {
+        Self {
+            on_close: Some(Rc::new(move |app: &mut A, ()| apply(app))),
+            ..self
+        }
+    }
+
     /// What runs on the app's state, with the panel's new place, on each
     /// move of the pointer dragging its header or an edge: store it and
     /// hand it to [`Floating::place`]. Without one the panel stays put.
@@ -126,6 +154,7 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
         let Floating {
             body,
             min_size,
+            on_close,
             on_place,
             place,
             size,
@@ -151,7 +180,12 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
             across(Sides::TOP),
             corner(Sides::TOP_RIGHT),
         ]);
-        let header = row([text(title).muted().into()]).padding(TITLE_INSET_CELLS, 0.0);
+        let title = Element::from(text(title).muted()).grow(1.0);
+        let close = on_close.map(|on_close| {
+            Element::new(Kind::Control(Box::new(Close { on_close })))
+                .width(Extent::Cells(CLOSE_CELLS))
+        });
+        let header = row([title].into_iter().chain(close)).padding(TITLE_INSET_CELLS, 0.0);
         let header = grab(
             header.bar_inset(ControlSize::Regular),
             Handle::Header,
@@ -191,6 +225,49 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
             ]),
             None => column([filler(), tight_row([filler(), boxed, filler()]), filler()]),
         }
+    }
+}
+
+// ========================================================================
+// Close Implementations
+// ========================================================================
+
+impl<A: 'static> Spec<A> for Close<A> {
+    type Widget = CloseButton;
+
+    const KIND: &'static str = "close_button";
+
+    fn create(&self) -> CloseButton {
+        CloseButton::default()
+    }
+
+    fn props<'b>(&'b self, _name: Option<&'b str>) {}
+
+    fn call(&self, (): ()) -> Option<Call<A>> {
+        call(Some(&self.on_close), ())
+    }
+
+    fn draw(
+        &self,
+        widget: &mut CloseButton,
+        frame: &mut Frame,
+        rect: Rect,
+        theme: &Theme,
+    ) -> Drawn {
+        widget.draw(frame, rect, theme).into()
+    }
+
+    fn describe(&self, widget: &CloseButton, frame: &mut Frame, id: FocusId) {
+        widget.access(frame, id);
+    }
+
+    fn act(
+        &self,
+        widget: &mut CloseButton,
+        id: FocusId,
+        action: AccessAction,
+    ) -> Option<CloseButtonResponse> {
+        Some(widget.access_action(id, action))
     }
 }
 
@@ -261,6 +338,7 @@ pub fn floating<'a, A>(title: &'a str, body: impl Into<Element<'a, A>>) -> Float
     Floating {
         body: body.into(),
         min_size: DEFAULT_MIN_SIZE,
+        on_close: None,
         on_place: None,
         place: None,
         size: DEFAULT_SIZE,
@@ -371,14 +449,17 @@ fn hold(value: f32, low: f32, high: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use accesskit::Role;
+
     use super::*;
-    use crate::base::theme::Theme;
     use crate::testing::TreeWindow;
     use crate::view::overlay;
     use crate::{App, Element, Input, WindowId};
 
     /// An app showing one panel over its window, its place its own.
     struct Probe {
+        /// How many times its close button was pressed.
+        closed: usize,
         /// Where the panel is, once moved.
         place: Option<Rect>,
         /// The colors it is drawn in.
@@ -391,7 +472,8 @@ mod tests {
                 .place(self.place)
                 .size(200.0, 100.0)
                 .min_size(120.0, 80.0)
-                .on_place(|probe: &mut Self, place| probe.place = Some(place));
+                .on_place(|probe: &mut Self, place| probe.place = Some(place))
+                .on_close(|probe: &mut Self| probe.closed += 1);
             column(Vec::new()).grow(1.0).overlay(overlay(panel).modal())
         }
 
@@ -403,6 +485,7 @@ mod tests {
     /// A window 400 by 300 pixels showing the panel, `place` its place.
     fn window(place: Option<Rect>) -> TreeWindow<Probe> {
         let probe = Probe {
+            closed: 0,
             place,
             theme: Theme::dark(),
         };
@@ -472,5 +555,17 @@ mod tests {
         assert_eq!(window.window().cursor(), Some(CursorIcon::NwseResize));
         window.send(&Input::PointerMoved(Point::new(140.0, 120.0)));
         assert_eq!(window.window().cursor(), Some(CursorIcon::Default));
+    }
+
+    #[test]
+    fn test_the_close_button_is_named_by_the_theme_and_a_click_closes() {
+        let mut window = window(Some(Rect::new(40.0, 50.0, 200.0, 100.0)));
+        let close = Theme::dark().strings.close.to_string();
+        window.click(Role::Button, &close);
+        assert_eq!(window.app().closed, 1);
+        assert_eq!(
+            window.app().place,
+            Some(Rect::new(40.0, 50.0, 200.0, 100.0))
+        );
     }
 }
