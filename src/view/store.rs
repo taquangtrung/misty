@@ -81,7 +81,7 @@ use super::super::widgets::tooltip::Tooltip;
 use super::app::{App, AppCx, Asks};
 use super::bars::SplitBox;
 use super::controls::{Callback, call};
-use super::element::{Direction, Element, Kind, Lazy, MenuRequest, Overlay, Text};
+use super::element::{Direction, Element, Kind, LayerKeys, Lazy, MenuRequest, Overlay, Text};
 use super::embed::ScrollStep;
 use super::host::{Host, WindowHost};
 use super::node::{Call, ControlDrag, MovingDrag, Node, Stored, layer_id, over_id};
@@ -271,11 +271,11 @@ struct Tree<'a, A> {
     /// The elements.
     flat: Vec<Flat<'a, A>>,
     /// The layers over the base tree, in the order they are drawn.
-    layers: Vec<Layer>,
+    layers: Vec<Layer<A>>,
 }
 
 /// A layer over the base tree, as flattened.
-struct Layer {
+struct Layer<A> {
     /// The index past its last element.
     end: usize,
     /// Whether the keys its elements leave go on to the app while it is
@@ -283,6 +283,8 @@ struct Layer {
     keys_to_app: bool,
     /// Whether it keeps the keyboard and the pointer while it shows.
     modal: bool,
+    /// What it does with the keys its elements leave.
+    on_key: Option<LayerKeys<A>>,
     /// The index of its root element.
     root: usize,
 }
@@ -363,6 +365,8 @@ struct Shape<'a> {
     label_font: bool,
     /// The direction.
     direction: Direction,
+    /// Which children open a group under a heading, for a form.
+    headings: Vec<bool>,
     /// Each child's label, for a form.
     labels: Vec<&'a str>,
     /// The rows a lazy column holds of all it has, if it is one.
@@ -894,7 +898,22 @@ impl Store {
                 }
             }
             let request = self.context_request(&tree, &places, input, route);
-            let took_key = request.is_some_and(|(_, request)| request.by_key);
+            let mut took_key = request.is_some_and(|(_, request)| request.by_key);
+            // The innermost modal layer may take a key its elements left.
+            if let Input::Key(key) = input
+                && !took_key
+                && route == Route::Trapped
+                && let Some(apply) = self.traps.last().and_then(|trap| {
+                    let layer = tree
+                        .layers
+                        .iter()
+                        .find(|layer| flat[layer.root].id == *trap)?;
+                    (layer.on_key.as_ref()?)(*key, self.area, scale)
+                })
+            {
+                calls.push(apply);
+                took_key = true;
+            }
             if let Some((index, request)) = request {
                 calls.extend(call(tree.flat[index].context.as_ref(), request));
             }
@@ -1575,8 +1594,7 @@ impl Store {
                 }
                 FlatKind::Control(control) => control.natural_width(frame, theme),
                 FlatKind::Container(shape) if shape.label_font => shape
-                    .labels
-                    .iter()
+                    .field_labels()
                     .map(|label| label::label_width(frame, theme, label))
                     .reduce(f32::max),
                 FlatKind::Container(_) | FlatKind::Split(_) | FlatKind::Text(_) => None,
@@ -1990,7 +2008,12 @@ impl Store {
                 for (place, child) in node.children.iter().enumerate() {
                     if let Some(label) = shape.labels.get(place) {
                         let row = rects.get(flat.len() + child);
-                        draw_label(frame, label, row, (width, shape.label_font), theme);
+                        match shape.headings.get(place).copied().unwrap_or(false) {
+                            true => draw_heading(frame, label, row, shape.label_font, theme),
+                            false => {
+                                draw_label(frame, label, row, (width, shape.label_font), theme)
+                            }
+                        }
                     }
                     self.paint(flat, *child, rects, frame, theme, room, scroll, reveal);
                 }
@@ -2062,7 +2085,10 @@ impl Store {
             for (place, child) in node.children.iter().enumerate() {
                 if let Some(label) = shape.labels.get(place) {
                     let row = rects.get(flat.len() + child);
-                    draw_label(frame, label, row, (width, shape.label_font), theme);
+                    match shape.headings.get(place).copied().unwrap_or(false) {
+                        true => draw_heading(frame, label, row, shape.label_font, theme),
+                        false => draw_label(frame, label, row, (width, shape.label_font), theme),
+                    }
                 }
                 self.paint(
                     flat,
@@ -2365,6 +2391,22 @@ impl Place {
 }
 
 // ========================================================================
+// Shape Implementations
+// ========================================================================
+
+impl<'a> Shape<'a> {
+    /// The labels of a form's fields, its headings left out: what its
+    /// label column is as wide as.
+    fn field_labels(&self) -> impl Iterator<Item = &'a str> + '_ {
+        self.labels
+            .iter()
+            .enumerate()
+            .filter(|(place, _)| !self.headings.get(*place).copied().unwrap_or(false))
+            .map(|(_, label)| *label)
+    }
+}
+
+// ========================================================================
 // Rects Implementations
 // ========================================================================
 
@@ -2444,6 +2486,7 @@ fn flatten<'a, A>(
             end: flat.len(),
             keys_to_app: layer.keys_to_app && layer.modal,
             modal: layer.modal,
+            on_key: layer.on_key.filter(|_| layer.modal),
             root,
         });
     }
@@ -2477,6 +2520,7 @@ fn push_flat<'a, A>(
                 bars_in_padding: container.bars_in_padding,
                 label_font: container.label_font,
                 direction: container.direction,
+                headings: container.headings,
                 labels: container.labels,
                 lazy: None,
                 scroll: container.scroll,
@@ -2570,6 +2614,7 @@ fn lazy_rows<'a, A>(
         bars_in_padding: false,
         label_font: false,
         direction: Direction::Column,
+        headings: Vec::new(),
         labels: Vec::new(),
         lazy: Some(LazyShape {
             count,
@@ -2709,12 +2754,7 @@ fn kind_name<A>(kind: &FlatKind<'_, A>) -> &'static str {
 /// How wide the label column of the cell-grid form `shape` is with
 /// `metrics`: its widest label and the gap after it.
 fn cell_label_width(shape: &Shape<'_>, metrics: CellMetrics) -> f32 {
-    let widest = shape
-        .labels
-        .iter()
-        .map(|label| text::width(label))
-        .max()
-        .unwrap_or(0);
+    let widest = shape.field_labels().map(text::width).max().unwrap_or(0);
     (widest as f32 + LABEL_GAP) * metrics.width
 }
 
@@ -2741,6 +2781,23 @@ fn draw_label(
         return;
     }
     let text = StyledText::plain(label, ThemeToken::Muted.into());
+    frame.draw_text(&text, Point::new(row.x, y), clip, theme);
+}
+
+/// Draws a form's heading `title` in the text color at the foot of its
+/// `row`, as wide as the row: in the label font when `in_label_font`, else
+/// on the cell grid.
+fn draw_heading(frame: &mut Frame, title: &str, row: Rect, in_label_font: bool, theme: &Theme) {
+    let metrics = frame.cell_metrics();
+    let y = (row.y + row.height - metrics.height).round();
+    let clip = Rect::new(row.x, y, row.width, metrics.height);
+    if in_label_font {
+        frame.clipped(clip, |frame| {
+            label::draw_label(frame, theme, title, Point::new(row.x, y), theme.foreground);
+        });
+        return;
+    }
+    let text = StyledText::plain(title, ThemeToken::Foreground.into());
     frame.draw_text(&text, Point::new(row.x, y), clip, theme);
 }
 
@@ -3025,7 +3082,7 @@ mod tests {
     use crate::view::controls::{button, checkbox, icon_button, progress, slider, text_field};
     use crate::view::custom::canvas;
     use crate::view::data::list;
-    use crate::view::element::{column, field, form, overlay, row, text};
+    use crate::view::element::{column, field, form, heading, overlay, row, text};
     use crate::view::popups::{ToastCards, confirm, context_menu, dialog, menu, toasts, which_key};
     use crate::view::props::PointerDrag;
     use crate::widgets::button::ButtonVariant;
@@ -3966,6 +4023,40 @@ mod tests {
             field_x(&in_label_font),
             field_x(&plain),
             "measured in the UI font"
+        );
+    }
+
+    #[test]
+    fn test_a_form_heading_is_shown_without_widening_the_label_column_and_sets_its_group_apart() {
+        let window = window(200, |probe| {
+            column([form([
+                heading("A heading far wider than any label"),
+                field("Name", name_field(probe)),
+            ])])
+        });
+        let tree = access_tree(window.frame(), "t");
+        let (_, input) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::TextInput)
+            .expect("the field is described");
+        let bounds = input.bounds().expect("bounds");
+        let metrics = window.frame().cell_metrics();
+        assert_eq!(
+            bounds.x0,
+            f64::from((4.0 + LABEL_GAP) * metrics.width),
+            "the column as wide as \"Name\" alone"
+        );
+        assert!(
+            bounds.y0 >= f64::from(2.0 * metrics.height),
+            "the field under the heading's two rows"
+        );
+        let drawn = window.drawn_text();
+        assert!(
+            drawn
+                .iter()
+                .any(|text| text.contains("A heading far wider")),
+            "{drawn:?}"
         );
     }
 

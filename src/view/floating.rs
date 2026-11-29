@@ -1,7 +1,10 @@
 //! [`floating`]: a box over the window holding any elements, which the
 //! user moves by its header and resizes by its edges and corners: a print
-//! dialog, an inspector. Put it in an [`overlay`](crate::view::overlay),
-//! modal or not.
+//! dialog, an inspector. Made into an [`Overlay`] it is a modal dialog
+//! that takes the keys its elements leave: Esc closes it
+//! ([`Floating::on_close`]), Alt and an arrow move it a step, and
+//! Alt+Shift and an arrow move its right or bottom edge a step. Made into
+//! an [`Element`] it is a plain box, for a layer the app builds itself.
 //!
 //! Its place is the app's, in logical pixels from the top left of the
 //! area the window's tree is drawn in: [`Floating::place`] puts it there,
@@ -12,7 +15,10 @@
 //!
 //! The body takes the room under the header; make it scroll
 //! ([`Element::scroll`]) when it may not fit. [`Floating::on_close`] puts
-//! a close button at the header's right.
+//! a close button at the header's right. [`Floating::action`] adds buttons
+//! to a footer under the body, at its right in the order added (the main
+//! action last, as desktops place it), and [`Floating::footer`] puts the
+//! app's own elements at its left.
 
 use std::rc::Rc;
 
@@ -22,11 +28,12 @@ use super::super::app::frame::Frame;
 use super::super::app::widget::Widget;
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
+use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::theme::{ControlSize, Theme, ThemeToken};
 use super::super::render::layout::Align;
 use super::super::widgets::close_button::{CloseButton, CloseButtonResponse};
 use super::controls::{Callback, call};
-use super::element::{Element, Kind, column, row, text};
+use super::element::{Element, Kind, Overlay, column, overlay, row, text};
 use super::node::{Call, Drawn, Spec};
 use super::page::divider;
 use super::props::{Extent, PointerDrag, Space};
@@ -51,6 +58,15 @@ const TITLE_INSET_CELLS: f32 = 1.0;
 /// The width of the header's close button, in cell columns.
 const CLOSE_CELLS: f32 = 3.0;
 
+/// The blank rows above and below the footer, and the cell columns
+/// between its parts.
+const FOOTER_ROWS: f32 = 0.5;
+const FOOTER_GAP_CELLS: f32 = 1.0;
+
+/// How far Alt and an arrow move a panel, or Alt+Shift and an arrow its
+/// edge, in logical pixels.
+const KEY_STEP: f32 = 16.0;
+
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -58,8 +74,12 @@ const CLOSE_CELLS: f32 = 3.0;
 /// A box over the window that the user moves and resizes, made by
 /// [`floating`].
 pub struct Floating<'a, A> {
+    /// The buttons at its footer's right, in order.
+    actions: Vec<Element<'a, A>>,
     /// What it holds under its header.
     body: Element<'a, A>,
+    /// The app's elements at its footer's left, if any.
+    footer: Option<Element<'a, A>>,
     /// The smallest it is resized to, in logical pixels.
     min_size: (f32, f32),
     /// What its close button runs, if it has one.
@@ -102,7 +122,7 @@ struct Sides {
 // Floating Implementations
 // ========================================================================
 
-impl<A> Floating<'_, A> {
+impl<'a, A> Floating<'a, A> {
     /// The panel at `place`, in logical pixels from the area's top left:
     /// where the app stored the last [`Floating::on_place`]. `None`
     /// centers it.
@@ -138,9 +158,26 @@ impl<A> Floating<'_, A> {
         }
     }
 
+    /// The panel with `button` at its footer's right, after those added
+    /// before: add the main action last.
+    pub fn action(mut self, button: impl Into<Element<'a, A>>) -> Self {
+        self.actions.push(button.into());
+        self
+    }
+
+    /// The panel with `element` at its footer's left, taking the room the
+    /// actions leave: a field, a note.
+    pub fn footer(self, element: impl Into<Element<'a, A>>) -> Self {
+        Self {
+            footer: Some(element.into()),
+            ..self
+        }
+    }
+
     /// What runs on the app's state, with the panel's new place, on each
-    /// move of the pointer dragging its header or an edge: store it and
-    /// hand it to [`Floating::place`]. Without one the panel stays put.
+    /// move of the pointer dragging its header or an edge, and each key
+    /// moving or resizing it: store it and hand it to [`Floating::place`].
+    /// Without one the panel stays put.
     pub fn on_place(self, apply: impl Fn(&mut A, Rect) + 'static) -> Self {
         Self {
             on_place: Some(Rc::new(apply)),
@@ -152,7 +189,9 @@ impl<A> Floating<'_, A> {
 impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
     fn from(panel: Floating<'a, A>) -> Self {
         let Floating {
+            actions,
             body,
+            footer,
             min_size,
             on_close,
             on_place,
@@ -194,9 +233,18 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
             min_size,
             &on_place,
         );
+        let footer = (footer.is_some() || !actions.is_empty()).then(|| {
+            let start = footer.unwrap_or_else(|| column(Vec::new()));
+            row([start.grow(1.0)].into_iter().chain(actions))
+                .gap(Space::Cells(FOOTER_GAP_CELLS))
+                .padding(TITLE_INSET_CELLS, FOOTER_ROWS)
+        });
+        let inside = [header, divider(), body.grow(1.0)]
+            .into_iter()
+            .chain(footer.into_iter().flat_map(|footer| [divider(), footer]));
         let middle = tight_row([
             down(Sides::LEFT),
-            column([header, divider(), body.grow(1.0)]).grow(1.0),
+            column(inside).grow(1.0),
             down(Sides::RIGHT),
         ])
         .align(Align::Stretch);
@@ -225,6 +273,29 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
             ]),
             None => column([filler(), tight_row([filler(), boxed, filler()]), filler()]),
         }
+    }
+}
+
+impl<'a, A: 'static> From<Floating<'a, A>> for Overlay<'a, A> {
+    fn from(panel: Floating<'a, A>) -> Self {
+        let (on_close, on_place) = (panel.on_close.clone(), panel.on_place.clone());
+        let (place, size, min_size) = (panel.place, panel.size, panel.min_size);
+        let size = place.map_or(size, |place| (place.width, place.height));
+        let on_key = move |key: Key, area: Rect, scale: f64| -> Option<Call<A>> {
+            if key == Key::new(KeyCode::Esc, Mods::NONE) {
+                let on_close = on_close.clone()?;
+                return Some(Box::new(move |app: &mut A| on_close(app, ())));
+            }
+            let on_place = on_place.clone()?;
+            let scale = scale as f32;
+            let area = Rect::new(0.0, 0.0, area.width / scale, area.height / scale);
+            let current = place.unwrap_or_else(|| centered(area, size));
+            let stepped = stepped(current, key, area, min_size)?;
+            Some(Box::new(move |app: &mut A| on_place(app, stepped)))
+        };
+        let mut layer = overlay(Element::from(panel)).modal();
+        layer.on_key = Some(Rc::new(on_key));
+        layer
     }
 }
 
@@ -338,6 +409,8 @@ pub fn floating<'a, A>(title: &'a str, body: impl Into<Element<'a, A>>) -> Float
     Floating {
         body: body.into(),
         min_size: DEFAULT_MIN_SIZE,
+        actions: Vec::new(),
+        footer: None,
         on_close: None,
         on_place: None,
         place: None,
@@ -437,6 +510,46 @@ fn dragged(
     Rect::new(left, top, right - left, bottom - top)
 }
 
+/// Where `key` takes a panel at `current` inside `area`: Alt and an arrow
+/// move it a step that way, Alt+Shift and an arrow move its right or
+/// bottom edge a step, held inside the area and to `min_size`. `None` for
+/// any other key.
+fn stepped(
+    current: Rect,
+    key: Key,
+    area: Rect,
+    (min_width, min_height): (f32, f32),
+) -> Option<Rect> {
+    let (dx, dy) = match key.code {
+        KeyCode::Down => (0.0, KEY_STEP),
+        KeyCode::Left => (-KEY_STEP, 0.0),
+        KeyCode::Right => (KEY_STEP, 0.0),
+        KeyCode::Up => (0.0, -KEY_STEP),
+        _ => return None,
+    };
+    let Rect {
+        x,
+        y,
+        width,
+        height,
+    } = current;
+    match key.mods {
+        Mods::ALT => Some(Rect::new(
+            hold(x + dx, 0.0, area.width - width),
+            hold(y + dy, 0.0, area.height - height),
+            width,
+            height,
+        )),
+        mods if mods == Mods::ALT | Mods::SHIFT => Some(Rect::new(
+            x,
+            y,
+            hold(width + dx, min_width, area.width - x),
+            hold(height + dy, min_height, area.height - y),
+        )),
+        _ => None,
+    }
+}
+
 /// `value` no larger than `high`, then no smaller than `low`: `low` wins
 /// when they cross, as when a panel is larger than its area.
 fn hold(value: f32, low: f32, high: f32) -> f32 {
@@ -453,12 +566,14 @@ mod tests {
 
     use super::*;
     use crate::testing::TreeWindow;
-    use crate::view::overlay;
+    use crate::view::button;
     use crate::{App, Element, Input, WindowId};
 
     /// An app showing one panel over its window, its place its own.
     struct Probe {
-        /// How many times its close button was pressed.
+        /// How many times its footer's button was pressed.
+        applied: usize,
+        /// How many times it was closed.
         closed: usize,
         /// Where the panel is, once moved.
         place: Option<Rect>,
@@ -473,8 +588,9 @@ mod tests {
                 .size(200.0, 100.0)
                 .min_size(120.0, 80.0)
                 .on_place(|probe: &mut Self, place| probe.place = Some(place))
-                .on_close(|probe: &mut Self| probe.closed += 1);
-            column(Vec::new()).grow(1.0).overlay(overlay(panel).modal())
+                .on_close(|probe: &mut Self| probe.closed += 1)
+                .action(button("Apply").on_click(|probe: &mut Self| probe.applied += 1));
+            column(Vec::new()).grow(1.0).overlay(panel)
         }
 
         fn theme(&self) -> &Theme {
@@ -485,6 +601,7 @@ mod tests {
     /// A window 400 by 300 pixels showing the panel, `place` its place.
     fn window(place: Option<Rect>) -> TreeWindow<Probe> {
         let probe = Probe {
+            applied: 0,
             closed: 0,
             place,
             theme: Theme::dark(),
@@ -567,5 +684,40 @@ mod tests {
             window.app().place,
             Some(Rect::new(40.0, 50.0, 200.0, 100.0))
         );
+    }
+
+    #[test]
+    fn test_esc_closes_a_panel_and_its_footer_button_runs() {
+        let mut window = window(Some(Rect::new(40.0, 50.0, 200.0, 100.0)));
+        window.click(Role::Button, "Apply");
+        assert_eq!(window.app().applied, 1);
+        window.press("<esc>");
+        assert_eq!(window.app().closed, 1);
+    }
+
+    #[test]
+    fn test_alt_arrows_move_a_panel_and_alt_shift_arrows_resize_it_inside_the_window() {
+        let mut window = window(None);
+        // Centered, the panel spans 100..300 across and 100..200 down.
+        window.press("M-<right>");
+        assert_eq!(
+            window.app().place,
+            Some(Rect::new(116.0, 100.0, 200.0, 100.0))
+        );
+        window.press("M-S-<down>");
+        assert_eq!(
+            window.app().place,
+            Some(Rect::new(116.0, 100.0, 200.0, 116.0))
+        );
+        window.press("M-S-<left> M-S-<left> M-S-<left> M-S-<left> M-S-<left> M-S-<left>");
+        assert_eq!(
+            window.app().place,
+            Some(Rect::new(116.0, 100.0, 120.0, 116.0)),
+            "no narrower than the least width"
+        );
+        for _ in 0..20 {
+            window.press("M-<up>");
+        }
+        assert_eq!(window.app().place.map(|place| place.y), Some(0.0));
     }
 }

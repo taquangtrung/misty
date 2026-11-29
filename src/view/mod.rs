@@ -123,7 +123,7 @@ pub use controls::{
 pub use custom::{Canvas, Custom, canvas, custom};
 pub use data::{Cells, Grid, List, Table, Tree, cells, icon_grid, list, table, tree_view};
 pub use element::{
-    Field, MenuRequest, Overlay, Text, bar, column, field, form, overlay, row, text,
+    Field, MenuRequest, Overlay, Text, bar, column, field, form, heading, overlay, row, text,
 };
 pub use embed::{HostedView, ScrollStep, ViewHost};
 pub use fields::{ColorField, KeyCapture, NamesField, color_field, key_capture, names_field};

@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
-use super::super::base::key::Mods;
+use super::super::base::key::{Key, Mods};
 use super::super::base::split::Axis;
 use super::super::base::styled::{Span, StyledText, TextColor, TextSize};
 use super::super::base::theme::{ControlSize, Emphasis, ThemeToken};
@@ -20,10 +20,18 @@ use super::super::render::layout::{Align, Justify};
 use super::super::widgets::drag::FileDropped;
 use super::controls::Callback;
 use super::lazy::LazySource;
-use super::node::Node;
+use super::node::{Call, Node};
 use super::props::{
     Corners, DragSource, DropTarget, ElementSize, Extent, Extras, PointerDrag, Press, Space,
 };
+
+// ========================================================================
+// Constants
+// ========================================================================
+
+/// How many cell rows tall a form's heading row is: a line and the room
+/// above it that sets its group apart.
+const HEADING_ROWS: f32 = 2.0;
 
 // ========================================================================
 // Data Structures
@@ -78,7 +86,15 @@ pub struct Overlay<'a, A> {
     pub(crate) keys_to_app: bool,
     /// Whether it keeps the keyboard and the pointer while it shows.
     pub(crate) modal: bool,
+    /// What it does with the keys its elements leave while it is the
+    /// innermost trap, before the app is offered them.
+    pub(crate) on_key: Option<LayerKeys<A>>,
 }
+
+/// What a modal layer does with a key its elements left, given the area
+/// it was drawn in and the display's scale factor: the call to run, or
+/// `None` to leave the key to the app.
+pub(crate) type LayerKeys<A> = Rc<dyn Fn(Key, Rect, f64) -> Option<Call<A>>>;
 
 /// Where a menu the user asked for opens, and how: what a right click
 /// or a menu button reports to the app (through
@@ -143,6 +159,9 @@ pub(crate) struct Container<'a, A> {
     pub(crate) children: Vec<Element<'a, A>>,
     /// How they are laid out.
     pub(crate) direction: Direction,
+    /// Which children open a group under a heading, for a form; none past
+    /// its end.
+    pub(crate) headings: Vec<bool>,
     /// Each child's label, for a form; empty otherwise.
     pub(crate) labels: Vec<&'a str>,
     /// Whether the container scrolls its children when they do not fit.
@@ -165,6 +184,8 @@ pub(crate) enum Direction {
 pub struct Field<'a, A> {
     /// The control.
     control: Element<'a, A>,
+    /// Whether it opens a group of fields, its label a heading.
+    heading: bool,
     /// What the label column says beside it.
     label: &'a str,
 }
@@ -740,6 +761,7 @@ impl<'a, A> Element<'a, A> {
             label_font: false,
             children,
             direction,
+            headings: Vec::new(),
             labels,
             scroll: false,
         }))
@@ -889,8 +911,8 @@ impl<'a> Text<'a> {
 
 impl<'a, A> Field<'a, A> {
     /// The label and the control.
-    fn into_parts(self) -> (&'a str, Element<'a, A>) {
-        (self.label, self.control)
+    fn into_parts(self) -> ((&'a str, bool), Element<'a, A>) {
+        ((self.label, self.heading), self.control)
     }
 }
 
@@ -939,8 +961,13 @@ pub fn bar<'a, A>(
 /// label is drawn by the form, muted, and also names the control for
 /// screen readers (a checkbox or a button keeps the name it shows).
 pub fn form<'a, A>(fields: impl IntoIterator<Item = Field<'a, A>>) -> Element<'a, A> {
-    let (labels, children) = fields.into_iter().map(Field::into_parts).unzip();
-    Element::container(Direction::Form, children, labels)
+    let (parts, children): (Vec<_>, _) = fields.into_iter().map(Field::into_parts).unzip();
+    let (labels, headings) = parts.into_iter().unzip();
+    let mut form = Element::container(Direction::Form, children, labels);
+    if let Kind::Container(container) = &mut form.kind {
+        container.headings = headings;
+    }
+    form
 }
 
 /// A row of a [`form`]: `control` beside `label`, which names it for
@@ -949,7 +976,20 @@ pub fn form<'a, A>(fields: impl IntoIterator<Item = Field<'a, A>>) -> Element<'a
 pub fn field<'a, A>(label: &'a str, control: impl Into<Element<'a, A>>) -> Field<'a, A> {
     Field {
         control: control.into(),
+        heading: false,
         label,
+    }
+}
+
+/// A row of a [`form`] opening a group of the fields after it: `title` in
+/// the text color, where field labels are muted, at the foot of a row a
+/// little taller than a line, so the group stands apart from the one
+/// above. It may run past the label column and does not widen it.
+pub fn heading<'a, A>(title: &'a str) -> Field<'a, A> {
+    Field {
+        control: column(Vec::new()).height(Extent::Cells(HEADING_ROWS)),
+        heading: true,
+        label: title,
     }
 }
 
@@ -961,6 +1001,7 @@ pub fn overlay<'a, A>(content: impl Into<Element<'a, A>>) -> Overlay<'a, A> {
         content: content.into(),
         keys_to_app: false,
         modal: false,
+        on_key: None,
     }
 }
 
