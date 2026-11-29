@@ -3856,8 +3856,9 @@ mod tests {
             window
                 .drawn_text()
                 .iter()
-                .any(|text| text == Severity::Warning.glyph()),
-            "the warning sign before the title: {:?}",
+                .any(|text| text.starts_with(Severity::Warning.glyph())
+                    && text.ends_with("Unsaved changes")),
+            "the warning sign leading the title: {:?}",
             window.drawn_text()
         );
         window.press("k");
@@ -3884,7 +3885,7 @@ mod tests {
             window
                 .drawn_text()
                 .iter()
-                .any(|text| text == Severity::Warning.glyph()),
+                .any(|text| text.starts_with(Severity::Warning.glyph())),
             "a destructive one warns"
         );
         for (key, chosen) in [

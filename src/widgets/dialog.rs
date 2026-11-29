@@ -41,13 +41,13 @@ use super::super::base::confirmation::{
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::notice::Severity;
-use super::super::base::styled::{Span, StyledText, TextColor};
+use super::super::base::styled::{Span, TextColor, TextSize};
 use super::super::base::theme::{ControlSize, Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::layout::{Align, Edges, Element, Justify, Length, Style};
 use super::super::render::paragraph::{Paragraph, ParagraphLayout};
 use super::button::{ButtonFace, ButtonVariant};
-use super::label::{draw_label, draw_styled_label, label_width};
+use super::label::label_width;
 use super::popup::{Popup, draw_backdrop};
 
 // ========================================================================
@@ -58,22 +58,42 @@ use super::popup::{Popup, draw_backdrop};
 /// buttons' count from 0.
 const PARAGRAPH_NODES: u64 = 1 << 32;
 
-/// The widest the dialog grows, in cells.
-const MAX_COLS: usize = 64;
+/// The widest the dialog grows, in cells: a question reads as a short
+/// column, not a line across the window.
+const MAX_COLS: usize = 46;
 
 /// The blank margin kept between the dialog and the window's edges, in
 /// cells.
 const WINDOW_MARGIN_CELLS: f32 = 2.0;
 
-/// The cells a severity glyph takes before the title, the gap after it
-/// included.
-const SEVERITY_CELLS: f32 = 2.0;
+/// The blank space inside the dialog's edge, in cells.
+const PADDING_CELLS: f32 = 2.5;
+
+/// The title's size, against the body's.
+const TITLE_SCALE: f32 = 1.2;
+
+/// The space between the title and the body, and between paragraphs, in
+/// rows.
+const TEXT_GAP_ROWS: f32 = 0.6;
+
+/// The space above the buttons, setting them apart from the text, in rows.
+const BUTTONS_GAP_ROWS: f32 = 1.5;
+
+/// The space between a severity glyph and the title.
+const SEVERITY_GAP: &str = "  ";
 
 /// The blank cells on each side of a button's label.
 const BUTTON_PADDING_CELLS: usize = 2;
 
+/// The narrowest a button is, in cells, so a short label (`Stop`) still
+/// reads as a button and sits evenly beside its neighbors.
+const BUTTON_MIN_CELLS: f32 = 10.0;
+
 /// The title's color.
 const TITLE_COLOR: TextColor = TextColor::Token(ThemeToken::Foreground);
+
+/// The body's color, under the title.
+const BODY_COLOR: ThemeToken = ThemeToken::Muted;
 
 // ========================================================================
 // Data Structures
@@ -184,7 +204,7 @@ impl<T: Clone> Dialog<T> {
     pub fn confirm(confirmation: &Confirmation, yes: T, cancel: T) -> Self {
         let body = confirmation
             .paragraphs()
-            .map(|paragraph| Paragraph::plain(paragraph, ThemeToken::Foreground.into()))
+            .map(|paragraph| Paragraph::plain(paragraph, BODY_COLOR.into()))
             .collect();
         let shown = DialogButton::new(yes, confirmation.yes())
             .with_shortcut(confirmation.yes_letter())
@@ -222,7 +242,7 @@ impl<T: Clone> Dialog<T> {
         }
     }
 
-    /// This dialog marked as `severity`: its glyph, in its color, before
+    /// This dialog marked as `severity`: its glyph, in its color, leading
     /// the title, as an error, a warning, or a note reads at a glance.
     pub fn with_severity(self, severity: Severity) -> Self {
         Self {
@@ -463,6 +483,22 @@ impl<T: Clone> Dialog<T> {
         }
     }
 
+    /// The heading as drawn: the title in bold at [`TITLE_SCALE`], led by
+    /// the severity's glyph in its color, wrapping when it is long.
+    fn heading(&self, theme: &Theme) -> Paragraph {
+        let size = TextSize::Scale(TITLE_SCALE);
+        let mut heading = Paragraph::new();
+        if let Some(severity) = self.severity {
+            let color = TextColor::Rgba(severity.color(theme).with_alpha(u8::MAX));
+            let glyph = format!("{}{SEVERITY_GAP}", severity.glyph());
+            heading = heading.with(Span::new(glyph, color).size(size));
+        }
+        let title = Span::new(self.title.as_str(), TITLE_COLOR)
+            .emphasized(theme.emphasis)
+            .size(size);
+        heading.with(title)
+    }
+
     /// Draws button `index` in `rect`: a destructive one filled with the
     /// danger color, the primary one with the accent, the focused one
     /// outlined.
@@ -603,7 +639,7 @@ impl<T: Clone> Widget for Dialog<T> {
             .min(MAX_COLS as f32 * cell)
             .max(0.0)
             .floor();
-        let padding = cell.round() + inset;
+        let padding = (PADDING_CELLS * cell).round() + inset;
         let button_height = MeasureCx::new(frame, theme).control_height(ControlSize::Regular);
         let buttons = self
             .buttons
@@ -611,7 +647,9 @@ impl<T: Clone> Widget for Dialog<T> {
             .enumerate()
             .map(|(index, button)| {
                 let padding = 2.0 * BUTTON_PADDING_CELLS as f32 * cell;
-                let width = (label_width(frame, theme, &button.label) + padding).ceil();
+                let width = (label_width(frame, theme, &button.label) + padding)
+                    .max(BUTTON_MIN_CELLS * cell)
+                    .ceil();
                 let style = Style::new()
                     .with_width(Length::Fixed(width))
                     .with_height(Length::Fixed(button_height));
@@ -622,8 +660,11 @@ impl<T: Clone> Widget for Dialog<T> {
         let content = self
             .content_rows
             .map(|rows| Element::leaf(line(rows as f32)).with_key(Part::Content));
+        let heading = self.heading(theme);
         let (page, title, paragraphs, button_rects, content_rect) = {
             let measurer: &Frame = frame;
+            let heading = &heading;
+            let measure_heading = move |width| measurer.measure_paragraph(heading, width);
             let body = self
                 .body
                 .iter()
@@ -632,16 +673,19 @@ impl<T: Clone> Widget for Dialog<T> {
                     let measure = move |width| measurer.measure_paragraph(paragraph, width);
                     Element::measured(Style::new(), measure).with_key(Part::Paragraph(index))
                 })
-                .collect();
+                .collect::<Vec<_>>();
             let tree = Element::column(
                 Style::new()
                     .with_width(Length::Fixed(width))
                     .with_padding(Edges::all(padding))
-                    .with_gap(row / 2.0),
-                [
-                    Element::leaf(line(1.0)).with_key(Part::Title),
-                    Element::column(Style::new().with_gap(row / 2.0), body),
-                ]
+                    .with_gap(BUTTONS_GAP_ROWS * row),
+                [Element::column(
+                    Style::new().with_gap(TEXT_GAP_ROWS * row),
+                    [Element::measured(Style::new(), measure_heading).with_key(Part::Title)]
+                        .into_iter()
+                        .chain(body)
+                        .collect(),
+                )]
                 .into_iter()
                 .chain(content)
                 .chain([Element::row(
@@ -679,33 +723,7 @@ impl<T: Clone> Widget for Dialog<T> {
         Popup::with_rect(page).draw(frame, theme);
         let mut drawn = Vec::with_capacity(self.body.len());
         frame.overlay(|frame| {
-            let mut title = title;
-            if let Some(severity) = self.severity {
-                let glyph = severity.glyph();
-                draw_label(
-                    frame,
-                    theme,
-                    glyph,
-                    Point::new(title.x, title.y),
-                    severity.color(theme),
-                );
-                let indent = (SEVERITY_CELLS * cell).round();
-                title = Rect::new(
-                    title.x + indent,
-                    title.y,
-                    (title.width - indent).max(0.0),
-                    title.height,
-                );
-            }
-            let heading = Span::new(self.title.as_str(), TITLE_COLOR).emphasized(theme.emphasis);
-            let heading = StyledText::from(heading);
-            draw_styled_label(
-                frame,
-                theme,
-                &heading.with_ellipsis(),
-                Point::new(title.x, title.y),
-                title,
-            );
+            frame.draw_paragraph(&heading, title, theme);
             for (paragraph, rect) in self.body.iter().zip(&paragraphs) {
                 drawn.push(frame.draw_paragraph(paragraph, *rect, theme));
             }
@@ -868,8 +886,10 @@ mod tests {
         let buttons = dialog.layout.as_ref().expect("drawn").buttons.clone();
         let [discard, cancel, save] = [buttons[0], buttons[1], buttons[2]];
         assert!(discard.x < cancel.x && cancel.x < save.x, "left to right");
-        let page_right = (width as f32 + 64.0 * snapshot.metrics().width) / 2.0;
-        assert!(save.x + save.width <= page_right && save.x + save.width > page_right - 40.0);
+        let cell = snapshot.metrics().width;
+        let page_right = (width as f32 + MAX_COLS as f32 * cell) / 2.0;
+        let padding = (PADDING_CELLS + 1.0) * cell;
+        assert!(save.x + save.width <= page_right && save.x + save.width > page_right - padding);
         snapshot.assert_pixel(
             save.x + 4.0,
             save.y + save.height / 2.0,
