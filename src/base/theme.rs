@@ -65,6 +65,14 @@ const LIGHT_ANSI: [Rgb; ANSI_COLORS] = [
 ];
 
 /// The dark theme's background, shared by the theme and its palette.
+/// How far toward the background an unfocused view's selected row is
+/// blended, where the theme names no color for it.
+const INACTIVE_SHARE: f32 = 0.5;
+
+/// How far toward the text color a spinner's accent is brightened, where
+/// the theme names no color for it.
+const BUSY_SHARE: f32 = 0.3;
+
 const DARK_BACKGROUND: Rgb = Rgb::new(0x1e, 0x1e, 0x2e);
 
 /// The dark theme's foreground, shared by the theme and its palette.
@@ -184,6 +192,13 @@ pub struct Theme {
     /// selected text (a deeper accent band, as code editors draw) sets its
     /// own.
     pub selected_row: Rgb,
+    /// The outline of the selected item of a list of cards, or `None` for
+    /// [`Theme::accent`].
+    pub selected_border: Option<Rgb>,
+    /// The background of the selected row of a list whose view does not
+    /// have the keyboard (see [`Theme::unfocused`]), or `None` for
+    /// [`Theme::selected_row`] blended halfway to [`Theme::background`].
+    pub inactive_selected_row: Option<Rgb>,
     /// The background of selected content.
     pub selection: Rgb,
     /// How round boxes are, how thick their borders, and whether floating
@@ -201,6 +216,10 @@ pub struct Theme {
     /// The background of the bars around the content: title bar, tab strip,
     /// status bar.
     pub surface: Rgb,
+    /// The spinner of work under way (a busy tab, an agent at work), or
+    /// `None` for [`Theme::accent`] brightened toward [`Theme::foreground`],
+    /// so it stands out from the accent's other marks.
+    pub busy: Option<Rgb>,
     /// The colors of highlighted source text, by highlight name.
     pub syntax: SyntaxColors,
     /// The mark of a warning, such as the bar on a warning toast.
@@ -246,8 +265,12 @@ pub enum ThemeToken {
     SearchCurrent,
     /// [`Theme::search_match`].
     SearchMatch,
+    /// [`Theme::busy`], else the accent brightened.
+    Busy,
     /// [`Theme::selected_row`].
     SelectedRow,
+    /// [`Theme::selected_border`], else [`Theme::accent`].
+    SelectedBorder,
     /// [`Theme::selection`].
     Selection,
     /// [`Theme::surface`].
@@ -401,12 +424,15 @@ impl Theme {
             scrollbar_show: ScrollbarShow::Always,
             search_current: Rgb::new(0xfa, 0xb3, 0x87),
             search_match: Rgb::new(0x57, 0x51, 0x3d),
+            inactive_selected_row: None,
+            selected_border: None,
             selected_row: Rgb::new(0x58, 0x5b, 0x70),
             selection: Rgb::new(0x58, 0x5b, 0x70),
             shape: Shape::MODERN,
             spacing: Spacing::STANDARD,
             strings: Strings::english(),
             surface: Rgb::new(0x18, 0x18, 0x25),
+            busy: None,
             syntax: dark_syntax(),
             warning: Rgb::new(0xf9, 0xe2, 0xaf),
         }
@@ -440,12 +466,15 @@ impl Theme {
             scrollbar_show: ScrollbarShow::Always,
             search_current: Rgb::new(0xfe, 0x64, 0x0b),
             search_match: Rgb::new(0xf5, 0xe0, 0xb0),
+            inactive_selected_row: None,
+            selected_border: None,
             selected_row: Rgb::new(0xac, 0xb0, 0xbe),
             selection: Rgb::new(0xac, 0xb0, 0xbe),
             shape: Shape::MODERN,
             spacing: Spacing::STANDARD,
             strings: Strings::english(),
             surface: Rgb::new(0xe6, 0xe9, 0xef),
+            busy: None,
             syntax: light_syntax(),
             warning: Rgb::new(0xdf, 0x8e, 0x1d),
         }
@@ -459,6 +488,24 @@ impl Theme {
             label_font: LabelFont::Cells,
             shape: Shape::GRID,
             ..self
+        }
+    }
+
+    /// This theme as a view without the keyboard is drawn in: its selected
+    /// row in [`Theme::inactive_selected_row`] and its selected outline in
+    /// [`Theme::border`], so the selection stays in sight but says the keys
+    /// go elsewhere. Draw an unfocused view in it, and every list, table,
+    /// tree, and card in the view that lights its selection with
+    /// [`ThemeToken::SelectedRow`] and [`ThemeToken::SelectedBorder`]
+    /// dims with it, with nothing of its own to do.
+    pub fn unfocused(&self) -> Self {
+        let inactive = self
+            .inactive_selected_row
+            .unwrap_or_else(|| self.selected_row.mix(self.background, INACTIVE_SHARE));
+        Self {
+            selected_border: Some(self.border),
+            selected_row: inactive,
+            ..self.clone()
         }
     }
 
@@ -482,7 +529,11 @@ impl Theme {
             ThemeToken::Scrollbar => self.scrollbar,
             ThemeToken::SearchCurrent => self.search_current,
             ThemeToken::SearchMatch => self.search_match,
+            ThemeToken::Busy => self
+                .busy
+                .unwrap_or_else(|| self.accent.mix(self.foreground, BUSY_SHARE)),
             ThemeToken::SelectedRow => self.selected_row,
+            ThemeToken::SelectedBorder => self.selected_border.unwrap_or(self.accent),
             ThemeToken::Selection => self.selection,
             ThemeToken::Surface => self.surface,
             ThemeToken::Warning => self.warning,
@@ -789,6 +840,30 @@ fn syntax_colors(colors: &[(&str, Rgb)]) -> SyntaxColors {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn test_an_unfocused_theme_dims_the_selection_and_keeps_the_rest() {
+        let theme = Theme::dark();
+        let unfocused = theme.unfocused();
+        assert_eq!(theme.color(ThemeToken::SelectedBorder), theme.accent);
+        assert_eq!(unfocused.color(ThemeToken::SelectedBorder), theme.border);
+        assert_eq!(
+            unfocused.color(ThemeToken::SelectedRow),
+            theme.selected_row.mix(theme.background, INACTIVE_SHARE)
+        );
+        assert_eq!(unfocused.selection, theme.selection, "text selection kept");
+        assert_eq!(unfocused.accent, theme.accent);
+        let own = Theme {
+            inactive_selected_row: Some(Rgb::new(1, 2, 3)),
+            ..Theme::dark()
+        };
+        assert_eq!(
+            own.unfocused().selected_row,
+            Rgb::new(1, 2, 3),
+            "the theme's own"
+        );
+    }
+
     use super::*;
 
     /// A rough brightness, enough to tell light from dark.

@@ -24,6 +24,12 @@ const SELECTION: &str = "selection";
 /// A list's selected row's own color.
 const SELECTED_ROW: &str = "selected-row";
 
+/// The colors a theme may leave to be worked out from others: a selected
+/// card's outline, and a selected row in a view without the keyboard.
+const SELECTED_BORDER: &str = "selected-border";
+const INACTIVE_SELECTED_ROW: &str = "inactive-selected-row";
+const BUSY: &str = "busy";
+
 /// The color matched characters follow when they have none of their own.
 const ACCENT: &str = "accent";
 
@@ -190,7 +196,11 @@ impl Theme {
     /// `background`, `border`, `control`, `cursor`, `cursor-line`, `danger`,
     /// `foreground`, `hover`, `match-text`, `muted`, `on-danger`, `raised`, `scrollbar`,
     /// `scrollbar-hover`, `search-current`, `search-match`, `selected-row`, `selection`,
-    /// `surface`, and `warning` (a file that sets `selection` but not
+    /// `surface`, and `warning`, and three worked out from others where left
+    /// out: `busy` (the spinner of work under way: the accent brightened toward
+    /// the foreground), `selected-border` (the accent) and `inactive-selected-row`
+    /// (`selected-row` blended halfway to the background, for a view
+    /// without the keyboard; see [`Theme::unfocused`]) (a file that sets `selection` but not
     /// `selected-row` lights list rows in its `selection` too, and one that sets `accent` but not
     /// `match-text` draws matched characters in its `accent`); `background`, `foreground`, and `cursor` are also what the
     /// cell grid's default colors and cursor are drawn in.
@@ -317,6 +327,11 @@ fn apply_colors(theme: &mut Theme, colors: &KdlNode) -> Result<(), ThemeFileErro
             SYNTAX => apply_syntax(theme, node, &path)?,
             BACKGROUND_ALPHA => theme.background_alpha = alpha_value(node, path)?,
             BACKDROP_ALPHA => theme.backdrop_alpha = alpha_value(node, path)?,
+            SELECTED_BORDER => theme.selected_border = Some(color_value(node, &path)?),
+            BUSY => theme.busy = Some(color_value(node, &path)?),
+            INACTIVE_SELECTED_ROW => {
+                theme.inactive_selected_row = Some(color_value(node, &path)?);
+            }
             scalar => {
                 let color = color_value(node, &path)?;
                 let slot = scalar_slot(theme, scalar).ok_or(ThemeFileError::UnknownNode(path))?;
