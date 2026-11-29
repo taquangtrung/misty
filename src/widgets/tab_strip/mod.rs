@@ -65,7 +65,7 @@ use super::super::base::geometry::{Point, Rect};
 use super::super::base::spinner;
 use super::super::base::strings::Strings;
 use super::super::base::styled::{StyledText, TextColor};
-use super::super::base::theme::Theme;
+use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton, WheelDelta};
 use super::super::render::icon::{Icon, logical};
 use super::super::render::image::IconSet;
@@ -880,7 +880,7 @@ impl TabStrip {
             false => theme.muted,
         };
         if let Some(lead) = slot.lead {
-            self.draw_lead(frame, tab, lead, slot.title_origin.y, text_color);
+            self.draw_lead(frame, theme, tab, lead, slot.title_origin.y, text_color);
         }
         let icon_only = self.options.width == TabWidth::Icon;
         // The layout sized the tab for its title as measured below; the
@@ -897,7 +897,7 @@ impl TabStrip {
         // spinner, where the strip shows close buttons.
         let can_close = self.options.close != TabClose::Never;
         if tab.busy && !icon_only && !(is_hovered && can_close) {
-            return self.draw_spinner(frame, slot.mark, slot.title_origin.y, text_color);
+            return self.draw_spinner(frame, theme, slot.mark, slot.title_origin.y);
         }
         // A strip that shows no close buttons made no room for one, nor
         // for the dot that stands in for it.
@@ -1009,9 +1009,17 @@ impl TabStrip {
 
     /// Draws `tab`'s icon in `lead`, or its spinner while it is busy in a
     /// strip of icons alone, which has no other room for it.
-    fn draw_lead(&self, frame: &mut Frame, tab: &Tab, lead: Rect, top: f32, color: Rgb) {
+    fn draw_lead(
+        &self,
+        frame: &mut Frame,
+        theme: &Theme,
+        tab: &Tab,
+        lead: Rect,
+        top: f32,
+        color: Rgb,
+    ) {
         if tab.busy && self.options.width == TabWidth::Icon {
-            return self.draw_spinner(frame, lead, top, color);
+            return self.draw_spinner(frame, theme, lead, top);
         }
         if let Some(name) = tab.icon.as_deref() {
             frame.draw_named_icon(&self.icons, name, lead, color);
@@ -1019,10 +1027,11 @@ impl TabStrip {
     }
 
     /// Draws the spinner's glyph centered across `square`, on the title's
-    /// line, which starts at `top`.
-    fn draw_spinner(&self, frame: &mut Frame, square: Rect, top: f32, color: Rgb) {
+    /// line, which starts at `top`, in the theme's busy color, so work under
+    /// way stands out from the tabs at rest.
+    fn draw_spinner(&self, frame: &mut Frame, theme: &Theme, square: Rect, top: f32) {
         if let Some(epoch) = self.spinner_epoch {
-            frame.draw_spinner(epoch, square, top, color);
+            frame.draw_spinner(epoch, square, top, theme.color(ThemeToken::Busy));
         }
     }
 
