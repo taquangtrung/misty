@@ -188,6 +188,23 @@ struct GridLayout {
     scale_factor: f64,
 }
 
+/// Where a grid's cursor and scroll are, for [`step_in_grid`] to move
+/// them over its cells.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct GridAt {
+    /// How many cells a row holds.
+    pub(crate) columns: usize,
+    /// How many items there are.
+    pub(crate) count: usize,
+    /// The index of the item at the cursor.
+    pub(crate) cursor: usize,
+    /// The top row shown.
+    pub(crate) scroll: usize,
+    /// How many whole rows fit, or `None` before the first frame, when
+    /// the motions over rows move nothing.
+    pub(crate) visible_rows: Option<usize>,
+}
+
 // ========================================================================
 // Traits
 // ========================================================================
@@ -400,59 +417,37 @@ impl IconGrid {
                 return self.zoom_by(delta);
             }
         }
-        let CountedKey { count, key } = match self.keys.read(key) {
+        let counted = match self.keys.read(key) {
             Read::Consumed => return IconGridResponse::Handled,
             Read::Ignored => return IconGridResponse::Ignored,
             Read::Key(counted) => counted,
         };
-        let columns = self.layout.map_or(1, |layout| layout.columns);
-        let times = count.unwrap_or(1);
-        let cursor = self.cursor;
-        let last = self.count.saturating_sub(1);
-        let row_start = cursor - cursor % columns;
-        let row_end = (row_start + columns - 1).min(last);
-        let target = match key {
-            ListKey::Activate => return IconGridResponse::Activated(cursor),
-            ListKey::Extend(_) => return IconGridResponse::Ignored,
-            ListKey::Left => cursor.saturating_sub(times).max(row_start),
-            ListKey::LineEnd => {
-                let row = row_start + (times - 1).saturating_mul(columns);
-                (row.min(last - last % columns) + columns - 1).min(last)
-            }
-            ListKey::LineStart => row_start,
-            ListKey::Move(Motion::First) if count.is_none() => 0,
-            ListKey::Move(Motion::Last) if count.is_none() => last,
-            ListKey::Move(motion) => self.move_rows(motion, count),
-            ListKey::Right => cursor.saturating_add(times).min(row_end),
+        match counted.key {
+            ListKey::Activate => return IconGridResponse::Activated(self.cursor),
             ListKey::Toggle => {
-                toggle(&mut self.selected, cursor);
+                toggle(&mut self.selected, self.cursor);
                 return IconGridResponse::Handled;
             }
+            ListKey::Extend(_)
+            | ListKey::Left
+            | ListKey::LineEnd
+            | ListKey::LineStart
+            | ListKey::Move(_)
+            | ListKey::Right => {}
+        }
+        let at = GridAt {
+            columns: self.layout.map_or(1, |layout| layout.columns),
+            count: self.count,
+            cursor: self.cursor,
+            scroll: self.scroll,
+            visible_rows: self.layout.map(|layout| layout.visible_rows()),
         };
-        self.set_cursor(target);
+        let Some(moved) = step_in_grid(&mut self.keys, counted, at) else {
+            return IconGridResponse::Ignored;
+        };
+        self.scroll = moved.scroll;
+        self.set_cursor(moved.cursor);
         IconGridResponse::Handled
-    }
-
-    /// Moves the cursor and the scroll by `motion` over whole rows, as a
-    /// list moves over its rows, keeping the cursor's column (the first
-    /// column for a row a count names); the cursor's new index.
-    fn move_rows(&mut self, motion: Motion, count: Option<usize>) -> usize {
-        let cursor = self.cursor;
-        let Some(layout) = self.layout else {
-            return cursor;
-        };
-        let columns = layout.columns;
-        // The rows as a list of their own, for the motions to move over.
-        let mut rows = ListState::new(layout.rows(self.count));
-        rows.set_margin(0);
-        rows.set_visible(layout.visible_rows().max(1));
-        rows.scroll_by(isize::try_from(self.scroll).unwrap_or(isize::MAX));
-        rows.set_cursor(cursor / columns);
-        self.keys.move_cursor(&mut rows, motion, count);
-        self.scroll = rows.scroll();
-        let names_row = count.is_some() && matches!(motion, Motion::First | Motion::Last);
-        let column = if names_row { 0 } else { cursor % columns };
-        (rows.cursor() * columns + column).min(self.count.saturating_sub(1))
     }
 
     /// Reacts to pointer `input`, as the module documentation lists.
@@ -890,9 +885,60 @@ impl GridLayout {
 // Functions
 // ========================================================================
 
+/// Where `counted`, a list key with its count, takes the cursor and the
+/// scroll of a grid `at`, as the module documentation lists: Up and Down
+/// and the paging keys over whole rows keeping the cursor's column (the
+/// first column for a row a count names), Left and Right a cell within the
+/// row, `0` and `$` to the row's ends. `None` for a key that moves nothing
+/// here (Enter, Space, Shift with a motion).
+pub(crate) fn step_in_grid(keys: &mut ListKeys, counted: CountedKey, at: GridAt) -> Option<GridAt> {
+    let CountedKey { count, key } = counted;
+    let GridAt {
+        columns, cursor, ..
+    } = at;
+    let times = count.unwrap_or(1);
+    let last = at.count.saturating_sub(1);
+    let row_start = cursor - cursor % columns;
+    let row_end = (row_start + columns - 1).min(last);
+    let mut scroll = at.scroll;
+    let target = match key {
+        ListKey::Activate | ListKey::Extend(_) | ListKey::Toggle => return None,
+        ListKey::Left => cursor.saturating_sub(times).max(row_start),
+        ListKey::LineEnd => {
+            let row = row_start + (times - 1).saturating_mul(columns);
+            (row.min(last - last % columns) + columns - 1).min(last)
+        }
+        ListKey::LineStart => row_start,
+        ListKey::Move(Motion::First) if count.is_none() => 0,
+        ListKey::Move(Motion::Last) if count.is_none() => last,
+        ListKey::Move(motion) => {
+            let Some(visible) = at.visible_rows else {
+                return Some(at);
+            };
+            // The rows as a list of their own, for the motions to move over.
+            let mut rows = ListState::new(at.count.div_ceil(columns));
+            rows.set_margin(0);
+            rows.set_visible(visible.max(1));
+            rows.scroll_by(isize::try_from(scroll).unwrap_or(isize::MAX));
+            rows.set_cursor(cursor / columns);
+            keys.move_cursor(&mut rows, motion, count);
+            scroll = rows.scroll();
+            let names_row = count.is_some() && matches!(motion, Motion::First | Motion::Last);
+            let column = if names_row { 0 } else { cursor % columns };
+            (rows.cursor() * columns + column).min(last)
+        }
+        ListKey::Right => cursor.saturating_add(times).min(row_end),
+    };
+    Some(GridAt {
+        cursor: target,
+        scroll,
+        ..at
+    })
+}
+
 /// The cursor's outline, `stroke` thick in the accent color, rounded as the
 /// theme rounds its highlights.
-fn cursor_outline(theme: &Theme, stroke: f32, scale_factor: f64) -> BoxStyle {
+pub(crate) fn cursor_outline(theme: &Theme, stroke: f32, scale_factor: f64) -> BoxStyle {
     BoxStyle {
         border: Some(Border {
             color: Rgba::from(theme.accent),

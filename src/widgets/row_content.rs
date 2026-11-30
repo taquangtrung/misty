@@ -128,6 +128,15 @@ impl RowContent {
         self.badges.push(badge);
         self
     }
+
+    /// The row's text without its styles, for what screen readers say.
+    pub(crate) fn plain_text(&self) -> String {
+        self.text
+            .spans()
+            .iter()
+            .map(|span| span.text.as_str())
+            .collect()
+    }
 }
 
 // ========================================================================

@@ -51,13 +51,13 @@
 //!   misty runs on the app's state once the tree is dropped. Callbacks are
 //!   `'static`, since they run after the tree that borrows the app is
 //!   gone; one that needs a value from `view` moves an owned copy in.
-//! - **The app's data:** [`list`], [`table`], [`tree_view`], and
-//!   [`icon_grid`] show rows the app lends for one rebuild, never copies;
-//!   each takes the height its column leaves. Their cursor and selection
-//!   are the app's, changed through `on_cursor_move` and `on_select`,
-//!   while misty keeps the scroll, the keys typed toward a motion, drags,
-//!   and a tree's expanded nodes. [`cells`] draws the app's grid of cells
-//!   with a blinking cursor.
+//! - **The app's data:** [`list`], [`table`], [`tree_view`],
+//!   [`icon_grid`], and [`tile_grid`] show rows the app lends for one
+//!   rebuild, never copies; each takes the height its column leaves.
+//!   Their cursor and selection are the app's, changed through
+//!   `on_cursor_move` and `on_select`, while misty keeps the scroll, the
+//!   keys typed toward a motion, drags, and a tree's expanded nodes.
+//!   [`cells`] draws the app's grid of cells with a blinking cursor.
 //! - **Bars:** [`title_bar`] draws a frameless window's bar (its
 //!   buttons, drag region, and resize border, and a menu button and
 //!   menubar asking the app for its menus), [`tab_strip`] the app's
@@ -109,6 +109,7 @@ pub(crate) mod props;
 pub(crate) mod region;
 pub(crate) mod settings;
 pub(crate) mod store;
+pub(crate) mod tile_grid;
 
 pub use bars::{
     DraggedTab, Split, StatusBar, Tab, TabStrip, TitleBar, split, status_bar, tab, tab_strip,
@@ -144,3 +145,4 @@ pub use settings::{
     KeyChange, KeybindingsCard, SettingChange, SettingEdit, SettingRow, SettingScope, SettingsCard,
     SettingsPage, keybindings_section, setting_row, settings_page, settings_section,
 };
+pub use tile_grid::{TileGridElement, tile_grid};

@@ -57,6 +57,7 @@ pub(crate) mod table;
 pub(crate) mod text_area;
 pub(crate) mod text_field;
 pub(crate) mod thumbnails;
+pub(crate) mod tile_grid;
 pub(crate) mod tiles;
 pub(crate) mod title_bar;
 pub(crate) mod toast;
@@ -153,6 +154,7 @@ pub use table::{
 pub use text_area::{TextArea, TextAreaProps, TextAreaResponse};
 pub use text_field::{TextField, TextFieldProps, TextFieldResponse};
 pub use thumbnails::{Thumbnail, Thumbnails};
+pub use tile_grid::{Tile, TileGrid, TileGridResponse, TileSource};
 pub use tiles::{TileKey, TileSet};
 pub use toast::{SeverityMark, Toasts, ToastsResponse};
 pub use toolbar::{ToolButton, Toolbar, ToolbarItem, ToolbarResponse};
