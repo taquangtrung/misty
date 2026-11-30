@@ -1227,7 +1227,7 @@ impl<O, P> QuickPick<O, P> {
         );
         if !row.detail.is_empty() {
             let top = top + metrics.height;
-            let detail = highlighted(&row.detail, &shown.lit.detail, quiet).with_ellipsis();
+            let detail = highlighted(&row.detail, &shown.lit.detail, QUIET_COLOR).with_ellipsis();
             let clip = Rect::new(
                 x,
                 top,
