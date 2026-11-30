@@ -88,6 +88,9 @@ pub struct Floating<'a, A> {
     on_place: Option<Callback<A, Rect>>,
     /// Where the app put it, if it did.
     place: Option<Rect>,
+    /// Its share (0 to 1) of the area across and down until the app gives
+    /// it a place, in place of `size`, if the app said.
+    share: Option<(f32, f32)>,
     /// Its size until the app gives it a place.
     size: (f32, f32),
     /// What its header says.
@@ -135,6 +138,16 @@ impl<'a, A> Floating<'a, A> {
     pub fn size(self, width: f32, height: f32) -> Self {
         Self {
             size: (width, height),
+            ..self
+        }
+    }
+
+    /// The panel a `width` and `height` share (0 to 1) of the area while
+    /// it has no place, growing and shrinking with the window, in place
+    /// of [`Floating::size`]: a popup over the whole window.
+    pub fn share(self, width: f32, height: f32) -> Self {
+        Self {
+            share: Some((width.clamp(0.0, 1.0), height.clamp(0.0, 1.0))),
             ..self
         }
     }
@@ -196,6 +209,7 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
             on_close,
             on_place,
             place,
+            share,
             size,
             title,
         } = panel;
@@ -254,12 +268,20 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
             corner(Sides::BOTTOM_RIGHT),
         ]);
         let boxed = column([top, middle.grow(1.0), bottom])
-            .width(Extent::Px(width))
-            .height(Extent::Px(height))
-            .shrink(0.0)
             .background(ThemeToken::Raised)
             .border(ThemeToken::Border);
         let filler = || column(Vec::new()).grow(1.0);
+        if let (None, Some((across, down))) = (place, share) {
+            let boxed = boxed
+                .width(Extent::Fraction(across))
+                .height(Extent::Fraction(1.0));
+            let middle = tight_row([filler(), boxed, filler()]).height(Extent::Fraction(down));
+            return column([filler(), middle, filler()]);
+        }
+        let boxed = boxed
+            .width(Extent::Px(width))
+            .height(Extent::Px(height))
+            .shrink(0.0);
         match place {
             Some(place) => column([
                 column(Vec::new()).height(Extent::Px(place.y)),
@@ -414,6 +436,7 @@ pub fn floating<'a, A>(title: &'a str, body: impl Into<Element<'a, A>>) -> Float
         on_close: None,
         on_place: None,
         place: None,
+        share: None,
         size: DEFAULT_SIZE,
         title,
     }

@@ -73,7 +73,8 @@
 //!   ([`Element::on_context_menu`](crate::Element::on_context_menu), a
 //!   right click or Shift+F10, reports where), the [`which_key`] hints of
 //!   a prefix the app's keymap waits on, a [`floating`] panel the user
-//!   moves and resizes, or elements made with [`overlay()`].
+//!   moves and resizes, a [`gallery`] of tiles to choose from, or
+//!   elements made with [`overlay()`].
 //!   A modal layer, like a select's open list or an open menu, keeps the
 //!   keyboard until it goes, then gives the focus back.
 //!   [`Element::tooltip`](crate::Element::tooltip) shows help under an
@@ -99,6 +100,7 @@ pub(crate) mod element;
 pub(crate) mod embed;
 pub(crate) mod fields;
 pub(crate) mod floating;
+pub(crate) mod gallery;
 pub(crate) mod host;
 pub(crate) mod lazy;
 pub(crate) mod node;
@@ -129,6 +131,7 @@ pub use element::{
 pub use embed::{HostedView, ScrollStep, ViewHost};
 pub use fields::{ColorField, KeyCapture, NamesField, color_field, key_capture, names_field};
 pub use floating::{Floating, floating};
+pub use gallery::{Gallery, gallery};
 pub use lazy::{LazyColumn, LazySource, lazy_column};
 pub use page::{
     FilledPage, Item, Page, ScrollingPage, Section, SectionHeader, badge, divider, grid, item,
