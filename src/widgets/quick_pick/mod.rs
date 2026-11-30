@@ -109,6 +109,10 @@ const ICON_GAP_CELLS: f32 = 0.6;
 /// The share of a line's height an icon is tall.
 const ICON_SHARE: f32 = 0.85;
 
+/// How large a row's detail is drawn, as a share of its label's size: a
+/// line under the label, set smaller as it says less.
+const DETAIL_SCALE: f32 = 0.85;
+
 /// What precedes the query.
 const PROMPT: &str = "> ";
 
@@ -148,10 +152,11 @@ const MATCH_COLOR: TextColor = TextColor::Token(ThemeToken::MatchText);
 /// The color of the prompt before the query.
 const PROMPT_COLOR: TextColor = TextColor::Token(ThemeToken::Accent);
 
-/// The color labels and details are drawn in.
+/// The color labels are drawn in.
 const LABEL_COLOR: TextColor = TextColor::Token(ThemeToken::Foreground);
 
-/// The color the heading, the count, descriptions, and hints are drawn in.
+/// The color the heading, the count, descriptions, details, and hints are
+/// drawn in.
 const QUIET_COLOR: TextColor = TextColor::Token(ThemeToken::Muted);
 
 /// The color a source's failure is said in.
@@ -327,8 +332,6 @@ struct HintKeys<'a> {
 /// Where the parts of a picker go, before they are drawn.
 #[derive(Clone, Copy, Debug)]
 struct Geometry {
-    /// The lines of rows the list shows.
-    lines: usize,
     /// The list's column of text, heading to hints line.
     list: Rect,
     /// The side panel's text, when it is shown.
@@ -337,6 +340,10 @@ struct Geometry {
     panel_beside: bool,
     /// The whole box.
     popup: Rect,
+    /// How tall each row is.
+    row_height: f32,
+    /// The rows the list shows.
+    rows: usize,
 }
 
 // ========================================================================
@@ -758,9 +765,19 @@ impl<O, P> QuickPick<O, P> {
             true => natural_list + 1 + PANEL_COLS,
             false => natural_list,
         };
-        let natural_lines = match self.anchor {
-            Some(_) => anchored_lines(view),
-            None => VISIBLE_LINES,
+        let slot = row_slot(metrics.height, theme, scale_factor);
+        let row_height = view.rows.first().map_or(slot, |shown| {
+            row_height(&shown.row, metrics.height, theme, scale_factor)
+        });
+        // As many rows as fill the lines every picker shows, so a picker of
+        // taller rows is no taller; one hung from an anchor as many as all
+        // its rows, up to that, so filtering never shrinks it.
+        let most_rows = ((VISIBLE_LINES as f32 * slot) / row_height)
+            .floor()
+            .max(1.0) as usize;
+        let natural_rows = match self.anchor {
+            Some(_) => view.total.clamp(1, most_rows),
+            None => most_rows,
         };
         let hint_lines = usize::from(!view.hints.is_empty());
         // The height around the rows: the heading and query, the hints, the
@@ -777,9 +794,8 @@ impl<O, P> QuickPick<O, P> {
                 + strokes as f32 * stroke
                 + 2.0 * inset
         };
-        let slot = row_slot(metrics.height, theme, scale_factor);
         let width = (natural_width_cols as f32 * metrics.width + margins).ceil();
-        let natural_height = natural_lines as f32 * slot + around_rows(natural_beside);
+        let natural_height = natural_rows as f32 * row_height + around_rows(natural_beside);
         let (width, height) = match (self.anchor, self.placement, self.window_share) {
             (None, QuickPickPlacement::Window, Some((width_share, height_share))) => (
                 (area.width * width_share).round(),
@@ -831,9 +847,9 @@ impl<O, P> QuickPick<O, P> {
             true => cols.saturating_sub(1 + PANEL_COLS),
             false => cols,
         };
-        let lines = match popup.height == natural_height {
-            true => natural_lines,
-            false => (((popup.height - around_rows(beside)) / slot)
+        let rows = match popup.height == natural_height {
+            true => natural_rows,
+            false => (((popup.height - around_rows(beside)) / row_height)
                 .floor()
                 .max(0.0) as usize)
                 .max(MIN_LINES),
@@ -849,7 +865,7 @@ impl<O, P> QuickPick<O, P> {
             QuickPickPlacement::Window => Some(area),
             QuickPickPlacement::DockedBottom(_) | QuickPickPlacement::Filling(_) => None,
         };
-        let whole = |lines: usize| lines as f32 * slot + around_rows(beside);
+        let whole = |rows: usize| rows as f32 * row_height + around_rows(beside);
         let centered = self.window_share.is_some() && self.size.is_none();
         let refit = |height: f32| {
             let rise = match centered {
@@ -858,16 +874,16 @@ impl<O, P> QuickPick<O, P> {
             };
             Rect::new(popup.x, popup.y + rise, popup.width, height)
         };
-        let (lines, popup) = match bound.filter(|_| self.anchor.is_none()) {
-            Some(bound) if whole(lines) < popup.height => {
-                let grown = refit(whole(lines + 1));
+        let (rows, popup) = match bound.filter(|_| self.anchor.is_none()) {
+            Some(bound) if whole(rows) < popup.height => {
+                let grown = refit(whole(rows + 1));
                 let fits = grown.y >= bound.y && grown.y + grown.height <= bound.y + bound.height;
                 match fits {
-                    true => (lines + 1, grown),
-                    false => (lines, refit(whole(lines))),
+                    true => (rows + 1, grown),
+                    false => (rows, refit(whole(rows))),
                 }
             }
-            _ => (lines, popup),
+            _ => (rows, popup),
         };
         let content = Popup::with_rect(popup).content(&theme.shape, scale_factor);
         // Whole columns beside a panel, which starts a column after them;
@@ -882,7 +898,7 @@ impl<O, P> QuickPick<O, P> {
             content.y,
             list_width,
             self.header_height(metrics.height, scale_factor)
-                + lines as f32 * slot
+                + rows as f32 * row_height
                 + hint_lines as f32 * (metrics.height + 2.0 * row_pad(theme, scale_factor))
                 + stroke,
         );
@@ -901,11 +917,12 @@ impl<O, P> QuickPick<O, P> {
             ),
         });
         Geometry {
-            lines,
             list,
             panel,
             panel_beside: beside,
             popup,
+            row_height,
+            rows,
         }
     }
 
@@ -1099,8 +1116,7 @@ impl<O, P> QuickPick<O, P> {
         let mut buttons = Vec::new();
         let mut top = rows.y;
         for (at, shown) in view.rows.iter().enumerate() {
-            let height =
-                shown.row.lines() as f32 * row_slot(metrics.height, theme, frame.scale_factor());
+            let height = row_height(&shown.row, metrics.height, theme, frame.scale_factor());
             if top + height > rows.y + rows.height {
                 break;
             }
@@ -1137,10 +1153,9 @@ impl<O, P> QuickPick<O, P> {
     ) -> Vec<(Rect, ActionId, String)> {
         let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
-        // The text sits the shape's row padding into the band, each further
-        // line of the row a slot below.
+        // The text sits the shape's row padding into the band, the detail
+        // right under the label.
         let top = band.y + row_pad(theme, scale_factor);
-        let slot = row_slot(metrics.height, theme, scale_factor);
         // In from the band's sides past its highlight, so the icon and the
         // hint sit inside the lit band.
         let side = (2.0 * f32::from(theme.shape.highlight_inset) * scale_factor as f32).round();
@@ -1216,15 +1231,17 @@ impl<O, P> QuickPick<O, P> {
             clip,
         );
         if !row.detail.is_empty() {
-            let top = top + slot;
-            let detail = highlighted(&row.detail, &shown.lit.detail, LABEL_COLOR).with_ellipsis();
+            let top = top + metrics.height;
+            let detail = highlighted(&row.detail, &shown.lit.detail, quiet).with_ellipsis();
             let clip = Rect::new(
                 x,
                 top,
                 (band.x + band.width - side - x).max(0.0),
-                metrics.height,
+                detail_height(metrics.height),
             );
-            draw_styled_label(frame, theme, &detail, Point::new(x, top), clip);
+            frame.with_text_scale(DETAIL_SCALE, |frame| {
+                draw_styled_label(frame, theme, &detail, Point::new(x, top), clip);
+            });
         }
         drawn
     }
@@ -1298,8 +1315,10 @@ impl<O, P> Widget for QuickPick<O, P> {
         let view = self.picker.view();
         self.icons_seen |= view.rows.iter().any(|shown| shown.row.icon.is_some());
         let geometry = self.geometry(frame, &view, area, theme);
-        self.lines = geometry.lines;
-        self.picker.set_lines(geometry.lines);
+        // The session counts lines, each row the lines it takes.
+        let row_lines = view.rows.first().map_or(1, |shown| shown.row.lines());
+        self.lines = geometry.rows * row_lines;
+        self.picker.set_lines(self.lines);
         let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
         let stroke = logical(SEPARATOR_STROKE, scale_factor);
@@ -1321,7 +1340,7 @@ impl<O, P> Widget for QuickPick<O, P> {
             content.x,
             separator_y + stroke,
             list_right - content.x,
-            geometry.lines as f32 * row_slot(metrics.height, theme, scale_factor),
+            geometry.rows as f32 * geometry.row_height,
         );
         let grip_side = (GRIP_CELLS * metrics.height).round();
         let popup_rect = geometry.popup;
@@ -1673,11 +1692,19 @@ fn row_slot(line: f32, theme: &Theme, scale_factor: f64) -> f32 {
     line + 2.0 * row_pad(theme, scale_factor)
 }
 
-/// The lines of rows a picker hung from an anchor shows: as many as all its
-/// rows take, up to [`VISIBLE_LINES`], so filtering never shrinks it.
-fn anchored_lines(view: &SessionView) -> usize {
-    let row_lines = view.rows.first().map_or(1, |shown| shown.row.lines());
-    (view.total * row_lines).clamp(1, VISIBLE_LINES)
+/// How tall `row` is in lines `line` pixels high: a slot for its label,
+/// and a smaller line right under it for its detail.
+fn row_height(row: &Row, line: f32, theme: &Theme, scale_factor: f64) -> f32 {
+    let slot = row_slot(line, theme, scale_factor);
+    match row.detail.is_empty() {
+        true => slot,
+        false => slot + detail_height(line),
+    }
+}
+
+/// How tall a row's detail line is under labels `line` pixels high.
+fn detail_height(line: f32) -> f32 {
+    (line * DETAIL_SCALE).round().max(1.0)
 }
 
 /// Where an icon is drawn on the line at `top`, from `x`: a square
@@ -1957,6 +1984,41 @@ mod tests {
         let padding = f32::from(modern.shape.row_padding);
         assert_eq!(row_height(&modern), line + 2.0 * padding);
         assert_eq!(row_height(&Theme::dark().with_grid_look()), line);
+    }
+
+    #[test]
+    fn test_a_detail_sits_close_under_its_label_and_as_many_rows_fill_the_same_box() {
+        let mut frame = offscreen::plain_frame(800, 600);
+        let theme = Theme::dark();
+        let slot = row_slot(frame.cell_metrics().height, &theme, 1.0);
+        let mut drawn = |rows: Vec<Row>| {
+            let picker = Picker::synchronous(Box::new(Rows(rows)), PickerMemory::default());
+            let mut pick = QuickPick::new(picker);
+            pick.about_to_wait(&mut TestWindow::new(800, 600).cx());
+            let bounds = frame.bounds();
+            pick.draw(&mut frame, bounds, &theme);
+            let layout = pick.layout.clone().expect("drawn");
+            (layout.rows, layout.popup.height)
+        };
+        let plain = (0..40).map(|key| Row::new(RowKey(key), "label")).collect();
+        let detailed = (0..40)
+            .map(|key| Row::new(RowKey(key), "label").with_detail("detail"))
+            .collect();
+        let (plain_rows, plain_height) = drawn(plain);
+        let (detailed_rows, detailed_height) = drawn(detailed);
+        let height = detailed_rows[0].height;
+        assert!(
+            height > slot && height < 2.0 * slot,
+            "{height} between one slot and two"
+        );
+        assert!(
+            detailed_rows.len() > plain_rows.len() / 2,
+            "more than half as many rows"
+        );
+        assert!(
+            plain_height - detailed_height < height,
+            "the box less than a row shorter"
+        );
     }
 
     #[test]
