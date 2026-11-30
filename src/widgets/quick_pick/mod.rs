@@ -1124,7 +1124,6 @@ impl<O, P> QuickPick<O, P> {
             }
             let look = RowLook {
                 has_icons,
-                lit,
                 with_buttons: lit || self.hovered == Some(at),
             };
             let drawn = self.draw_row(frame, shown, band, look, theme);
@@ -1168,11 +1167,6 @@ impl<O, P> QuickPick<O, P> {
             x += rect.width + (ICON_GAP_CELLS * metrics.width).round();
         }
         let mut right = band.x + band.width - side;
-        // Muted text would fade into the selection color.
-        let quiet = match look.lit {
-            true => LABEL_COLOR,
-            false => QUIET_COLOR,
-        };
         if row.busy {
             // At work: a spinner turns at the line's right end, before
             // the hint.
@@ -1182,7 +1176,7 @@ impl<O, P> QuickPick<O, P> {
             right = rect.x - HINT_GAP_CELLS as f32 * metrics.width;
         }
         if !row.hint.is_empty() {
-            let hint = highlighted(&row.hint, &shown.lit.hint, quiet);
+            let hint = highlighted(&row.hint, &shown.lit.hint, QUIET_COLOR);
             let hint_x = right - styled_label_width(frame, theme, &hint);
             let line = Rect::new(band.x, top, band.width, metrics.height);
             draw_styled_label(frame, theme, &hint, Point::new(hint_x, top), line);
@@ -1207,11 +1201,11 @@ impl<O, P> QuickPick<O, P> {
         }
         let mut line = highlighted(&row.label, &shown.lit.label, LABEL_COLOR);
         if !row.description.is_empty() {
-            line.push(Span::new(" ".repeat(DESCRIPTION_GAP_CELLS), quiet));
+            line.push(Span::new(" ".repeat(DESCRIPTION_GAP_CELLS), QUIET_COLOR));
             let colors = self.description_colors.get(&row.key).map(Vec::as_slice);
             let description = match colors {
-                Some(runs) => colored(&row.description, &shown.lit.description, runs, quiet),
-                None => highlighted(&row.description, &shown.lit.description, quiet),
+                Some(runs) => colored(&row.description, &shown.lit.description, runs, QUIET_COLOR),
+                None => highlighted(&row.description, &shown.lit.description, QUIET_COLOR),
             };
             for span in description.spans() {
                 line.push(span.clone());
@@ -1476,8 +1470,6 @@ struct RowLook {
     /// Whether some row on screen has an icon, so every label lines up
     /// after one.
     has_icons: bool,
-    /// Whether the row is selected.
-    lit: bool,
     /// Whether its buttons show: it is selected, or under the pointer.
     with_buttons: bool,
 }
