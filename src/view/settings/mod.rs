@@ -348,6 +348,9 @@ impl<'a, A: 'static> SettingsPage<'a, A> {
     /// keyboard ([`ViewHost::focus`](super::ViewHost::focus)).
     pub const FILTER_ID: &'static str = "misty.settings.filter";
 
+    /// What a card's id starts with, its place in the sidebar after it.
+    const CARD_ID: &'static str = "misty.settings.card";
+
     /// This page listing `registry`'s commands in a card headed `title`,
     /// after the sections, running `apply` with each change of keys.
     pub fn keybindings(
@@ -363,9 +366,10 @@ impl<'a, A: 'static> SettingsPage<'a, A> {
         }
     }
 
-    /// This page with a filter field holding `filter`, running `apply` with
-    /// each edit of it; while it is not empty, every card shows what it
-    /// matches.
+    /// This page with a filter field holding `filter` across its top,
+    /// running `apply` with each edit of it. While it is not empty, every
+    /// card shows what it matches, and the sidebar lists only those cards,
+    /// each with how many: choosing one scrolls to it.
     pub fn filter(self, filter: &'a str, apply: impl Fn(&mut A, String) + 'static) -> Self {
         Self {
             filter,
@@ -431,8 +435,40 @@ impl<'a, A: 'static> SettingsPage<'a, A> {
         Some(card)
     }
 
+    /// The cards the filter finds something in, each by its place in the
+    /// sidebar's full list (the keybindings after the sections), its title,
+    /// and how many it found there.
+    fn matches(&self) -> Vec<(usize, &'a str, usize)> {
+        let sections = self.sections.iter().enumerate().map(|(at, section)| {
+            let found = self.section_card(section).shown().count();
+            (at, section.title.as_str(), found)
+        });
+        let keys = self.keybindings.map(|(title, _)| {
+            let found = self.keybindings_card().map_or(0, |card| card.shown().len());
+            (self.sections.len(), title, found)
+        });
+        sections
+            .chain(keys)
+            .filter(|(_, _, found)| *found > 0)
+            .collect()
+    }
+
+    /// The sidebar's entries, each with the card it chooses: every card,
+    /// or while filtering those with a match, each with how many.
+    fn entries(&self) -> Vec<(usize, Cow<'a, str>)> {
+        if self.filter.is_empty() {
+            let titles = self.sections.iter().map(|section| section.title.as_str());
+            let keys = self.keybindings.map(|(title, _)| title);
+            return titles.chain(keys).map(Cow::Borrowed).enumerate().collect();
+        }
+        self.matches()
+            .into_iter()
+            .map(|(at, title, found)| (at, Cow::Owned(format!("{title} ({found})"))))
+            .collect()
+    }
+
     /// The cards the page shows: the chosen one, or while filtering every
-    /// card with a match.
+    /// card with a match, the chosen one scrolled into view when chosen.
     fn cards(&self) -> Vec<Element<'a, A>> {
         if self.filter.is_empty() {
             let card = match self.sections.get(self.shown) {
@@ -441,35 +477,45 @@ impl<'a, A: 'static> SettingsPage<'a, A> {
             };
             return card.into_iter().collect();
         }
+        let found = |at: usize, card: Element<'a, A>| {
+            let card = card.id(format!("{}.{at}", Self::CARD_ID));
+            match at == self.shown {
+                true => card.keep_in_view(),
+                false => card,
+            }
+        };
         let sections = self
             .sections
             .iter()
-            .map(|section| self.section_card(section))
-            .filter(|card| card.shown().next().is_some())
-            .map(Element::from);
+            .enumerate()
+            .map(|(at, section)| (at, self.section_card(section)))
+            .filter(|(_, card)| card.shown().next().is_some())
+            .map(|(at, card)| found(at, card.into()));
         let keys = self
             .keybindings_card()
             .filter(|card| !card.shown().is_empty())
-            .map(Element::from);
+            .map(|card| found(self.sections.len(), card.into()));
         sections.chain(keys).collect()
     }
 }
 
 impl<'a, A: 'static> From<SettingsPage<'a, A>> for Element<'a, A> {
     fn from(settings: SettingsPage<'a, A>) -> Self {
-        let mut entries: Vec<&str> = settings
-            .sections
+        let (cards, entries): (Vec<usize>, Vec<Cow<'a, str>>) =
+            settings.entries().into_iter().unzip();
+        // While filtering, the card shown may be one the filter found
+        // nothing in: then no entry is lit.
+        let lit = cards
             .iter()
-            .map(|section| section.title.as_str())
-            .collect();
-        entries.extend(settings.keybindings.map(|(title, _)| title));
+            .position(|at| *at == settings.shown)
+            .unwrap_or(usize::MAX);
         let on_show = settings.on_show.clone();
-        let choose = move |app: &mut A, at| {
-            if let Some(apply) = &on_show {
-                apply(app, at);
+        let choose = move |app: &mut A, entry: usize| {
+            if let (Some(apply), Some(at)) = (&on_show, cards.get(entry)) {
+                apply(app, *at);
             }
         };
-        let mut shown = page(settings.title).sidebar(sidebar(entries, settings.shown, choose));
+        let mut shown = page(settings.title).sidebar(sidebar(entries, lit, choose));
         if let Some((names, scope, apply)) = &settings.scopes {
             let apply = Rc::clone(apply);
             shown = shown.scopes(names.iter().map(String::as_str), *scope, move |app, at| {
@@ -481,7 +527,8 @@ impl<'a, A: 'static> From<SettingsPage<'a, A>> for Element<'a, A> {
             let field = text_field(settings.filter)
                 .placeholder(&settings.strings.settings_filter_placeholder)
                 .on_change(move |app, filter| apply(app, filter));
-            shown = shown.action(Element::from(field).id(SettingsPage::<A>::FILTER_ID));
+            // Across the page, as wide as the content it filters.
+            shown = shown.header(Element::from(field).id(SettingsPage::<A>::FILTER_ID));
         }
         shown
             .scrolling(super::element::column(settings.cards()))
@@ -812,6 +859,36 @@ mod tests {
             "{shown}"
         );
         assert!(shown.contains("Workspace"), "the scopes as tabs: {shown}");
+    }
+
+    #[test]
+    fn test_while_filtering_the_sidebar_lists_only_the_cards_with_matches_and_how_many() {
+        let strings = Strings::default();
+        let registry = CommandRegistry::new(COMMANDS).expect("a valid table");
+        let sections = [
+            SettingsSection::new("Editor").with(Setting::toggle("wrap", "Wrap lines", true)),
+            SettingsSection::new("Window")
+                .with(Setting::toggle("dim", "Dim panes", false))
+                .with(Setting::toggle("split", "Balance panes", false)),
+        ];
+        let page = |filter: &'static str| {
+            settings_page::<Page>("Settings", &sections, &strings)
+                .filter(filter, |_, _| {})
+                .keybindings("Keys", &registry, |_, _| {})
+                .entries()
+                .into_iter()
+                .map(|(at, entry)| (at, entry.into_owned()))
+                .collect::<Vec<_>>()
+        };
+        let every =
+            [(0, "Editor"), (1, "Window"), (2, "Keys")].map(|(at, title)| (at, title.to_owned()));
+        assert_eq!(page(""), every, "every card while not filtering");
+        assert_eq!(
+            page("pan"),
+            [(1, "Window (2)".to_owned())],
+            "each kept to its place in the full list, to choose it by"
+        );
+        assert_eq!(page("tab"), [(2, "Keys (2)".to_owned())]);
     }
 
     /// Two commands sharing `C-t`, so their keys conflict.
