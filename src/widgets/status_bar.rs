@@ -1199,7 +1199,7 @@ fn progress_segment(tasks: &[Task], now: Option<Instant>, details: bool) -> Opti
         text.push_str(STEP_SEPARATOR);
         text.push_str(step);
     }
-    let text = StyledText::plain(text, ThemeToken::Muted.into());
+    let text = StyledText::plain(text, ThemeToken::Foreground.into());
     Some(StatusSegment::new(text).with_id(PROGRESS_SEGMENT))
 }
 
