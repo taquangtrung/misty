@@ -1093,12 +1093,7 @@ impl<O, P> QuickPick<O, P> {
     /// with them, or a row of this session has shown one, so labels never
     /// jump sideways as the query filters the rows with icons out.
     fn icon_column(&self, view: &SessionView) -> bool {
-        view.icons
-            || self.icons_seen
-            || view
-                .rows
-                .iter()
-                .any(|shown| shown.row.icon.is_some() || shown.row.busy)
+        view.icons || self.icons_seen || view.rows.iter().any(|shown| shown.row.icon.is_some())
     }
 
     /// Draws the rows on screen in `rows`; where each row and each button
@@ -1165,16 +1160,8 @@ impl<O, P> QuickPick<O, P> {
         let mut x = band.x + side;
         if look.has_icons {
             let rect = icon_rect(x, top, metrics.height);
-            match (row.busy, row.icon.as_deref()) {
-                // At work: a spinner turns in its icon's place.
-                (true, _) => {
-                    let epoch = self.spinner_epoch.unwrap_or_else(Instant::now);
-                    frame.draw_spinner(epoch, rect, top, theme.color(ThemeToken::Busy));
-                }
-                (false, Some(name)) => {
-                    frame.draw_named_icon(&self.icons, name, rect, foreground);
-                }
-                (false, None) => {}
+            if let Some(name) = row.icon.as_deref() {
+                frame.draw_named_icon(&self.icons, name, rect, foreground);
             }
             // The icon, then a gap before the label, whether this row has an
             // icon or not, so the labels line up.
@@ -1186,6 +1173,14 @@ impl<O, P> QuickPick<O, P> {
             true => LABEL_COLOR,
             false => QUIET_COLOR,
         };
+        if row.busy {
+            // At work: a spinner turns at the line's right end, before
+            // the hint.
+            let rect = icon_rect(right - metrics.height, top, metrics.height);
+            let epoch = self.spinner_epoch.unwrap_or_else(Instant::now);
+            frame.draw_spinner(epoch, rect, top, theme.color(ThemeToken::Busy));
+            right = rect.x - HINT_GAP_CELLS as f32 * metrics.width;
+        }
         if !row.hint.is_empty() {
             let hint = highlighted(&row.hint, &shown.lit.hint, quiet);
             let hint_x = right - styled_label_width(frame, theme, &hint);
@@ -1850,10 +1845,6 @@ mod tests {
         let now = Instant::now();
         let next = busy.turn_spinners(now).expect("a spinner turns");
         assert!(next > now && next <= now + spinner::FRAME, "its next turn");
-        assert!(
-            busy.icon_column(&busy.picker.view()),
-            "its spinner keeps the icon column"
-        );
     }
 
     /// `pick` drawn in `frame`, as big as the frame.

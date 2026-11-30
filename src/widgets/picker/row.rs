@@ -12,8 +12,8 @@ use std::ops::BitOr;
 /// right. A source fills only the fields its rows need.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
-    /// Whether what it stands for is at work: a spinner turns in its icon's
-    /// place while it is shown.
+    /// Whether what it stands for is at work: a spinner turns at its line's
+    /// right end, before the hint, while it is shown.
     pub busy: bool,
     /// Drawn dimmer after the label, on its line: a file's directory, a
     /// document's kind. Empty for none.
@@ -88,7 +88,7 @@ impl Row {
         }
     }
 
-    /// The same row, at work (`true`): a spinner in its icon's place.
+    /// The same row, at work (`true`): a spinner at its line's right end.
     pub fn with_busy(self, busy: bool) -> Self {
         Self { busy, ..self }
     }
