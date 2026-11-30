@@ -379,6 +379,29 @@ impl FocusTree {
         self.ring_visible = true;
     }
 
+    /// Moves the keyboard `delta` tab stops on (back for a negative
+    /// `delta`), as the arrows do, stopping at the first and last rather
+    /// than wrapping as Tab does; says whether it moved. Nothing moves while
+    /// no stop has the focus.
+    pub fn step_focus(&mut self, delta: isize) -> bool {
+        let stops = self.tab_stops();
+        let Some(index) = self
+            .focused
+            .and_then(|focused| stops.iter().position(|stop| *stop == focused))
+        else {
+            return false;
+        };
+        let Some(next) = index
+            .checked_add_signed(delta)
+            .filter(|next| *next < stops.len())
+        else {
+            return false;
+        };
+        self.focused = Some(stops[next]);
+        self.ring_visible = true;
+        true
+    }
+
     /// The widgets Tab visits, in order, inside the innermost trap or the
     /// whole window.
     pub fn tab_stops(&self) -> Vec<FocusId> {
@@ -504,10 +527,21 @@ impl FocusTree {
     ) -> Route {
         let root = self.trap_root();
         let mut current = self.focused;
+        let mut offered_focused = false;
         while let Some(id) = current {
             if deliver(id, input) {
                 return Route::Delivered(id);
             }
+            // An arrow the focused widget leaves steps to the control
+            // before or after it, ahead of a scrolling container around it,
+            // which takes the arrow only past the first or last control.
+            if !offered_focused
+                && let Some(delta) = arrow_step(input)
+                && self.step_focus(delta)
+            {
+                return Route::Moved;
+            }
+            offered_focused = true;
             if Some(id) == root {
                 break;
             }
@@ -842,6 +876,17 @@ const fn fnv(hash: u64, bytes: &[u8]) -> u64 {
 // Tests
 // ========================================================================
 
+/// How far an arrow `input` steps the focus: `Down` one stop on, `Up` one
+/// back, held alone; `None` for any other input.
+fn arrow_step(input: &Input) -> Option<isize> {
+    let key = input.key()?;
+    match (key.code, key.mods) {
+        (KeyCode::Down, Mods::NONE) => Some(1),
+        (KeyCode::Up, Mods::NONE) => Some(-1),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::input::event::ButtonInput;
@@ -945,6 +990,53 @@ mod tests {
         assert_eq!(tree.focused(), Some(TABS), "wrapped forward");
         tree.dispatch(&key("S-TAB"), declined);
         assert_eq!(tree.focused(), Some(EDITOR), "wrapped back");
+    }
+
+    #[test]
+    fn test_an_arrow_a_widget_leaves_steps_the_focus_and_stops_at_the_ends() {
+        let mut tree = FocusTree::new();
+        frame(&mut tree, false);
+        let declined = |_: FocusId, _: &Input| false;
+        assert_eq!(tree.dispatch(&key("<down>"), declined), Route::Moved);
+        assert_eq!(tree.focused(), Some(LIST));
+        tree.dispatch(&key("<down>"), declined);
+        assert_eq!(tree.focused(), Some(EDITOR));
+        assert_ne!(
+            tree.dispatch(&key("<down>"), declined),
+            Route::Moved,
+            "no wrapping past the last"
+        );
+        assert_eq!(tree.focused(), Some(EDITOR));
+        tree.dispatch(&key("<up>"), declined);
+        assert_eq!(tree.focused(), Some(LIST), "and back up");
+        assert_eq!(
+            tree.dispatch(&key("S-<down>"), declined),
+            Route::Unhandled,
+            "only the bare arrow steps"
+        );
+    }
+
+    #[test]
+    fn test_an_arrow_steps_ahead_of_the_container_and_reaches_it_past_the_last() {
+        let mut tree = FocusTree::new();
+        frame(&mut tree, false);
+        tree.focus(LIST);
+        // The panel scrolls with the arrows, as a scrolling container does.
+        let (route, offered) = offer(&mut tree, &key("<down>"), &[PANEL]);
+        assert_eq!(route, Route::Moved, "steps to the editor, not scrolling");
+        assert_eq!(offered.len(), 1, "offered the list alone: {offered:?}");
+        let (route, _) = offer(&mut tree, &key("<down>"), &[PANEL]);
+        assert_eq!(
+            route,
+            Route::Delivered(PANEL),
+            "past the last, the panel scrolls"
+        );
+        let (route, _) = offer(&mut tree, &key("<up>"), &[EDITOR, PANEL]);
+        assert_eq!(
+            route,
+            Route::Delivered(EDITOR),
+            "a widget keeps an arrow it uses"
+        );
     }
 
     #[test]

@@ -104,7 +104,7 @@ row([
 ]),
 ```
 
-A callback can be a closure or a method of the app, such as `Self::ask_delete`. Tab and Shift+Tab move the keyboard between the list and the buttons; Enter or Space presses the focused button; the pointer lights a button under it and a click presses it. Screen readers see each button by its label, with nothing more to write.
+A callback can be a closure or a method of the app, such as `Self::ask_delete`. Tab and Shift+Tab move the keyboard between the list and the buttons, wrapping at the ends; Down and Up do the same wherever the focused control has no use for them, stopping at the ends, and only past the first or last control scroll the page around it. Enter or Space presses the focused button; the pointer lights a button under it and a click presses it. Screen readers see each button by its label, with nothing more to write.
 
 ## 6. Dialogs
 
