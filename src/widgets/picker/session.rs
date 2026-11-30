@@ -1171,7 +1171,15 @@ fn merged(a: &Highlights, b: Highlights) -> Highlights {
         two.dedup();
         two
     };
+    let mut columns = b.columns;
+    columns.resize_with(columns.len().max(a.columns.len()), Vec::new);
+    let columns = columns
+        .into_iter()
+        .enumerate()
+        .map(|(at, two)| join(a.columns.get(at).map_or(&[][..], Vec::as_slice), two))
+        .collect();
     Highlights {
+        columns,
         description: join(&a.description, b.description),
         detail: join(&a.detail, b.detail),
         hint: join(&a.hint, b.hint),

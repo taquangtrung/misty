@@ -144,7 +144,7 @@ impl Query {
     /// `row`'s score, and the letters lit in each field `on` names; `None`
     /// when the row does not match.
     pub fn score_row(&self, row: &Row, on: MatchOn) -> Option<(u8, Highlights)> {
-        let fields = on.fields();
+        let fields = on.fields(row);
         if fields.contains(&Field::Label) && self.is_whole(&row.label) {
             let mut lit = Highlights::default();
             *lit.field_mut(Field::Label) = (0..row.label.chars().count()).collect();
@@ -420,7 +420,7 @@ fn same_term(a: &Term, b: &Term) -> bool {
 
 /// A row's matched fields as the matcher keeps them, ready to score.
 pub(crate) fn prepare(row: &Row, on: MatchOn) -> Prepared {
-    let fields = on.fields();
+    let fields = on.fields(row);
     let lower = fields
         .iter()
         .map(|&field| row.field(field).to_lowercase())
@@ -548,6 +548,21 @@ mod tests {
 
     fn row(label: &str) -> Row {
         Row::new(RowKey(0), label)
+    }
+
+    #[test]
+    fn test_a_column_is_matched_and_lit_in_its_own_place() {
+        let row = Row::new(RowKey(0), "fix-login").with_columns(["winter", "~/W/a/winter"]);
+        let on = MatchOn::LABEL | MatchOn::COLUMNS;
+        let (_, lit) = Query::parse("~/w").score_row(&row, on).expect("matched");
+        assert!(lit.label.is_empty() && lit.columns[0].is_empty());
+        assert_eq!(lit.columns[1], [0, 1, 2], "in the second column");
+        assert!(
+            Query::parse("~/w")
+                .score_row(&row, MatchOn::LABEL)
+                .is_none(),
+            "columns not named are not matched"
+        );
     }
 
     #[test]

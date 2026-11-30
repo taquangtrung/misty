@@ -7,14 +7,19 @@ use std::ops::BitOr;
 // Data Structures
 // ========================================================================
 
-/// One choice in a picker, as it is drawn: a label, a description after it
-/// on its line, a detail on a second line under it, and a hint at the line's
-/// right. A source fills only the fields its rows need.
+/// One choice in a picker, as it is drawn: a label, the columns after it,
+/// a description after those on its line, a detail on a second line under
+/// it, and a hint at the line's right. A source fills only the fields its
+/// rows need.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     /// Whether what it stands for is at work: a spinner turns at its line's
     /// right end, before the hint, while it is shown.
     pub busy: bool,
+    /// Drawn after the label on its line, each lined up with the same
+    /// column of the rows around it: an agent's project, its folder. Empty
+    /// for none.
+    pub columns: Vec<String>,
     /// Drawn dimmer after the label, on its line: a file's directory, a
     /// document's kind. Empty for none.
     pub description: String,
@@ -41,6 +46,8 @@ pub struct RowKey(pub u64);
 /// One field of a row a query can be matched against.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Field {
+    /// The column at this place after the label.
+    Column(usize),
     /// The text after the label on its line.
     Description,
     /// The second line.
@@ -60,6 +67,8 @@ pub struct MatchOn(u8);
 /// The letters of each field that matched the query, as char indices.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Highlights {
+    /// In each column, by its place.
+    pub columns: Vec<Vec<usize>>,
     /// In the description.
     pub description: Vec<usize>,
     /// In the detail.
@@ -79,6 +88,7 @@ impl Row {
     pub fn new(key: RowKey, label: impl Into<String>) -> Self {
         Self {
             busy: false,
+            columns: Vec::new(),
             description: String::new(),
             detail: String::new(),
             hint: String::new(),
@@ -91,6 +101,15 @@ impl Row {
     /// The same row, at work (`true`): a spinner at its line's right end.
     pub fn with_busy(self, busy: bool) -> Self {
         Self { busy, ..self }
+    }
+
+    /// The same row, with `columns` after its label, each lined up with the
+    /// same column of the rows around it.
+    pub fn with_columns(self, columns: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self {
+            columns: columns.into_iter().map(Into::into).collect(),
+            ..self
+        }
     }
 
     /// The same row, with `text` after its label.
@@ -136,6 +155,7 @@ impl Row {
     /// The text of `field`.
     pub fn field(&self, field: Field) -> &str {
         match field {
+            Field::Column(at) => self.columns.get(at).map_or("", String::as_str),
             Field::Description => &self.description,
             Field::Detail => &self.detail,
             Field::Hint => &self.hint,
@@ -156,21 +176,32 @@ impl MatchOn {
     /// A row's hint, at its line's right: the key chord a command palette
     /// shows, so typing the chord finds the command.
     pub const HINT: Self = Self(1 << 3);
+    /// A row's columns, each after its label.
+    pub const COLUMNS: Self = Self(1 << 4);
     /// A row's label, its main text.
     pub const LABEL: Self = Self(1);
 
-    /// The fields named, in the order a row draws them.
-    pub fn fields(self) -> Vec<Field> {
-        [
-            (Self::LABEL, Field::Label),
+    /// The fields of `row` named, in the order a row draws them: each of
+    /// its columns where they are named.
+    pub fn fields(self, row: &Row) -> Vec<Field> {
+        let named = |flag: Self| self.0 & flag.0 != 0;
+        let mut fields = Vec::new();
+        if named(Self::LABEL) {
+            fields.push(Field::Label);
+        }
+        if named(Self::COLUMNS) {
+            fields.extend((0..row.columns.len()).map(Field::Column));
+        }
+        for (flag, field) in [
             (Self::DESCRIPTION, Field::Description),
             (Self::HINT, Field::Hint),
             (Self::DETAIL, Field::Detail),
-        ]
-        .into_iter()
-        .filter(|(flag, _)| self.0 & flag.0 != 0)
-        .map(|(_, field)| field)
-        .collect()
+        ] {
+            if named(flag) {
+                fields.push(field);
+            }
+        }
+        fields
     }
 }
 
@@ -190,6 +221,12 @@ impl Highlights {
     /// The matched letters of `field`, to add to.
     pub fn field_mut(&mut self, field: Field) -> &mut Vec<usize> {
         match field {
+            Field::Column(at) => {
+                if self.columns.len() <= at {
+                    self.columns.resize_with(at + 1, Vec::new);
+                }
+                &mut self.columns[at]
+            }
             Field::Description => &mut self.description,
             Field::Detail => &mut self.detail,
             Field::Hint => &mut self.hint,
@@ -208,8 +245,18 @@ mod tests {
 
     #[test]
     fn test_match_on_names_its_fields_in_drawing_order() {
+        let row = Row::new(RowKey(0), "a").with_columns(["b", "c"]);
         let on = MatchOn::DETAIL | MatchOn::LABEL;
-        assert_eq!(on.fields(), [Field::Label, Field::Detail]);
-        assert_eq!(MatchOn::DESCRIPTION.fields(), [Field::Description]);
+        assert_eq!(on.fields(&row), [Field::Label, Field::Detail]);
+        assert_eq!(MatchOn::DESCRIPTION.fields(&row), [Field::Description]);
+        assert_eq!(
+            (MatchOn::LABEL | MatchOn::COLUMNS | MatchOn::DESCRIPTION).fields(&row),
+            [
+                Field::Label,
+                Field::Column(0),
+                Field::Column(1),
+                Field::Description
+            ]
+        );
     }
 }

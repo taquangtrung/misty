@@ -52,8 +52,8 @@ use super::super::render::image::IconSet;
 use super::command::CommandRegistry;
 use super::label::{draw_styled_label, label_width, styled_label_cells, styled_label_width};
 use super::picker::{
-    ActionId, FixedSource, MenuView, Picker, PickerAct, PickerMemory, PreviewKind, PreviewUpdate,
-    Reply, Row, RowKey, SavedLines, SessionView, Tick, ViewRow,
+    ActionId, Field, FixedSource, MenuView, Picker, PickerAct, PickerMemory, PreviewKind,
+    PreviewUpdate, Reply, Row, RowKey, SavedLines, SessionView, Tick, ViewRow,
 };
 use super::popup::{HEADER_HEIGHT_RATIO, Popup, PopupSide, draw_backdrop, draw_popup_header};
 use super::text_field::TextFieldResponse;
@@ -99,6 +99,13 @@ const WHEEL_ROWS: usize = 3;
 /// description.
 const HINT_GAP_CELLS: usize = 2;
 const DESCRIPTION_GAP_CELLS: usize = 1;
+
+/// The cells between a row's label and its columns, and between columns.
+const COLUMN_GAP_CELLS: f32 = 2.0;
+
+/// The most of a row's width its label or any one column takes, so a long
+/// one cannot push the rest out of sight.
+const COLUMN_SHARE: f32 = 0.4;
 
 /// The cells an icon takes, the blank after it included.
 const ICON_CELLS: usize = 2;
@@ -1107,6 +1114,7 @@ impl<O, P> QuickPick<O, P> {
     ) -> (Vec<Rect>, Vec<DrawnButton>) {
         let metrics = frame.cell_metrics();
         let has_icons = self.icon_column(view);
+        let widths = column_widths(frame, theme, view, rows.width);
         let mut bands = Vec::new();
         let mut buttons = Vec::new();
         let mut top = rows.y;
@@ -1126,7 +1134,7 @@ impl<O, P> QuickPick<O, P> {
                 has_icons,
                 with_buttons: lit || self.hovered == Some(at),
             };
-            let drawn = self.draw_row(frame, shown, band, look, theme);
+            let drawn = self.draw_row(frame, shown, band, look, widths.as_deref(), theme);
             let drawn = drawn.into_iter();
             buttons.extend(drawn.map(|(rect, action, title)| (rect, at, action, title)));
             bands.push(band);
@@ -1135,14 +1143,16 @@ impl<O, P> QuickPick<O, P> {
         (bands, buttons)
     }
 
-    /// Draws `shown` in `band` as `look` says: its icon, label and
-    /// description, buttons, hint, and detail; where each button was drawn.
+    /// Draws `shown` in `band` as `look` says: its icon, label, columns
+    /// `widths` wide where the rows have them, and description, buttons,
+    /// hint, and detail; where each button was drawn.
     fn draw_row(
         &self,
         frame: &mut Frame,
         shown: &ViewRow,
         band: Rect,
         look: RowLook,
+        widths: Option<&[f32]>,
         theme: &Theme,
     ) -> Vec<(Rect, ActionId, String)> {
         let metrics = frame.cell_metrics();
@@ -1199,9 +1209,46 @@ impl<O, P> QuickPick<O, P> {
                 drawn.push((rect, action.id, action.title.clone()));
             }
         }
-        let mut line = highlighted(&row.label, &shown.lit.label, LABEL_COLOR);
+        // The detail starts under the label, whatever the columns take.
+        let detail_x = x;
+        if let Some(widths) = widths {
+            let gap = (COLUMN_GAP_CELLS * metrics.width).round();
+            let mut at = x;
+            for (place, width) in widths.iter().enumerate() {
+                let text = match place.checked_sub(1) {
+                    None => highlighted(&row.label, &shown.lit.label, LABEL_COLOR),
+                    Some(column) => highlighted(
+                        row.field(Field::Column(column)),
+                        shown.lit.columns.get(column).map_or(&[][..], Vec::as_slice),
+                        QUIET_COLOR,
+                    ),
+                };
+                // The last part takes what room is left, as nothing follows.
+                let last = place + 1 == widths.len() && row.description.is_empty();
+                let end = match last {
+                    true => right,
+                    false => (at + width).min(right),
+                };
+                let clip = Rect::new(at, top, (end - at).max(0.0), metrics.height);
+                draw_styled_label(
+                    frame,
+                    theme,
+                    &text.with_ellipsis(),
+                    Point::new(at, top),
+                    clip,
+                );
+                at += width + gap;
+            }
+            x = at;
+        }
+        let mut line = match widths {
+            Some(_) => StyledText::new(),
+            None => highlighted(&row.label, &shown.lit.label, LABEL_COLOR),
+        };
         if !row.description.is_empty() {
-            line.push(Span::new(" ".repeat(DESCRIPTION_GAP_CELLS), QUIET_COLOR));
+            if widths.is_none() {
+                line.push(Span::new(" ".repeat(DESCRIPTION_GAP_CELLS), QUIET_COLOR));
+            }
             let colors = self.description_colors.get(&row.key).map(Vec::as_slice);
             let description = match colors {
                 Some(runs) => colored(&row.description, &shown.lit.description, runs, QUIET_COLOR),
@@ -1223,13 +1270,13 @@ impl<O, P> QuickPick<O, P> {
             let top = top + metrics.height;
             let detail = highlighted(&row.detail, &shown.lit.detail, QUIET_COLOR).with_ellipsis();
             let clip = Rect::new(
-                x,
+                detail_x,
                 top,
-                (band.x + band.width - side - x).max(0.0),
+                (band.x + band.width - side - detail_x).max(0.0),
                 detail_height(metrics.height),
             );
             frame.with_text_scale(DETAIL_SCALE, |frame| {
-                draw_styled_label(frame, theme, &detail, Point::new(x, top), clip);
+                draw_styled_label(frame, theme, &detail, Point::new(detail_x, top), clip);
             });
         }
         drawn
@@ -1689,6 +1736,32 @@ fn row_height(row: &Row, line: f32, theme: &Theme, scale_factor: f64) -> f32 {
     }
 }
 
+/// How wide the label and each column of the rows on screen in `view`
+/// are drawn, so they line up: each as wide as its widest, at most
+/// [`COLUMN_SHARE`] of `room`; `None` while no row has columns.
+fn column_widths(frame: &Frame, theme: &Theme, view: &SessionView, room: f32) -> Option<Vec<f32>> {
+    let count = view
+        .rows
+        .iter()
+        .map(|shown| shown.row.columns.len())
+        .max()
+        .filter(|count| *count > 0)?;
+    let most = (room * COLUMN_SHARE).round();
+    let width = |text: &str| {
+        let text = StyledText::plain(text, LABEL_COLOR);
+        styled_label_width(frame, theme, &text).ceil().min(most)
+    };
+    let mut widths = vec![0.0_f32; count + 1];
+    for shown in &view.rows {
+        let row = &shown.row;
+        widths[0] = widths[0].max(width(&row.label));
+        for (column, text) in row.columns.iter().enumerate() {
+            widths[column + 1] = widths[column + 1].max(width(text));
+        }
+    }
+    Some(widths)
+}
+
 /// How tall a row's detail line is under labels `line` pixels high.
 fn detail_height(line: f32) -> f32 {
     (line * DETAIL_SCALE).round().max(1.0)
@@ -1821,6 +1894,37 @@ mod tests {
         let mut pick = QuickPick::new(picker);
         pick.about_to_wait(&mut TestWindow::new(800, 600).cx());
         pick
+    }
+
+    #[test]
+    fn test_labels_and_columns_take_the_width_of_their_widest_up_to_a_share() {
+        let frame = offscreen::plain_frame(800, 600);
+        let theme = Theme::dark();
+        let picked = |rows: Vec<Row>| {
+            let picker = Picker::synchronous(Box::new(Rows(rows)), PickerMemory::default());
+            let mut pick = QuickPick::new(picker);
+            pick.about_to_wait(&mut TestWindow::new(800, 600).cx());
+            pick
+        };
+        let width = |text: &str| {
+            styled_label_width(&frame, &theme, &StyledText::plain(text, LABEL_COLOR)).ceil()
+        };
+        let pick = picked(vec![
+            Row::new(RowKey(0), "a").with_columns(["long project", "x"]),
+            Row::new(RowKey(1), "longer label").with_columns(["p"]),
+        ]);
+        let widths = column_widths(&frame, &theme, &pick.picker.view(), 800.0).expect("columns");
+        assert_eq!(
+            widths,
+            [width("longer label"), width("long project"), width("x")]
+        );
+        let narrow = column_widths(&frame, &theme, &pick.picker.view(), 50.0).expect("columns");
+        assert!(narrow.iter().all(|width| *width <= 20.0), "{narrow:?}");
+        let plain = picked(vec![Row::new(RowKey(0), "a")]);
+        assert_eq!(
+            column_widths(&frame, &theme, &plain.picker.view(), 800.0),
+            None
+        );
     }
 
     #[test]
