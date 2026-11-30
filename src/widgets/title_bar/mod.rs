@@ -744,6 +744,7 @@ impl TitleBar {
             }
             TabStripResponse::Activated(_)
             | TabStripResponse::Close(_)
+            | TabStripResponse::ContextMenu(_)
             | TabStripResponse::Dragging(_)
             | TabStripResponse::DroppedOutside(_)
             | TabStripResponse::Handled

@@ -326,6 +326,10 @@ pub enum TabStripResponse {
     /// The user asked to close this tab, with its close button or a middle
     /// click. It is still open: call [`TabStrip::remove`] to close it.
     Close(TabId),
+    /// This tab was right-clicked: offer what can be done with it (close
+    /// it, the others, those to its left or right), as a menu where the
+    /// pointer is. It is not made active.
+    ContextMenu(TabId),
     /// A tab is being dragged and the pointer moved: show where it would
     /// land if it is off the strip.
     Dragging(TabDrag),
@@ -1422,6 +1426,9 @@ impl TabStrip {
             {
                 self.pressed = Some(Press::Middle(id));
                 TabStripResponse::Handled
+            }
+            (PointerButton::Right, TabStripHit::Tab(id) | TabStripHit::Close(id)) => {
+                TabStripResponse::ContextMenu(id)
             }
             (
                 PointerButton::Back
