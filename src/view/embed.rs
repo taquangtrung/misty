@@ -127,6 +127,14 @@ impl<S: HostedView> ViewHost<S> {
     /// layers, its tooltip, and the focus ring.
     pub fn draw(&mut self, state: &S, frame: &mut Frame, area: Rect, theme: &Theme) {
         frame.fill_rect(area, theme.background);
+        self.draw_over(state, frame, area, theme);
+    }
+
+    /// Draws `state`'s tree over `area` of `frame` as [`ViewHost::draw`]
+    /// does, but over what the app drew there, with no background of its
+    /// own: for a tree that only holds a layer, such as a popup over the
+    /// app's window.
+    pub fn draw_over(&mut self, state: &S, frame: &mut Frame, area: Rect, theme: &Theme) {
         self.store.render_view(state.view(), theme, frame, area);
     }
 
