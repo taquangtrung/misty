@@ -41,6 +41,7 @@ use super::super::base::box_style::{Border, BoxStyle};
 use super::super::base::color::{Rgb, Rgba};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, parse_key};
+use super::super::base::spinner;
 use super::super::base::styled::{Span, StyledText, TextColor};
 use super::super::base::text;
 use super::super::base::theme::{LabelFont, Theme, ThemeToken};
@@ -185,6 +186,9 @@ pub struct QuickPick<O, P = ()> {
     /// Whether a row has shown an icon, so their column stays for the rest
     /// of the session whatever the query leaves.
     icons_seen: bool,
+    /// When the busy rows' spinners started turning, or `None` while no
+    /// row shown is busy.
+    spinner_epoch: Option<Instant>,
     /// The icons rows and buttons name.
     icons: IconSet,
     /// Where the parts were last drawn, or `None` before the first frame.
@@ -353,6 +357,7 @@ impl<O, P> QuickPick<O, P> {
             hovered: None,
             icons: IconSet::default(),
             icons_seen: false,
+            spinner_epoch: None,
             layout: None,
             lines: VISIBLE_LINES,
             offset: Point::default(),
@@ -1041,11 +1046,42 @@ impl<O, P> QuickPick<O, P> {
         query_field.draw(frame, field, theme);
     }
 
+    /// When the busy rows' spinners next turn, counted from when they
+    /// started: the picker is to be drawn again then. `None` while no row
+    /// shown is busy. For an app driving the picker itself, as
+    /// [`Widget::about_to_wait`] does for one misty drives.
+    pub fn turn_spinners(&mut self, now: Instant) -> Option<Instant> {
+        let busy = self.picker.view().rows.iter().any(|shown| shown.row.busy);
+        if !busy {
+            self.spinner_epoch = None;
+            return None;
+        }
+        let epoch = *self.spinner_epoch.get_or_insert(now);
+        Some(spinner::next_turn(epoch, now))
+    }
+
+    /// Keeps the busy rows' spinners turning while motion is not reduced:
+    /// asks `cx` for a redraw and says when they next turn.
+    fn spin(&mut self, cx: &mut EventCx<'_>) -> Option<Instant> {
+        if cx.reduced_motion() {
+            self.spinner_epoch = None;
+            return None;
+        }
+        let next = self.turn_spinners(Instant::now())?;
+        cx.request_redraw();
+        Some(next)
+    }
+
     /// Whether rows keep a column for icons: the source says its rows lead
     /// with them, or a row of this session has shown one, so labels never
     /// jump sideways as the query filters the rows with icons out.
     fn icon_column(&self, view: &SessionView) -> bool {
-        view.icons || self.icons_seen || view.rows.iter().any(|shown| shown.row.icon.is_some())
+        view.icons
+            || self.icons_seen
+            || view
+                .rows
+                .iter()
+                .any(|shown| shown.row.icon.is_some() || shown.row.busy)
     }
 
     /// Draws the rows on screen in `rows`; where each row and each button
@@ -1114,8 +1150,16 @@ impl<O, P> QuickPick<O, P> {
         let mut x = band.x + side;
         if look.has_icons {
             let rect = icon_rect(x, top, metrics.height);
-            if let Some(name) = row.icon.as_deref() {
-                frame.draw_named_icon(&self.icons, name, rect, foreground);
+            match (row.busy, row.icon.as_deref()) {
+                // At work: a spinner turns in its icon's place.
+                (true, _) => {
+                    let epoch = self.spinner_epoch.unwrap_or_else(Instant::now);
+                    frame.draw_spinner(epoch, rect, top, theme.color(ThemeToken::Busy));
+                }
+                (false, Some(name)) => {
+                    frame.draw_named_icon(&self.icons, name, rect, foreground);
+                }
+                (false, None) => {}
             }
             // The icon, then a gap before the label, whether this row has an
             // icon or not, so the labels line up.
@@ -1396,7 +1440,13 @@ impl<O, P> Widget for QuickPick<O, P> {
         }
         let caret = self.picker.field_mut().about_to_wait(cx);
         let tooltip = self.tooltip.about_to_wait(cx);
-        again.into_iter().chain(caret).chain(tooltip).min()
+        let spin = self.spin(cx);
+        again
+            .into_iter()
+            .chain(caret)
+            .chain(tooltip)
+            .chain(spin)
+            .min()
     }
 }
 
@@ -1757,6 +1807,26 @@ mod tests {
         let mut pick = QuickPick::new(picker);
         pick.about_to_wait(&mut TestWindow::new(800, 600).cx());
         pick
+    }
+
+    #[test]
+    fn test_a_busy_row_keeps_the_picker_turning_and_none_lets_it_rest() {
+        let mut idle = view(&["a", "b"]);
+        assert_eq!(idle.turn_spinners(Instant::now()), None, "nothing at work");
+        let rows = vec![
+            Row::new(RowKey(0), "idle"),
+            Row::new(RowKey(1), "working").with_busy(true),
+        ];
+        let picker = Picker::synchronous(Box::new(Rows(rows)), PickerMemory::default());
+        let mut busy = QuickPick::new(picker);
+        busy.about_to_wait(&mut TestWindow::new(800, 600).cx());
+        let now = Instant::now();
+        let next = busy.turn_spinners(now).expect("a spinner turns");
+        assert!(next > now && next <= now + spinner::FRAME, "its next turn");
+        assert!(
+            busy.icon_column(&busy.picker.view()),
+            "its spinner keeps the icon column"
+        );
     }
 
     /// `pick` drawn in `frame`, as big as the frame.

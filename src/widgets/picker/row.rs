@@ -12,6 +12,9 @@ use std::ops::BitOr;
 /// right. A source fills only the fields its rows need.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
+    /// Whether what it stands for is at work: a spinner turns in its icon's
+    /// place while it is shown.
+    pub busy: bool,
     /// Drawn dimmer after the label, on its line: a file's directory, a
     /// document's kind. Empty for none.
     pub description: String,
@@ -75,6 +78,7 @@ impl Row {
     /// A row of one line, showing only `label`.
     pub fn new(key: RowKey, label: impl Into<String>) -> Self {
         Self {
+            busy: false,
             description: String::new(),
             detail: String::new(),
             hint: String::new(),
@@ -82,6 +86,11 @@ impl Row {
             key,
             label: label.into(),
         }
+    }
+
+    /// The same row, at work (`true`): a spinner in its icon's place.
+    pub fn with_busy(self, busy: bool) -> Self {
+        Self { busy, ..self }
     }
 
     /// The same row, with `text` after its label.
