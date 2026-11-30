@@ -44,17 +44,12 @@ const ROUNDING_SLACK: f32 = 0.5;
 /// The prev and next buttons when both overflow directions show.
 const BOTH_STEP_BUTTONS: usize = 2;
 
-/// How much of the narrowest tab shows at the left end of an overflowing strip
-/// when earlier tabs are hidden: its end, as a strip scrolled past its start
-/// shows it, enough of the title to say what it is.
-const LEFT_PEEK_SHARE: f32 = 0.8;
-
 /// How much of the narrowest tab shows at the right end of an overflowing strip
 /// past which tabs are hidden, so the strip plainly goes on.
 const PEEK_SHARE: f32 = 0.6;
 
-/// Minimum width in logical pixels for a peeking tab at either end of an
-/// overflowing strip, so it stays legible even with a compact font.
+/// Minimum width in logical pixels for the tab peeking at the right end of
+/// an overflowing strip, so it stays legible even with a compact font.
 const MIN_PEEK_WIDTH: f32 = 60.0;
 
 // ========================================================================
@@ -63,8 +58,8 @@ const MIN_PEEK_WIDTH: f32 = 60.0;
 
 /// Where the parts of a tab strip are, in physical pixels. Only the tabs
 /// that fit are laid out: the strip scrolls by whole tabs, starting at
-/// `first`, with part of the tab before and after them showing at an end
-/// past which tabs are hidden.
+/// `first` shown whole, with part of the tab after them showing where tabs
+/// past the right end are hidden.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TabStripLayout {
     /// The whole strip.
@@ -209,17 +204,17 @@ impl TabStripLayout {
             button_width
         };
         let step_buttons = BOTH_STEP_BUTTONS as f32 * button_width;
-        // Part of a tab shows at each end only where a whole tab still fits
-        // between the two.
+        // Part of the next tab shows at the right end only where a whole tab
+        // still fits before it. At the left end the previous-tab button says
+        // tabs are hidden, so the first tab shown is shown whole.
         let narrowest = sizes.tab_width(0.0, Marks::default());
         let min_peek = (MIN_PEEK_WIDTH * scale_factor as f32).round();
-        let left_peek = (narrowest * LEFT_PEEK_SHARE).round().max(min_peek);
         let right_peek = (narrowest * PEEK_SHARE).round().max(min_peek);
-        let between = area.width - step_buttons - new_tab_width - left_peek - right_peek;
-        let (left_peek, right_peek) = if between >= narrowest {
-            (left_peek, right_peek)
+        let between = area.width - step_buttons - new_tab_width - right_peek;
+        let right_peek = if between >= narrowest {
+            right_peek
         } else {
-            (0.0, 0.0)
+            0.0
         };
         let full_viewport = (area.width - new_tab_width).max(0.0);
         let full_widths = tab_widths(
@@ -246,18 +241,17 @@ impl TabStripLayout {
                     scale_factor,
                     mid_viewport,
                 );
-                // At the end only the part before shows; between both do.
-                let last_first = last_first(&widths, end_viewport - left_peek + ROUNDING_SLACK);
+                // At the end no part of a tab shows; between, part of the next.
+                let last_first = last_first(&widths, end_viewport + ROUNDING_SLACK);
                 let first = scroll_to_reveal(
                     &widths,
-                    mid_viewport - left_peek - right_peek + ROUNDING_SLACK,
+                    mid_viewport - right_peek + ROUNDING_SLACK,
                     first.min(last_first),
                     reveal,
                 );
                 let has_prev = first > 0;
                 let prev_w = if has_prev { button_width } else { 0.0 };
-                let before = if has_prev { left_peek } else { 0.0 };
-                let no_next_viewport = (area.width - prev_w - before - new_tab_width).max(0.0);
+                let no_next_viewport = (area.width - prev_w - new_tab_width).max(0.0);
                 let tail: f32 = widths[first..].iter().sum();
                 let has_next = first + 1 < tabs.len() && tail > no_next_viewport + ROUNDING_SLACK;
                 let next_w = if has_next { button_width } else { 0.0 };
@@ -272,36 +266,19 @@ impl TabStripLayout {
             } else {
                 0.0
             };
-        let before = if prev_tab.is_some() { left_peek } else { 0.0 };
         let after = if has_next { right_peek } else { 0.0 };
-        let room = viewport - before - after + ROUNDING_SLACK;
+        let room = viewport - after + ROUNDING_SLACK;
         let mut slots = Vec::new();
-        if before > 0.0 {
-            // Its end shows, running on to the first tab shown whole, as a
-            // strip scrolled past its start would show it; the rest lies off
-            // the strip's left.
-            let index = first - 1;
-            let x = (tabs_x + before - widths[index]).round();
-            let shown = Rect::new(tabs_x, bar.y, before, bar.height);
-            slots.push(sizes.peek(
-                index,
-                x,
-                bar.y,
-                widths[index],
-                sizes.marks(&tabs[index]),
-                shown,
-            ));
-        }
         // Where the next tab starts, unrounded; each tab's edges are rounded
         // from where they truly fall.
-        let start = tabs_x + before;
+        let start = tabs_x;
         let mut x = start;
         let mut next = first;
         for (index, &width) in widths.iter().enumerate().skip(first) {
             let shown_width = match index == first {
                 // The first tab is shown even when it is too wide, cut down
                 // to the strip.
-                true => width.min((viewport - before).max(0.0)),
+                true => width.min(viewport.max(0.0)),
                 false if x - start + width <= room => width,
                 false => break,
             };
@@ -844,16 +821,12 @@ mod tests {
     fn test_the_gap_under_a_point_is_the_nearer_edge_of_the_tab_under_it() {
         let tabs = tabs(&[1, 1, 1, 1]);
         // Four tabs 99 pixels wide, scrolled to the second: the prev button
-        // (32), 79 of the first, the second whole from 111, 60 of the third,
-        // the next and new-tab buttons.
+        // (32), the second whole from 32, part of the third from 131, the
+        // next and new-tab buttons.
         let layout = layout(334.0, &tabs, 1, None);
         let gap = |x: f32| layout.gap_at(Point::new(x, 10.0));
-        assert_eq!(
-            gap(121.0),
-            Some((1, 111.0)),
-            "the left half of the whole tab"
-        );
-        assert_eq!(gap(180.0), Some((2, 210.0)), "its right half");
+        assert_eq!(gap(40.0), Some((1, 32.0)), "the left half of the whole tab");
+        assert_eq!(gap(121.0), Some((2, 131.0)), "its right half");
         assert_eq!(
             layout.gap_at(Point::new(10.0, 40.0)),
             None,
@@ -894,8 +867,8 @@ mod tests {
 
     #[test]
     fn test_overflow_shows_part_of_the_hidden_tabs_and_pins_the_new_tab_button() {
-        // Each tab is 139 wide; 79 shows of one hidden before, and what room
-        // is left of one hidden after.
+        // Each tab is 139 wide; the first shown is whole after the prev
+        // button, and what room is left shows of one hidden after.
         let tabs = tabs(&[10; 5]);
         let shown = |layout: &TabStripLayout| -> Vec<(usize, bool, Rect)> {
             let slots = layout.slots.iter();
@@ -922,11 +895,8 @@ mod tests {
         assert_eq!(mid.prev_tab, Some(part(0.0, 32.0)));
         assert_eq!(
             shown(&mid),
-            [
-                (0, true, part(32.0, 79.0)),
-                (1, false, part(111.0, 139.0)),
-                (2, true, part(250.0, 111.0)),
-            ]
+            [(1, false, part(32.0, 139.0)), (2, true, part(171.0, 190.0)),],
+            "nothing of the tab hidden before"
         );
         assert_eq!(mid.next_tab, Some(part(361.0, 32.0)));
 
@@ -935,30 +905,21 @@ mod tests {
         assert_eq!(
             shown(&end),
             [
-                (2, true, part(32.0, 79.0)),
-                (3, false, part(111.0, 139.0)),
-                (4, false, part(250.0, 139.0)),
+                (3, false, part(32.0, 139.0)),
+                (4, false, part(171.0, 139.0))
             ]
         );
-        assert_eq!(end.new_tab, Some(part(389.0, 32.0)));
+        assert_eq!(end.new_tab, Some(part(310.0, 32.0)), "after the last tab");
     }
 
     #[test]
-    fn test_part_of_a_tab_shows_the_end_nearer_the_strip_and_is_gone_to_not_closed() {
+    fn test_the_first_tab_shown_is_whole_and_part_of_the_next_is_gone_to_not_closed() {
         let tabs = tabs(&[10; 5]);
-        let layout = layout(396.0, &tabs, 1, None);
-        let before = &layout.slots[0];
-        assert!(before.peek);
-        // Scrolled past its start: the tab runs off the strip's left, and
-        // its end meets the first tab shown whole, as a scrolled row does.
-        assert!(before.title_origin.x < before.body.x, "its start is off");
-        assert!(
-            before.close.x >= before.body.x
-                && before.close.x + before.close.width <= before.body.x + before.body.width,
-            "its end shows, the close button's place in it"
-        );
-        let end = Point::new(before.close.x + before.close.width / 2.0, 16.0);
-        assert_eq!(layout.hit(end, &tabs), Some(TabStripHit::Tab(TabId(0))));
+        let layout = layout(320.0, &tabs, 1, None);
+        let first = &layout.slots[0];
+        assert!(!first.peek, "scrolled, the tab at the left is shown whole");
+        assert_eq!(first.index, 1);
+        assert!(first.title_origin.x > first.body.x, "its start shows");
         let after = layout.slots.last().expect("the part after");
         let corner = Point::new(after.body.x + after.body.width - 2.0, 16.0);
         assert!(
@@ -1030,9 +991,9 @@ mod tests {
             1,
             None,
         );
-        let before = &layout.slots[0];
-        assert!(before.peek);
-        assert!(before.body.width >= MIN_PEEK_WIDTH);
+        let after = layout.slots.last().expect("the part after");
+        assert!(after.peek);
+        assert!(after.body.width >= MIN_PEEK_WIDTH);
     }
 
     #[test]
