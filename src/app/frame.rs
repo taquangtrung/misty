@@ -84,6 +84,8 @@ pub struct Frame {
     ui_ratio: f32,
     /// The weights of proportional text's regular and bold runs.
     ui_weights: FaceWeights,
+    /// Whether the window has no system frame.
+    frameless: bool,
     /// Whether drawing goes to the overlay rather than the base layer.
     in_overlay: bool,
     /// Whether the window is maximized, as the window system last said.
@@ -146,6 +148,7 @@ impl Frame {
             ui_ratio: 1.0,
             ui_weights: font_weights,
             fonts,
+            frameless: false,
             in_overlay: false,
             maximized: false,
             metrics,
@@ -165,6 +168,16 @@ impl Frame {
     /// size in logical pixels is multiplied by to draw it.
     pub fn scale_factor(&self) -> f64 {
         self.scale_factor
+    }
+
+    /// Whether the window has no system frame.
+    pub fn is_frameless(&self) -> bool {
+        self.frameless
+    }
+
+    /// Says whether the window has no system frame.
+    pub(crate) fn set_frameless(&mut self, frameless: bool) {
+        self.frameless = frameless;
     }
 
     /// Whether the window is maximized, as the window system last said:

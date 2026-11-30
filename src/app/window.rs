@@ -502,19 +502,24 @@ impl WindowOptions {
         self.transparent || self.drawn_corner_radius().is_some()
     }
 
-    /// The attributes winit opens this window with: always hidden, since
-    /// the accessibility adapter must be made before a window first shows;
-    /// the runtime shows it as [`WindowOptions::show`] says. A position is
-    /// kept only while it lies on one of `monitors`.
+    /// Whether the window has no system frame.
+    pub(crate) fn is_frameless(&self) -> bool {
+        matches!(self.decorations, Decorations::Frameless)
+    }
+
     /// The radius misty rounds the window's corners by itself, in logical
     /// pixels: a frameless window's, on the platforms whose systems do not
     /// round it; `None` for square corners or a system that rounds them.
     pub(crate) fn drawn_corner_radius(&self) -> Option<u16> {
-        let frameless = matches!(self.decorations, Decorations::Frameless);
         let system_rounds = cfg!(any(target_os = "macos", target_os = "windows"));
-        self.rounded_corners.filter(|_| frameless && !system_rounds)
+        self.rounded_corners
+            .filter(|_| self.is_frameless() && !system_rounds)
     }
 
+    /// The attributes winit opens this window with: always hidden, since
+    /// the accessibility adapter must be made before a window first shows;
+    /// the runtime shows it as [`WindowOptions::show`] says. A position is
+    /// kept only while it lies on one of `monitors`.
     pub(crate) fn window_attributes(&self, monitors: &[Monitor]) -> WindowAttributes {
         let system_frame = match self.decorations {
             Decorations::Frameless => false,

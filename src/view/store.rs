@@ -141,6 +141,11 @@ const ROW_GAP: f32 = 1.0;
 /// focused control, as Windows, GNOME, and KDE bind it.
 const CONTEXT_MENU_KEY: u8 = 10;
 
+/// How far a frameless window's outer hairline leans from `theme.border`
+/// toward `theme.muted`, so it stays visible against the desktop even when
+/// inner hairlines are subtle.
+const WINDOW_OUTLINE_MUTED_SHARE: f32 = 0.15;
+
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -475,12 +480,17 @@ impl Store {
     }
 
     /// Draws `app`'s `window` into the whole of `frame`, as
-    /// [`Store::render_view`] draws a tree.
+    /// [`Store::render_view`] draws a tree, finishing a frameless window
+    /// with a hairline outline in `theme.border`.
     pub(crate) fn render<A: App>(&mut self, app: &A, window: WindowId, frame: &mut Frame) {
         let theme = app.theme();
         frame.clear(theme.background.into());
         let bounds = frame.bounds();
         self.render_view(app.view(window), theme, frame, bounds);
+        if frame.is_frameless() {
+            let outline = theme.border.mix(theme.muted, WINDOW_OUTLINE_MUTED_SHARE);
+            frame.draw_window_outline(outline);
+        }
     }
 
     /// Draws `view` into `area` of `frame` in `theme`: rebuilds the tree,
@@ -4689,6 +4699,38 @@ mod tests {
         assert!(
             popup_pos > button_pos,
             "select popup draws after later controls in the overlay: {texts:?}"
+        );
+    }
+
+    #[test]
+    fn test_a_frameless_window_gets_an_outline_only_while_unmaximized() {
+        let mut tree = window(200, |_| column([text("hi").into()]));
+        let id = tree.window_id();
+        let mut store = Store::default();
+
+        let mut decorated = tree.window().frame();
+        store.render(tree.app(), id, &mut decorated);
+        assert!(
+            decorated.overlay.fills().is_empty(),
+            "decorated windows draw no outline"
+        );
+
+        let mut frameless = tree.window().frame();
+        frameless.set_frameless(true);
+        store.render(tree.app(), id, &mut frameless);
+        assert_eq!(
+            frameless.overlay.fills().len(),
+            4,
+            "unmaximized frameless window draws four hairline edges"
+        );
+
+        let mut maximized = tree.window().frame();
+        maximized.set_frameless(true);
+        maximized.set_maximized(true);
+        store.render(tree.app(), id, &mut maximized);
+        assert!(
+            maximized.overlay.fills().is_empty(),
+            "maximized frameless windows draw no outline"
         );
     }
 }

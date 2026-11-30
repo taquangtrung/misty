@@ -112,6 +112,8 @@ struct OpenWindow {
     font: Font,
     /// The font the window draws proportional text in.
     ui_font: UiFont,
+    /// Whether the window has no system frame.
+    frameless: bool,
     /// The window's identity, as the app knows it.
     id: WindowId,
     /// Reads the window's events into inputs.
@@ -233,6 +235,7 @@ impl<A: Application> Runtime<A> {
                 .filter(|_| compositor::composites(&window)),
             font,
             ui_font,
+            frameless: options.is_frameless(),
             id,
             input: InputReader::default(),
             maximized,
@@ -406,6 +409,7 @@ impl<A: Application> Runtime<A> {
             open.ui_font.weights(),
             open.ui_font.line_height(),
         );
+        frame.set_frameless(open.frameless);
         frame.set_maximized(open.maximized);
         // Rounded only while its edges float on the desktop, and only where
         // the surface shows what is behind it.
