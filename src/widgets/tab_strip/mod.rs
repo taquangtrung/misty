@@ -875,7 +875,9 @@ impl TabStrip {
                 }
             }
         }
-        let text_color = match is_active {
+        // The pointer lights the title with the tab, so the tab it would
+        // pick reads at full strength, not muted on the hover light.
+        let text_color = match is_active || is_hovered {
             true => theme.foreground,
             false => theme.muted,
         };
