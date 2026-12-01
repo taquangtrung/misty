@@ -45,7 +45,7 @@ use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::Key;
 #[cfg(test)]
 use super::super::base::key::KeyScheme;
-use super::super::base::list::scroll_to_show;
+use super::super::base::list::{ListState, scroll_to_show};
 use super::super::base::spinner;
 use super::super::base::styled::{Span, StyledText, TextColor};
 use super::super::base::theme::{LabelFont, Theme, ThemeToken};
@@ -53,9 +53,9 @@ use super::super::input::click::is_double_click;
 use super::super::input::event::{Input, PointerButton, WheelDelta};
 use super::super::render::icon::logical;
 use super::super::render::paragraph::TextAlign;
-use super::glide::{RowGlide, rows_in_sight};
+use super::glide::RowGlide;
 use super::icon_grid::{GridAt, step_in_grid};
-use super::list_keys::{ListKey, ListKeys, Read};
+use super::list_keys::{CountedKey, ListKey, ListKeys, Motion, Read};
 use super::row_content::{Badge, RowContent, RowFont, RowIcon, draw_content_in};
 
 // ========================================================================
@@ -78,6 +78,13 @@ pub(crate) const TILE_GAP: f32 = 8.0;
 /// The room between a tile's title and the lines under it, in logical
 /// pixels.
 const LINE_GAP: f32 = 4.0;
+
+/// Extra room above a later section's heading, in logical pixels.
+const SECTION_TOP_GAP: f32 = 8.0;
+
+/// Room between a section heading and its first row of tiles, in logical
+/// pixels.
+const SECTION_LABEL_GAP: f32 = 4.0;
 
 /// The thickness of the cursor's outline, in logical pixels: thin, as
 /// every active border is.
@@ -152,9 +159,8 @@ pub struct TileGrid {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Tile {
-    /// A short word at the title line's right, in a theme color, such as
-    /// a state (`waiting`).
-    pub badge: Option<(String, ThemeToken)>,
+    /// The mark at the title line's right, such as a state's symbol.
+    pub badge: Option<TileBadge>,
     /// Whether it is at work: a spinner turns at its top right.
     pub busy: bool,
     /// The icon at its top left, before the title.
@@ -180,8 +186,28 @@ pub enum TileGridResponse {
     Ignored,
 }
 
-/// Where a grid's tiles were drawn.
+/// One section heading placed in content space above its section's tiles.
+#[derive(Clone, Debug, PartialEq)]
+struct SectionHeading {
+    /// What the heading says.
+    label: String,
+    /// Top edge in content coordinates (relative to `area.y + gap`).
+    y: f32,
+}
+
+/// Where one tile sits in the grid's rows, columns, and content space.
 #[derive(Clone, Copy, Debug, PartialEq)]
+struct TilePlacement {
+    /// Column index within its row (`0..columns`).
+    column: usize,
+    /// Visual tile row index (`0..row_ys.len()`).
+    row: usize,
+    /// Top edge in content coordinates (relative to `area.y + gap`).
+    y: f32,
+}
+
+/// Where a grid's tiles were drawn.
+#[derive(Clone, Debug, PartialEq)]
 struct TileLayout {
     /// The whole grid.
     area: Rect,
@@ -189,15 +215,34 @@ struct TileLayout {
     columns: usize,
     /// The room between two tiles, and around them all.
     gap: f32,
+    /// Height of one section heading line.
+    heading_height: f32,
+    /// Section headings in drawing order; empty for an unsectioned grid.
+    headings: Vec<SectionHeading>,
     /// The row at the top edge as drawn, with the share of it scrolled
     /// out of sight.
     offset: f32,
+    /// Per-tile placement for `0..count`; empty when `count == 0`.
+    placements: Vec<TilePlacement>,
+    /// Content-space top `y` of each tile row, in row order.
+    row_ys: Vec<f32>,
     /// Physical pixels per logical pixel.
     scale_factor: f64,
     /// The height of a tile.
     tile_height: f32,
     /// The width of a tile.
     tile_width: f32,
+}
+
+/// The mark at a tile's title line's right, and the words it stands for.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct TileBadge {
+    /// What is drawn: a symbol, a dot, or a short text.
+    pub mark: Badge,
+    /// What it says in words: what screen readers say, and the first line
+    /// of the tooltip for a mark that is not text.
+    pub name: String,
 }
 
 /// How a tile is drawn besides what it shows.
@@ -221,6 +266,12 @@ pub trait TileSource {
     /// What tile `index` shows. Asked only for tiles in sight, and for
     /// what screen readers say.
     fn tile(&self, index: usize) -> Tile;
+
+    /// Optional section heading drawn above tile `index`. Returning `Some`
+    /// starts a new section on a fresh row beneath the heading.
+    fn section_before(&self, _index: usize) -> Option<&str> {
+        None
+    }
 }
 
 // ========================================================================
@@ -268,8 +319,23 @@ impl Tile {
     /// This tile with `text` in the theme color `token` at its title
     /// line's right.
     pub fn with_badge(self, text: impl Into<String>, token: ThemeToken) -> Self {
+        let name = text.into();
+        let mark = Badge::Text(Span::new(name.as_str(), token.into()));
         Self {
-            badge: Some((text.into(), token)),
+            badge: Some(TileBadge { mark, name }),
+            ..self
+        }
+    }
+
+    /// This tile with the symbol `icon` at its title line's right, standing
+    /// for `name`: screen readers say it, and the tooltip opens with it.
+    pub fn with_badge_icon(self, icon: RowIcon, name: impl Into<String>) -> Self {
+        let mark = Badge::Icon(icon);
+        Self {
+            badge: Some(TileBadge {
+                mark,
+                name: name.into(),
+            }),
             ..self
         }
     }
@@ -288,7 +354,22 @@ impl Tile {
         }
     }
 
-    /// What screen readers say of the tile: its title, then its lines.
+    /// What the pointer resting on the tile shows: a symbol's or a dot's
+    /// name, then its tooltip.
+    fn tip(&self) -> Option<String> {
+        let name = self
+            .badge
+            .as_ref()
+            .filter(|badge| !matches!(badge.mark, Badge::Text(_)))
+            .map(|badge| badge.name.clone());
+        match (name, &self.tooltip) {
+            (Some(name), Some(tooltip)) => Some(format!("{name}\n{tooltip}")),
+            (name, tooltip) => name.or_else(|| tooltip.clone()),
+        }
+    }
+
+    /// What screen readers say of the tile: its title, its badge's name,
+    /// then its lines.
     fn spoken(&self) -> String {
         let title: String = self
             .title
@@ -296,8 +377,10 @@ impl Tile {
             .iter()
             .map(|span| span.text.as_str())
             .collect();
+        let badge = self.badge.iter().map(|badge| badge.name.clone());
         let lines = self.lines.iter().map(RowContent::plain_text);
         std::iter::once(title)
+            .chain(badge)
             .chain(lines)
             .filter(|part| !part.trim().is_empty())
             .collect::<Vec<_>>()
@@ -318,8 +401,8 @@ impl Tile {
         if let Some(icon) = &self.icon {
             line = line.with_icon(icon.clone());
         }
-        if let Some((text, token)) = &self.badge {
-            line = line.with_badge(Badge::Text(Span::new(text.as_str(), (*token).into())));
+        if let Some(badge) = &self.badge {
+            line = line.with_badge(badge.mark.clone());
         }
         line
     }
@@ -440,12 +523,22 @@ impl TileGrid {
                 _ => TileGridResponse::Activated(self.cursor),
             };
         }
+        if let Some(layout) = self.layout.as_ref().filter(|l| !l.headings.is_empty()) {
+            let Some((cursor, scroll)) =
+                layout.step_sectioned(&mut self.keys, counted, self.cursor, self.scroll)
+            else {
+                return TileGridResponse::Ignored;
+            };
+            self.scroll = scroll;
+            self.set_cursor(cursor);
+            return TileGridResponse::Handled;
+        }
         let at = GridAt {
-            columns: self.layout.map_or(1, |layout| layout.columns),
+            columns: self.layout.as_ref().map_or(1, |layout| layout.columns),
             count: self.count,
             cursor: self.cursor,
             scroll: self.scroll,
-            visible_rows: self.layout.map(|layout| layout.visible_rows()),
+            visible_rows: self.layout.as_ref().map(TileLayout::visible_rows),
         };
         let Some(moved) = step_in_grid(&mut self.keys, counted, at) else {
             return TileGridResponse::Ignored;
@@ -508,14 +601,18 @@ impl TileGrid {
     /// A left press at `point` at `now`: on a tile, moves the cursor there
     /// or activates it on a double click; a press between tiles is left.
     fn press_at(&mut self, point: Point, now: Instant) -> TileGridResponse {
-        let Some(layout) = self.layout.filter(|layout| layout.area.contains(point)) else {
+        let Some(layout) = self
+            .layout
+            .as_ref()
+            .filter(|layout| layout.area.contains(point))
+        else {
             return TileGridResponse::Ignored;
         };
-        let Some(index) = layout.index_at(point, self.count) else {
+        let Some(index) = layout.index_at(point) else {
             return TileGridResponse::Ignored;
         };
-        if index == self.cursor && is_double_click(self.last_press, now, point, layout.scale_factor)
-        {
+        let scale_factor = layout.scale_factor;
+        if index == self.cursor && is_double_click(self.last_press, now, point, scale_factor) {
             self.last_press = None;
             return TileGridResponse::Activated(index);
         }
@@ -530,7 +627,10 @@ impl TileGrid {
         match delta {
             WheelDelta::Lines(lines) => (-lines.y * WHEEL_ROWS).round() as isize,
             WheelDelta::Pixels(pixels) => {
-                let height = self.layout.map_or(1.0, |layout| layout.pitch().max(1.0));
+                let height = self
+                    .layout
+                    .as_ref()
+                    .map_or(1.0, |layout| layout.pitch().max(1.0));
                 self.scroll_rest -= pixels.y;
                 let whole = (self.scroll_rest / height).trunc();
                 self.scroll_rest -= whole * height;
@@ -541,16 +641,14 @@ impl TileGrid {
 
     /// The last top row that still fills the grid.
     fn max_scroll(&self) -> usize {
-        self.layout.map_or(0, |layout| {
-            layout
-                .rows(self.count)
-                .saturating_sub(layout.visible_rows())
+        self.layout.as_ref().map_or(0, |layout| {
+            layout.rows().saturating_sub(layout.visible_rows())
         })
     }
 
     /// Whether the pointer is over the grid as last drawn.
     fn is_pointer_inside(&self) -> bool {
-        match (self.pointer, self.layout) {
+        match (self.pointer, self.layout.as_ref()) {
             (Some(point), Some(layout)) => layout.area.contains(point),
             (None, _) | (_, None) => false,
         }
@@ -558,11 +656,11 @@ impl TileGrid {
 
     /// The tile under the pointer as last drawn, if any.
     fn hovered(&self) -> Option<usize> {
-        let (point, layout) = (self.pointer?, self.layout?);
+        let (point, layout) = (self.pointer?, self.layout.as_ref()?);
         layout
             .area
             .contains(point)
-            .then(|| layout.index_at(point, self.count))
+            .then(|| layout.index_at(point))
             .flatten()
     }
 
@@ -650,15 +748,16 @@ impl TileGrid {
             logical(self.min_tile_width, scale_factor),
             logical(TILE_GAP, scale_factor),
             tile_height,
+            metrics.height,
             scale_factor,
+            source,
         );
-        let count = self.count;
         self.scroll = self
             .scroll
-            .min(layout.rows(count).saturating_sub(layout.visible_rows()));
+            .min(layout.rows().saturating_sub(layout.visible_rows()));
         if self.reveal {
             self.reveal = false;
-            let row = self.cursor / layout.columns;
+            let row = layout.row_of(self.cursor);
             let visible = layout.visible_rows().max(1);
             self.scroll = scroll_to_show(self.scroll, row, visible);
         }
@@ -672,8 +771,23 @@ impl TileGrid {
         };
         let mut busy = false;
         let epoch = self.spinner_epoch.unwrap_or(now);
+        let Some(layout) = self.layout.as_ref() else {
+            return;
+        };
         frame.clipped(area, |frame| {
-            for index in layout.indices_in_sight(count) {
+            for heading in &layout.headings {
+                let rect = layout.heading_rect(heading);
+                if rect.y + rect.height >= area.y && rect.y <= area.y + area.height {
+                    let content = RowContent::styled(
+                        StyledText::new().with(
+                            Span::new(heading.label.as_str(), TITLE_COLOR)
+                                .emphasized(theme.emphasis),
+                        ),
+                    );
+                    draw_content_in(frame, &content, rect, TextAlign::Start, theme, font);
+                }
+            }
+            for index in layout.indices_in_sight() {
                 let tile = source.tile(index);
                 busy |= tile.busy;
                 let look = TileLook {
@@ -690,23 +804,24 @@ impl TileGrid {
     /// Where tile `index` was drawn in the last frame, in physical pixels,
     /// whether in sight or not; `None` before the first frame.
     pub fn tile_rect(&self, index: usize) -> Option<Rect> {
-        self.layout.map(|layout| layout.tile_rect(index))
+        self.layout.as_ref().map(|layout| layout.tile_rect(index))
     }
 
     /// The tiles drawn in the last frame, wholly or in part.
     fn visible(&self) -> std::ops::Range<usize> {
         self.layout
-            .map_or(0..0, |layout| layout.indices_in_sight(self.count))
+            .as_ref()
+            .map_or(0..0, TileLayout::indices_in_sight)
     }
 
     /// Where the tiles in sight that have a tooltip were drawn, with it.
     pub(crate) fn tips(&self, source: &(impl TileSource + ?Sized)) -> Vec<(Rect, String)> {
-        let Some(layout) = self.layout else {
+        let Some(layout) = self.layout.as_ref() else {
             return Vec::new();
         };
         self.visible()
             .filter_map(|index| {
-                let tooltip = source.tile(index).tooltip?;
+                let tooltip = source.tile(index).tip()?;
                 Some((layout.tile_rect(index).intersection(&layout.area)?, tooltip))
             })
             .collect()
@@ -731,11 +846,11 @@ impl TileGrid {
         source: &(impl TileSource + ?Sized),
         focus_cursor: bool,
     ) {
-        let Some(layout) = self.layout else {
+        let Some(layout) = self.layout.as_ref() else {
             return;
         };
         frame.enter_access(id, layout.area, Node::new(Role::List));
-        let in_sight = layout.indices_in_sight(self.count);
+        let in_sight = layout.indices_in_sight();
         for index in in_sight.clone() {
             let mut node = Node::new(Role::ListItem);
             node.set_label(source.tile(index).spoken());
@@ -818,15 +933,62 @@ impl Default for TileGrid {
 impl TileLayout {
     /// Tiles `tile_height` tall in `area`, as many to a row as fit at
     /// least `min_width` wide with `gap` between them and around them all,
-    /// stretched to fill the row; at least one to a row.
-    fn new(area: Rect, min_width: f32, gap: f32, tile_height: f32, scale_factor: f64) -> Self {
+    /// stretched to fill the row; at least one to a row. Optional section
+    /// headings from `source` break onto fresh rows above their tiles.
+    fn new<S: TileSource + ?Sized>(
+        area: Rect,
+        min_width: f32,
+        gap: f32,
+        tile_height: f32,
+        heading_height: f32,
+        scale_factor: f64,
+        source: &S,
+    ) -> Self {
         let room = (area.width - gap).max(0.0);
         let columns = ((room / (min_width + gap)).floor() as usize).max(1);
+        let count = source.tile_count();
+        let section_top_gap = logical(SECTION_TOP_GAP, scale_factor);
+        let section_label_gap = logical(SECTION_LABEL_GAP, scale_factor);
+        let mut headings = Vec::new();
+        let mut placements = Vec::with_capacity(count);
+        let mut row_ys = Vec::new();
+        let mut y = 0.0;
+        let mut column = 0;
+        for index in 0..count {
+            if let Some(label) = source.section_before(index) {
+                if column > 0 {
+                    y += tile_height + gap;
+                    column = 0;
+                }
+                if index > 0 {
+                    y += section_top_gap;
+                }
+                headings.push(SectionHeading {
+                    label: label.to_string(),
+                    y,
+                });
+                y += heading_height + section_label_gap;
+            }
+            if column == 0 {
+                row_ys.push(y);
+            }
+            let row = row_ys.len().saturating_sub(1);
+            placements.push(TilePlacement { column, row, y });
+            column += 1;
+            if column >= columns {
+                y += tile_height + gap;
+                column = 0;
+            }
+        }
         Self {
             area,
             columns,
             gap,
+            heading_height,
+            headings,
             offset: 0.0,
+            placements,
+            row_ys,
             scale_factor,
             tile_height,
             tile_width: (room / columns as f32 - gap).max(0.0),
@@ -838,9 +1000,16 @@ impl TileLayout {
         self.tile_height + self.gap
     }
 
-    /// How many rows `count` tiles fill.
-    fn rows(&self, count: usize) -> usize {
-        count.div_ceil(self.columns)
+    /// How many visual tile rows the grid contains.
+    fn rows(&self) -> usize {
+        self.row_ys.len()
+    }
+
+    /// The visual row holding tile `index`.
+    fn row_of(&self, index: usize) -> usize {
+        self.placements
+            .get(index)
+            .map_or(index / self.columns, |place| place.row)
     }
 
     /// How many whole rows fit in the grid.
@@ -848,15 +1017,68 @@ impl TileLayout {
         ((self.area.height - self.gap).max(0.0) / self.pitch().max(1.0)).floor() as usize
     }
 
+    /// Content-space vertical scroll offset corresponding to `self.offset`.
+    fn scroll_y(&self) -> f32 {
+        if self.row_ys.is_empty() || self.offset <= 0.0 {
+            return 0.0;
+        }
+        let base = (self.offset.floor() as usize).min(self.row_ys.len().saturating_sub(1));
+        let frac = self.offset - base as f32;
+        let y0 = self.row_ys[base];
+        if frac <= 0.0 {
+            return y0;
+        }
+        let y1 = self
+            .row_ys
+            .get(base + 1)
+            .copied()
+            .unwrap_or(y0 + self.pitch());
+        y0 + (y1 - y0) * frac
+    }
+
     /// The tiles at least partly in sight.
-    fn indices_in_sight(&self, count: usize) -> std::ops::Range<usize> {
-        let rows = (self.area.height / self.pitch().max(1.0)).ceil() as usize;
-        let in_sight = rows_in_sight(self.offset, rows, self.rows(count));
-        (in_sight.start * self.columns).min(count)..(in_sight.end * self.columns).min(count)
+    fn indices_in_sight(&self) -> std::ops::Range<usize> {
+        let top = self.area.y;
+        let bottom = self.area.y + self.area.height;
+        let start = self
+            .placements
+            .iter()
+            .position(|place| self.rect_of(*place).y + self.tile_height >= top);
+        let Some(start) = start else {
+            return 0..0;
+        };
+        let end = self.placements[start..]
+            .iter()
+            .position(|place| self.rect_of(*place).y > bottom)
+            .map_or(self.placements.len(), |offset| start + offset);
+        start..end
+    }
+
+    /// Where `place` is on screen.
+    fn rect_of(&self, place: TilePlacement) -> Rect {
+        Rect::new(
+            (self.area.x + self.gap + place.column as f32 * (self.tile_width + self.gap)).round(),
+            (self.area.y + self.gap + place.y - self.scroll_y()).round(),
+            self.tile_width.round(),
+            self.tile_height,
+        )
+    }
+
+    /// Where `heading` is on screen.
+    fn heading_rect(&self, heading: &SectionHeading) -> Rect {
+        Rect::new(
+            (self.area.x + self.gap).round(),
+            (self.area.y + self.gap + heading.y - self.scroll_y()).round(),
+            (self.area.width - 2.0 * self.gap).max(0.0).round(),
+            self.heading_height,
+        )
     }
 
     /// Where tile `index` is on screen.
     fn tile_rect(&self, index: usize) -> Rect {
+        if let Some(place) = self.placements.get(index) {
+            return self.rect_of(*place);
+        }
         let row = (index / self.columns) as f32 - self.offset;
         let column = (index % self.columns) as f32;
         Rect::new(
@@ -867,20 +1089,82 @@ impl TileLayout {
         )
     }
 
-    /// The tile holding `point` among `count` tiles, or `None` between
-    /// tiles and past the last.
-    fn index_at(&self, point: Point, count: usize) -> Option<usize> {
-        let x = point.x - self.area.x - self.gap;
-        let y = point.y - self.area.y - self.gap + self.offset * self.pitch();
-        if x < 0.0 || y < 0.0 {
+    /// The tile holding `point`, or `None` between tiles, over a section
+    /// heading, or past the last tile.
+    fn index_at(&self, point: Point) -> Option<usize> {
+        self.indices_in_sight()
+            .find(|&index| self.tile_rect(index).contains(point))
+    }
+
+    /// Steps cursor and scroll across a sectioned grid for `counted`.
+    fn step_sectioned(
+        &self,
+        keys: &mut ListKeys,
+        counted: CountedKey,
+        cursor: usize,
+        mut scroll: usize,
+    ) -> Option<(usize, usize)> {
+        let count = self.placements.len();
+        if count == 0 {
             return None;
         }
-        let across = self.tile_width + self.gap;
-        let (column, row) = ((x / across) as usize, (y / self.pitch()) as usize);
-        let inside = x - column as f32 * across < self.tile_width
-            && y - row as f32 * self.pitch() < self.tile_height;
-        let index = row * self.columns + column;
-        (inside && column < self.columns && index < count).then_some(index)
+        let cur = self.placements[cursor.min(count - 1)];
+        let times = counted.count.unwrap_or(1);
+        let target = match counted.key {
+            ListKey::Activate | ListKey::Extend(_) | ListKey::Toggle => return None,
+            ListKey::Left => {
+                let row_start = self
+                    .placements
+                    .iter()
+                    .position(|place| place.row == cur.row)
+                    .unwrap_or(cursor);
+                cursor.saturating_sub(times).max(row_start)
+            }
+            ListKey::Right => {
+                let row_end = self
+                    .placements
+                    .iter()
+                    .rposition(|place| place.row == cur.row)
+                    .unwrap_or(cursor);
+                cursor.saturating_add(times).min(row_end)
+            }
+            ListKey::LineStart => self
+                .placements
+                .iter()
+                .position(|place| place.row == cur.row)
+                .unwrap_or(cursor),
+            ListKey::LineEnd => self
+                .placements
+                .iter()
+                .rposition(|place| place.row == cur.row)
+                .unwrap_or(cursor),
+            ListKey::Move(Motion::First) if counted.count.is_none() => 0,
+            ListKey::Move(Motion::Last) if counted.count.is_none() => count - 1,
+            ListKey::Move(motion) => {
+                let mut rows = ListState::new(self.rows());
+                rows.set_margin(0);
+                rows.set_visible(self.visible_rows().max(1));
+                rows.scroll_by(isize::try_from(scroll).unwrap_or(isize::MAX));
+                rows.set_cursor(cur.row);
+                keys.move_cursor(&mut rows, motion, counted.count);
+                scroll = rows.scroll();
+                let target_row = rows.cursor();
+                let target_col =
+                    if counted.count.is_some() && matches!(motion, Motion::First | Motion::Last) {
+                        0
+                    } else {
+                        cur.column
+                    };
+                self.placements
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, place)| place.row == target_row)
+                    .take_while(|(_, place)| place.column <= target_col)
+                    .last()
+                    .map_or(cursor, |(index, _)| index)
+            }
+        };
+        Some((target, scroll))
     }
 }
 

@@ -6,9 +6,12 @@
 //! [`Gallery::query`] puts a field over the tiles that the user types
 //! into: the gallery only reports the text ([`Gallery::on_query`]), and
 //! the app shows the tiles it matches, as the gallery has no matcher of
-//! its own. While the field has the keyboard, Up, Down, Page Up, Page Down,
-//! and Enter still move over the tiles and activate one, as in a picker,
-//! and the rest go to the field. Without a field every key is the grid's.
+//! its own. While the field has the keyboard, the arrow keys, Page Up,
+//! Page Down, `Tab` / `Shift+Tab`, `C-n` / `C-p`, `M-h`/`M-j`/`M-k`/`M-l`,
+//! and Enter move over the tiles and activate one, and the rest go to the
+//! field. `C-f` and `C-b` move the field's caret first, and the tiles once
+//! the caret is at the field's end or start. Without a field every key is
+//! the grid's.
 
 use std::rc::Rc;
 use std::time::Instant;
@@ -26,8 +29,9 @@ use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::theme::{LabelFont, Theme};
 use super::super::input::event::Input;
 use super::super::render::icon::logical;
+use super::super::widgets::list_keys::{FilterLayout, FilterNav, filter_nav};
 use super::super::widgets::text_field::{TextField, TextFieldProps};
-use super::super::widgets::tile_grid::{TILE_GAP, TileGrid, TileSource};
+use super::super::widgets::tile_grid::{TILE_GAP, TileGrid, TileGridResponse, TileSource};
 use super::controls::{Callback, call};
 use super::element::{Element, Kind, Overlay};
 use super::floating::floating;
@@ -360,13 +364,45 @@ impl GalleryBox {
             return GalleryAnswer::of(to_grid(cx));
         };
         let typing = matches!(input, Input::Key(_) | Input::Ime(_));
-        if typing && !input.key().is_some_and(steers_grid) {
+        if typing {
+            if input.key().is_some_and(steps_caret_first) {
+                let caret = field.caret();
+                let typed = GalleryAnswer::typed(field, input, cx);
+                if field.caret() != caret {
+                    return typed;
+                }
+            }
+            let Some(nav) = input
+                .key()
+                .and_then(|key| filter_nav(key, FilterLayout::Grid))
+            else {
+                return GalleryAnswer::typed(field, input, cx);
+            };
+            let answer = match nav {
+                FilterNav::Forward(key) => {
+                    let forwarded = Input::Key(key);
+                    GalleryAnswer::of(answer_of(grid, |grid| {
+                        grid.lend(tiles).handle(&forwarded, cx)
+                    }))
+                }
+                FilterNav::Step(delta) => GalleryAnswer::of(answer_of(grid, |grid| {
+                    let count = tiles.tile_count();
+                    if count == 0 {
+                        return TileGridResponse::Ignored;
+                    }
+                    let next =
+                        (grid.cursor() as isize + delta).rem_euclid(count as isize) as usize;
+                    grid.set_cursor(next);
+                    cx.request_redraw();
+                    TileGridResponse::Handled
+                })),
+            };
+            if answer.used {
+                return answer;
+            }
             return GalleryAnswer::typed(field, input, cx);
         }
         let answer = GalleryAnswer::of(to_grid(cx));
-        if typing && answer.used {
-            return answer;
-        }
         let typed = GalleryAnswer::typed(field, input, cx);
         GalleryAnswer {
             query: typed.query,
@@ -502,14 +538,11 @@ pub fn gallery<'a, A, S: TileSource + ?Sized>(
     }
 }
 
-/// Whether `key` steers the tiles while the field has the keyboard: Up,
-/// Down, Page Up, Page Down, and Enter, as in a picker.
-fn steers_grid(key: Key) -> bool {
-    key.mods == Mods::NONE
-        && matches!(
-            key.code,
-            KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown | KeyCode::Enter
-        )
+/// Whether `key` moves the filter field's caret before it steers the tiles:
+/// `C-f` and `C-b` step the caret, and reach the tiles once it is at the
+/// field's end or start.
+fn steps_caret_first(key: Key) -> bool {
+    key.mods == Mods::CTRL && matches!(key.code, KeyCode::Char('f' | 'b'))
 }
 
 // ========================================================================
@@ -518,12 +551,25 @@ fn steers_grid(key: Key) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+    use crate::base::key::KeyScheme;
+    use crate::base::theme::ThemeToken;
     use crate::platform::window_id::WindowId;
+    use crate::render::image::Svg;
     use crate::testing::TreeWindow;
     use crate::view::app::App;
     use crate::view::element::{column, text};
+    use crate::widgets::row_content::RowIcon;
     use crate::widgets::tile_grid::Tile;
+
+    /// The agent whose tile shows a state symbol.
+    const BADGED: usize = 3;
+
+    /// A symbol: a black square.
+    const SQUARE: &[u8] =
+        br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8"/></svg>"#;
 
     /// Agents named by their number.
     struct Agents(usize);
@@ -534,7 +580,15 @@ mod tests {
         }
 
         fn tile(&self, index: usize) -> Tile {
-            Tile::new(format!("agent {index}")).with_line("working")
+            let tile = Tile::new(format!("agent {index}")).with_line("working");
+            match index == BADGED {
+                true => {
+                    let svg = Svg::parse(SQUARE).expect("a valid svg");
+                    tile.with_badge_icon(RowIcon::tinted(svg, ThemeToken::Warning), "Waiting")
+                        .with_tooltip("~/work")
+                }
+                false => tile,
+            }
         }
     }
 
@@ -568,6 +622,10 @@ mod tests {
                     .on_query(|probe: &mut Self, query| probe.query = Some(query));
             }
             column([text("under").into()]).overlay(gallery)
+        }
+
+        fn key_scheme(&self) -> KeyScheme {
+            KeyScheme::VIM_AND_EMACS
         }
 
         fn theme(&self) -> &Theme {
@@ -634,20 +692,65 @@ mod tests {
     }
 
     #[test]
-    fn test_typing_reports_the_query_and_down_and_enter_still_reach_the_tiles() {
+    fn test_typing_reports_the_query_and_navigation_keys_reach_the_tiles() {
         let mut window = window(Some(""));
         window.type_text("ag");
         assert_eq!(window.app().query.as_deref(), Some("ag"));
         assert_eq!(window.app().cursor, 0, "letters went to the field");
         window.press("<right>");
-        assert_eq!(window.app().cursor, 0, "Right moves the caret");
+        assert_eq!(window.app().cursor, 1, "Right moves to the next column");
+        window.press("<left>");
+        assert_eq!(window.app().cursor, 0, "Left moves back to the first column");
         window.press("<down>");
         let row = window.app().cursor;
         assert!(row > 1, "a row down: {row}");
+        window.press("C-p");
+        assert_eq!(window.app().cursor, 0, "C-p moves up a row");
+        window.press("C-n");
+        assert_eq!(window.app().cursor, row, "C-n moves down a row");
+        window.press("M-l");
+        assert_eq!(window.app().cursor, row + 1, "M-l moves right");
+        window.press("M-h");
+        assert_eq!(window.app().cursor, row, "M-h moves left");
+        window.press("<tab>");
+        assert_eq!(window.app().cursor, row + 1, "Tab steps to the next tile");
+        window.press("S-<tab>");
+        assert_eq!(window.app().cursor, row, "Shift+Tab steps back");
         window.press("RET");
         assert_eq!(window.app().activated, Some(row));
         window.press("<esc>");
         assert_eq!(window.app().closed, 1, "Esc the field leaves closes");
+    }
+
+    #[test]
+    fn test_c_f_and_c_b_move_the_fields_caret_before_the_tiles() {
+        let mut window = window(Some(""));
+        window.type_text("ag");
+        window.press("C-b");
+        assert_eq!(window.app().cursor, 0, "C-b moved the caret off the end");
+        window.press("C-b");
+        assert_eq!(window.app().cursor, 0, "C-b moved the caret to the start");
+        window.press("C-f");
+        assert_eq!(window.app().cursor, 0, "C-f moved the caret");
+        window.press("C-f");
+        assert_eq!(window.app().cursor, 0, "C-f moved the caret to the end");
+        window.press("C-f");
+        assert_eq!(window.app().cursor, 1, "at the end, C-f moves to the next tile");
+        window.press("C-b");
+        assert_eq!(window.app().cursor, 1, "C-b moves the caret first");
+        window.press("C-b C-b");
+        assert_eq!(window.app().cursor, 0, "at the start, C-b moves back a tile");
+        assert_eq!(window.app().query.as_deref(), Some("ag"), "no key changed the text");
+    }
+
+    #[test]
+    fn test_a_state_symbols_name_is_spoken_and_opens_the_tiles_tooltip() {
+        let mut window = window(None);
+        let tile = window.center(Role::ListItem, "agent 3, Waiting, working");
+        window.send(&Input::PointerMoved(tile));
+        window.advance(Duration::from_secs(1));
+        let ui = window.ui_text();
+        assert!(ui.contains(r#"Tooltip "Waiting\n~/work""#), "{ui}");
     }
 
     #[test]

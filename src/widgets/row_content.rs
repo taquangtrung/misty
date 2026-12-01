@@ -90,6 +90,9 @@ pub(crate) enum RowFont {
 pub enum Badge {
     /// A dot in a theme color, such as a tag's.
     Dot(ThemeToken),
+    /// A symbol a cell tall, such as a state's: give its words where the
+    /// reader can find them (a tooltip, what screen readers say).
+    Icon(RowIcon),
     /// A short text, such as a git status letter (`M`, `A`, `?`).
     Text(Span),
 }
@@ -164,11 +167,12 @@ impl RowIcon {
 // ========================================================================
 
 impl Badge {
-    /// The badge as text to draw.
-    fn styled(&self) -> StyledText {
+    /// The badge as text to draw, or `None` for an icon.
+    fn styled(&self) -> Option<StyledText> {
         match self {
-            Self::Dot(token) => StyledText::plain(DOT_MARK, TextColor::Token(*token)),
-            Self::Text(span) => StyledText::from(span.clone()),
+            Self::Dot(token) => Some(StyledText::plain(DOT_MARK, TextColor::Token(*token))),
+            Self::Icon(_) => None,
+            Self::Text(span) => Some(StyledText::from(span.clone())),
         }
     }
 }
@@ -245,13 +249,22 @@ pub(crate) fn draw_content_in(
     let mut right = rect.x + rect.width;
     for badge in content.badges.iter().rev() {
         let text = badge.styled();
-        let width = font.width(frame, &text);
+        let width = match &text {
+            Some(text) => font.width(frame, text),
+            None => metrics.height,
+        };
         let x = (right - width).round();
         if x < rect.x {
             break;
         }
-        let clip = Rect::new(x, rect.y, width.ceil(), rect.height);
-        font.draw(frame, &text, Point::new(x, rect.y), clip, theme);
+        match (badge, &text) {
+            (Badge::Icon(icon), _) => draw_row_icon(frame, icon, icon_square(frame, x, rect), theme),
+            (_, Some(text)) => {
+                let clip = Rect::new(x, rect.y, width.ceil(), rect.height);
+                font.draw(frame, text, Point::new(x, rect.y), clip, theme);
+            }
+            (_, None) => {}
+        }
         right = x - BADGE_GAP_CELLS * metrics.width;
     }
     let room = (right - rect.x).max(0.0);
@@ -274,13 +287,18 @@ pub(crate) fn draw_content_in(
     if let Some(icon) = &content.icon
         && icon_room <= room
     {
-        let inset = logical(ICON_INSET, frame.scale_factor());
-        let side = (metrics.height - 2.0 * inset).max(0.0);
-        let top = (rect.y + (rect.height - side) / 2.0).round();
-        let square = Rect::new((x + inset).round(), top, side, side);
-        draw_row_icon(frame, icon, square, theme);
+        draw_row_icon(frame, icon, icon_square(frame, x, rect), theme);
     }
     let text_x = (x + icon_room).round();
     let clip = Rect::new(text_x, rect.y, (right - text_x).max(0.0), rect.height);
     font.draw(frame, &line, Point::new(text_x, rect.y), clip, theme);
+}
+
+/// Where an icon a cell tall goes in the line `rect` from `x`: inset, and
+/// centered down the line.
+fn icon_square(frame: &Frame, x: f32, rect: Rect) -> Rect {
+    let inset = logical(ICON_INSET, frame.scale_factor());
+    let side = (frame.cell_metrics().height - 2.0 * inset).max(0.0);
+    let top = (rect.y + (rect.height - side) / 2.0).round();
+    Rect::new((x + inset).round(), top, side, side)
 }

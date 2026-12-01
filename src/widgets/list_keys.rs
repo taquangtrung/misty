@@ -130,6 +130,25 @@ pub(crate) struct CountedKey {
     pub(crate) key: ListKey,
 }
 
+/// Whether a filtered collection under a filter field is a 1D list or a 2D
+/// grid.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FilterLayout {
+    /// A 2D grid: Left/Right and `M-h`/`M-l` also steer across columns.
+    Grid,
+    /// A 1D list: Left/Right stay with the filter field's caret.
+    List,
+}
+
+/// How a key steers a filtered list or grid while its filter field has focus.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FilterNav {
+    /// Forward this normalized key to the underlying list or grid widget.
+    Forward(Key),
+    /// Step the cursor by this signed offset, wrapping across rows and ends.
+    Step(isize),
+}
+
 /// What a key asks of a list-like widget.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ListKey {
@@ -489,6 +508,46 @@ fn continuation(prefix: Key, key: Key) -> Option<ListKey> {
         _ => return None,
     };
     Some(ListKey::Move(motion))
+}
+
+/// Maps `key` to how it steers a filtered list or grid of `layout` while its
+/// filter field has focus, or `None` when the key belongs to the field.
+pub fn filter_nav(key: Key, layout: FilterLayout) -> Option<FilterNav> {
+    let is_grid = layout == FilterLayout::Grid;
+    if key.mods == Mods::NONE {
+        return match key.code {
+            KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown | KeyCode::Enter => {
+                Some(FilterNav::Forward(key))
+            }
+            KeyCode::Left | KeyCode::Right if is_grid => Some(FilterNav::Forward(key)),
+            KeyCode::Tab => Some(FilterNav::Step(1)),
+            _ => None,
+        };
+    }
+    if key.mods == Mods::SHIFT && key.code == KeyCode::Tab {
+        return Some(FilterNav::Step(-1));
+    }
+    if key.mods == Mods::CTRL {
+        let arrow = match key.code {
+            KeyCode::Char('n') => KeyCode::Down,
+            KeyCode::Char('p') => KeyCode::Up,
+            KeyCode::Char('f') if is_grid => KeyCode::Right,
+            KeyCode::Char('b') if is_grid => KeyCode::Left,
+            _ => return None,
+        };
+        return Some(FilterNav::Forward(Key::new(arrow, Mods::NONE)));
+    }
+    if key.mods == Mods::ALT {
+        let arrow = match key.code {
+            KeyCode::Char('j') => KeyCode::Down,
+            KeyCode::Char('k') => KeyCode::Up,
+            KeyCode::Char('h') if is_grid => KeyCode::Left,
+            KeyCode::Char('l') if is_grid => KeyCode::Right,
+            _ => return None,
+        };
+        return Some(FilterNav::Forward(Key::new(arrow, Mods::NONE)));
+    }
+    None
 }
 
 /// Whether `key` belongs to the app even while a prefix waits: an
@@ -921,5 +980,57 @@ mod tests {
             assert_eq!(keys.count(), Some(5), "{event:?}");
             assert_eq!(keys.pending_keys().len(), 1, "{event:?}");
         }
+    }
+
+    #[test]
+    fn test_filter_nav_routes_grid_and_list_keys() {
+        let plain = |code| Key::new(code, Mods::NONE);
+        assert_eq!(
+            filter_nav(plain(KeyCode::Left), FilterLayout::Grid),
+            Some(FilterNav::Forward(plain(KeyCode::Left)))
+        );
+        assert_eq!(
+            filter_nav(plain(KeyCode::Left), FilterLayout::List),
+            None,
+            "1D list leaves Left to the filter field"
+        );
+        assert_eq!(
+            filter_nav(Key::new(KeyCode::Char('n'), Mods::CTRL), FilterLayout::List),
+            Some(FilterNav::Forward(plain(KeyCode::Down)))
+        );
+        assert_eq!(
+            filter_nav(Key::new(KeyCode::Char('f'), Mods::CTRL), FilterLayout::Grid),
+            Some(FilterNav::Forward(plain(KeyCode::Right)))
+        );
+        assert_eq!(
+            filter_nav(Key::new(KeyCode::Char('b'), Mods::CTRL), FilterLayout::Grid),
+            Some(FilterNav::Forward(plain(KeyCode::Left)))
+        );
+        assert_eq!(
+            filter_nav(Key::new(KeyCode::Char('f'), Mods::CTRL), FilterLayout::List),
+            None,
+            "1D list leaves C-f to the filter field"
+        );
+        assert_eq!(
+            filter_nav(Key::new(KeyCode::Char('h'), Mods::ALT), FilterLayout::Grid),
+            Some(FilterNav::Forward(plain(KeyCode::Left)))
+        );
+        assert_eq!(
+            filter_nav(Key::new(KeyCode::Char('h'), Mods::ALT), FilterLayout::List),
+            None
+        );
+        assert_eq!(
+            filter_nav(plain(KeyCode::Tab), FilterLayout::List),
+            Some(FilterNav::Step(1))
+        );
+        assert_eq!(
+            filter_nav(Key::new(KeyCode::Tab, Mods::SHIFT), FilterLayout::Grid),
+            Some(FilterNav::Step(-1))
+        );
+        assert_eq!(
+            filter_nav(plain(KeyCode::Char('a')), FilterLayout::Grid),
+            None,
+            "plain letters belong to the filter field"
+        );
     }
 }

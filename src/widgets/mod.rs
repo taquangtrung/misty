@@ -129,7 +129,7 @@ pub use key_capture::{KeyCapture, KeyCaptureProps, KeyCaptureResponse, KeyEdit};
 pub use label::{
     draw_keycap, draw_label, draw_styled_label, fit_label, label_width, styled_label_width,
 };
-pub use list_keys::ListKeys;
+pub use list_keys::{FilterLayout, FilterNav, ListKeys, filter_nav};
 pub use list_view::{List, ListResponse, ListSource, RowDrop};
 pub use menu::{Menu, MenuEntry, MenuItem, MenuResponse};
 pub use names_field::{NamesField, NamesFieldProps, NamesFieldResponse};
@@ -154,7 +154,7 @@ pub use table::{
 pub use text_area::{TextArea, TextAreaProps, TextAreaResponse};
 pub use text_field::{TextField, TextFieldProps, TextFieldResponse};
 pub use thumbnails::{Thumbnail, Thumbnails};
-pub use tile_grid::{Tile, TileGrid, TileGridResponse, TileSource};
+pub use tile_grid::{Tile, TileBadge, TileGrid, TileGridResponse, TileSource};
 pub use tiles::{TileKey, TileSet};
 pub use toast::{SeverityMark, Toasts, ToastsResponse};
 pub use toolbar::{ToolButton, Toolbar, ToolbarItem, ToolbarResponse};

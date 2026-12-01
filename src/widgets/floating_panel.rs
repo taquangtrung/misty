@@ -30,10 +30,11 @@ use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
-use super::super::base::theme::{ControlSize, Theme};
+use super::super::base::styled::{Span, TextColor, TextSize};
+use super::super::base::theme::{ControlSize, Theme, ThemeToken};
 use super::super::input::event::{ButtonInput, Input, PointerButton};
 use super::super::render::icon::{Icon, logical};
-use super::label::draw_label;
+use super::super::render::paragraph::Paragraph;
 
 // ========================================================================
 // Constants
@@ -48,6 +49,13 @@ const SNAP_MARGIN: f32 = 8.0;
 
 /// The blank cells left of the header's title.
 const TITLE_INSET_CELLS: f32 = 1.0;
+
+/// Font scale for the header's title relative to the base UI text size.
+const TITLE_SCALE: f32 = 1.15;
+
+/// Minimum vertical padding above and below the header's title, in logical
+/// pixels.
+const TITLE_PAD_Y: f32 = 6.0;
 
 /// The close cross's size, in logical pixels.
 const CLOSE_ICON_SIZE: f32 = 8.0;
@@ -432,8 +440,16 @@ impl Widget for FloatingPanel {
         let scale = scale_factor as f32;
         let metrics = frame.cell_metrics();
         let rect = self.place(area, scale);
+        let title = Paragraph::new().with(
+            Span::new(self.title.as_str(), TextColor::Token(ThemeToken::Foreground))
+                .emphasized(theme.emphasis)
+                .size(TextSize::Scale(TITLE_SCALE)),
+        );
+        let title_width = frame.paragraph_width(&title).ceil() + 1.0;
+        let title_height = frame.measure_paragraph(&title, title_width);
         let header_height = MeasureCx::new(frame, theme)
             .control_height(ControlSize::Regular)
+            .max((title_height + 2.0 * logical(TITLE_PAD_Y, scale_factor)).ceil())
             .min(rect.height);
         let header = Rect::new(rect.x, rect.y, rect.width, header_height);
         let close = self.closable.then(|| {
@@ -451,16 +467,14 @@ impl Widget for FloatingPanel {
                 .floating_box(theme.raised, theme.border, scale_factor),
         );
         let title_x = rect.x + (TITLE_INSET_CELLS * metrics.width).round();
-        let title_y = (rect.y + (header_height - metrics.height) / 2.0).round();
+        let title_y = (header.y + (header_height - title_height) / 2.0).round();
         let title_end = close.map_or(rect.x + rect.width, |close| close.x);
         let title_room = Rect::new(rect.x, rect.y, title_end - rect.x, header_height);
         frame.clipped(title_room, |frame| {
-            draw_label(
-                frame,
+            frame.draw_paragraph(
+                &title,
+                Rect::new(title_x, title_y, title_width, title_height),
                 theme,
-                &self.title,
-                Point::new(title_x, title_y),
-                theme.muted,
             );
         });
         if let Some(close) = close {
