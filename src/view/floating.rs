@@ -29,7 +29,7 @@ use super::super::app::widget::Widget;
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
-use super::super::base::theme::{ControlSize, Theme, ThemeToken};
+use super::super::base::theme::{POPUP_TITLE_SCALE, Theme, ThemeToken};
 use super::super::render::layout::Align;
 use super::super::widgets::close_button::{CloseButton, CloseButtonResponse};
 use super::controls::{Callback, call};
@@ -54,6 +54,10 @@ const DEFAULT_MIN_SIZE: (f32, f32) = (160.0, 96.0);
 
 /// The blank cells left and right of the header's title.
 const TITLE_INSET_CELLS: f32 = 1.0;
+
+/// Vertical padding above and below a non-resizable header row, in logical
+/// pixels, matching a picker's header height alongside [`CloseButton`].
+const HEADER_PAD_Y: f32 = 2.0;
 
 /// The width of the header's close button, in cell columns.
 const CLOSE_CELLS: f32 = 3.0;
@@ -214,39 +218,32 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
             title,
         } = panel;
         let (width, height) = place.map_or(size, |place| (place.width, place.height));
-        let grip = |sides, part: Element<'a, A>| {
-            grab(
-                part,
-                Handle::Sides(sides),
-                place,
-                (width, height),
-                min_size,
-                &on_place,
-            )
-        };
-        let edge = Extent::Px(EDGE);
-        let across = |sides| grip(sides, column(Vec::new()).height(edge).grow(1.0));
-        let down = |sides| grip(sides, column(Vec::new()).width(edge));
-        let corner = |sides| grip(sides, column(Vec::new()).width(edge).height(edge));
-        let top = tight_row([
-            corner(Sides::TOP_LEFT),
-            across(Sides::TOP),
-            corner(Sides::TOP_RIGHT),
-        ]);
-        let title = Element::from(text(title).muted()).grow(1.0);
+        let title = Element::from(text(title).emphasized().scale(POPUP_TITLE_SCALE)).grow(1.0);
         let close = on_close.map(|on_close| {
             Element::new(Kind::Control(Box::new(Close { on_close })))
                 .width(Extent::Cells(CLOSE_CELLS))
         });
-        let header = row([title].into_iter().chain(close)).padding(TITLE_INSET_CELLS, 0.0);
-        let header = grab(
-            header.bar_inset(ControlSize::Regular),
-            Handle::Header,
-            place,
-            (width, height),
-            min_size,
-            &on_place,
-        );
+        let header = row([title].into_iter().chain(close))
+            .align(Align::Center)
+            .padding(TITLE_INSET_CELLS, 0.0);
+        let resizable = on_place.is_some();
+        let edge = Extent::Px(EDGE);
+        let header = match resizable {
+            true => {
+                // Match the top resize edge's height below the header row so the
+                // title and close button sit vertically centered above the divider.
+                let header = column([header, column(Vec::new()).height(edge)]);
+                grab(
+                    header,
+                    Handle::Header,
+                    place,
+                    (width, height),
+                    min_size,
+                    &on_place,
+                )
+            }
+            false => header.padding_px(0.0, HEADER_PAD_Y),
+        };
         let footer = (footer.is_some() || !actions.is_empty()).then(|| {
             let start = footer.unwrap_or_else(|| column(Vec::new()));
             row([start.grow(1.0)].into_iter().chain(actions))
@@ -256,20 +253,43 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
         let inside = [header, divider(), body.grow(1.0)]
             .into_iter()
             .chain(footer.into_iter().flat_map(|footer| [divider(), footer]));
-        let middle = tight_row([
-            down(Sides::LEFT),
-            column(inside).grow(1.0),
-            down(Sides::RIGHT),
-        ])
-        .align(Align::Stretch);
-        let bottom = tight_row([
-            corner(Sides::BOTTOM_LEFT),
-            across(Sides::BOTTOM),
-            corner(Sides::BOTTOM_RIGHT),
-        ]);
-        let boxed = column([top, middle.grow(1.0), bottom])
-            .background(ThemeToken::Raised)
-            .border(ThemeToken::Border);
+        let boxed = match resizable {
+            true => {
+                let grip = |sides, part: Element<'a, A>| {
+                    grab(
+                        part,
+                        Handle::Sides(sides),
+                        place,
+                        (width, height),
+                        min_size,
+                        &on_place,
+                    )
+                };
+                let across = |sides| grip(sides, column(Vec::new()).height(edge).grow(1.0));
+                let down = |sides| grip(sides, column(Vec::new()).width(edge));
+                let corner = |sides| grip(sides, column(Vec::new()).width(edge).height(edge));
+                let top = tight_row([
+                    corner(Sides::TOP_LEFT),
+                    across(Sides::TOP),
+                    corner(Sides::TOP_RIGHT),
+                ]);
+                let middle = tight_row([
+                    down(Sides::LEFT),
+                    column(inside).grow(1.0),
+                    down(Sides::RIGHT),
+                ])
+                .align(Align::Stretch);
+                let bottom = tight_row([
+                    corner(Sides::BOTTOM_LEFT),
+                    across(Sides::BOTTOM),
+                    corner(Sides::BOTTOM_RIGHT),
+                ]);
+                column([top, middle.grow(1.0), bottom])
+            }
+            false => column(inside),
+        }
+        .background(ThemeToken::Raised)
+        .border(ThemeToken::Border);
         let filler = || column(Vec::new()).grow(1.0);
         if let (None, Some((across, down))) = (place, share) {
             let boxed = boxed
@@ -742,5 +762,27 @@ mod tests {
             window.press("M-<up>");
         }
         assert_eq!(window.app().place.map(|place| place.y), Some(0.0));
+    }
+
+    #[test]
+    fn test_the_header_title_is_foreground_emphasized_and_scaled() {
+        let window = window(None);
+        let theme = Theme::dark();
+        let frame = window.frame();
+        let run = frame
+            .overlay
+            .text()
+            .iter()
+            .flat_map(|segment| &segment.runs)
+            .find(|run| run.text == "Panel")
+            .expect("the panel draws its title");
+        assert_eq!(run.color, theme.foreground);
+        assert!(run.face.bold);
+        let size = f32::from_bits(run.style.size.expect("the title is scaled"));
+        let expected = frame.paragraph_font().size * POPUP_TITLE_SCALE;
+        assert!(
+            (size - expected).abs() < 0.01,
+            "got {size}, expected {expected}"
+        );
     }
 }

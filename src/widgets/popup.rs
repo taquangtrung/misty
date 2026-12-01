@@ -11,11 +11,23 @@ use super::super::base::geometry::{Point, Rect};
 use super::super::base::styled::StyledText;
 use super::super::base::theme::{LabelFont, Shape, Theme};
 use super::super::render::font::CellMetrics;
+use super::super::render::icon::logical;
 use super::label::{draw_styled_label, styled_label_width};
 
 // ========================================================================
 // Constants
 // ========================================================================
+
+/// Blank cells between a popup header's close button and the strip's right
+/// edge, matching the title's left inset.
+const CLOSE_INSET_CELLS: f32 = 1.0;
+
+/// Minimum vertical margin above and below a popup header's close button, in
+/// logical pixels.
+const CLOSE_PAD_Y: f32 = 2.0;
+
+/// Maximum width and height of a popup header's close button, in cell columns.
+const CLOSE_MAX_CELLS: f32 = 3.0;
 
 /// How much of the border color a popup's header strip mixes into the
 /// raised color, setting it a little apart from the body below.
@@ -173,6 +185,25 @@ impl Popup {
 // ========================================================================
 // Functions
 // ========================================================================
+
+/// Where a popup header's square close button sits inside `strip` (whose
+/// bottom divider is `divider` pixels tall): inset from the right edge to
+/// match the title's left inset, and vertically centered above the divider.
+pub(crate) fn popup_close_rect(
+    strip: Rect,
+    divider: f32,
+    cell_width: f32,
+    scale_factor: f64,
+) -> Rect {
+    let inner_height = (strip.height - divider).max(0.0);
+    let pad = logical(CLOSE_PAD_Y, scale_factor);
+    let max_side = (CLOSE_MAX_CELLS * cell_width).round();
+    let side = (inner_height - 2.0 * pad).max(0.0).min(max_side);
+    let inset = (CLOSE_INSET_CELLS * cell_width).round();
+    let x = (strip.x + strip.width - inset - side).max(strip.x).round();
+    let y = (strip.y + (inner_height - side) / 2.0).round();
+    Rect::new(x, y, side, side)
+}
 
 /// Dims `area` behind a modal (a dialog, the settings page, a centered
 /// quick pick, or a modal the app draws itself): the theme's background at
@@ -429,5 +460,23 @@ mod tests {
         let metrics = snapshot.metrics();
         let glyph = snapshot.pixel(60.0 + metrics.width / 2.0, 10.0 + metrics.height / 2.0);
         assert!(glyph.r < white.r, "the text is dimmed too: {glyph:?}");
+    }
+
+    #[test]
+    fn test_popup_close_rect_is_inset_from_right_and_centered_above_divider() {
+        let strip = Rect::new(10.0, 20.0, 200.0, 30.0);
+        let divider = 1.0;
+        let cell_width = 8.0;
+        let close = popup_close_rect(strip, divider, cell_width, 1.0);
+        assert_eq!(close.width, close.height, "square close button");
+        assert_eq!(
+            strip.x + strip.width - (close.x + close.width),
+            cell_width,
+            "right inset matches one cell"
+        );
+        assert!(
+            close.y >= strip.y && close.y + close.height <= strip.y + strip.height - divider,
+            "stays clear of top edge and bottom divider: {close:?}"
+        );
     }
 }

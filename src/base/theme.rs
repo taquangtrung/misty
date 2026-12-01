@@ -93,6 +93,14 @@ const LIGHT_CURSOR: Rgb = Rgb::new(0xdc, 0x8a, 0x78);
 /// How opaque the built-in themes' modal backdrop is, out of 255.
 const BACKDROP_ALPHA: u8 = 140;
 
+/// Font scale for popup, floating window, gallery, and dialog titles
+/// relative to the base UI text size.
+pub(crate) const POPUP_TITLE_SCALE: f32 = 1.0;
+
+/// Minimum vertical padding above and below a popup or floating header's
+/// title, in logical pixels.
+pub(crate) const POPUP_TITLE_PAD_Y: f32 = 6.0;
+
 // ========================================================================
 // Data Structures
 // ========================================================================

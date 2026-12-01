@@ -42,7 +42,7 @@ use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::notice::Severity;
 use super::super::base::styled::{Span, TextColor, TextSize};
-use super::super::base::theme::{ControlSize, Theme, ThemeToken};
+use super::super::base::theme::{ControlSize, POPUP_TITLE_SCALE, Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::layout::{Align, Edges, Element, Justify, Length, Style};
 use super::super::render::paragraph::{Paragraph, ParagraphLayout};
@@ -68,9 +68,6 @@ const WINDOW_MARGIN_CELLS: f32 = 2.0;
 
 /// The blank space inside the dialog's edge, in cells.
 const PADDING_CELLS: f32 = 2.5;
-
-/// The title's size, against the body's.
-const TITLE_SCALE: f32 = 1.2;
 
 /// The space between the title and the body, and between paragraphs, in
 /// rows.
@@ -483,10 +480,10 @@ impl<T: Clone> Dialog<T> {
         }
     }
 
-    /// The heading as drawn: the title in bold at [`TITLE_SCALE`], led by
+    /// The heading as drawn: the title in bold at [`POPUP_TITLE_SCALE`], led by
     /// the severity's glyph in its color, wrapping when it is long.
     fn heading(&self, theme: &Theme) -> Paragraph {
-        let size = TextSize::Scale(TITLE_SCALE);
+        let size = TextSize::Scale(POPUP_TITLE_SCALE);
         let mut heading = Paragraph::new();
         if let Some(severity) = self.severity {
             let color = TextColor::Rgba(severity.color(theme).with_alpha(u8::MAX));

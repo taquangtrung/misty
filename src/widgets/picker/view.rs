@@ -45,7 +45,9 @@ use super::super::super::base::key::{Key, parse_key};
 use super::super::super::base::spinner;
 use super::super::super::base::styled::{Span, StyledText, TextColor, TextSize};
 use super::super::super::base::text;
-use super::super::super::base::theme::{ControlSize, LabelFont, Theme, ThemeToken};
+use super::super::super::base::theme::{
+    ControlSize, LabelFont, POPUP_TITLE_PAD_Y, POPUP_TITLE_SCALE, Theme, ThemeToken,
+};
 use super::super::super::input::event::{Input, PointerButton, WheelDelta};
 use super::super::super::platform::waker::Waker;
 use super::super::super::render::icon::{Icon, logical};
@@ -55,7 +57,7 @@ use super::super::command::CommandRegistry;
 use super::super::label::{
     draw_styled_label, label_width, styled_label_cells, styled_label_width,
 };
-use super::super::popup::{Popup, PopupSide, draw_backdrop};
+use super::super::popup::{Popup, PopupSide, draw_backdrop, popup_close_rect};
 use super::super::text_field::TextFieldResponse;
 use super::super::tooltip::Tooltip;
 use super::{
@@ -158,13 +160,6 @@ const SEPARATOR_STROKE: f32 = 1.0;
 
 /// The blank cells left of the header's title.
 const TITLE_INSET_CELLS: f32 = 1.0;
-
-/// Font scale for the header's title relative to the base UI text size.
-const TITLE_SCALE: f32 = 1.15;
-
-/// Minimum vertical padding above and below the header's title, in logical
-/// pixels.
-const TITLE_PAD_Y: f32 = 6.0;
 
 /// The header close cross's size, in logical pixels.
 const CLOSE_ICON_SIZE: f32 = 8.0;
@@ -999,16 +994,18 @@ impl<O, P> Picker<O, P> {
     }
 
     /// The header's title (and any source error) as a styled paragraph at
-    /// [`TITLE_SCALE`].
+    /// [`POPUP_TITLE_SCALE`].
     fn heading_paragraph(view: &SessionView, theme: &Theme) -> Paragraph {
         let mut paragraph = Paragraph::new().with(
             Span::new(view.title.as_str(), LABEL_COLOR)
                 .emphasized(theme.emphasis)
-                .size(TextSize::Scale(TITLE_SCALE)),
+                .size(TextSize::Scale(POPUP_TITLE_SCALE)),
         );
         if let Some(error) = &view.error {
-            paragraph = paragraph
-                .with(Span::new(format!(": {error}"), ERROR_COLOR).size(TextSize::Scale(TITLE_SCALE)));
+            paragraph = paragraph.with(
+                Span::new(format!(": {error}"), ERROR_COLOR)
+                    .size(TextSize::Scale(POPUP_TITLE_SCALE)),
+            );
         }
         paragraph
     }
@@ -1020,7 +1017,7 @@ impl<O, P> Picker<O, P> {
         let title_height = frame.measure_paragraph(&title, title_width);
         MeasureCx::new(frame, theme)
             .control_height(ControlSize::Regular)
-            .max((title_height + 2.0 * logical(TITLE_PAD_Y, frame.scale_factor())).ceil())
+            .max((title_height + 2.0 * logical(POPUP_TITLE_PAD_Y, frame.scale_factor())).ceil())
     }
 
     /// How tall the heading and the query line are together.
@@ -1056,19 +1053,24 @@ impl<O, P> Picker<O, P> {
                 frame.fill_rect_over_text(stroke, theme.foreground);
             }
         }
+        let inner_height = (strip.height - line).max(0.0);
         let count_text = view.count(&theme.strings);
         let count_w = label_width(frame, theme, &count_text);
+        let count_h = match theme.label_font {
+            LabelFont::Cells => metrics.height,
+            LabelFont::Proportional => frame.ui_line_height(),
+        };
         let right_edge = match close {
             Some(close) => close.x - metrics.width.round(),
             None => list.x + list.width,
         };
         let count_x = (right_edge - count_w).max(strip.x);
-        let count_y = (strip.y + (strip.height - metrics.height) / 2.0).round();
+        let count_y = (strip.y + (inner_height - count_h) / 2.0).round();
         let count_room = Rect::new(
             strip.x,
             strip.y,
             (right_edge - strip.x).max(0.0),
-            strip.height,
+            inner_height,
         );
         let count = StyledText::plain(count_text, QUIET_COLOR);
         draw_styled_label(frame, theme, &count, Point::new(count_x, count_y), count_room);
@@ -1076,9 +1078,9 @@ impl<O, P> Picker<O, P> {
         let title_width = frame.paragraph_width(&title).ceil() + 1.0;
         let title_height = frame.measure_paragraph(&title, title_width);
         let title_x = strip.x + (TITLE_INSET_CELLS * metrics.width).round();
-        let title_y = (strip.y + (strip.height - title_height) / 2.0).round();
+        let title_y = (strip.y + (inner_height - title_height) / 2.0).round();
         let title_end = (count_x - metrics.width.round()).max(title_x);
-        let title_room = Rect::new(strip.x, strip.y, title_end - strip.x, strip.height);
+        let title_room = Rect::new(strip.x, strip.y, title_end - strip.x, inner_height);
         frame.clipped(title_room, |frame| {
             frame.draw_paragraph(
                 &title,
@@ -1487,14 +1489,10 @@ impl<O, P> Widget for Picker<O, P> {
         let grip_side = (GRIP_CELLS * metrics.height).round();
         let popup_rect = geometry.popup;
         let strip = popup.header_strip(&theme.shape, scale_factor, heading_height);
-        let close = self.anchor.is_none().then(|| {
-            Rect::new(
-                strip.x + strip.width - strip.height,
-                strip.y,
-                strip.height,
-                strip.height,
-            )
-        });
+        let close = self
+            .anchor
+            .is_none()
+            .then(|| popup_close_rect(strip, stroke, metrics.width, scale_factor));
         if self.close_label != theme.strings.close {
             self.close_label = theme.strings.close.to_string();
         }

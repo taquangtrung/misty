@@ -31,10 +31,13 @@ use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::styled::{Span, TextColor, TextSize};
-use super::super::base::theme::{ControlSize, Theme, ThemeToken};
+use super::super::base::theme::{
+    ControlSize, POPUP_TITLE_PAD_Y, POPUP_TITLE_SCALE, Theme, ThemeToken,
+};
 use super::super::input::event::{ButtonInput, Input, PointerButton};
 use super::super::render::icon::{Icon, logical};
 use super::super::render::paragraph::Paragraph;
+use super::popup::popup_close_rect;
 
 // ========================================================================
 // Constants
@@ -49,13 +52,6 @@ const SNAP_MARGIN: f32 = 8.0;
 
 /// The blank cells left of the header's title.
 const TITLE_INSET_CELLS: f32 = 1.0;
-
-/// Font scale for the header's title relative to the base UI text size.
-const TITLE_SCALE: f32 = 1.15;
-
-/// Minimum vertical padding above and below the header's title, in logical
-/// pixels.
-const TITLE_PAD_Y: f32 = 6.0;
 
 /// The close cross's size, in logical pixels.
 const CLOSE_ICON_SIZE: f32 = 8.0;
@@ -443,33 +439,37 @@ impl Widget for FloatingWindow {
         let title = Paragraph::new().with(
             Span::new(self.title.as_str(), TextColor::Token(ThemeToken::Foreground))
                 .emphasized(theme.emphasis)
-                .size(TextSize::Scale(TITLE_SCALE)),
+                .size(TextSize::Scale(POPUP_TITLE_SCALE)),
         );
         let title_width = frame.paragraph_width(&title).ceil() + 1.0;
         let title_height = frame.measure_paragraph(&title, title_width);
         let header_height = MeasureCx::new(frame, theme)
             .control_height(ControlSize::Regular)
-            .max((title_height + 2.0 * logical(TITLE_PAD_Y, scale_factor)).ceil())
+            .max((title_height + 2.0 * logical(POPUP_TITLE_PAD_Y, scale_factor)).ceil())
             .min(rect.height);
         let header = Rect::new(rect.x, rect.y, rect.width, header_height);
-        let close = self.closable.then(|| {
-            Rect::new(
-                rect.x + rect.width - header_height,
-                rect.y,
-                header_height,
-                header_height,
-            )
-        });
+        let border = theme.shape.border(scale_factor);
+        let strip = Rect::new(
+            rect.x + border,
+            rect.y + border,
+            (rect.width - 2.0 * border).max(0.0),
+            (header_height - border).max(0.0),
+        );
+        let line = logical(CLOSE_STROKE, scale_factor);
+        let close = self
+            .closable
+            .then(|| popup_close_rect(strip, line, metrics.width, scale_factor));
         frame.draw_box(
             rect,
             &theme
                 .shape
                 .floating_box(theme.raised, theme.border, scale_factor),
         );
-        let title_x = rect.x + (TITLE_INSET_CELLS * metrics.width).round();
-        let title_y = (header.y + (header_height - title_height) / 2.0).round();
-        let title_end = close.map_or(rect.x + rect.width, |close| close.x);
-        let title_room = Rect::new(rect.x, rect.y, title_end - rect.x, header_height);
+        let inner_height = (strip.height - line).max(0.0);
+        let title_x = strip.x + (TITLE_INSET_CELLS * metrics.width).round();
+        let title_y = (strip.y + (inner_height - title_height) / 2.0).round();
+        let title_end = close.map_or(strip.x + strip.width, |close| close.x);
+        let title_room = Rect::new(strip.x, strip.y, (title_end - strip.x).max(0.0), inner_height);
         frame.clipped(title_room, |frame| {
             frame.draw_paragraph(
                 &title,
@@ -486,9 +486,8 @@ impl Widget for FloatingWindow {
                 frame.fill_rect_over_text(stroke, theme.foreground);
             }
         }
-        let line = logical(CLOSE_STROKE, scale_factor);
         frame.fill_rect(
-            Rect::new(rect.x, header.y + header.height - line, rect.width, line),
+            Rect::new(strip.x, strip.y + strip.height - line, strip.width, line),
             theme.border,
         );
         if self.close_label != theme.strings.close {

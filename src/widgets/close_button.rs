@@ -153,7 +153,12 @@ impl Widget for CloseButton {
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) -> Rect {
         let scale_factor = frame.scale_factor();
         let side = area.height.min(area.width);
-        let square = Rect::new(area.x + area.width - side, area.y, side, side);
+        let square = Rect::new(
+            area.x + area.width - side,
+            (area.y + (area.height - side) / 2.0).round(),
+            side,
+            side,
+        );
         if self.hovered {
             frame.draw_box(square, &theme.shape.highlight(theme.hover, scale_factor));
         }
