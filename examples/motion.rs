@@ -18,7 +18,7 @@
 use std::time::{Duration, Instant};
 
 use misty::widgets::{
-    Button, ButtonResponse, ButtonVariant, Corner, FloatingPanel, FloatingPanelResponse,
+    Button, ButtonResponse, ButtonVariant, Corner, FloatingWindow, FloatingWindowResponse,
 };
 use misty::{
     AppContext, Application, Easing, Error, Frame, Input, Key, KeyCode, Mods, Paragraph, Point,
@@ -70,7 +70,7 @@ struct Demo {
     /// The card's mix from its first look (0) to its second (1).
     crossfade: Tween<f32>,
     /// The floating panel, or `None` once closed.
-    floating: Option<FloatingPanel>,
+    floating: Option<FloatingWindow>,
     /// How far the side panel is in, from 0 (hidden) to 1.
     slide: Tween<f32>,
     /// The colors everything is drawn in.
@@ -106,7 +106,7 @@ impl Demo {
         Self {
             buttons,
             crossfade: Tween::new(0.0, 0.0, CROSSFADE).with_easing(Easing::EaseInOut),
-            floating: Some(floating_panel()),
+            floating: Some(floating_window()),
             slide: Tween::new(0.0, 0.0, SLIDE),
             theme: Theme::dark(),
             window: None,
@@ -121,7 +121,7 @@ impl Demo {
                 self.crossfade.retarget(to, now);
             }
             Action::Panel => {
-                self.floating.get_or_insert_with(floating_panel);
+                self.floating.get_or_insert_with(floating_window);
             }
             Action::Slide => {
                 let to = 1.0 - self.slide.target();
@@ -141,13 +141,13 @@ impl Demo {
         let mut event = cx.event_cx(window);
         if let Some(panel) = &mut self.floating {
             match panel.handle(input, &mut event) {
-                FloatingPanelResponse::Closed => {
+                FloatingWindowResponse::Closed => {
                     self.floating = None;
                     event.request_redraw();
                     return None;
                 }
-                FloatingPanelResponse::Handled | FloatingPanelResponse::Moved => return None,
-                FloatingPanelResponse::Ignored => {}
+                FloatingWindowResponse::Handled | FloatingWindowResponse::Moved => return None,
+                FloatingWindowResponse::Ignored => {}
                 _ => return None,
             }
         }
@@ -319,8 +319,8 @@ impl Application for Demo {
 
 /// The floating panel, closable, snapped to the bottom right corner and
 /// taking Alt and the arrows.
-fn floating_panel() -> FloatingPanel {
-    let mut panel = FloatingPanel::new("Notes", FLOATING_SIZE.0, FLOATING_SIZE.1)
+fn floating_window() -> FloatingWindow {
+    let mut panel = FloatingWindow::new("Notes", FLOATING_SIZE.0, FLOATING_SIZE.1)
         .with_close_button()
         .with_snapping(Corner::BottomRight);
     panel.set_focused(true);

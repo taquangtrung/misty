@@ -21,7 +21,7 @@ pub(crate) mod draft;
 pub(crate) mod drag;
 pub(crate) mod drop_list;
 pub(crate) mod find;
-pub(crate) mod floating_panel;
+pub(crate) mod floating_window;
 pub(crate) mod flow_list;
 pub(crate) mod glide;
 pub(crate) mod grid_scroll;
@@ -42,7 +42,6 @@ pub(crate) mod number_range;
 pub mod picker;
 pub(crate) mod popup;
 pub(crate) mod progress;
-pub(crate) mod quick_pick;
 pub(crate) mod radio;
 pub(crate) mod rich_text;
 pub(crate) mod row_content;
@@ -113,7 +112,7 @@ pub use drag::{
     Drag, DragResponse, Dropped, FileDrop, FileDropEvent, FileDropped, FileHover, draw_drop_target,
 };
 pub use drop_list::{DropList, DropListResponse, DropRow};
-pub use floating_panel::{Corner, FloatingPanel, FloatingPanelResponse};
+pub use floating_window::{Corner, FloatingWindow, FloatingWindowResponse};
 pub use flow_list::{
     FlowList, FlowListResponse, FlowSource, RowPointer, RowPointerKind, ScrollAlign,
 };
@@ -134,9 +133,9 @@ pub use list_view::{List, ListResponse, ListSource, RowDrop};
 pub use menu::{Menu, MenuEntry, MenuItem, MenuResponse};
 pub use names_field::{NamesField, NamesFieldProps, NamesFieldResponse};
 pub use number_range::NumberRange;
+pub use picker::{Picker, PickerPlacement, PickerTick, QueryStyle, command_palette};
 pub use popup::{Popup, PopupSide, draw_backdrop, draw_popup_header};
 pub use progress::{ProgressBar, ProgressProps};
-pub use quick_pick::{QueryStyle, QuickPick, QuickPickPlacement, QuickPickTick, command_palette};
 pub use radio::{RadioGroup, RadioGroupProps, RadioGroupResponse};
 pub use rich_text::{
     ContextPress, Mark, MarkStyle, PageSize, Paged, PlacedBlock, RichText, RichTextPos,

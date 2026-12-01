@@ -30,7 +30,7 @@ use super::super::input::event::Input;
 use super::super::render::paragraph::Paragraph;
 use super::super::widgets::button::{self, ButtonProps, ButtonResponse, ButtonVariant};
 use super::super::widgets::dialog::{self, DialogButton, DialogResponse};
-use super::super::widgets::floating_panel::Corner;
+use super::super::widgets::floating_window::Corner;
 use super::super::widgets::menu::{self, MenuEntry, MenuResponse};
 use super::super::widgets::popup::PopupSide;
 use super::super::widgets::text_field::{self, TextFieldProps, TextFieldResponse};

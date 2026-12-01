@@ -68,7 +68,7 @@
 //! - **Text:** [`text`] draws a line in one or more colors.
 //! - **Layers:** [`Element::overlay`](crate::Element::overlay) draws a
 //!   layer over the window while the element shows: a [`dialog`], the
-//!   [`toasts`] of the app's notifier, a [`quick_pick`] filtering rows as
+//!   [`toasts`] of the app's notifier, a [`picker`] filtering rows as
 //!   the user types, a [`context_menu`] open where the user asked for one
 //!   ([`Element::on_context_menu`](crate::Element::on_context_menu), a
 //!   right click or Shift+F10, reports where), the [`which_key`] hints of
@@ -138,7 +138,7 @@ pub use page::{
     keycap, page, proportional_keycap, section, section_header, sidebar, untitled_page,
     vertical_divider,
 };
-pub use pick::{QuickPick, quick_pick};
+pub use pick::{Picker, picker};
 pub use popups::{
     ContextMenu, Dialog, Menu, Toasts, WhichKey, confirm, context_menu, dialog, menu, toasts,
     which_key,

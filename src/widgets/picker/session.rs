@@ -48,7 +48,7 @@ const OPENING_LINES: usize = 100;
 /// move or a page key scrolls without waiting on the matcher.
 const MARGIN_PAGES: usize = 2;
 
-/// How often [`Picker::settle`] looks for the first rows, and an accept
+/// How often [`PickerSession::settle`] looks for the first rows, and an accept
 /// for the matcher's answer to the query just typed.
 const SETTLE_POLL: Duration = Duration::from_micros(200);
 
@@ -66,7 +66,7 @@ const SAVED_DESCRIPTION_GAP: &str = "  ";
 
 /// One picker session over a source of rows doing `O`s and previewing as
 /// `P`s, both the app's own types.
-pub struct Picker<O, P = ()> {
+pub struct PickerSession<O, P = ()> {
     /// The rows the matcher last sent: those on screen, and a margin of
     /// pages above and below them that a move scrolls through at once.
     shown: Vec<Shown>,
@@ -122,7 +122,7 @@ pub struct Picker<O, P = ()> {
 }
 
 /// A closed picker session kept to resume, its work stopped.
-pub struct Parked<O, P = ()>(Box<Picker<O, P>>);
+pub struct Parked<O, P = ()>(Box<PickerSession<O, P>>);
 
 /// What a picker remembers from its earlier sessions, for the app to keep
 /// with its own state and hand back when it opens the picker again.
@@ -214,12 +214,12 @@ pub enum PreviewUpdate<P> {
     Show(P),
 }
 
-/// What a picker session shows, for its view to draw: [`QuickPick`]
+/// What a picker session shows, for its view to draw: [`Picker`]
 /// draws it, and an app with a picker view of its own reads it from
-/// [`Picker::view`]. Fields are added over time, so it is only read, never
-/// built.
+/// [`PickerSession::view`]. Fields are added over time, so it is only read,
+/// never built.
 ///
-/// [`QuickPick`]: crate::widgets::QuickPick
+/// [`Picker`]: crate::widgets::Picker
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct SessionView {
@@ -281,10 +281,10 @@ pub struct MenuView {
 }
 
 // ========================================================================
-// Picker Implementations
+// PickerSession Implementations
 // ========================================================================
 
-impl<O, P> Picker<O, P> {
+impl<O, P> PickerSession<O, P> {
     // --------------------------------------------------------------------
     // Opening
     // --------------------------------------------------------------------
@@ -300,7 +300,7 @@ impl<O, P> Picker<O, P> {
         Self::waking(source, memory, move || waker.wake())
     }
 
-    /// Open over `source` as [`Picker::open`] does, the matcher's worker
+    /// Open over `source` as [`PickerSession::open`] does, the matcher's worker
     /// calling `wake` when it has rows: for an app that wakes its event
     /// loop through its own closure.
     pub fn waking(
@@ -311,7 +311,7 @@ impl<O, P> Picker<O, P> {
         Self::with_wake(source, memory, Some(Box::new(wake)))
     }
 
-    /// Open over `source` as [`Picker::open`] does, but matching on the
+    /// Open over `source` as [`PickerSession::open`] does, but matching on the
     /// calling thread, each call done before it returns: for tests, which
     /// must never wait on a thread.
     pub fn synchronous(source: Box<dyn Source<O, P>>, memory: PickerMemory) -> Self {
@@ -1261,7 +1261,7 @@ impl<O, P> Parked<O, P> {
     /// listing of what the app holds (tabs, documents) is built afresh by the
     /// app, which alone can see it, and read with the query and selection
     /// the session had.
-    pub fn resume_with(self, source: Box<dyn Source<O, P>>) -> Picker<O, P> {
+    pub fn resume_with(self, source: Box<dyn Source<O, P>>) -> PickerSession<O, P> {
         let mut parked = self;
         parked.0.source = source;
         parked.resume()
@@ -1270,7 +1270,7 @@ impl<O, P> Parked<O, P> {
     /// The session as it was closed: a listing reads its rows again and
     /// selects the same row if it is still there; a search goes on past the
     /// rows it has.
-    pub fn resume(self) -> Picker<O, P> {
+    pub fn resume(self) -> PickerSession<O, P> {
         let mut picker = *self.0;
         picker.moved = true;
         match picker.source.resume() {
@@ -1322,14 +1322,14 @@ mod tests {
     use crate::testing::TestWindow;
 
     /// The label of the row selected, if one is on screen.
-    fn selected(picker: &Picker<FakeOutcome, String>) -> Option<String> {
+    fn selected(picker: &PickerSession<FakeOutcome, String>) -> Option<String> {
         let view = picker.view();
         view.selected.map(|at| view.rows[at].row.label.clone())
     }
 
     /// The replies to `script`'s keys, fed to `picker` on `clock`.
     fn run(
-        picker: &mut Picker<FakeOutcome, String>,
+        picker: &mut PickerSession<FakeOutcome, String>,
         clock: &mut Clock,
         script: &str,
     ) -> Vec<Reply<FakeOutcome>> {
@@ -1338,8 +1338,8 @@ mod tests {
     }
 
     /// A picker matching on its own thread, as an app opens one.
-    fn open_threaded(source: FakeSource) -> Picker<FakeOutcome, String> {
-        Picker::with_wake(
+    fn open_threaded(source: FakeSource) -> PickerSession<FakeOutcome, String> {
+        PickerSession::with_wake(
             Box::new(source),
             PickerMemory::default(),
             Some(Box::new(|| {})),

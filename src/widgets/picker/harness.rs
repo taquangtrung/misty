@@ -11,7 +11,7 @@ use super::super::super::base::key::{Key, parse_key_sequence};
 use super::act::PickerAct;
 use super::history::Recency;
 use super::row::{Highlights, MatchOn, Row, RowKey};
-use super::session::{Picker, PickerMemory, Reply};
+use super::session::{PickerMemory, PickerSession, Reply};
 use super::source::{Action, ActionId, Batch, Feed, Matching, PreviewKind, Resume, Source};
 
 // ========================================================================
@@ -289,7 +289,7 @@ impl Script {
     /// no act takes typed through `cx`; the replies of the keys, in order.
     pub fn run<O, P>(
         &self,
-        picker: &mut Picker<O, P>,
+        picker: &mut PickerSession<O, P>,
         clock: &mut Clock,
         cx: &mut EventCx<'_>,
     ) -> Vec<Reply<O>> {
@@ -345,13 +345,13 @@ impl Default for Clock {
 
 /// A picker over `source`, matching on the calling thread, with no history
 /// and its side panel shown.
-pub fn open(source: FakeSource) -> Picker<FakeOutcome, String> {
+pub fn open(source: FakeSource) -> PickerSession<FakeOutcome, String> {
     let memory = PickerMemory {
         history: Vec::new(),
         panel: true,
         recency: Recency::default(),
     };
-    Picker::synchronous(Box::new(source), memory)
+    PickerSession::synchronous(Box::new(source), memory)
 }
 
 /// Rows of `labels`, keyed by their places.

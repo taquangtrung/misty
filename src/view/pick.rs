@@ -1,9 +1,9 @@
-//! [`quick_pick`]: a type-to-filter picker over the window, as a layer an
+//! [`picker`]: a type-to-filter picker over the window, as a layer an
 //! app shows while its state says the picker is open. The session (the
 //! query typed, the rows matched, the selection) is the view's, kept by
 //! misty while the layer shows and dropped when it goes; what choosing a
-//! row does reaches the app through [`QuickPick::on_run`], and closing it
-//! through [`QuickPick::on_close`].
+//! row does reaches the app through [`Picker::on_run`], and closing it
+//! through [`Picker::on_close`].
 
 use std::rc::Rc;
 use std::time::Instant;
@@ -18,8 +18,8 @@ use super::super::base::geometry::Rect;
 use super::super::base::theme::Theme;
 use super::super::input::event::Input;
 use super::super::render::image::IconSet;
-use super::super::widgets::picker::{Picker, Reply};
-use super::super::widgets::quick_pick;
+use super::super::widgets;
+use super::super::widgets::picker::{PickerSession, Reply};
 use super::controls::{Callback, call};
 use super::element::{Element, Kind, Overlay, overlay};
 use super::node::{Call, Drawn, Spec};
@@ -29,9 +29,9 @@ use super::node::{Call, Drawn, Spec};
 // ========================================================================
 
 /// A picker over the window, filtering rows as the user types, as a
-/// layer. Made by [`quick_pick`], shown with
+/// layer. Made by [`picker`], shown with
 /// [`Element::overlay_if`](crate::Element::overlay_if).
-pub struct QuickPick<'a, A, O, P = ()> {
+pub struct Picker<'a, A, O, P = ()> {
     /// The icons the rows name, when they name any.
     icons: Option<&'a IconSet>,
     /// What closing the picker without a choice runs.
@@ -39,14 +39,14 @@ pub struct QuickPick<'a, A, O, P = ()> {
     /// What choosing a row runs, with what the row does.
     on_run: Option<Callback<A, O>>,
     /// Opens the session the first time the layer shows.
-    open: Box<dyn Fn() -> Picker<O, P> + 'a>,
+    open: Box<dyn Fn() -> PickerSession<O, P> + 'a>,
 }
 
-/// The widget kept for a [`QuickPick`]: the picker's view and its
+/// The widget kept for a [`Picker`]: the picker's view and its
 /// session.
 pub(crate) struct PickBox<O, P> {
     /// The view of the session.
-    pick: quick_pick::QuickPick<O, P>,
+    pick: widgets::Picker<O, P>,
 }
 
 /// What the user did with a picker that the app hears of.
@@ -58,10 +58,10 @@ pub(crate) enum Picked<O> {
 }
 
 // ========================================================================
-// QuickPick Implementations
+// Picker Implementations
 // ========================================================================
 
-impl<'a, A, O, P> QuickPick<'a, A, O, P> {
+impl<'a, A, O, P> Picker<'a, A, O, P> {
     /// This picker drawing the icons its rows name
     /// ([`Row::with_icon`](crate::picker::Row::with_icon)) from
     /// `icons`; taken when the picker first shows.
@@ -92,13 +92,13 @@ impl<'a, A, O, P> QuickPick<'a, A, O, P> {
     }
 }
 
-impl<A: 'static, O: 'static, P: 'static> Spec<A> for QuickPick<'_, A, O, P> {
+impl<A: 'static, O: 'static, P: 'static> Spec<A> for Picker<'_, A, O, P> {
     type Widget = PickBox<O, P>;
 
-    const KIND: &'static str = "quick pick";
+    const KIND: &'static str = "picker";
 
     fn create(&self) -> PickBox<O, P> {
-        let pick = quick_pick::QuickPick::new((self.open)());
+        let pick = widgets::Picker::new((self.open)());
         PickBox {
             pick: match self.icons {
                 Some(icons) => pick.with_icons(icons.clone()),
@@ -150,10 +150,10 @@ impl<A: 'static, O: 'static, P: 'static> Spec<A> for QuickPick<'_, A, O, P> {
     }
 }
 
-impl<'a, A: 'static, O: 'static, P: 'static> From<QuickPick<'a, A, O, P>> for Overlay<'a, A> {
+impl<'a, A: 'static, O: 'static, P: 'static> From<Picker<'a, A, O, P>> for Overlay<'a, A> {
     /// The picker as a modal layer: it keeps the keyboard and the pointer
     /// while it shows, and gives the focus back when it goes.
-    fn from(pick: QuickPick<'a, A, O, P>) -> Self {
+    fn from(pick: Picker<'a, A, O, P>) -> Self {
         overlay(Element::new(Kind::Control(Box::new(pick)))).modal()
     }
 }
@@ -219,8 +219,8 @@ impl<O: 'static, P: 'static> Control for PickBox<O, P> {
 /// state says it is open:
 ///
 /// ```
-/// use misty::picker::{FixedSource, Picker, PickerMemory, Row, RowKey};
-/// use misty::view::{column, quick_pick, text};
+/// use misty::picker::{FixedSource, PickerMemory, PickerSession, Row, RowKey};
+/// use misty::view::{column, picker, text};
 /// use misty::{App, Element, Theme, WindowId};
 ///
 /// struct Demo {
@@ -234,11 +234,11 @@ impl<O: 'static, P: 'static> Control for PickBox<O, P> {
 ///         let open = || {
 ///             let rows = vec![Row::new(RowKey(1), "notes.txt"), Row::new(RowKey(2), "todo.md")];
 ///             let source = FixedSource::new("files", "Open", rows, "Open", |key| Some(key.0));
-///             Picker::<u64>::synchronous(Box::new(source), PickerMemory::default())
+///             PickerSession::<u64>::synchronous(Box::new(source), PickerMemory::default())
 ///         };
 ///         column([text("editing").into()]).overlay_if(
 ///             self.picking,
-///             quick_pick(open)
+///             picker(open)
 ///                 .on_run(|app: &mut Self, file| {
 ///                     app.opened = Some(file);
 ///                     app.picking = false;
@@ -255,9 +255,9 @@ impl<O: 'static, P: 'static> Control for PickBox<O, P> {
 ///
 /// A picker matching on its own thread wakes the event loop through the
 /// [`Waker`](crate::Waker) [`App::start`](crate::App::start) gave the app:
-/// `Picker::open(source, memory, waker.clone())`.
-pub fn quick_pick<'a, A, O, P>(open: impl Fn() -> Picker<O, P> + 'a) -> QuickPick<'a, A, O, P> {
-    QuickPick {
+/// `PickerSession::open(source, memory, waker.clone())`.
+pub fn picker<'a, A, O, P>(open: impl Fn() -> PickerSession<O, P> + 'a) -> Picker<'a, A, O, P> {
+    Picker {
         icons: None,
         on_close: None,
         on_run: None,
@@ -301,14 +301,14 @@ mod tests {
                     Row::new(RowKey(2), "todo.md"),
                 ];
                 let source = FixedSource::new("files", "Open", rows, "Open", |key| Some(key.0));
-                Picker::<u64>::synchronous(Box::new(source), PickerMemory::default())
+                PickerSession::<u64>::synchronous(Box::new(source), PickerMemory::default())
             };
             column([checkbox("Wrap", self.on)
                 .on_change(|demo: &mut Self, on| demo.on = on)
                 .into()])
             .overlay_if(
                 self.picking,
-                quick_pick(open)
+                picker(open)
                     .on_run(|demo: &mut Self, file| {
                         demo.opened = Some(file);
                         demo.picking = false;

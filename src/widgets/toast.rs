@@ -31,7 +31,7 @@ use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::font::CellMetrics;
 use super::super::render::icon::logical;
-use super::floating_panel::Corner;
+use super::floating_window::Corner;
 use super::label::{draw_label, draw_styled_label, label_width, styled_label_width};
 use super::popup::Popup;
 use super::progress::ProgressBar;

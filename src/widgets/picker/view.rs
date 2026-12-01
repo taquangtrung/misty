@@ -1,4 +1,4 @@
-//! [`QuickPick`]: the view of a [`Picker`] session, the one popup every
+//! [`Picker`]: the view of a [`PickerSession`], the one popup every
 //! type-to-filter list is drawn as (a command palette, quick open, a
 //! project search). It shows a heading with the count, the query line, the
 //! rows on screen (a label with its description after it, a detail on a
@@ -12,18 +12,18 @@
 //! the view every input with its [`Widget::handle`](crate::Widget::handle):
 //! a key one of the [`PickerAct`]s does by default is that act (an app
 //! with a keymap of its own turns the defaults off with
-//! [`QuickPick::without_default_keys`] and calls [`QuickPick::act`]), and
+//! [`Picker::without_default_keys`] and calls [`Picker::act`]), and
 //! any other key goes to the query, which filters as it is typed. A click
 //! on a row runs its first action, a click on a row's button runs that
 //! button's, and a click outside the picker closes it. The app calls its
 //! [`Widget::about_to_wait`](crate::Widget::about_to_wait) from
 //! [`Application::about_to_wait`](crate::Application::about_to_wait) to
 //! take in the rows the source and the matcher sent, then carries out
-//! what [`QuickPick::take_tick`] hands back.
+//! what [`Picker::take_tick`] hands back.
 //!
 //! The picker is always the same size, centered near the top of the
 //! window over a dimmed backdrop, so filtering never reflows it. One made
-//! [`QuickPick::with_anchor`] is a menu instead, filtered as it is typed:
+//! [`Picker::with_anchor`] is a menu instead, filtered as it is typed:
 //! hung under a rect (a row, the cursor's cell) or above it where there is
 //! no room below, as tall as its rows need, with no backdrop.
 
@@ -32,32 +32,36 @@ use std::time::Instant;
 
 use accesskit::{Action, Node, Role};
 
-use super::super::app::access::AccessAction;
-use super::super::app::context::EventCx;
-use super::super::app::focus::FocusId;
-use super::super::app::frame::Frame;
-use super::super::app::widget::{Response, Widget};
-use super::super::base::box_style::{Border, BoxStyle};
-use super::super::base::color::{Rgb, Rgba};
-use super::super::base::geometry::{Point, Rect};
-use super::super::base::key::{Key, parse_key};
-use super::super::base::spinner;
-use super::super::base::styled::{Span, StyledText, TextColor};
-use super::super::base::text;
-use super::super::base::theme::{LabelFont, Theme, ThemeToken};
-use super::super::input::event::{Input, PointerButton, WheelDelta};
-use super::super::platform::waker::Waker;
-use super::super::render::icon::logical;
-use super::super::render::image::IconSet;
-use super::command::CommandRegistry;
-use super::label::{draw_styled_label, label_width, styled_label_cells, styled_label_width};
-use super::picker::{
-    ActionId, Field, FixedSource, MenuView, Picker, PickerAct, PickerMemory, PreviewKind,
+use super::super::super::app::access::AccessAction;
+use super::super::super::app::context::EventCx;
+use super::super::super::app::control::MeasureCx;
+use super::super::super::app::focus::FocusId;
+use super::super::super::app::frame::Frame;
+use super::super::super::app::widget::{Response, Widget};
+use super::super::super::base::box_style::{Border, BoxStyle};
+use super::super::super::base::color::{Rgb, Rgba};
+use super::super::super::base::geometry::{Point, Rect};
+use super::super::super::base::key::{Key, parse_key};
+use super::super::super::base::spinner;
+use super::super::super::base::styled::{Span, StyledText, TextColor, TextSize};
+use super::super::super::base::text;
+use super::super::super::base::theme::{ControlSize, LabelFont, Theme, ThemeToken};
+use super::super::super::input::event::{Input, PointerButton, WheelDelta};
+use super::super::super::platform::waker::Waker;
+use super::super::super::render::icon::{Icon, logical};
+use super::super::super::render::image::IconSet;
+use super::super::super::render::paragraph::Paragraph;
+use super::super::command::CommandRegistry;
+use super::super::label::{
+    draw_styled_label, label_width, styled_label_cells, styled_label_width,
+};
+use super::super::popup::{Popup, PopupSide, draw_backdrop};
+use super::super::text_field::TextFieldResponse;
+use super::super::tooltip::Tooltip;
+use super::{
+    ActionId, Field, FixedSource, MenuView, PickerAct, PickerMemory, PickerSession, PreviewKind,
     PreviewUpdate, Reply, Row, RowKey, SavedLines, SessionView, Tick, ViewRow,
 };
-use super::popup::{HEADER_HEIGHT_RATIO, Popup, PopupSide, draw_backdrop, draw_popup_header};
-use super::text_field::TextFieldResponse;
-use super::tooltip::Tooltip;
 
 // ========================================================================
 // Constants
@@ -152,6 +156,19 @@ const FIELD_BORDER: f32 = 1.0;
 /// pixels.
 const SEPARATOR_STROKE: f32 = 1.0;
 
+/// The blank cells left of the header's title.
+const TITLE_INSET_CELLS: f32 = 1.0;
+
+/// Font scale for the header's title relative to the base UI text size.
+const TITLE_SCALE: f32 = 1.15;
+
+/// Minimum vertical padding above and below the header's title, in logical
+/// pixels.
+const TITLE_PAD_Y: f32 = 6.0;
+
+/// The header close cross's size, in logical pixels.
+const CLOSE_ICON_SIZE: f32 = 8.0;
+
 /// The color matched characters are drawn in: not the selection color, so
 /// they stay visible on the selected row.
 const MATCH_COLOR: TextColor = TextColor::Token(ThemeToken::MatchText);
@@ -172,6 +189,9 @@ const ERROR_COLOR: TextColor = TextColor::Token(ThemeToken::Danger);
 /// The child number of the rows' list under the picker's node.
 const ROWS_NODE: u64 = 0;
 
+/// The child number of the header's close button under the picker's node.
+const CLOSE_NODE: u64 = 1;
+
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -179,10 +199,13 @@ const ROWS_NODE: u64 = 0;
 /// The view of a picker session over rows doing `O`s and previewing as
 /// `P`s. It keeps the session, the panel's text, and where the last frame
 /// drew each part, which its pointer handling uses.
-pub struct QuickPick<O, P = ()> {
+pub struct Picker<O, P = ()> {
     /// The rect the picker hangs from as a menu, or `None` for one placed
-    /// as [`QuickPick::set_placement`] says.
+    /// as [`Picker::set_placement`] says.
     anchor: Option<Rect>,
+    /// What screen readers name the close button, from the theme's words
+    /// when last drawn.
+    close_label: String,
     /// Whether keys a picker act does by default are those acts.
     default_keys: bool,
     /// The colors each row's description is drawn in, as runs of
@@ -195,6 +218,8 @@ pub struct QuickPick<O, P = ()> {
     hint_keys: HashMap<PickerAct, String>,
     /// The index on screen of the row under the pointer.
     hovered: Option<usize>,
+    /// Whether the pointer is over the header's close button.
+    hovered_close: bool,
     /// Whether a row has shown an icon, so their column stays for the rest
     /// of the session whatever the query leaves.
     icons_seen: bool,
@@ -214,14 +239,14 @@ pub struct QuickPick<O, P = ()> {
     panel: Vec<StyledText>,
     /// What the ticks since the app last took it handed back, for the app
     /// to carry out; `None` when none handed back anything.
-    pending: Option<QuickPickTick<O, P>>,
+    pending: Option<PickerTick<O, P>>,
     /// The lines of rows the list showed when it was last drawn, which
     /// the selection moves and pages by.
     lines: usize,
     /// The session.
-    picker: Picker<O, P>,
+    picker: PickerSession<O, P>,
     /// Where the picker goes in the window.
-    placement: QuickPickPlacement,
+    placement: PickerPlacement,
     /// How the query line is drawn.
     query_style: QueryStyle,
     /// The shares of the window's width and height a picker placed in the
@@ -234,7 +259,7 @@ pub struct QuickPick<O, P = ()> {
     tooltip: Tooltip,
 }
 
-/// How a [`QuickPick`] draws its query line.
+/// How a [`Picker`] draws its query line.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum QueryStyle {
     /// After a `> ` prompt on a plain line, as a terminal's picker reads.
@@ -246,25 +271,25 @@ pub enum QueryStyle {
     Field,
 }
 
-/// What a [`QuickPick`]'s ticks took in for the app to carry out, handed
-/// over by [`QuickPick::take_tick`]: at least one of the three is set.
+/// What a [`Picker`]'s ticks took in for the app to carry out, handed
+/// over by [`Picker::take_tick`]: at least one of the three is set.
 #[derive(Debug)]
 #[non_exhaustive]
-pub struct QuickPickTick<O, P = ()> {
+pub struct PickerTick<O, P = ()> {
     /// What saving the rows came to, where the source saves them its own
     /// way: carry it out and close the picker.
     pub outcome: Option<O>,
     /// What to preview, when the selection came to rest on another row:
-    /// read it and show it with [`QuickPick::set_panel`].
+    /// read it and show it with [`Picker::set_panel`].
     pub preview: Option<PreviewUpdate<P>>,
     /// The rows saved as lines of text, where the source saves them no way
     /// of its own: keep them as the app keeps text, and close the picker.
     pub saved: Option<SavedLines>,
 }
 
-/// Where a [`QuickPick`] goes in the window.
+/// Where a [`Picker`] goes in the window.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum QuickPickPlacement {
+pub enum PickerPlacement {
     /// Centered in this rect: a list an app's pane asked for, over the
     /// pane.
     CenteredIn(Rect),
@@ -308,6 +333,8 @@ type DrawnButton = (Rect, usize, ActionId, String);
 struct PickLayout {
     /// Each button drawn.
     buttons: Vec<DrawnButton>,
+    /// The header's close button, for a placed picker.
+    close: Option<Rect>,
     /// The action menu's box, while it is open.
     menu: Option<Rect>,
     /// The action menu's entries, top to bottom.
@@ -354,21 +381,23 @@ struct Geometry {
 }
 
 // ========================================================================
-// QuickPick Implementations
+// Picker Implementations
 // ========================================================================
 
-impl<O, P> QuickPick<O, P> {
+impl<O, P> Picker<O, P> {
     /// The view of `picker`, centered near the top of the window, its keys
     /// the acts' defaults.
-    pub fn new(mut picker: Picker<O, P>) -> Self {
+    pub fn new(mut picker: PickerSession<O, P>) -> Self {
         picker.set_lines(VISIBLE_LINES);
         Self {
             anchor: None,
+            close_label: String::new(),
             default_keys: true,
             description_colors: HashMap::new(),
             grab: None,
             hint_keys: HashMap::new(),
             hovered: None,
+            hovered_close: false,
             icons: IconSet::default(),
             icons_seen: false,
             spinner_epoch: None,
@@ -379,7 +408,7 @@ impl<O, P> QuickPick<O, P> {
             pointer: None,
             pending: None,
             picker,
-            placement: QuickPickPlacement::default(),
+            placement: PickerPlacement::default(),
             query_style: QueryStyle::default(),
             size: None,
             tooltip: Tooltip::new(),
@@ -424,7 +453,7 @@ impl<O, P> QuickPick<O, P> {
     }
 
     /// This picker taking keys only for its query: an app with a keymap of
-    /// its own resolves them and calls [`QuickPick::act`].
+    /// its own resolves them and calls [`Picker::act`].
     pub fn without_default_keys(self) -> Self {
         Self {
             default_keys: false,
@@ -433,18 +462,18 @@ impl<O, P> QuickPick<O, P> {
     }
 
     /// The session.
-    pub fn picker(&self) -> &Picker<O, P> {
+    pub fn picker(&self) -> &PickerSession<O, P> {
         &self.picker
     }
 
     /// The session, to seed its query or run a source's action.
-    pub fn picker_mut(&mut self) -> &mut Picker<O, P> {
+    pub fn picker_mut(&mut self) -> &mut PickerSession<O, P> {
         &mut self.picker
     }
 
     /// The session, for the app to park it to resume once the picker
     /// closes.
-    pub fn into_picker(self) -> Picker<O, P> {
+    pub fn into_picker(self) -> PickerSession<O, P> {
         self.picker
     }
 
@@ -456,7 +485,7 @@ impl<O, P> QuickPick<O, P> {
         self.picker.act(act, self.lines, Instant::now())
     }
 
-    /// Hangs the picker from `anchor` as [`QuickPick::with_anchor`] does,
+    /// Hangs the picker from `anchor` as [`Picker::with_anchor`] does,
     /// from the next frame, or places it as its placement says with `None`:
     /// for an anchor that moves, such as the cursor of the text it acts on.
     pub fn set_anchor(&mut self, anchor: Option<Rect>) {
@@ -476,7 +505,7 @@ impl<O, P> QuickPick<O, P> {
     }
 
     /// Puts the picker where `placement` says, from the next frame.
-    pub fn set_placement(&mut self, placement: QuickPickPlacement) {
+    pub fn set_placement(&mut self, placement: PickerPlacement) {
         self.placement = placement;
     }
 
@@ -489,7 +518,7 @@ impl<O, P> QuickPick<O, P> {
     }
 
     /// Shows `lines` in the side panel: the selected row's preview, as the
-    /// app read it when [`QuickPick::take_tick`] handed it over.
+    /// app read it when [`Picker::take_tick`] handed it over.
     pub fn set_panel(&mut self, lines: Vec<StyledText>) {
         self.panel = lines;
     }
@@ -499,7 +528,7 @@ impl<O, P> QuickPick<O, P> {
     /// saved, and a preview to read. Ticks the app did not take in between
     /// are merged: the first outcome and rows saved are kept, and the
     /// latest preview. `None` when no tick since took in any of them.
-    pub fn take_tick(&mut self) -> Option<QuickPickTick<O, P>> {
+    pub fn take_tick(&mut self) -> Option<PickerTick<O, P>> {
         self.pending.take()
     }
 
@@ -513,7 +542,7 @@ impl<O, P> QuickPick<O, P> {
     /// Describes the picker as last drawn to screen readers as `id`: a
     /// dialog named by its title, holding the rows on screen as a list,
     /// each named by its label, the selected one selected, and clickable
-    /// (see [`QuickPick::access_action`]). Nothing before the first frame.
+    /// (see [`Picker::access_action`]). Nothing before the first frame.
     pub fn access(&self, frame: &mut Frame, id: FocusId) {
         let Some(layout) = &self.layout else {
             return;
@@ -541,6 +570,12 @@ impl<O, P> QuickPick<O, P> {
             frame.access(list.child(at as u64), *rect, node);
         }
         frame.leave_access();
+        if let Some(close) = layout.close {
+            let mut button = Node::new(Role::Button);
+            button.set_label(self.close_label.as_str());
+            button.add_action(Action::Click);
+            frame.access(id.child(CLOSE_NODE), close, button);
+        }
         frame.leave_access();
     }
 
@@ -552,6 +587,10 @@ impl<O, P> QuickPick<O, P> {
         let AccessAction::Click(target) = action else {
             return Reply::Ignored;
         };
+        if target == id.child(CLOSE_NODE) && self.layout.as_ref().is_some_and(|l| l.close.is_some())
+        {
+            return Reply::Close;
+        }
         let list = id.child(ROWS_NODE);
         let count = self.layout.as_ref().map_or(0, |layout| layout.rows.len());
         match (0..count).find(|&at| list.child(at as u64) == target) {
@@ -583,6 +622,7 @@ impl<O, P> QuickPick<O, P> {
             }
             Input::PointerLeft => {
                 self.hovered = None;
+                self.hovered_close = false;
                 self.pointer = None;
                 Reply::Consumed
             }
@@ -592,6 +632,11 @@ impl<O, P> QuickPick<O, P> {
                     .layout
                     .as_ref()
                     .and_then(|layout| layout.rows.iter().position(|row| row.contains(*position)));
+                self.hovered_close = self
+                    .layout
+                    .as_ref()
+                    .and_then(|layout| layout.close)
+                    .is_some_and(|close| close.contains(*position));
                 Reply::Consumed
             }
             Input::Wheel(wheel) => {
@@ -647,7 +692,8 @@ impl<O, P> QuickPick<O, P> {
             });
             return true;
         }
-        let on_heading = layout.heading.contains(point) && layout.menu.is_none();
+        let on_close = layout.close.is_some_and(|close| close.contains(point));
+        let on_heading = layout.heading.contains(point) && !on_close && layout.menu.is_none();
         if on_heading && self.anchor.is_none() {
             self.grab = Some(Grab::Move {
                 offset: self.offset,
@@ -709,15 +755,17 @@ impl<O, P> QuickPick<O, P> {
         let line = layout.line;
         let cell = line / 2.0;
         let width = MIN_COLS as f32 * cell;
-        let height = self.header_height(line, layout.scale_factor) + (MIN_LINES + 1) as f32 * line;
+        let height = layout.heading.height
+            + self.query_height(line, layout.scale_factor)
+            + (MIN_LINES + 1) as f32 * line;
         (
             width.min(layout.popup.width),
             height.min(layout.popup.height),
         )
     }
 
-    /// A left press at `point`: an action menu entry, a button, or a row
-    /// runs; outside the picker, it closes.
+    /// A left press at `point`: an action menu entry, the close button, a
+    /// button, or a row runs; outside the picker, it closes.
     fn press(&mut self, point: Point) -> Reply<O> {
         let Some(layout) = &self.layout else {
             return Reply::Consumed;
@@ -732,6 +780,9 @@ impl<O, P> QuickPick<O, P> {
                 (None, true) => Reply::Consumed,
                 (None, false) => self.act(PickerAct::Close),
             };
+        }
+        if layout.close.is_some_and(|close| close.contains(point)) {
+            return Reply::Close;
         }
         let button = layout
             .buttons
@@ -789,13 +840,14 @@ impl<O, P> QuickPick<O, P> {
         let hint_lines = usize::from(!view.hints.is_empty());
         // The height around the rows: the heading and query, the hints, the
         // panel under the list, the separators, and the box's inset.
+        let header_height = self.header_height(frame, view, theme);
         let around_rows = |beside: bool| {
             let under = match shown && !beside {
                 true => PANEL_LINES,
                 false => 0,
             };
             let strokes = 1 + usize::from(under > 0);
-            self.header_height(metrics.height, scale_factor)
+            header_height
                 + (hint_lines + under) as f32 * metrics.height
                 + hint_lines as f32 * 2.0 * row_pad(theme, scale_factor)
                 + strokes as f32 * stroke
@@ -804,7 +856,7 @@ impl<O, P> QuickPick<O, P> {
         let width = (natural_width_cols as f32 * metrics.width + margins).ceil();
         let natural_height = natural_rows as f32 * row_height + around_rows(natural_beside);
         let (width, height) = match (self.anchor, self.placement, self.window_share) {
-            (None, QuickPickPlacement::Window, Some((width_share, height_share))) => (
+            (None, PickerPlacement::Window, Some((width_share, height_share))) => (
                 (area.width * width_share).round(),
                 (area.height * height_share).round(),
             ),
@@ -812,7 +864,7 @@ impl<O, P> QuickPick<O, P> {
         };
         let placed = match (self.anchor, self.placement) {
             (Some(anchor), _) => Popup::new(anchor, width, height, PopupSide::Below, area).rect(),
-            (None, QuickPickPlacement::Window) => {
+            (None, PickerPlacement::Window) => {
                 let x = (area.x + (area.width - width) / 2.0).round().max(area.x);
                 // A picker sized by its share sits in the middle; one sized by
                 // its rows near the top, where its rows grow down from.
@@ -822,17 +874,17 @@ impl<O, P> QuickPick<O, P> {
                 };
                 Rect::new(x, y, width, height)
             }
-            (None, QuickPickPlacement::CenteredIn(pane)) => {
+            (None, PickerPlacement::CenteredIn(pane)) => {
                 let (width, height) = (width.min(pane.width), height.min(pane.height));
                 let x = (pane.x + (pane.width - width) / 2.0).round();
                 let y = (pane.y + (pane.height - height) / 2.0).round();
                 Rect::new(x, y, width, height)
             }
-            (None, QuickPickPlacement::DockedBottom(pane)) => {
+            (None, PickerPlacement::DockedBottom(pane)) => {
                 let height = height.min(pane.height);
                 Rect::new(pane.x, pane.y + pane.height - height, pane.width, height)
             }
-            (None, QuickPickPlacement::Filling(rect)) => rect,
+            (None, PickerPlacement::Filling(rect)) => rect,
         };
         let sized = match self.size {
             Some((width, height)) => Rect::new(placed.x, placed.y, width, height),
@@ -868,9 +920,9 @@ impl<O, P> QuickPick<O, P> {
         // trimmed to the rows that fit whole. One sized by its share stays
         // in the middle. A docked or filling box keeps the height it fills.
         let bound = match self.placement {
-            QuickPickPlacement::CenteredIn(pane) => Some(pane),
-            QuickPickPlacement::Window => Some(area),
-            QuickPickPlacement::DockedBottom(_) | QuickPickPlacement::Filling(_) => None,
+            PickerPlacement::CenteredIn(pane) => Some(pane),
+            PickerPlacement::Window => Some(area),
+            PickerPlacement::DockedBottom(_) | PickerPlacement::Filling(_) => None,
         };
         let whole = |rows: usize| rows as f32 * row_height + around_rows(beside);
         let centered = self.window_share.is_some() && self.size.is_none();
@@ -904,7 +956,7 @@ impl<O, P> QuickPick<O, P> {
             content.x + padding,
             content.y,
             list_width,
-            self.header_height(metrics.height, scale_factor)
+            header_height
                 + rows as f32 * row_height
                 + hint_lines as f32 * (metrics.height + 2.0 * row_pad(theme, scale_factor))
                 + stroke,
@@ -946,42 +998,95 @@ impl<O, P> QuickPick<O, P> {
         }
     }
 
-    /// How tall the heading's strip is in lines `line` pixels high: a popup
-    /// header's height, as [`Popup::header_height`] gives it.
-    fn heading_height(line: f32) -> f32 {
-        (line * HEADER_HEIGHT_RATIO).round()
+    /// The header's title (and any source error) as a styled paragraph at
+    /// [`TITLE_SCALE`].
+    fn heading_paragraph(view: &SessionView, theme: &Theme) -> Paragraph {
+        let mut paragraph = Paragraph::new().with(
+            Span::new(view.title.as_str(), LABEL_COLOR)
+                .emphasized(theme.emphasis)
+                .size(TextSize::Scale(TITLE_SCALE)),
+        );
+        if let Some(error) = &view.error {
+            paragraph = paragraph
+                .with(Span::new(format!(": {error}"), ERROR_COLOR).size(TextSize::Scale(TITLE_SCALE)));
+        }
+        paragraph
     }
 
-    /// How tall the heading and the query line are together, in lines
-    /// `line` pixels high, at `scale_factor`.
-    fn header_height(&self, line: f32, scale_factor: f64) -> f32 {
-        Self::heading_height(line) + self.query_height(line, scale_factor)
+    /// How tall the heading's strip is: matching a floating panel's header.
+    fn heading_height(frame: &Frame, view: &SessionView, theme: &Theme) -> f32 {
+        let title = Self::heading_paragraph(view, theme);
+        let title_width = frame.paragraph_width(&title).ceil() + 1.0;
+        let title_height = frame.measure_paragraph(&title, title_width);
+        MeasureCx::new(frame, theme)
+            .control_height(ControlSize::Regular)
+            .max((title_height + 2.0 * logical(TITLE_PAD_Y, frame.scale_factor())).ceil())
+    }
+
+    /// How tall the heading and the query line are together.
+    fn header_height(&self, frame: &Frame, view: &SessionView, theme: &Theme) -> f32 {
+        Self::heading_height(frame, view, theme)
+            + self.query_height(frame.cell_metrics().height, frame.scale_factor())
     }
 
     /// Draws the heading on `strip`, across the top of the box, with its
-    /// count at the right, and the query line under it, from the top of
-    /// `list`.
+    /// count and optional close button at the right, and the query line under
+    /// it, from the top of `list`.
     fn draw_header(
         &mut self,
         frame: &mut Frame,
         view: &SessionView,
-        (strip, list): (Rect, Rect),
+        (strip, list, close): (Rect, Rect, Option<Rect>),
         theme: &Theme,
     ) {
         let metrics = frame.cell_metrics();
-        let count = view.count(&theme.strings);
-        let count_x = list.x + list.width - label_width(frame, theme, &count);
-        let mut heading = StyledText::plain(view.title.as_str(), LABEL_COLOR).with_ellipsis();
-        if let Some(error) = &view.error {
-            heading.push(Span::new(format!(": {error}"), ERROR_COLOR));
+        let scale_factor = frame.scale_factor();
+        let line = logical(SEPARATOR_STROKE, scale_factor);
+        frame.fill_rect(
+            Rect::new(strip.x, strip.y + strip.height - line, strip.width, line),
+            theme.border,
+        );
+        if let Some(close) = close {
+            if self.hovered_close {
+                frame.draw_box(close, &theme.shape.highlight(theme.hover, scale_factor));
+            }
+            let strokes =
+                Icon::Close.strokes(close, CLOSE_ICON_SIZE, SEPARATOR_STROKE, scale_factor);
+            for stroke in strokes {
+                frame.fill_rect_over_text(stroke, theme.foreground);
+            }
         }
-        let heading_height = Self::heading_height(metrics.height);
-        draw_popup_header(frame, theme, strip, &heading);
-        let count = StyledText::plain(count, QUIET_COLOR);
+        let count_text = view.count(&theme.strings);
+        let count_w = label_width(frame, theme, &count_text);
+        let right_edge = match close {
+            Some(close) => close.x - metrics.width.round(),
+            None => list.x + list.width,
+        };
+        let count_x = (right_edge - count_w).max(strip.x);
         let count_y = (strip.y + (strip.height - metrics.height) / 2.0).round();
-        let line = Rect::new(list.x, strip.y, list.width, strip.height);
-        draw_styled_label(frame, theme, &count, Point::new(count_x, count_y), line);
-        let top = list.y + heading_height;
+        let count_room = Rect::new(
+            strip.x,
+            strip.y,
+            (right_edge - strip.x).max(0.0),
+            strip.height,
+        );
+        let count = StyledText::plain(count_text, QUIET_COLOR);
+        draw_styled_label(frame, theme, &count, Point::new(count_x, count_y), count_room);
+        let title = Self::heading_paragraph(view, theme);
+        let title_width = frame.paragraph_width(&title).ceil() + 1.0;
+        let title_height = frame.measure_paragraph(&title, title_width);
+        let title_x = strip.x + (TITLE_INSET_CELLS * metrics.width).round();
+        let title_y = (strip.y + (strip.height - title_height) / 2.0).round();
+        let title_end = (count_x - metrics.width.round()).max(title_x);
+        let title_room = Rect::new(strip.x, strip.y, title_end - strip.x, strip.height);
+        frame.clipped(title_room, |frame| {
+            frame.draw_paragraph(
+                &title,
+                Rect::new(title_x, title_y, title_width, title_height),
+                theme,
+            );
+        });
+        let top = list.y + strip.height;
         let field = match self.query_style {
             QueryStyle::Prompt => {
                 let query_line = Rect::new(list.x, top, list.width, metrics.height);
@@ -1301,7 +1406,7 @@ impl<O, P> QuickPick<O, P> {
     }
 }
 
-impl<O, P> Widget for QuickPick<O, P> {
+impl<O, P> Widget for Picker<O, P> {
     type Output = ();
     type Response = Reply<O>;
 
@@ -1358,14 +1463,15 @@ impl<O, P> Widget for QuickPick<O, P> {
         let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
         let stroke = logical(SEPARATOR_STROKE, scale_factor);
-        if self.anchor.is_none() && self.placement == QuickPickPlacement::Window {
+        if self.anchor.is_none() && self.placement == PickerPlacement::Window {
             draw_backdrop(frame, area, theme);
         }
         let popup = Popup::with_rect(geometry.popup);
         popup.draw(frame, theme);
         let content = popup.content(&theme.shape, scale_factor);
         let list = geometry.list;
-        let separator_y = list.y + self.header_height(metrics.height, scale_factor);
+        let heading_height = Self::heading_height(frame, &view, theme);
+        let separator_y = list.y + heading_height + self.query_height(metrics.height, scale_factor);
         // The rows' bands reach as far past the list's text on the right as
         // they do on the left, but stop at the text beside a panel.
         let list_right = match geometry.panel.is_some() && geometry.panel_beside {
@@ -1380,7 +1486,20 @@ impl<O, P> Widget for QuickPick<O, P> {
         );
         let grip_side = (GRIP_CELLS * metrics.height).round();
         let popup_rect = geometry.popup;
+        let strip = popup.header_strip(&theme.shape, scale_factor, heading_height);
+        let close = self.anchor.is_none().then(|| {
+            Rect::new(
+                strip.x + strip.width - strip.height,
+                strip.y,
+                strip.height,
+                strip.height,
+            )
+        });
+        if self.close_label != theme.strings.close {
+            self.close_label = theme.strings.close.to_string();
+        }
         let mut layout = PickLayout {
+            close,
             grip: self.anchor.is_none().then(|| {
                 Rect::new(
                     popup_rect.x + popup_rect.width - grip_side,
@@ -1389,24 +1508,14 @@ impl<O, P> Widget for QuickPick<O, P> {
                     grip_side,
                 )
             }),
-            heading: Rect::new(
-                popup_rect.x,
-                list.y,
-                popup_rect.width,
-                Self::heading_height(metrics.height),
-            ),
+            heading: strip,
             line: metrics.height,
             popup: popup_rect,
             scale_factor,
             ..PickLayout::default()
         };
         frame.overlay(|frame| {
-            let strip = popup.header_strip(
-                &theme.shape,
-                scale_factor,
-                Self::heading_height(metrics.height),
-            );
-            self.draw_header(frame, &view, (strip, list), theme);
+            self.draw_header(frame, &view, (strip, list, close), theme);
             // A boxed query's border already sets it off from the rows.
             if self.query_style == QueryStyle::Prompt {
                 let separator = Rect::new(content.x, separator_y, list_right - content.x, stroke);
@@ -1465,7 +1574,7 @@ impl<O, P> Widget for QuickPick<O, P> {
     /// Takes in what the source and the matcher sent, asking for a redraw
     /// when the view changed and emptying the panel when the selected row
     /// has nothing to preview, and keeps the rest for
-    /// [`QuickPick::take_tick`], and blinks the query's caret. Returns
+    /// [`Picker::take_tick`], and blinks the query's caret. Returns
     /// when to tick again for work waiting on a pause or for the caret,
     /// whichever is first.
     fn about_to_wait(&mut self, cx: &mut EventCx<'_>) -> Option<Instant> {
@@ -1483,7 +1592,7 @@ impl<O, P> Widget for QuickPick<O, P> {
             cx.request_redraw();
         }
         if outcome.is_some() || preview.is_some() || saved.is_some() {
-            let later = QuickPickTick {
+            let later = PickerTick {
                 outcome,
                 preview,
                 saved,
@@ -1532,7 +1641,7 @@ pub fn command_palette<M: Send + 'static>(
     waker: Waker<M>,
     registry: &CommandRegistry,
     theme: &Theme,
-) -> QuickPick<&'static str> {
+) -> Picker<&'static str> {
     let commands: Vec<_> = registry
         .commands()
         .filter(|command| registry.is_enabled(command.id))
@@ -1560,7 +1669,7 @@ pub fn command_palette<M: Send + 'static>(
                 .and_then(|at| ids.get(at).copied())
         },
     );
-    QuickPick::new(Picker::open(
+    Picker::new(PickerSession::open(
         Box::new(source),
         PickerMemory::default(),
         waker,
@@ -1570,10 +1679,10 @@ pub fn command_palette<M: Send + 'static>(
 /// `earlier` and what the tick after it took in, `later`, as one: the
 /// first outcome and rows saved, and the latest preview.
 fn merge_ticks<O, P>(
-    earlier: QuickPickTick<O, P>,
-    later: QuickPickTick<O, P>,
-) -> QuickPickTick<O, P> {
-    QuickPickTick {
+    earlier: PickerTick<O, P>,
+    later: PickerTick<O, P>,
+) -> PickerTick<O, P> {
+    PickerTick {
         outcome: earlier.outcome.or(later.outcome),
         preview: later.preview.or(earlier.preview),
         saved: earlier.saved.or(later.saved),
@@ -1884,14 +1993,14 @@ mod tests {
 
     /// The view of a picker over rows labelled `labels`, keyed by their
     /// places, its rows taken in.
-    fn view(labels: &[&str]) -> QuickPick<u64> {
+    fn view(labels: &[&str]) -> Picker<u64> {
         let rows = labels
             .iter()
             .zip(0..)
             .map(|(label, key)| Row::new(RowKey(key), *label))
             .collect();
-        let picker = Picker::synchronous(Box::new(Rows(rows)), PickerMemory::default());
-        let mut pick = QuickPick::new(picker);
+        let picker = PickerSession::synchronous(Box::new(Rows(rows)), PickerMemory::default());
+        let mut pick = Picker::new(picker);
         pick.about_to_wait(&mut TestWindow::new(800, 600).cx());
         pick
     }
@@ -1901,8 +2010,8 @@ mod tests {
         let frame = offscreen::plain_frame(800, 600);
         let theme = Theme::dark();
         let picked = |rows: Vec<Row>| {
-            let picker = Picker::synchronous(Box::new(Rows(rows)), PickerMemory::default());
-            let mut pick = QuickPick::new(picker);
+            let picker = PickerSession::synchronous(Box::new(Rows(rows)), PickerMemory::default());
+            let mut pick = Picker::new(picker);
             pick.about_to_wait(&mut TestWindow::new(800, 600).cx());
             pick
         };
@@ -1935,8 +2044,8 @@ mod tests {
             Row::new(RowKey(0), "idle"),
             Row::new(RowKey(1), "working").with_busy(true),
         ];
-        let picker = Picker::synchronous(Box::new(Rows(rows)), PickerMemory::default());
-        let mut busy = QuickPick::new(picker);
+        let picker = PickerSession::synchronous(Box::new(Rows(rows)), PickerMemory::default());
+        let mut busy = Picker::new(picker);
         busy.about_to_wait(&mut TestWindow::new(800, 600).cx());
         let now = Instant::now();
         let next = busy.turn_spinners(now).expect("a spinner turns");
@@ -1944,14 +2053,14 @@ mod tests {
     }
 
     /// `pick` drawn in `frame`, as big as the frame.
-    fn draw(pick: &mut QuickPick<u64>, frame: &mut Frame) {
+    fn draw(pick: &mut Picker<u64>, frame: &mut Frame) {
         let bounds = frame.bounds();
         pick.draw(frame, bounds, &Theme::dark());
     }
 
     /// The replies to `pick` of `inputs`, one after the other, the picker
     /// ticked after each as an app's event loop does.
-    fn send(pick: &mut QuickPick<u64>, inputs: &[Input]) -> Vec<Reply<u64>> {
+    fn send(pick: &mut Picker<u64>, inputs: &[Input]) -> Vec<Reply<u64>> {
         let mut window = TestWindow::new(800, 600);
         inputs
             .iter()
@@ -2001,7 +2110,7 @@ mod tests {
 
     #[test]
     fn test_ticks_not_taken_keep_the_first_outcome_and_the_latest_preview() {
-        let tick = |outcome: Option<u64>, preview: Option<u64>| QuickPickTick::<u64, u64> {
+        let tick = |outcome: Option<u64>, preview: Option<u64>| PickerTick::<u64, u64> {
             outcome,
             preview: preview.map(PreviewUpdate::Show),
             saved: None,
@@ -2079,8 +2188,8 @@ mod tests {
         let theme = Theme::dark();
         let slot = row_slot(frame.cell_metrics().height, &theme, 1.0);
         let mut drawn = |rows: Vec<Row>| {
-            let picker = Picker::synchronous(Box::new(Rows(rows)), PickerMemory::default());
-            let mut pick = QuickPick::new(picker);
+            let picker = PickerSession::synchronous(Box::new(Rows(rows)), PickerMemory::default());
+            let mut pick = Picker::new(picker);
             pick.about_to_wait(&mut TestWindow::new(800, 600).cx());
             let bounds = frame.bounds();
             pick.draw(&mut frame, bounds, &theme);
@@ -2169,8 +2278,8 @@ mod tests {
             Row::new(RowKey(0), "apple").with_icon("file"),
             Row::new(RowKey(1), "banana"),
         ];
-        let picker = Picker::synchronous(Box::new(Rows(rows)), PickerMemory::default());
-        let mut pick = QuickPick::new(picker);
+        let picker = PickerSession::synchronous(Box::new(Rows(rows)), PickerMemory::default());
+        let mut pick = Picker::new(picker);
         pick.about_to_wait(&mut TestWindow::new(800, 600).cx());
         let mut frame = offscreen::plain_frame(800, 600);
         draw(&mut pick, &mut frame);
@@ -2255,7 +2364,7 @@ mod tests {
     }
 
     /// The box `pick` was last drawn in.
-    fn popup(pick: &QuickPick<u64>) -> Rect {
+    fn popup(pick: &Picker<u64>) -> Rect {
         pick.layout.as_ref().expect("drawn").popup
     }
 
@@ -2278,7 +2387,7 @@ mod tests {
         let mut frame = offscreen::plain_frame(800, 600);
         let pane = Rect::new(100.0, 50.0, 500.0, 500.0);
         let mut pick = view(&["a", "b"]);
-        pick.set_placement(QuickPickPlacement::DockedBottom(pane));
+        pick.set_placement(PickerPlacement::DockedBottom(pane));
         draw(&mut pick, &mut frame);
         let docked = popup(&pick);
         assert_eq!((docked.x, docked.width), (pane.x, pane.width));
@@ -2288,7 +2397,7 @@ mod tests {
             "on its bottom"
         );
         let card = Rect::new(200.0, 100.0, 300.0, 250.0);
-        pick.set_placement(QuickPickPlacement::Filling(card));
+        pick.set_placement(PickerPlacement::Filling(card));
         draw(&mut pick, &mut frame);
         assert_eq!(popup(&pick), card);
         assert!(pick.picker().view().rows.len() <= 2);
@@ -2338,6 +2447,34 @@ mod tests {
         assert!(
             pick.picker().view().rows.len() <= 2,
             "only two rows to show however tall"
+        );
+    }
+
+    #[test]
+    fn test_clicking_the_header_close_button_closes_the_picker() {
+        let mut frame = offscreen::plain_frame(800, 600);
+        let mut pick = view(&["a", "b"]);
+        draw(&mut pick, &mut frame);
+        let close = pick
+            .layout
+            .as_ref()
+            .expect("drawn")
+            .close
+            .expect("a close button");
+        let reply = send(
+            &mut pick,
+            &[press(
+                close.x + close.width / 2.0,
+                close.y + close.height / 2.0,
+            )],
+        );
+        assert_eq!(reply, [Reply::Close]);
+        assert!(pick.grab.is_none(), "clicking close must not start a drag");
+
+        let id = FocusId::new("picker");
+        assert_eq!(
+            pick.access_action(id, AccessAction::Click(id.child(CLOSE_NODE))),
+            Reply::Close
         );
     }
 

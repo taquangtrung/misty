@@ -153,7 +153,7 @@ pub trait App: Sized + 'static {
     /// with the [`Waker`] that hands the app [`Update`]s from other
     /// threads (a folder read, a timer's tick) and wakes the event loop.
     /// Keep it, or clones of it, for the work that needs it; a
-    /// [`Picker`](crate::picker::Picker) or a
+    /// [`PickerSession`](crate::picker::PickerSession) or a
     /// [`Thumbnails`](crate::widgets::Thumbnails) cache takes one too. The default
     /// drops it.
     fn start(&mut self, _waker: Waker<Update<Self>>) {}

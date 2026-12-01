@@ -34,7 +34,7 @@
 //! [`Menu`](widgets::Menu) pops up commands in a [`Popup`](widgets::Popup); a [`TextField`](widgets::TextField) takes a line
 //! of text (a rename box, an address bar) and a [`TextArea`](widgets::TextArea) several,
 //! wrapped to its width; a [`Select`](widgets::Select) drops down a list
-//! of options to choose one; a [`QuickPick`](widgets::QuickPick) draws a session of the
+//! of options to choose one; a [`Picker`](widgets::Picker) draws a session of the
 //! [`picker`] framework, its rows filtered as the user types; a [`Tooltip`](widgets::Tooltip) and [`Toasts`](widgets::Toasts) show help and messages,
 //! a [`WhichKey`](widgets::WhichKey) popup the keys that may follow a pending prefix, a
 //! [`CompletionList`](widgets::CompletionList) the matches an editor offers as the user types, and

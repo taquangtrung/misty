@@ -1,4 +1,4 @@
-//! [`FloatingPanel`]: a box floating over part of the window that the user
+//! [`FloatingWindow`]: a box floating over part of the window that the user
 //! moves by its header, as a draggable toolbar or a card in a corner does.
 //! It is not modal: the rest of the window stays usable, so register it
 //! with a [`FocusTree`](crate::FocusTree) as an ordinary stop, not a trap.
@@ -8,7 +8,7 @@
 //! panel's content in. A left press on the header and a drag move it, kept
 //! inside the area it is drawn in. Keys, while the app says it is focused:
 //! Alt and an arrow move it a step that way. Made with
-//! [`FloatingPanel::with_snapping`], it rests only in the area's corners:
+//! [`FloatingWindow::with_snapping`], it rests only in the area's corners:
 //! released after a drag, it goes to the nearest one, and Alt and an arrow
 //! move it to the next corner that way. A snapped panel keeps its corner
 //! when the area changes size.
@@ -16,8 +16,8 @@
 //! Draw it after what it floats over, or inside [`Frame::overlay`] (and its
 //! content with it) to float over popups too. Offer it the pointer before
 //! what lies under it, and pass on what it ignores: the pointer over its
-//! content comes back [`FloatingPanelResponse::Ignored`] for the app's
-//! content to take, and [`FloatingPanel::contains`] says whether a point
+//! content comes back [`FloatingWindowResponse::Ignored`] for the app's
+//! content to take, and [`FloatingWindow::contains`] says whether a point
 //! is over it at all.
 
 use accesskit::{Action, Node, Role};
@@ -75,7 +75,7 @@ const CLOSE_NODE: u64 = 0;
 /// it the window's pointer events (and its keys while it is focused), and
 /// draws it, then its content, each frame.
 #[derive(Clone, Debug)]
-pub struct FloatingPanel {
+pub struct FloatingWindow {
     /// Whether the header has a close button.
     closable: bool,
     /// What screen readers name the close button, from the theme's words
@@ -103,7 +103,7 @@ pub struct FloatingPanel {
     width: f32,
 }
 
-/// A corner of the area a snapping [`FloatingPanel`] rests in.
+/// A corner of the area a snapping [`FloatingWindow`] rests in.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Corner {
     /// The bottom left corner.
@@ -116,10 +116,10 @@ pub enum Corner {
     TopRight,
 }
 
-/// What became of an input offered to a [`FloatingPanel`].
+/// What became of an input offered to a [`FloatingWindow`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
-pub enum FloatingPanelResponse {
+pub enum FloatingWindowResponse {
     /// The user clicked the close button: stop drawing the panel.
     Closed,
     /// The panel used the input; nothing more to do.
@@ -128,7 +128,7 @@ pub enum FloatingPanelResponse {
     /// under it.
     Ignored,
     /// The user finished moving the panel: save
-    /// [`FloatingPanel::position`] or [`FloatingPanel::corner`] if the
+    /// [`FloatingWindow::position`] or [`FloatingWindow::corner`] if the
     /// app keeps it across runs.
     Moved,
 }
@@ -149,10 +149,10 @@ struct PanelLayout {
 }
 
 // ========================================================================
-// FloatingPanel Implementations
+// FloatingWindow Implementations
 // ========================================================================
 
-impl FloatingPanel {
+impl FloatingWindow {
     /// A free panel titled `title`, `width` by `height` logical pixels
     /// (header included), at the top left of its area, without a close
     /// button.
@@ -235,22 +235,22 @@ impl FloatingPanel {
 
     /// Does what a screen reader's `action` on the panel described as `id`
     /// asks: a click on its close button closes it.
-    pub fn access_action(&mut self, id: FocusId, action: AccessAction) -> FloatingPanelResponse {
+    pub fn access_action(&mut self, id: FocusId, action: AccessAction) -> FloatingWindowResponse {
         match action {
             AccessAction::Click(target) if self.closable && target == id.child(CLOSE_NODE) => {
-                FloatingPanelResponse::Closed
+                FloatingWindowResponse::Closed
             }
             AccessAction::Click(_)
             | AccessAction::Decrement(_)
             | AccessAction::Focus(_)
-            | AccessAction::Increment(_) => FloatingPanelResponse::Ignored,
+            | AccessAction::Increment(_) => FloatingWindowResponse::Ignored,
         }
     }
 
     /// Reacts to a key while focused: Alt and an arrow move the panel.
-    fn handle_key(&mut self, key: Key) -> FloatingPanelResponse {
+    fn handle_key(&mut self, key: Key) -> FloatingWindowResponse {
         if !self.focused || key.mods != Mods::ALT {
-            return FloatingPanelResponse::Ignored;
+            return FloatingWindowResponse::Ignored;
         }
         let (dx, dy) = match key.code {
             KeyCode::Down => (0.0, 1.0),
@@ -268,10 +268,10 @@ impl FloatingPanel {
             | KeyCode::Insert
             | KeyCode::PageDown
             | KeyCode::PageUp
-            | KeyCode::Tab => return FloatingPanelResponse::Ignored,
+            | KeyCode::Tab => return FloatingWindowResponse::Ignored,
         };
         let Some(layout) = self.layout else {
-            return FloatingPanelResponse::Ignored;
+            return FloatingWindowResponse::Ignored;
         };
         match self.corner {
             Some(corner) => self.corner = Some(corner.toward(dx, dy)),
@@ -281,45 +281,45 @@ impl FloatingPanel {
                 self.move_to(Point::new(rect.x + dx * step, rect.y + dy * step), layout);
             }
         }
-        FloatingPanelResponse::Moved
+        FloatingWindowResponse::Moved
     }
 
     /// Reacts to a left press or release at `button.position`: a press on
     /// the header starts a drag, a release ends it (snapping a snapping
     /// panel), and a click on the close button closes the panel.
-    fn press(&mut self, button: &ButtonInput) -> FloatingPanelResponse {
+    fn press(&mut self, button: &ButtonInput) -> FloatingWindowResponse {
         let Some(layout) = self.layout else {
-            return FloatingPanelResponse::Ignored;
+            return FloatingWindowResponse::Ignored;
         };
         let point = button.position;
         let on_close = layout.close.is_some_and(|close| close.contains(point));
         match (button.pressed, self.grab) {
-            (true, _) if on_close => FloatingPanelResponse::Handled,
+            (true, _) if on_close => FloatingWindowResponse::Handled,
             (true, _) if layout.header.contains(point) => {
                 let rect = layout.rect;
                 self.move_to(Point::new(rect.x, rect.y), layout);
                 self.grab = Some(Point::new(point.x - rect.x, point.y - rect.y));
-                FloatingPanelResponse::Handled
+                FloatingWindowResponse::Handled
             }
-            (true, _) => FloatingPanelResponse::Ignored,
+            (true, _) => FloatingWindowResponse::Ignored,
             (false, Some(_)) => {
                 let rect = self.rect_in(layout);
                 self.grab = None;
                 if self.corner.is_some() {
                     self.corner = Some(Corner::nearest(rect, layout.area));
                 }
-                FloatingPanelResponse::Moved
+                FloatingWindowResponse::Moved
             }
-            (false, None) if on_close => FloatingPanelResponse::Closed,
-            (false, None) => FloatingPanelResponse::Ignored,
+            (false, None) if on_close => FloatingWindowResponse::Closed,
+            (false, None) => FloatingWindowResponse::Ignored,
         }
     }
 
     /// Follows the pointer to `point`: moves the panel during a drag and
     /// lights the close button under it.
-    fn follow_pointer(&mut self, point: Point, cx: &mut EventCx<'_>) -> FloatingPanelResponse {
+    fn follow_pointer(&mut self, point: Point, cx: &mut EventCx<'_>) -> FloatingWindowResponse {
         let Some(layout) = self.layout else {
-            return FloatingPanelResponse::Ignored;
+            return FloatingWindowResponse::Ignored;
         };
         let over_close = layout.close.is_some_and(|close| close.contains(point));
         if over_close != self.hovered_close {
@@ -328,14 +328,14 @@ impl FloatingPanel {
         }
         let Some(grab) = self.grab else {
             return match layout.header.contains(point) {
-                true => FloatingPanelResponse::Handled,
-                false => FloatingPanelResponse::Ignored,
+                true => FloatingWindowResponse::Handled,
+                false => FloatingWindowResponse::Ignored,
             };
         };
         // A snapping panel moves freely while dragged, and snaps on release.
         self.move_to(Point::new(point.x - grab.x, point.y - grab.y), layout);
         cx.request_redraw();
-        FloatingPanelResponse::Handled
+        FloatingWindowResponse::Handled
     }
 
     /// Puts the panel's top left corner at `origin` (physical pixels),
@@ -390,15 +390,15 @@ impl FloatingPanel {
     }
 }
 
-impl Widget for FloatingPanel {
+impl Widget for FloatingWindow {
     type Output = Rect;
-    type Response = FloatingPanelResponse;
+    type Response = FloatingWindowResponse;
 
     /// Reacts to `input`: the pointer moving the panel by its header and
     /// clicking its close button, and Alt and the arrows while focused, as
     /// the module documentation says. Asks for a redraw whenever it used
     /// the input.
-    fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> FloatingPanelResponse {
+    fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> FloatingWindowResponse {
         let response = match input {
             Input::Key(key) => self.handle_key(*key),
             Input::PointerButton(button) if button.button == PointerButton::Left => {
@@ -407,11 +407,11 @@ impl Widget for FloatingPanel {
             Input::PointerMoved(point) => return self.follow_pointer(*point, cx),
             Input::PointerLeft if self.hovered_close => {
                 self.hovered_close = false;
-                FloatingPanelResponse::Handled
+                FloatingWindowResponse::Handled
             }
             Input::FocusLost if self.grab.is_some() => {
                 self.grab = None;
-                FloatingPanelResponse::Moved
+                FloatingWindowResponse::Moved
             }
             Input::KeyReleased(_)
             | Input::AppearanceChanged(_)
@@ -424,7 +424,7 @@ impl Widget for FloatingPanel {
             | Input::Ime(_)
             | Input::PointerButton(_)
             | Input::PointerLeft
-            | Input::Wheel(_) => FloatingPanelResponse::Ignored,
+            | Input::Wheel(_) => FloatingWindowResponse::Ignored,
         };
         if !response.is_ignored() {
             cx.request_redraw();
@@ -521,7 +521,7 @@ impl Widget for FloatingPanel {
     }
 }
 
-impl Response for FloatingPanelResponse {
+impl Response for FloatingWindowResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }
@@ -602,26 +602,26 @@ mod tests {
     }
 
     /// `panel` drawn in `AREA` of `window`, returning its content rect.
-    fn draw(window: &TestWindow, panel: &mut FloatingPanel) -> Rect {
+    fn draw(window: &TestWindow, panel: &mut FloatingWindow) -> Rect {
         let mut frame = window.frame();
         panel.draw(&mut frame, AREA, &Theme::dark())
     }
 
-    fn drawn(panel: &FloatingPanel) -> PanelLayout {
+    fn drawn(panel: &FloatingWindow) -> PanelLayout {
         panel.layout.expect("drawn")
     }
 
     /// Drags `panel` by its header from its title to `to`.
     fn drag(
         window: &mut TestWindow,
-        panel: &mut FloatingPanel,
+        panel: &mut FloatingWindow,
         to: Point,
-    ) -> FloatingPanelResponse {
+    ) -> FloatingWindowResponse {
         let header = drawn(panel).header;
         let from = Point::new(header.x + 4.0, header.y + 4.0);
         assert_eq!(
             window.feed(panel, &press(from)),
-            FloatingPanelResponse::Handled
+            FloatingWindowResponse::Handled
         );
         window.feed(panel, &Input::PointerMoved(to));
         draw(window, panel);
@@ -631,7 +631,7 @@ mod tests {
     #[test]
     fn test_a_drag_by_the_header_moves_the_panel_kept_inside_its_area() {
         let mut window = TestWindow::new(400, 300);
-        let mut panel = FloatingPanel::new("Notes", 100.0, 80.0);
+        let mut panel = FloatingWindow::new("Notes", 100.0, 80.0);
         let content = draw(&window, &mut panel);
         assert_eq!(
             content.y,
@@ -639,7 +639,7 @@ mod tests {
         );
         assert_eq!(
             drag(&mut window, &mut panel, Point::new(54.0, 44.0)),
-            FloatingPanelResponse::Moved
+            FloatingWindowResponse::Moved
         );
         assert_eq!(panel.position(), Point::new(50.0, 40.0));
         drag(&mut window, &mut panel, Point::new(1000.0, -50.0));
@@ -647,7 +647,7 @@ mod tests {
         let body = Point::new(panel.position().x + 50.0, 70.0);
         assert_eq!(
             window.feed(&mut panel, &press(body)),
-            FloatingPanelResponse::Ignored,
+            FloatingWindowResponse::Ignored,
             "a press on the content is the content's"
         );
         assert!(panel.contains(body));
@@ -656,7 +656,7 @@ mod tests {
     #[test]
     fn test_a_snapping_panel_lands_in_the_nearest_corner_and_keeps_it() {
         let mut window = TestWindow::new(400, 300);
-        let mut panel = FloatingPanel::new("Card", 100.0, 80.0).with_snapping(Corner::TopLeft);
+        let mut panel = FloatingWindow::new("Card", 100.0, 80.0).with_snapping(Corner::TopLeft);
         draw(&window, &mut panel);
         assert_eq!(drawn(&panel).rect.x, SNAP_MARGIN);
         drag(&mut window, &mut panel, Point::new(330.0, 250.0));
@@ -670,23 +670,23 @@ mod tests {
     #[test]
     fn test_alt_arrows_move_a_focused_panel_a_step_or_a_corner() {
         let mut window = TestWindow::new(400, 300);
-        let mut free = FloatingPanel::new("Tools", 100.0, 80.0);
+        let mut free = FloatingWindow::new("Tools", 100.0, 80.0);
         draw(&window, &mut free);
         assert_eq!(
             window.feed(&mut free, &key("M-<right>")),
-            FloatingPanelResponse::Ignored
+            FloatingWindowResponse::Ignored
         );
         free.set_focused(true);
         assert_eq!(
             window.feed(&mut free, &key("M-<right>")),
-            FloatingPanelResponse::Moved
+            FloatingWindowResponse::Moved
         );
         assert_eq!(free.position(), Point::new(MOVE_STEP, 0.0));
         assert_eq!(
             window.feed(&mut free, &key("<right>")),
-            FloatingPanelResponse::Ignored
+            FloatingWindowResponse::Ignored
         );
-        let mut card = FloatingPanel::new("Card", 100.0, 80.0).with_snapping(Corner::TopLeft);
+        let mut card = FloatingWindow::new("Card", 100.0, 80.0).with_snapping(Corner::TopLeft);
         card.set_focused(true);
         draw(&window, &mut card);
         window.feed(&mut card, &key("M-<down>"));
@@ -698,19 +698,19 @@ mod tests {
     #[test]
     fn test_a_click_on_the_close_button_closes_and_a_press_held_off_it_does_not() {
         let mut window = TestWindow::new(400, 300);
-        let mut panel = FloatingPanel::new("Notes", 100.0, 80.0).with_close_button();
+        let mut panel = FloatingWindow::new("Notes", 100.0, 80.0).with_close_button();
         draw(&window, &mut panel);
         let close = drawn(&panel).close.expect("a close button");
         let on = Point::new(close.x + 2.0, close.y + 2.0);
         window.feed(&mut panel, &press(on));
         assert_eq!(
             window.feed(&mut panel, &release(on)),
-            FloatingPanelResponse::Closed
+            FloatingWindowResponse::Closed
         );
         let id = FocusId::new("notes");
         assert_eq!(
             panel.access_action(id, AccessAction::Click(id.child(CLOSE_NODE))),
-            FloatingPanelResponse::Closed
+            FloatingWindowResponse::Closed
         );
     }
 }

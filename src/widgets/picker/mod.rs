@@ -1,7 +1,7 @@
 //! The picker framework: picker sessions over sources of rows, matched on a
 //! thread of their own, in the manner of Emacs' Helm. Every type-to-filter
 //! list an app has (a command palette, quick open, a project search, a
-//! question with a few answers) is a [`Picker`] over a [`Source`].
+//! question with a few answers) is a [`PickerSession`] over a [`Source`].
 //!
 //! - A [`Source`] says where its rows come from (all at once, or streamed
 //!   from work of its own), how they meet the query ([`Matching`]), what
@@ -14,9 +14,9 @@
 //!   rs` finds `src/picker/mod.rs`. A word written `/like this/` is a
 //!   regular expression, one starting with `!` leaves out the rows it
 //!   matches, and text in double quotes is matched as written ([`Query`]).
-//! - A [`Picker`] never waits on its source, and the app never waits on
+//! - A [`PickerSession`] never waits on its source, and the app never waits on
 //!   the picker: rows stream in, matches come back from the matcher's
-//!   worker, and [`Picker::tick`] takes both in. The selection stays on
+//!   worker, and [`PickerSession::tick`] takes both in. The selection stays on
 //!   its row as rows arrive, and on the best match until it is moved.
 //! - The app tells the picker [`PickerAct`]s from its own keymap, and the
 //!   keys it binds to none, which go to the query. Choosing a row hands
@@ -39,6 +39,7 @@ mod query;
 mod row;
 mod session;
 mod source;
+mod view;
 
 pub use act::PickerAct;
 pub use history::{History, Recency, Use};
@@ -46,7 +47,8 @@ pub use list::FixedSource;
 pub use query::Query;
 pub use row::{Field, Highlights, MatchOn, Row, RowKey};
 pub use session::{
-    MenuView, Parked, Picker, PickerMemory, PreviewUpdate, Reply, SavedLines, SessionView, Status,
-    Tick, ViewRow,
+    MenuView, Parked, PickerMemory, PickerSession, PreviewUpdate, Reply, SavedLines, SessionView,
+    Status, Tick, ViewRow,
 };
 pub use source::{Action, ActionId, Batch, Feed, Matching, PreviewKind, Resume, Source, SourceKey};
+pub use view::{Picker, PickerPlacement, PickerTick, QueryStyle, command_palette};

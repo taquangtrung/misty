@@ -64,15 +64,15 @@ mod tree;
 /// whose rows, batches, failures, actions, and previews a test scripts, keys
 /// fed to a picker as a [`picker::Script`] in misty's key notation, and a
 /// [`picker::Clock`] the test moves, so no test waits on a thread. Open the
-/// picker with [`Picker::synchronous`](crate::picker::Picker::synchronous).
+/// picker with [`PickerSession::synchronous`](crate::picker::PickerSession::synchronous).
 ///
 /// ```
-/// use misty::picker::{Picker, PickerMemory, Reply, RowKey};
+/// use misty::picker::{PickerMemory, PickerSession, Reply, RowKey};
 /// use misty::testing::TestWindow;
 /// use misty::testing::picker::{Clock, FakeOutcome, FakeSource, PICK, Picked, Script};
 ///
 /// let source = FakeSource::rows(&["one", "two"]);
-/// let mut picker = Picker::synchronous(Box::new(source), PickerMemory::default());
+/// let mut picker = PickerSession::synchronous(Box::new(source), PickerMemory::default());
 /// let mut window = TestWindow::new(400, 300);
 /// let replies = Script::parse("t w RET").run(&mut picker, &mut Clock::new(), &mut window.cx());
 /// let picked = Picked { action: PICK, row: RowKey(1) };
