@@ -2,6 +2,34 @@
 
 Misty is a GPU-rendered, keyboard-first GUI framework for Rust desktop apps. Keep it generic, predictable, and testable.
 
+## Vocabulary
+
+Misty uses one set of words from the API to the code to the docs. Use them in everything you write: code, comments, docs, commit messages, and replies.
+
+| Term            | Means                                                                |
+| :-------------- | :------------------------------------------------------------------- |
+| Window          | One desktop window managed by the runtime.                           |
+| Frame           | One draw pass into a window, carrying fonts, clips, and overlay.     |
+| Element         | One node in a declarative `view` tree built by `App::view`.          |
+| Widget          | Stateful UI component implementing `Widget` (`handle` and `draw`).   |
+| Control         | Form widget implementing `Control` (`measure`, `sync`, `changed`).   |
+| Overlay         | Layer drawn over the window above the main tree (modal or modeless). |
+| Popup           | Anchored floating box (`Popup`) for menus, tooltips, and cards.      |
+| Floating window | Draggable box (`FloatingWindow`) with a header and close button.     |
+| Dialog          | Modal prompt (`Dialog`) asking a question with action buttons.       |
+| Picker          | Popup widget (`widgets::Picker`, `view::picker`) over a session.     |
+| Picker session  | Headless engine (`picker::PickerSession`): sources, matcher, rows.   |
+| Gallery         | Modal popup (`Gallery`) of tiles, built on a floating window.        |
+| Row             | Entry in a list, table, tree, or picker (never a candidate or tile). |
+| Tile            | Card in a `TileGrid` or `Gallery`: icon, title, lines, badge.        |
+| Page            | Structured view surface (`view::page`), either scrolling or filled.  |
+| Tab strip       | Bar of tabs (`TabStrip`), distinct from a title bar or status bar.   |
+| Split           | Two areas separated by a draggable divider (`SplitView`, `split`).   |
+| Focus tree      | Input router (`FocusTree`) for keyboard focus, traps, and hit order. |
+| Theme           | Palette, `Shape`, `Emphasis`, `LabelFont`, and `Strings` bundle.     |
+
+When a request or text uses a term loosely, work from what is meant and write the right term. If the difference matters, say once which term you used and why ("`PickerSession` is the headless engine; `Picker` is the popup widget"). Ask only when the meaning is unclear.
+
 ## Scope
 
 - Add only generic widgets. Anything naming a terminal, an editor, or one app's command belongs in that app.
