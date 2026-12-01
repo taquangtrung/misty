@@ -109,6 +109,10 @@ const GAP_MARKER: f32 = 2.0;
 /// over it, as over anything that can be pressed.
 const PILL_SHARE: f32 = 0.5;
 
+/// How much of the foreground the close button mixes into the hover fill on
+/// an inactive tab, whose body already carries the hover fill.
+const CLOSE_HOVER_SHARE: f32 = 0.14;
+
 /// How much of the text color the line between two filled tabs mixes into
 /// the strip's color.
 const SEPARATOR_SHARE: f32 = 0.18;
@@ -899,20 +903,43 @@ impl TabStrip {
             self.draw_lead(frame, theme, tab, lead, slot.title_origin.y, text_color);
         }
         let icon_only = self.options.width == TabWidth::Icon;
+        let can_close = self.options.close != TabClose::Never;
+        // Part of a tab is there to be gone to, not closed.
+        let show_close = tab.closable
+            && !slot.peek
+            && match self.options.close {
+                TabClose::ActiveOrHovered => is_active || is_hovered,
+                TabClose::Hovered => is_hovered,
+                TabClose::Never => false,
+            };
+        let shifted_spinner = (tab.busy && !icon_only && is_hovered && show_close)
+            .then(|| {
+                Rect::new(
+                    slot.close.x - slot.mark.width,
+                    slot.mark.y,
+                    slot.mark.width,
+                    slot.mark.height,
+                )
+            })
+            .filter(|rect| rect.x >= slot.title_origin.x);
         // The layout sized the tab for its title as measured below; the
-        // label is cut only when that room ran out.
+        // label is cut only when that room ran out, or to leave space for a
+        // spinner shifted left of the close button on hover.
+        let title_room = match shifted_spinner {
+            Some(rect) => (rect.x - slot.title_origin.x).max(0.0).min(slot.title_room),
+            None => slot.title_room,
+        };
         let clip = Rect::new(
             slot.title_origin.x,
             slot.body.y,
-            slot.title_room,
+            title_room,
             slot.body.height,
         );
         let title = title_label(tab, text_color);
         draw_styled_label(frame, theme, &title, slot.title_origin, clip);
-        // The pointer over a tab brings its close button back over the
-        // spinner, where the strip shows close buttons.
-        let can_close = self.options.close != TabClose::Never;
-        if tab.busy && !icon_only && !(is_hovered && can_close) {
+        if let Some(rect) = shifted_spinner {
+            self.draw_spinner(frame, theme, rect, slot.title_origin.y);
+        } else if tab.busy && !icon_only && !(is_hovered && show_close) {
             return self.draw_spinner(frame, theme, slot.mark, slot.title_origin.y);
         }
         // A strip that shows no close buttons made no room for one, nor
@@ -942,21 +969,17 @@ impl TabStrip {
             frame.draw_box(dot, &style);
             return;
         }
-        // Part of a tab is there to be gone to, not closed.
-        let shown = tab.closable
-            && !slot.peek
-            && match self.options.close {
-                TabClose::ActiveOrHovered => is_active || is_hovered,
-                TabClose::Hovered => is_hovered,
-                TabClose::Never => false,
-            };
-        if !shown {
+        if !show_close {
             return;
         }
         let close_lit = self.hovered == Some(TabStripHit::Close(tab.id))
             || self.pressed == Some(Press::Close(tab.id));
         if close_lit {
-            frame.fill_rect(slot.close, theme.hover);
+            let fill = match is_active {
+                true => theme.hover,
+                false => theme.hover.mix(theme.foreground, CLOSE_HOVER_SHARE),
+            };
+            frame.draw_box(slot.close, &theme.shape.highlight(fill, scale_factor));
         }
         for stroke in Icon::Close.strokes(slot.close, ICON_SIZE, STROKE, scale_factor) {
             frame.fill_rect_over_text(stroke, text_color);
@@ -2459,6 +2482,96 @@ mod tests {
         assert_eq!(
             click(&mut window, &mut strip, next),
             TabStripResponse::Activated(second)
+        );
+    }
+
+    #[test]
+    fn test_hovering_an_inactive_tabs_close_button_lights_it_over_the_tab_hover() {
+        let theme = Theme::dark();
+        let (mut strip, [a, b, _]) = strip();
+        strip.activate(b);
+        let area = Rect::new(0.0, 0.0, 480.0, 80.0);
+        let render = |strip: &mut TabStrip| {
+            offscreen::render(480, 80, |frame| {
+                strip.draw(frame, area, &theme);
+            })
+        };
+        if render(&mut strip).is_none() {
+            return;
+        }
+        let close = strip.layout.as_ref().expect("drawn").slots[0].close;
+        // Inside the close box, away from the cross strokes.
+        let x = close.x + close.width / 2.0;
+        let y = close.y + 2.0;
+        strip.hovered = Some(TabStripHit::Close(a));
+        strip.pointer = Some(Point::new(x, y));
+        let Some(lit) = render(&mut strip) else {
+            return;
+        };
+        let expected = theme.hover.mix(theme.foreground, CLOSE_HOVER_SHARE);
+        assert_ne!(expected, theme.hover);
+        lit.assert_pixel(
+            x,
+            y,
+            expected,
+            "close hover distinct from inactive tab hover",
+        );
+    }
+
+    #[test]
+    fn test_hovering_a_busy_tab_shifts_its_spinner_left_of_the_close_button() {
+        let theme = Theme::dark();
+        let (mut strip, [a, b, _]) = strip();
+        strip.activate(b);
+        strip.set_busy(a, true);
+        let area = Rect::new(0.0, 0.0, 480.0, 80.0);
+        let render = |strip: &mut TabStrip| {
+            offscreen::render(480, 80, |frame| {
+                strip.draw(frame, area, &theme);
+            })
+        };
+        if render(&mut strip).is_none() {
+            return;
+        }
+        let slot = strip.layout.as_ref().expect("drawn").slots[0].clone();
+        let hover_point = Point::new(slot.close.x - 4.0, slot.close.y + slot.close.height / 2.0);
+        strip.hovered = Some(TabStripHit::Tab(a));
+        strip.pointer = Some(hover_point);
+        let Some(hovered) = render(&mut strip) else {
+            return;
+        };
+        let busy_color = theme.color(ThemeToken::Busy);
+        let shifted = Rect::new(
+            slot.close.x - slot.mark.width,
+            slot.mark.y,
+            slot.mark.width,
+            slot.mark.height,
+        );
+        let has_pixel = |rect: Rect, target: Rgb| {
+            let x0 = rect.x.floor().max(0.0) as u32;
+            let x1 = (rect.x + rect.width).ceil().max(0.0) as u32;
+            let y0 = rect.y.floor().max(0.0) as u32;
+            let y1 = (rect.y + rect.height).ceil().max(0.0) as u32;
+            (y0..y1).any(|py| {
+                (x0..x1).any(|px| {
+                    let got = hovered.pixel(px as f32, py as f32);
+                    got.r.abs_diff(target.r) <= 12
+                        && got.g.abs_diff(target.g) <= 12
+                        && got.b.abs_diff(target.b) <= 12
+                })
+            })
+        };
+        assert!(
+            has_pixel(shifted, busy_color),
+            "spinner should draw left of the close button on hover"
+        );
+        assert!(
+            !has_pixel(slot.close, busy_color),
+            "spinner should not overlap the close button on hover"
+        );
+        assert!(
+            has_pixel(slot.close, theme.foreground),
+            "close button should still draw on hover"
         );
     }
 }
