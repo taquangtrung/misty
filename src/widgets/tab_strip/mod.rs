@@ -523,6 +523,16 @@ impl TabStrip {
         self.options.min_width = min_width.max(0.0);
     }
 
+    /// Compress overflowing tabs down to `min_width` logical pixels before
+    /// scrolling the strip.
+    pub fn with_shrink_min_width(self, min_width: f32) -> Self {
+        let options = TabOptions {
+            shrink_min_width: Some(min_width.max(0.0)),
+            ..self.options
+        };
+        Self { options, ..self }
+    }
+
     /// Makes the strip `ratio` times the cell height tall, or the default
     /// height for `None`: a taller strip gives its tabs more room above
     /// and below their titles.

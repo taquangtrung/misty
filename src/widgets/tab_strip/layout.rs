@@ -96,6 +96,9 @@ pub(crate) struct TabOptions {
     pub(crate) min_width: f32,
     /// Whether the strip goes without its new-tab button.
     pub(crate) no_new_tab: bool,
+    /// When set, overflowing tabs compress down to at least this many logical
+    /// pixels before the strip scrolls.
+    pub(crate) shrink_min_width: Option<f32>,
     /// How the tabs that are not active are drawn.
     pub(crate) style: TabStyle,
     /// How wide each tab is.
@@ -208,8 +211,14 @@ impl TabStripLayout {
         // still fits before it. At the left end the previous-tab button says
         // tabs are hidden, so the first tab shown is shown whole.
         let narrowest = sizes.tab_width(0.0, Marks::default());
+        let narrowest = match options.shrink_min_width {
+            Some(floor) if floor > 0.0 => narrowest.min((floor * scale_factor as f32).round()),
+            Some(_) | None => narrowest,
+        };
         let min_peek = (MIN_PEEK_WIDTH * scale_factor as f32).round();
-        let right_peek = (narrowest * PEEK_SHARE).round().max(min_peek);
+        let right_peek = (narrowest * PEEK_SHARE)
+            .round()
+            .max(min_peek.min(narrowest));
         let between = area.width - step_buttons - new_tab_width - right_peek;
         let right_peek = if between >= narrowest {
             right_peek
@@ -546,12 +555,37 @@ fn tab_widths(
             fit.max(share.min(widest))
         })
         .collect();
-    match options.width {
+    let widths = match options.width {
         TabWidth::Equal => {
             let widest = widths.iter().copied().fold(0.0, f32::max);
             vec![widest; widths.len()]
         }
         TabWidth::Fill | TabWidth::Fit | TabWidth::Icon => widths,
+    };
+    let Some(shrink_logical) = options.shrink_min_width else {
+        return widths;
+    };
+    if widths.is_empty() || options.width == TabWidth::Icon {
+        return widths;
+    }
+    let total: f32 = widths.iter().sum();
+    if total <= viewport + ROUNDING_SLACK {
+        return widths;
+    }
+    let floor = (shrink_logical * scale_factor as f32).round();
+    match options.width {
+        TabWidth::Equal => {
+            let shrunk = (viewport / widths.len() as f32).max(floor).min(widths[0]);
+            vec![shrunk; widths.len()]
+        }
+        TabWidth::Fill | TabWidth::Fit => {
+            let scale = viewport / total;
+            widths
+                .into_iter()
+                .map(|width| (width * scale).max(floor).min(width))
+                .collect()
+        }
+        TabWidth::Icon => widths,
     }
 }
 
@@ -1068,6 +1102,61 @@ mod tests {
         let layout = layout_with(options, 800.0, &tabs);
         assert_eq!(layout.slots[0].body.width, 150.0);
         assert_eq!(layout.slots[1].body.width, 239.0);
+    }
+
+    #[test]
+    fn test_shrink_min_width_compresses_equal_tabs_to_fit_before_scrolling() {
+        let equal_shrink = TabOptions {
+            min_width: 240.0,
+            shrink_min_width: Some(80.0),
+            width: TabWidth::Equal,
+            ..options()
+        };
+        // 632 less the 32 wide new-tab button leaves 600 for 5 tabs -> 120 each,
+        // even though each 20-cell title naturally wants 239.
+        let tabs = tabs(&[20; 5]);
+        let layout = layout_with(equal_shrink, 632.0, &tabs);
+        assert_eq!(layout.prev_tab, None);
+        assert_eq!(layout.next_tab, None);
+        let widths: Vec<f32> = layout.slots.iter().map(|slot| slot.body.width).collect();
+        assert_eq!(widths, [120.0; 5]);
+    }
+
+    #[test]
+    fn test_shrink_min_width_stops_at_floor_and_scrolls_when_still_overflowing() {
+        let equal_shrink = TabOptions {
+            min_width: 240.0,
+            shrink_min_width: Some(80.0),
+            width: TabWidth::Equal,
+            ..options()
+        };
+        // 632 less 32 new-tab leaves 600; 10 tabs at 80 px need 800, so they
+        // hold at the 80 px floor and scroll.
+        let tabs = tabs(&[20; 10]);
+        let layout = layout_with(equal_shrink, 632.0, &tabs);
+        assert!(layout.next_tab.is_some());
+        let whole: Vec<f32> = layout
+            .slots
+            .iter()
+            .filter(|slot| !slot.peek)
+            .map(|slot| slot.body.width)
+            .collect();
+        assert!(!whole.is_empty());
+        assert!(whole.iter().all(|&width| width == 80.0), "{whole:?}");
+    }
+
+    #[test]
+    fn test_shrink_min_width_leaves_tabs_alone_when_they_already_fit() {
+        let equal_shrink = TabOptions {
+            min_width: 240.0,
+            shrink_min_width: Some(80.0),
+            width: TabWidth::Equal,
+            ..options()
+        };
+        let tabs = tabs(&[10, 10]);
+        let layout = layout_with(equal_shrink, 1000.0, &tabs);
+        let widths: Vec<f32> = layout.slots.iter().map(|slot| slot.body.width).collect();
+        assert_eq!(widths, [240.0, 240.0]);
     }
 
     #[test]
