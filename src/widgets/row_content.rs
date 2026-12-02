@@ -258,7 +258,9 @@ pub(crate) fn draw_content_in(
             break;
         }
         match (badge, &text) {
-            (Badge::Icon(icon), _) => draw_row_icon(frame, icon, icon_square(frame, x, rect), theme),
+            (Badge::Icon(icon), _) => {
+                draw_row_icon(frame, icon, icon_square(frame, x, rect), theme)
+            }
             (_, Some(text)) => {
                 let clip = Rect::new(x, rect.y, width.ceil(), rect.height);
                 font.draw(frame, text, Point::new(x, rect.y), clip, theme);
