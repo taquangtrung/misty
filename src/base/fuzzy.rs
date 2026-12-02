@@ -115,8 +115,8 @@ pub fn ranges(positions: &[usize]) -> Vec<Range<usize>> {
 }
 
 /// `text` styled to show a match: the characters at `positions` (char
-/// indices, as [`FuzzyMatch::positions`] holds them) bold in `matched`,
-/// the rest in `color`. Positions past the text are ignored.
+/// indices, as [`FuzzyMatch::positions`] holds them) in `matched`, the
+/// rest in `color`, none of them bold. Positions past the text are ignored.
 pub fn highlight(
     text: &str,
     positions: &[usize],
@@ -137,7 +137,7 @@ pub fn highlight(
             styled.push(Span::new(&text[byte(done)..start], color));
         }
         if end > start {
-            styled.push(Span::new(&text[start..end], matched).bold());
+            styled.push(Span::new(&text[start..end], matched));
         }
         done = run.end;
     }
@@ -317,18 +317,24 @@ mod tests {
     }
 
     #[test]
-    fn test_highlight_bolds_the_matched_runs_by_char_not_byte() {
+    fn test_highlight_colors_the_matched_runs_by_char_not_byte() {
         let plain = TextColor::Token(crate::base::theme::ThemeToken::Foreground);
         let hit = TextColor::Token(crate::base::theme::ThemeToken::Accent);
         let styled = highlight("äb_cd", &[1, 3, 4, 9], plain, hit);
-        let runs: Vec<(&str, bool)> = styled
+        let runs: Vec<(&str, TextColor, bool)> = styled
             .spans()
             .iter()
-            .map(|span| (span.text.as_str(), span.bold))
+            .map(|span| (span.text.as_str(), span.color, span.bold))
             .collect();
         assert_eq!(
             runs,
-            [("ä", false), ("b", true), ("_", false), ("cd", true)]
+            [
+                ("ä", plain, false),
+                ("b", hit, false),
+                ("_", plain, false),
+                ("cd", hit, false),
+            ],
+            "lit by color alone, never bold"
         );
     }
 }

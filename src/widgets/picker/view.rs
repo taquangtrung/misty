@@ -2076,7 +2076,7 @@ fn icon_rect(x: f32, top: f32, line_height: f32) -> Rect {
 }
 
 /// `text` with the chars at `positions` (char indices, in order) in the
-/// match color and bold, the rest in `color`.
+/// match color, the rest in `color`.
 fn highlighted(text: &str, positions: &[usize], color: TextColor) -> StyledText {
     let mut styled = StyledText::new();
     let mut run = String::new();
@@ -2121,10 +2121,11 @@ fn colored(text: &str, positions: &[usize], runs: &[(usize, Rgb)], rest: TextCol
     styled
 }
 
-/// A run of `text`: lit in the match color and bold, or in `color`.
+/// A run of `text`: lit in the match color, its weight kept, or in
+/// `color`.
 fn styled_run(text: String, lit: bool, color: TextColor) -> Span {
     match lit {
-        true => Span::new(text, MATCH_COLOR).bold(),
+        true => Span::new(text, MATCH_COLOR),
         false => Span::new(text, color),
     }
 }
@@ -2834,7 +2835,7 @@ mod tests {
             [
                 ("let", TextColor::Rgba(Rgba::from(red)), false),
                 (" ", TextColor::Rgba(Rgba::from(blue)), false),
-                ("x", MATCH_COLOR, true),
+                ("x", MATCH_COLOR, false),
             ]
         );
     }
@@ -2842,14 +2843,20 @@ mod tests {
     #[test]
     fn test_matched_runs_are_lit_and_the_rest_left_plain() {
         let styled = highlighted("picker", &[0, 1, 4], LABEL_COLOR);
-        let runs: Vec<(&str, bool)> = styled
+        let runs: Vec<(&str, TextColor, bool)> = styled
             .spans()
             .iter()
-            .map(|span| (span.text.as_str(), span.bold))
+            .map(|span| (span.text.as_str(), span.color, span.bold))
             .collect();
         assert_eq!(
             runs,
-            [("pi", true), ("ck", false), ("e", true), ("r", false)]
+            [
+                ("pi", MATCH_COLOR, false),
+                ("ck", LABEL_COLOR, false),
+                ("e", MATCH_COLOR, false),
+                ("r", LABEL_COLOR, false),
+            ],
+            "lit by color alone, never bold"
         );
         assert_eq!(highlighted("é漢x", &[1], LABEL_COLOR).spans()[1].text, "漢");
         assert_eq!(highlighted("", &[], LABEL_COLOR).spans().len(), 1);
