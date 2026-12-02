@@ -1023,7 +1023,8 @@ pub fn badge<'a, A: 'static>(label: impl Into<Cow<'a, str>>, tone: ThemeToken) -
 }
 
 /// A key as a key cap, `label` on the raised color lined with the border:
-/// a keybinding's chord.
+/// a keybinding's chord. In the monospace font every single key's cap is
+/// the same near square.
 pub fn keycap<'a, A: 'static>(label: impl Into<Cow<'a, str>>) -> Element<'a, A> {
     row([text(label).monospace().into()])
         .width(Extent::Auto)
@@ -1072,7 +1073,7 @@ fn rule<'a, A: 'static>(token: ThemeToken, thickness: Extent) -> Element<'a, A> 
 mod tests {
     use accesskit::Role;
 
-    use super::super::super::base::color::Rgb;
+    use super::super::super::base::color::{Rgb, Rgba};
     use super::super::super::base::theme::{Shape, Spacing, Theme};
     use super::super::super::platform::window_id::WindowId;
     use super::super::super::testing::TreeWindow;
@@ -1194,6 +1195,47 @@ mod tests {
         assert!(b.x > a.x + 300.0, "B in the right half");
         assert!(c.y > a.y, "C on the next row");
         assert_eq!(c.x, a.x, "under A, the row's other half empty");
+    }
+
+    /// A page showing a narrow key, a wide key, and a chord as key caps.
+    struct Keys {
+        theme: Theme,
+    }
+
+    impl App for Keys {
+        fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            page("Keys")
+                .scrolling(row([keycap("i"), keycap("W"), keycap("C-S-t")]))
+                .into()
+        }
+
+        fn theme(&self) -> &Theme {
+            &self.theme
+        }
+    }
+
+    #[test]
+    fn test_every_single_key_cap_is_the_same_near_square_and_a_chord_grows_past_it() {
+        let theme = Theme::dark();
+        let raised = Rgba::from(theme.color(ThemeToken::Raised));
+        let window = TreeWindow::new(Keys { theme }, "keys", 800, 400);
+        let mut caps: Vec<_> = window
+            .frame()
+            .draw
+            .quads()
+            .filter(|quad| quad.color == raised)
+            .map(|quad| quad.rect)
+            .collect();
+        caps.sort_by(|a, b| a.x.total_cmp(&b.x));
+        let [narrow, wide, chord] = caps[..] else {
+            panic!("three key caps, not {caps:?}");
+        };
+        assert_eq!(narrow.width, wide.width, "i and W are the same size");
+        assert!(
+            (wide.width - wide.height).abs() <= 2.0,
+            "a near square, not {wide:?}"
+        );
+        assert!(chord.width > wide.width, "a chord grows past one key");
     }
 
     /// A page holding a list, scrolling or filled.
