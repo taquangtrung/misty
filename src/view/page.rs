@@ -56,7 +56,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use super::super::base::theme::{ControlSize, ThemeToken};
-use super::super::render::layout::Align;
+use super::super::render::layout::{Align, Justify};
 use super::controls::Callback;
 use super::element::{Element, Text, column, row, text};
 use super::props::{Corners, Extent, Press, Space};
@@ -93,6 +93,10 @@ const ENTRY_PADDING: (f32, f32) = (1.0, 0.25);
 /// The blank space at the sides of a badge and of a key cap, in logical
 /// pixels.
 const CHIP_PADDING_PX: f32 = 6.0;
+
+/// The side of a single key's cap, in logical pixels: a square, which a
+/// longer chord's cap widens past.
+const KEYCAP_SIDE_PX: f32 = 21.0;
 
 /// How thick the shown scope tab's underline is, in logical pixels; a
 /// divider is a hairline.
@@ -1022,12 +1026,16 @@ pub fn badge<'a, A: 'static>(label: impl Into<Cow<'a, str>>, tone: ThemeToken) -
         .padding_px(CHIP_PADDING_PX, 0.0)
 }
 
-/// A key as a key cap, `label` on the raised color lined with the border:
-/// a keybinding's chord. In the monospace font every single key's cap is
-/// the same near square.
+/// A key as a key cap, `label` centered on the raised color lined with the
+/// border: a keybinding's chord. A single key's cap is a square
+/// [`KEYCAP_SIDE_PX`] on a side; a longer chord's widens to fit.
 pub fn keycap<'a, A: 'static>(label: impl Into<Cow<'a, str>>) -> Element<'a, A> {
     row([text(label).monospace().into()])
         .width(Extent::Auto)
+        .min_width(Extent::Px(KEYCAP_SIDE_PX))
+        .min_height(Extent::Px(KEYCAP_SIDE_PX))
+        .align(Align::Center)
+        .justify(Justify::Center)
         .background(ThemeToken::Raised)
         .border(ThemeToken::Border)
         .corners(Corners::Control)
@@ -1221,7 +1229,7 @@ mod tests {
     }
 
     #[test]
-    fn test_every_single_key_cap_is_the_same_near_square_and_a_chord_grows_past_it() {
+    fn test_every_single_key_cap_is_the_same_square_and_a_chord_grows_past_it() {
         let theme = Theme::dark();
         let raised = Rgba::from(theme.color(ThemeToken::Raised));
         let window = TreeWindow::new(Keys { theme }, "keys", 800, 400);
@@ -1236,12 +1244,12 @@ mod tests {
         let [narrow, wide, chord] = caps[..] else {
             panic!("three key caps, not {caps:?}");
         };
-        assert_eq!(narrow.width, wide.width, "i and W are the same size");
-        assert!(
-            (wide.width - wide.height).abs() <= 2.0,
-            "a near square, not {wide:?}"
-        );
-        assert!(chord.width > wide.width, "a chord grows past one key");
+        let side = KEYCAP_SIDE_PX;
+        for (cap, key) in [(narrow, "i"), (wide, "W")] {
+            assert_eq!((cap.width, cap.height), (side, side), "{key} is a square");
+        }
+        assert_eq!(chord.height, side, "a chord keeps the height");
+        assert!(chord.width > side, "a chord grows past one key");
     }
 
     #[test]
