@@ -390,8 +390,7 @@ impl GalleryBox {
                     if count == 0 {
                         return TileGridResponse::Ignored;
                     }
-                    let next =
-                        (grid.cursor() as isize + delta).rem_euclid(count as isize) as usize;
+                    let next = (grid.cursor() as isize + delta).rem_euclid(count as isize) as usize;
                     grid.set_cursor(next);
                     cx.request_redraw();
                     TileGridResponse::Handled
@@ -700,7 +699,11 @@ mod tests {
         window.press("<right>");
         assert_eq!(window.app().cursor, 1, "Right moves to the next column");
         window.press("<left>");
-        assert_eq!(window.app().cursor, 0, "Left moves back to the first column");
+        assert_eq!(
+            window.app().cursor,
+            0,
+            "Left moves back to the first column"
+        );
         window.press("<down>");
         let row = window.app().cursor;
         assert!(row > 1, "a row down: {row}");
@@ -735,12 +738,24 @@ mod tests {
         window.press("C-f");
         assert_eq!(window.app().cursor, 0, "C-f moved the caret to the end");
         window.press("C-f");
-        assert_eq!(window.app().cursor, 1, "at the end, C-f moves to the next tile");
+        assert_eq!(
+            window.app().cursor,
+            1,
+            "at the end, C-f moves to the next tile"
+        );
         window.press("C-b");
         assert_eq!(window.app().cursor, 1, "C-b moves the caret first");
         window.press("C-b C-b");
-        assert_eq!(window.app().cursor, 0, "at the start, C-b moves back a tile");
-        assert_eq!(window.app().query.as_deref(), Some("ag"), "no key changed the text");
+        assert_eq!(
+            window.app().cursor,
+            0,
+            "at the start, C-b moves back a tile"
+        );
+        assert_eq!(
+            window.app().query.as_deref(),
+            Some("ag"),
+            "no key changed the text"
+        );
     }
 
     #[test]
