@@ -15,7 +15,7 @@
 //! use std::path::PathBuf;
 //!
 //! use misty::picker::files::{BrowserWords, Chosen, FileBrowser};
-//! use misty::picker::{Picker, PickerMemory};
+//! use misty::picker::{PickerMemory, PickerSession};
 //!
 //! let words = BrowserWords::new("Open a file", "Open the folder shown", "Open");
 //! let browser = FileBrowser::files("open-file", words, PathBuf::from("/home/me"), |chosen| {
@@ -24,7 +24,7 @@
 //!         Chosen::Folder(_) | Chosen::NewFile(_) => None,
 //!     }
 //! });
-//! let picker = Picker::synchronous(Box::new(browser), PickerMemory::default());
+//! let session = PickerSession::synchronous(Box::new(browser), PickerMemory::default());
 //! ```
 
 mod browser;

@@ -765,7 +765,7 @@ mod tests {
     }
 
     #[test]
-    fn test_the_header_title_is_foreground_emphasized_and_scaled() {
+    fn test_the_header_title_is_foreground_emphasized_at_the_title_scale() {
         let window = window(None);
         let theme = Theme::dark();
         let frame = window.frame();
@@ -778,8 +778,10 @@ mod tests {
             .expect("the panel draws its title");
         assert_eq!(run.color, theme.foreground);
         assert!(run.face.bold);
-        let size = f32::from_bits(run.style.size.expect("the title is scaled"));
-        let expected = frame.paragraph_font().size * POPUP_TITLE_SCALE;
+        // A run at the base size carries none of its own.
+        let base = frame.paragraph_font().size;
+        let size = run.style.size.map_or(base, f32::from_bits);
+        let expected = base * POPUP_TITLE_SCALE;
         assert!(
             (size - expected).abs() < 0.01,
             "got {size}, expected {expected}"

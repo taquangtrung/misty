@@ -778,12 +778,9 @@ impl TileGrid {
             for heading in &layout.headings {
                 let rect = layout.heading_rect(heading);
                 if rect.y + rect.height >= area.y && rect.y <= area.y + area.height {
-                    let content = RowContent::styled(
-                        StyledText::new().with(
-                            Span::new(heading.label.as_str(), TITLE_COLOR)
-                                .emphasized(theme.emphasis),
-                        ),
-                    );
+                    let content = RowContent::styled(StyledText::new().with(
+                        Span::new(heading.label.as_str(), TITLE_COLOR).emphasized(theme.emphasis),
+                    ));
                     draw_content_in(frame, &content, rect, TextAlign::Start, theme, font);
                 }
             }
@@ -1282,25 +1279,20 @@ mod tests {
         }
     }
 
-    /// Tiles 100 by 50 in 4 columns with a gap of 10, 3 rows in sight,
-    /// scrolled down `offset` rows: a tile starts every 110 pixels each
-    /// way, from 10.
-    fn layout(offset: f32) -> TileLayout {
-        TileLayout {
-            area: Rect::new(0.0, 0.0, 450.0, 190.0),
-            columns: 4,
-            gap: 10.0,
-            offset,
-            scale_factor: 1.0,
-            tile_height: 50.0,
-            tile_width: 100.0,
-        }
+    /// `count` tiles 100 by 50 in 4 columns with a gap of 10, 3 rows in
+    /// sight, scrolled down `offset` rows: a tile starts every 110 pixels
+    /// each way, from 10.
+    fn layout(count: usize, offset: f32) -> TileLayout {
+        let area = Rect::new(0.0, 0.0, 450.0, 190.0);
+        let mut layout = TileLayout::new(area, 100.0, 10.0, 50.0, 0.0, 1.0, &projects(count));
+        layout.offset = offset;
+        layout
     }
 
     /// A grid of `count` tiles laid out as [`layout`] at the top.
     fn grid(count: usize) -> TileGrid {
         let mut grid = TileGrid::new().with_vim_and_emacs();
-        grid.layout = Some(layout(0.0));
+        grid.layout = Some(layout(count, 0.0));
         grid.count = count;
         grid
     }
@@ -1315,12 +1307,14 @@ mod tests {
 
     #[test]
     fn test_columns_follow_the_width_and_tiles_stretch_to_fill_each_row() {
-        let wide = TileLayout::new(Rect::new(0.0, 0.0, 908.0, 400.0), 220.0, 8.0, 60.0, 1.0);
+        let area = Rect::new(0.0, 0.0, 908.0, 400.0);
+        let wide = TileLayout::new(area, 220.0, 8.0, 60.0, 0.0, 1.0, &projects(3));
         assert_eq!(wide.columns, 3, "four would be narrower than 220");
         assert_eq!(wide.tile_width, 292.0, "stretched past 220");
         let last = wide.tile_rect(2);
         assert_eq!(last.x + last.width, 900.0, "the row filled to the gap");
-        let narrow = TileLayout::new(Rect::new(0.0, 0.0, 150.0, 400.0), 220.0, 8.0, 60.0, 1.0);
+        let area = Rect::new(0.0, 0.0, 150.0, 400.0);
+        let narrow = TileLayout::new(area, 220.0, 8.0, 60.0, 0.0, 1.0, &projects(2));
         assert_eq!(narrow.columns, 1, "too narrow for one still holds one");
         assert_eq!(narrow.tile_width, 134.0);
         assert_eq!(
@@ -1368,29 +1362,25 @@ mod tests {
 
     #[test]
     fn test_a_point_finds_its_tile_counting_the_scroll_and_a_gap_finds_none() {
-        let layout = layout(1.0);
+        let layout = layout(50, 1.0);
+        assert_eq!(layout.index_at(Point::new(130.0, 20.0)), Some(5), "row 1");
         assert_eq!(
-            layout.index_at(Point::new(130.0, 20.0), 50),
-            Some(5),
-            "row 1"
-        );
-        assert_eq!(
-            layout.index_at(Point::new(115.0, 20.0), 50),
+            layout.index_at(Point::new(115.0, 20.0)),
             None,
             "between columns"
         );
         assert_eq!(
-            layout.index_at(Point::new(130.0, 65.0), 50),
+            layout.index_at(Point::new(130.0, 65.0)),
             None,
             "between rows"
         );
         assert_eq!(
-            layout.index_at(Point::new(445.0, 20.0), 50),
+            layout.index_at(Point::new(445.0, 20.0)),
             None,
             "past the columns"
         );
         assert_eq!(
-            layout.index_at(Point::new(130.0, 20.0), 5),
+            super::tests::layout(5, 1.0).index_at(Point::new(130.0, 20.0)),
             None,
             "past the last"
         );
@@ -1428,10 +1418,10 @@ mod tests {
         grid.lend(&source).draw(&mut frame, area, &Theme::dark());
         grid.set_cursor(400);
         grid.lend(&source).draw(&mut frame, area, &Theme::dark());
-        let layout = grid.layout.expect("drawn");
-        let row = 400 / layout.columns;
+        let layout = grid.layout.as_ref().expect("drawn");
+        let (row, visible_rows) = (400 / layout.columns, layout.visible_rows());
         assert!(
-            grid.scroll <= row && row < grid.scroll + layout.visible_rows(),
+            grid.scroll <= row && row < grid.scroll + visible_rows,
             "in sight"
         );
         grid.access(&mut frame, id, &source);
