@@ -1071,14 +1071,20 @@ fn rule<'a, A: 'static>(token: ThemeToken, thickness: Extent) -> Element<'a, A> 
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use accesskit::Role;
 
+    use super::super::super::app::frame::Frame;
     use super::super::super::base::color::{Rgb, Rgba};
     use super::super::super::base::theme::{Shape, Spacing, Theme};
     use super::super::super::platform::window_id::WindowId;
-    use super::super::super::testing::TreeWindow;
+    use super::super::super::render::Fonts;
+    use super::super::super::render::font::{CellMetrics, FaceWeights};
+    use super::super::super::testing::{TreeWindow, drawn_text};
     use super::super::app::App;
     use super::super::controls::{button, checkbox};
+    use super::super::store::Store;
     use super::*;
 
     /// A page of two sections, the second holding a checkbox.
@@ -1236,6 +1242,30 @@ mod tests {
             "a near square, not {wide:?}"
         );
         assert!(chord.width > wide.width, "a chord grows past one key");
+    }
+
+    #[test]
+    fn test_a_one_letter_key_cap_draws_its_letter_at_a_fractional_cell_width() {
+        // Layout rounds each box to whole pixels, so a one-cell label 9.8
+        // pixels wide can be left a box 9 pixels wide.
+        let metrics = CellMetrics {
+            baseline: 15.0,
+            height: 20.0,
+            width: 9.8,
+        };
+        let fonts = Arc::new(Mutex::new(Fonts::new()));
+        let mut frame = Frame::new((800, 200), 1.0, metrics, fonts, 15.0, FaceWeights::DEFAULT);
+        let letters = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+        let caps: Element<'_, ()> = row(letters.map(keycap)).gap(Space::Px(7.3)).into();
+        let area = frame.bounds();
+        Store::default().render_view(caps, &Theme::dark(), &mut frame, area);
+        let drawn = drawn_text(&frame);
+        for letter in letters {
+            assert!(
+                drawn.iter().any(|text| text == letter),
+                "{letter} in {drawn:?}"
+            );
+        }
     }
 
     /// A page holding a list, scrolling or filled.

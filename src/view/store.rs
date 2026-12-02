@@ -1909,7 +1909,12 @@ impl Store {
                         frame.paragraph_width(&styled_paragraph(&styled))
                     }
                     false => {
-                        frame.draw_text(&styled, origin, rect, theme);
+                        // Layout rounds the box to whole pixels, which can
+                        // leave it a hair short of the cells it was measured
+                        // for; the slack keeps a whole character from
+                        // vanishing for it.
+                        let room = Rect::new(rect.x, rect.y, rect.width + CUT_SLACK, rect.height);
+                        frame.draw_text(&styled, origin, room, theme);
                         styled.width() as f32 * frame.cell_metrics().width
                     }
                 };
