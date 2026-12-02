@@ -44,6 +44,11 @@ const LINES_PER_CELL: f32 = 16.0;
 /// distance from the cell top to the baseline.
 const STRIKE_RAISE: f32 = 0.3;
 
+/// How far short of a whole cell a length may fall and still hold it, as a
+/// share of the cell: the rounding left by laying out a run exactly as wide
+/// as its cells, and subtracting one edge from the other.
+const CELL_SLACK: f32 = 1e-3;
+
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -385,8 +390,9 @@ fn whole_cells(length: f32, cell: f32) -> usize {
     if !(length > 0.0 && cell > 0.0) {
         return 0;
     }
-    // Truncating is the point: a partial cell does not count.
-    (length / cell).floor() as usize
+    // Truncating is the point: a partial cell does not count, but a whole
+    // one short by rounding does.
+    (length / cell + CELL_SLACK).floor() as usize
 }
 
 // ========================================================================
@@ -432,6 +438,21 @@ mod tests {
         assert_eq!(metrics.rows_in(0.0), 0);
         assert_eq!(metrics.cols_in(-5.0), 0);
         assert_eq!(metrics.cols_in(f32::NAN), 0);
+    }
+
+    #[test]
+    fn test_a_cell_short_by_rounding_still_fits() {
+        let cell = 8.4_f32;
+        let metrics = CellMetrics {
+            width: cell,
+            ..metrics()
+        };
+        // A one-cell label's room, its right edge less its left: 8.399998
+        // in f32, not 8.4.
+        let left = 25.3_f32;
+        assert!((left + cell) - left < cell);
+        assert_eq!(metrics.cols_in((left + cell) - left), 1);
+        assert_eq!(metrics.cols_in(cell * 0.99), 0);
     }
 
     #[test]
