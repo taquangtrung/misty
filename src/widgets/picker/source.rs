@@ -4,6 +4,7 @@
 use std::sync::mpsc::Receiver;
 
 use super::super::super::base::key::Key;
+use super::super::super::base::theme::LabelFont;
 use super::row::{Highlights, MatchOn, Row, RowKey};
 
 // ========================================================================
@@ -149,6 +150,14 @@ pub trait Source<O, P = ()>: Send {
     /// type into it. Empty for a line that says nothing.
     fn placeholder(&self) -> String {
         String::new()
+    }
+
+    /// The font the rows are set in, or `None` for the theme's label font:
+    /// [`LabelFont::Cells`] for rows of source code (an outline's symbols,
+    /// a file's lines), which line up on the cell grid in a picker whose
+    /// heading and query are proportional.
+    fn row_font(&self) -> Option<LabelFont> {
+        None
     }
 
     /// Whether rows rank recently used first.

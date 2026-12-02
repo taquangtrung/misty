@@ -70,7 +70,14 @@ pub fn draw_label(frame: &mut Frame, theme: &Theme, text: &str, origin: Point, c
 /// How wide `text` is as a label in `theme`'s label font, in pixels, its
 /// spans' weights and slants counted in the proportional font.
 pub fn styled_label_width(frame: &Frame, theme: &Theme, text: &StyledText) -> f32 {
-    match theme.label_font {
+    styled_label_width_in(frame, theme.label_font, text)
+}
+
+/// How wide `text` is as a label in `font`, whatever the theme's label
+/// font: for a widget whose text picks its own font, as a picker's rows of
+/// code do.
+pub(crate) fn styled_label_width_in(frame: &Frame, font: LabelFont, text: &StyledText) -> f32 {
+    match font {
         LabelFont::Cells => text.width() as f32 * frame.cell_metrics().width,
         LabelFont::Proportional => frame.paragraph_width(&styled_paragraph(text)),
     }
@@ -150,7 +157,22 @@ pub fn draw_styled_label(
     origin: Point,
     clip: Rect,
 ) -> f32 {
-    match theme.label_font {
+    draw_styled_label_in(frame, theme, theme.label_font, text, origin, clip)
+}
+
+/// Draws `text` as [`draw_styled_label`] does, in `font` whatever the
+/// theme's label font: for a widget whose text picks its own font, as a
+/// picker's rows of code do. Returns how wide the drawn label is, in
+/// pixels.
+pub(crate) fn draw_styled_label_in(
+    frame: &mut Frame,
+    theme: &Theme,
+    font: LabelFont,
+    text: &StyledText,
+    origin: Point,
+    clip: Rect,
+) -> f32 {
+    match font {
         LabelFont::Cells => {
             let room_clip = Rect::new(clip.x, clip.y, clip.width + ROOM_SLACK, clip.height);
             let cells = frame.draw_text(text, origin, room_clip, theme);

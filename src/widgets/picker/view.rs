@@ -53,8 +53,12 @@ use super::super::super::render::icon::{Icon, logical};
 use super::super::super::render::image::IconSet;
 use super::super::super::render::paragraph::Paragraph;
 use super::super::command::CommandRegistry;
-use super::super::label::{draw_styled_label, label_width, styled_label_cells, styled_label_width};
-use super::super::popup::{Popup, PopupSide, draw_backdrop, fill_popup_header, popup_close_rect};
+use super::super::label::{
+    draw_styled_label, draw_styled_label_in, label_width, styled_label_width, styled_label_width_in,
+};
+use super::super::popup::{
+    Popup, PopupSide, draw_backdrop, fill_popup_header, popup_close_rect, popup_title_inset,
+};
 use super::super::text_field::{TextFieldResponse, draw_frame, framed_height};
 use super::super::tooltip::Tooltip;
 use super::{
@@ -86,8 +90,8 @@ const MENU_MAX_COLS: usize = 40;
 const TOP_SHARE: f32 = 0.12;
 
 /// The side of the grip at a placed picker's bottom right corner that
-/// resizes it, in cells.
-const GRIP_CELLS: f32 = 1.0;
+/// resizes it, in logical pixels.
+const GRIP: f32 = 16.0;
 
 /// The fewest lines of rows a picker resized by the user keeps.
 const MIN_LINES: usize = 3;
@@ -98,23 +102,27 @@ const MIN_COLS: usize = 20;
 /// The rows a wheel notch moves the selection.
 const WHEEL_ROWS: usize = 3;
 
-/// The cells between a label and its hint, and between it and its
-/// description.
-const HINT_GAP_CELLS: usize = 2;
-const DESCRIPTION_GAP_CELLS: usize = 1;
+/// The room between a label and its hint, its columns, or a spinner, and
+/// between columns: in cells for rows on the cell grid, in logical pixels
+/// for proportional rows.
+const GAP_CELLS: f32 = 2.0;
+const GAP: f32 = 16.0;
 
-/// The cells between a row's label and its columns, and between columns.
-const COLUMN_GAP_CELLS: f32 = 2.0;
+/// What stands between a label and its description.
+const DESCRIPTION_GAP: &str = " ";
 
 /// The most of a row's width its label or any one column takes, so a long
 /// one cannot push the rest out of sight.
 const COLUMN_SHARE: f32 = 0.4;
 
-/// The cells an icon takes, the blank after it included.
-const ICON_CELLS: usize = 2;
+/// The cells a row's button takes on the cell grid; a proportional row's
+/// is a line wide.
+const BUTTON_CELLS: f32 = 2.0;
 
-/// The room between a row's icon and its label, in cells.
+/// The room between a row's icon and its label: in cells for rows on the
+/// cell grid, in logical pixels for proportional rows.
 const ICON_GAP_CELLS: f32 = 0.6;
+const ICON_GAP: f32 = 6.0;
 
 /// The share of a line's height an icon is tall.
 const ICON_SHARE: f32 = 0.85;
@@ -140,9 +148,6 @@ const FIELD_TOP: f32 = 2.0;
 /// The thickness of the lines between the picker's parts, in logical
 /// pixels.
 const SEPARATOR_STROKE: f32 = 1.0;
-
-/// The blank cells left of the header's title.
-const TITLE_INSET_CELLS: f32 = 1.0;
 
 /// The header close cross's size, in logical pixels.
 const CLOSE_ICON_SIZE: f32 = 8.0;
@@ -789,13 +794,17 @@ impl<O, P> Picker<O, P> {
     fn geometry(&self, frame: &Frame, view: &SessionView, area: Rect, theme: &Theme) -> Geometry {
         let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
-        let padding = metrics.width.round();
+        let units = self.units(frame, theme);
+        let padding = units.pad;
         let inset = Popup::inset(&theme.shape, scale_factor);
         let stroke = logical(SEPARATOR_STROKE, scale_factor);
         let margins = 2.0 * (padding + inset);
         let room = metrics.cols_in(area.width - margins);
         let natural_cols = match self.anchor {
-            Some(_) => anchored_cols(frame, theme, view, self.icon_column(view)).min(MAX_COLS),
+            Some(_) => {
+                let width = anchored_width(frame, theme, units, view, self.icon_column(view));
+                ((width / units.col).ceil() as usize).min(MAX_COLS)
+            }
             None => MAX_COLS,
         };
         let shown = view.panel && view.preview_kind == PreviewKind::Panel;
@@ -805,9 +814,9 @@ impl<O, P> Picker<O, P> {
             true => natural_list + 1 + PANEL_COLS,
             false => natural_list,
         };
-        let slot = row_slot(metrics.height, theme, scale_factor);
+        let slot = row_slot(units.line, theme, scale_factor);
         let row_height = view.rows.first().map_or(slot, |shown| {
-            row_height(&shown.row, metrics.height, theme, scale_factor)
+            row_height(&shown.row, units.line, theme, scale_factor)
         });
         // As many rows as fill the lines every picker shows, so a picker of
         // taller rows is no taller; one hung from an anchor as many as all
@@ -830,7 +839,8 @@ impl<O, P> Picker<O, P> {
             };
             let strokes = 1 + usize::from(under > 0);
             header_height
-                + (hint_lines + under) as f32 * metrics.height
+                + hint_lines as f32 * units.label_line
+                + under as f32 * metrics.height
                 + hint_lines as f32 * 2.0 * row_pad(theme, scale_factor)
                 + strokes as f32 * stroke
                 + 2.0 * inset
@@ -940,7 +950,7 @@ impl<O, P> Picker<O, P> {
             list_width,
             header_height
                 + rows as f32 * row_height
-                + hint_lines as f32 * (metrics.height + 2.0 * row_pad(theme, scale_factor))
+                + hint_lines as f32 * (units.label_line + 2.0 * row_pad(theme, scale_factor))
                 + stroke,
         );
         let panel = shown.then(|| match beside {
@@ -1010,7 +1020,29 @@ impl<O, P> Picker<O, P> {
     /// How tall the heading and the query line are together.
     fn header_height(&self, frame: &Frame, view: &SessionView, theme: &Theme) -> f32 {
         Self::heading_height(frame, view, theme)
-            + self.query_height(frame.cell_metrics().height, frame.scale_factor())
+            + self.query_height(self.query_line(frame, theme), frame.scale_factor())
+    }
+
+    /// Whether the query is set in the proportional font: a boxed query is
+    /// a desktop search field, in the proportional font where the theme's
+    /// labels are; a prompt line is on the cell grid.
+    fn proportional_query(&self, theme: &Theme) -> bool {
+        self.query_style == QueryStyle::Field && theme.label_font == LabelFont::Proportional
+    }
+
+    /// How tall a line of the query's text is.
+    fn query_line(&self, frame: &Frame, theme: &Theme) -> f32 {
+        match self.proportional_query(theme) {
+            true => frame.ui_line_height(),
+            false => frame.cell_metrics().height,
+        }
+    }
+
+    /// What the picker is measured in, drawn in `frame` with `theme`: its
+    /// rows in the font its source sets them in.
+    fn units(&self, frame: &Frame, theme: &Theme) -> Units {
+        let rows = self.picker.row_font().unwrap_or(theme.label_font);
+        Units::new(frame, theme, rows)
     }
 
     /// Draws the heading on `strip`, across the top of the box, with its
@@ -1024,6 +1056,7 @@ impl<O, P> Picker<O, P> {
         theme: &Theme,
     ) {
         let metrics = frame.cell_metrics();
+        let units = self.units(frame, theme);
         let scale_factor = frame.scale_factor();
         let line = logical(SEPARATOR_STROKE, scale_factor);
         fill_popup_header(frame, theme, strip);
@@ -1048,12 +1081,9 @@ impl<O, P> Picker<O, P> {
         let inner_height = (strip.height - line).max(0.0);
         let count_text = view.count(&theme.strings);
         let count_w = label_width(frame, theme, &count_text);
-        let count_h = match theme.label_font {
-            LabelFont::Cells => metrics.height,
-            LabelFont::Proportional => frame.ui_line_height(),
-        };
+        let count_h = units.label_line;
         let right_edge = match close {
-            Some(close) => close.x - metrics.width.round(),
+            Some(close) => close.x - units.pad,
             None => list.x + list.width,
         };
         let count_x = (right_edge - count_w).max(strip.x);
@@ -1075,9 +1105,9 @@ impl<O, P> Picker<O, P> {
         let title = Self::heading_paragraph(view, theme);
         let title_width = frame.paragraph_width(&title).ceil() + 1.0;
         let title_height = frame.measure_paragraph(&title, title_width);
-        let title_x = strip.x + (TITLE_INSET_CELLS * metrics.width).round();
+        let title_x = strip.x + units.pad;
         let title_y = (strip.y + (inner_height - title_height) / 2.0).round();
-        let title_end = (count_x - metrics.width.round()).max(title_x);
+        let title_end = (count_x - units.pad).max(title_x);
         let title_room = Rect::new(strip.x, strip.y, title_end - strip.x, inner_height);
         frame.clipped(title_room, |frame| {
             frame.draw_paragraph(
@@ -1105,22 +1135,21 @@ impl<O, P> Picker<O, P> {
                 // the query, the room above and below it even, then moved
                 // down by the extra room above it: a pixel the two cannot
                 // share goes below the box, which is a field's height.
-                let scale_factor = frame.scale_factor();
+                let query_line = self.query_line(frame, theme);
                 let extra = logical(FIELD_TOP, scale_factor);
                 let above = (top - (strip.y + strip.height)).max(0.0);
-                let room = above + field_gap(metrics.height);
+                let room = above + field_gap(query_line);
                 let side = (room / 2.0).floor();
-                let height = framed_height(metrics.height, scale_factor);
+                let height = framed_height(query_line, scale_factor);
                 let well_top = top - above + side + extra;
                 // As far in from the picker's border at the sides as from
                 // the heading above it: the rows' highlight band, widened
                 // (or narrowed) evenly to that, so beside a panel it still
                 // ends where the rows do.
-                let padding = metrics.width.round();
                 let rows = Rect::new(
-                    list.x - padding,
+                    list.x - units.pad,
                     well_top,
-                    list.width + 2.0 * padding,
+                    list.width + 2.0 * units.pad,
                     height,
                 );
                 let band = theme.shape.highlight_band(rows, scale_factor);
@@ -1136,17 +1165,15 @@ impl<O, P> Picker<O, P> {
                 let room = draw_frame(frame, well, true, theme);
                 Rect::new(
                     room.x,
-                    (well.y + (height - metrics.height) / 2.0).round(),
+                    (well.y + (height - query_line) / 2.0).round(),
                     room.width,
-                    metrics.height,
+                    query_line,
                 )
             }
         };
         let top = field.y;
-        // A boxed query is a desktop search field: in the proportional font
-        // where the theme's bars are, its placeholder with it.
-        let proportional =
-            self.query_style == QueryStyle::Field && theme.label_font == LabelFont::Proportional;
+        // The placeholder in the query's font.
+        let proportional = self.proportional_query(theme);
         if view.query.is_empty() && !view.placeholder.is_empty() {
             let placeholder = StyledText::plain(view.placeholder.as_str(), QUIET_COLOR);
             let at = Point::new(field.x, top);
@@ -1206,26 +1233,24 @@ impl<O, P> Picker<O, P> {
         rows: Rect,
         theme: &Theme,
     ) -> (Vec<Rect>, Vec<DrawnButton>) {
-        let metrics = frame.cell_metrics();
+        let units = self.units(frame, theme);
         let scale_factor = frame.scale_factor();
         let has_icons = self.icon_column(view);
-        let widths = column_widths(frame, theme, view, rows.width);
+        let widths = column_widths(frame, units.rows, view, rows.width);
         let side = (2.0 * f32::from(theme.shape.highlight_inset) * scale_factor as f32).round();
         let mut bands = Vec::new();
         let mut buttons = Vec::new();
         let mut top = rows.y;
         let mut last_section: Option<&str> = None;
         for (at, shown) in view.rows.iter().enumerate() {
-            let height = row_height(&shown.row, metrics.height, theme, scale_factor);
+            let height = row_height(&shown.row, units.line, theme, scale_factor);
             let section = shown
                 .row
                 .section
                 .as_deref()
                 .filter(|name| last_section != Some(*name));
             let heading_h = match section {
-                Some(_) => {
-                    section_heading_height(metrics.height, theme, scale_factor, top == rows.y)
-                }
+                Some(_) => section_heading_height(units.line, theme, scale_factor, top == rows.y),
                 None => 0.0,
             };
             if top + heading_h + height > rows.y + rows.height {
@@ -1243,7 +1268,7 @@ impl<O, P> Picker<O, P> {
                     rows.x + side,
                     label_y,
                     (rows.width - 2.0 * side).max(0.0),
-                    metrics.height,
+                    units.line,
                 );
                 draw_styled_label(frame, theme, &heading, Point::new(line.x, label_y), line);
                 top += heading_h;
@@ -1259,7 +1284,7 @@ impl<O, P> Picker<O, P> {
                 has_icons,
                 with_buttons: lit || self.hovered == Some(at),
             };
-            let drawn = self.draw_row(frame, shown, band, look, widths.as_deref(), theme);
+            let drawn = self.draw_row(frame, shown, (band, units), look, widths.as_deref(), theme);
             let drawn = drawn.into_iter();
             buttons.extend(drawn.map(|(rect, action, title)| (rect, at, action, title)));
             bands.push(band);
@@ -1268,19 +1293,20 @@ impl<O, P> Picker<O, P> {
         (bands, buttons)
     }
 
-    /// Draws `shown` in `band` as `look` says: its icon, label, columns
-    /// `widths` wide where the rows have them, and description, buttons,
-    /// hint, and detail; where each button was drawn.
+    /// Draws `shown` in `band`, measured in `units`, as `look` says: its
+    /// icon, label, columns `widths` wide where the rows have them, and
+    /// description, buttons, hint, and detail; where each button was drawn.
     fn draw_row(
         &self,
         frame: &mut Frame,
         shown: &ViewRow,
-        band: Rect,
+        (band, units): (Rect, Units),
         look: RowLook,
         widths: Option<&[f32]>,
         theme: &Theme,
     ) -> Vec<(Rect, ActionId, String)> {
-        let metrics = frame.cell_metrics();
+        let line_height = units.line;
+        let font = units.rows;
         let scale_factor = frame.scale_factor();
         // The text sits the shape's row padding into the band, the detail
         // right under the label.
@@ -1289,33 +1315,32 @@ impl<O, P> Picker<O, P> {
         // hint sit inside the lit band.
         let side = (2.0 * f32::from(theme.shape.highlight_inset) * scale_factor as f32).round();
         let row = &shown.row;
-        let icon_width = ICON_CELLS as f32 * metrics.width;
         let foreground = theme.foreground;
         let mut x = band.x + side;
         if look.has_icons {
-            let rect = icon_rect(x, top, metrics.height);
+            let rect = icon_rect(x, top, line_height);
             if let Some(name) = row.icon.as_deref() {
                 frame.draw_named_icon(&self.icons, name, rect, foreground);
             }
             // The icon, then a gap before the label, whether this row has an
             // icon or not, so the labels line up.
-            x += rect.width + (ICON_GAP_CELLS * metrics.width).round();
+            x += rect.width + units.icon_gap;
         }
         let mut right = band.x + band.width - side;
         if row.busy {
             // At work: a spinner turns at the line's right end, before
             // the hint.
-            let rect = icon_rect(right - metrics.height, top, metrics.height);
+            let rect = icon_rect(right - line_height, top, line_height);
             let epoch = self.spinner_epoch.unwrap_or_else(Instant::now);
             frame.draw_spinner(epoch, rect, top, theme.color(ThemeToken::Busy));
-            right = rect.x - HINT_GAP_CELLS as f32 * metrics.width;
+            right = rect.x - units.gap;
         }
         if !row.hint.is_empty() {
             let hint = highlighted(&row.hint, &shown.lit.hint, QUIET_COLOR);
-            let hint_x = right - styled_label_width(frame, theme, &hint);
-            let line = Rect::new(band.x, top, band.width, metrics.height);
-            draw_styled_label(frame, theme, &hint, Point::new(hint_x, top), line);
-            right = hint_x - HINT_GAP_CELLS as f32 * metrics.width;
+            let hint_x = right - styled_label_width_in(frame, font, &hint);
+            let line = Rect::new(band.x, top, band.width, line_height);
+            draw_styled_label_in(frame, theme, font, &hint, Point::new(hint_x, top), line);
+            right = hint_x - units.gap;
         }
         let mut drawn = Vec::new();
         if look.with_buttons {
@@ -1327,17 +1352,17 @@ impl<O, P> Picker<O, P> {
                 else {
                     continue;
                 };
-                right -= icon_width;
-                let rect = icon_rect(right, top, metrics.height);
+                right -= units.button;
+                let rect = icon_rect(right, top, line_height);
                 frame.draw_named_icon(&self.icons, name, rect, foreground);
-                let rect = Rect::new(right, top, icon_width, metrics.height);
+                let rect = Rect::new(right, top, units.button, line_height);
                 drawn.push((rect, action.id, action.title.clone()));
             }
         }
         // The detail starts under the label, whatever the columns take.
         let detail_x = x;
         if let Some(widths) = widths {
-            let gap = (COLUMN_GAP_CELLS * metrics.width).round();
+            let gap = units.gap;
             let mut at = x;
             for (place, width) in widths.iter().enumerate() {
                 let text = match place.checked_sub(1) {
@@ -1354,10 +1379,11 @@ impl<O, P> Picker<O, P> {
                     true => right,
                     false => (at + width).min(right),
                 };
-                let clip = Rect::new(at, top, (end - at).max(0.0), metrics.height);
-                draw_styled_label(
+                let clip = Rect::new(at, top, (end - at).max(0.0), line_height);
+                draw_styled_label_in(
                     frame,
                     theme,
+                    font,
                     &text.with_ellipsis(),
                     Point::new(at, top),
                     clip,
@@ -1372,7 +1398,7 @@ impl<O, P> Picker<O, P> {
         };
         if !row.description.is_empty() {
             if widths.is_none() {
-                line.push(Span::new(" ".repeat(DESCRIPTION_GAP_CELLS), QUIET_COLOR));
+                line.push(Span::new(DESCRIPTION_GAP, QUIET_COLOR));
             }
             let colors = self.description_colors.get(&row.key).map(Vec::as_slice);
             let description = match colors {
@@ -1383,25 +1409,27 @@ impl<O, P> Picker<O, P> {
                 line.push(span.clone());
             }
         }
-        let clip = Rect::new(x, top, (right - x).max(0.0), metrics.height);
-        draw_styled_label(
+        let clip = Rect::new(x, top, (right - x).max(0.0), line_height);
+        draw_styled_label_in(
             frame,
             theme,
+            font,
             &line.with_ellipsis(),
             Point::new(x, top),
             clip,
         );
         if !row.detail.is_empty() {
-            let top = top + metrics.height;
+            let top = top + line_height;
             let detail = highlighted(&row.detail, &shown.lit.detail, QUIET_COLOR).with_ellipsis();
             let clip = Rect::new(
                 detail_x,
                 top,
                 (band.x + band.width - side - detail_x).max(0.0),
-                detail_height(metrics.height),
+                detail_height(line_height),
             );
+            let at = Point::new(detail_x, top);
             frame.with_text_scale(DETAIL_SCALE, |frame| {
-                draw_styled_label(frame, theme, &detail, Point::new(detail_x, top), clip);
+                draw_styled_label_in(frame, theme, font, &detail, at, clip);
             });
         }
         drawn
@@ -1477,6 +1505,7 @@ impl<O, P> Widget for Picker<O, P> {
         self.icons_seen |= view.rows.iter().any(|shown| shown.row.icon.is_some());
         let geometry = self.geometry(frame, &view, area, theme);
         let metrics = frame.cell_metrics();
+        let units = self.units(frame, theme);
         let scale_factor = frame.scale_factor();
         // The session counts lines, each row the lines it takes. When section
         // headings consume vertical room, cap the session's visible lines to
@@ -1484,8 +1513,9 @@ impl<O, P> Widget for Picker<O, P> {
         let row_lines = view.rows.first().map_or(1, |shown| shown.row.lines());
         let rows_height = geometry.rows as f32 * geometry.row_height;
         let visible_rows = match view.rows.iter().any(|shown| shown.row.section.is_some()) {
-            true => visible_rows_in_height(&view, rows_height, metrics.height, theme, scale_factor)
-                .max(1),
+            true => {
+                visible_rows_in_height(&view, rows_height, units.line, theme, scale_factor).max(1)
+            }
             false => geometry.rows,
         };
         self.lines = visible_rows * row_lines;
@@ -1502,7 +1532,9 @@ impl<O, P> Widget for Picker<O, P> {
         let content = popup.content(&theme.shape, scale_factor);
         let list = geometry.list;
         let heading_height = Self::heading_height(frame, &view, theme);
-        let separator_y = list.y + heading_height + self.query_height(metrics.height, scale_factor);
+        let separator_y = list.y
+            + heading_height
+            + self.query_height(self.query_line(frame, theme), scale_factor);
         // The rows' bands reach as far past the list's text on the right as
         // they do on the left, but stop at the text beside a panel.
         let list_right = match geometry.panel.is_some() && geometry.panel_beside {
@@ -1515,13 +1547,13 @@ impl<O, P> Widget for Picker<O, P> {
             list_right - content.x,
             geometry.rows as f32 * geometry.row_height,
         );
-        let grip_side = (GRIP_CELLS * metrics.height).round();
+        let grip_side = logical(GRIP, scale_factor);
         let popup_rect = geometry.popup;
         let strip = popup.header_strip(&theme.shape, scale_factor, heading_height);
         let close = self
             .anchor
             .is_none()
-            .then(|| popup_close_rect(strip, stroke, metrics.width, scale_factor));
+            .then(|| popup_close_rect(strip, stroke, scale_factor));
         if self.close_label != theme.strings.close {
             self.close_label = theme.strings.close.to_string();
         }
@@ -1558,12 +1590,12 @@ impl<O, P> Widget for Picker<O, P> {
                 // At the foot of the box, the room whole rows leave over
                 // between it and them, unless a panel is under the list.
                 let under_rows = rows.y + rows.height + pad;
-                let foot = content.y + content.height - pad - metrics.height;
+                let foot = content.y + content.height - pad - units.label_line;
                 let top = match geometry.panel.is_some() && !geometry.panel_beside {
                     true => under_rows,
                     false => under_rows.max(foot),
                 };
-                let line = Rect::new(list.x, top, list.width, metrics.height);
+                let line = Rect::new(list.x, top, list.width, units.label_line);
                 let keys = HintKeys {
                     defaults: self.default_keys,
                     named: &self.hint_keys,
@@ -1578,7 +1610,7 @@ impl<O, P> Widget for Picker<O, P> {
                     .selected
                     .and_then(|at| layout.rows.get(at).copied())
                     .unwrap_or(rows);
-                let (menu_box, entries) = draw_menu(frame, menu, row, area, theme);
+                let (menu_box, entries) = draw_menu(frame, menu, (row, units), area, theme);
                 layout.menu = Some(menu_box);
                 layout.menu_rows = entries;
             }
@@ -1647,6 +1679,32 @@ impl<O> Response for Reply<O> {
     }
 }
 
+/// What a picker's parts are measured in for one frame: the room around
+/// them in the theme's label font, the rows' lines and gaps in the rows'
+/// font. On the cell grid each is a share of a cell; in the proportional
+/// font a few logical pixels, which no grid lines up with.
+#[derive(Clone, Copy, Debug)]
+struct Units {
+    /// A column of the window font, which the box's widths are given in.
+    col: f32,
+    /// The room between a label and its hint, its columns, or a spinner.
+    gap: f32,
+    /// How wide a row's button is.
+    button: f32,
+    /// The room between a row's icon and its label.
+    icon_gap: f32,
+    /// A line of the frame's labels: the count, the hints, the action
+    /// menu's entries.
+    label_line: f32,
+    /// A line of the rows' text.
+    line: f32,
+    /// The room at each side of the list and the action menu, and between
+    /// the heading's parts.
+    pad: f32,
+    /// The font the rows are set in.
+    rows: LabelFont,
+}
+
 /// How one row is drawn.
 #[derive(Clone, Copy, Debug)]
 struct RowLook {
@@ -1655,6 +1713,46 @@ struct RowLook {
     has_icons: bool,
     /// Whether its buttons show: it is selected, or under the pointer.
     with_buttons: bool,
+}
+
+// ========================================================================
+// Units Implementations
+// ========================================================================
+
+impl Units {
+    /// What a picker drawn in `frame` with `theme` is measured in, its rows
+    /// set in `rows`.
+    fn new(frame: &Frame, theme: &Theme, rows: LabelFont) -> Self {
+        let cell = frame.cell_metrics();
+        let scale_factor = frame.scale_factor();
+        let line_in = |font| match font {
+            LabelFont::Cells => cell.height,
+            LabelFont::Proportional => frame.ui_line_height(),
+        };
+        let line = line_in(rows);
+        let (gap, button, icon_gap) = match rows {
+            LabelFont::Cells => (
+                (GAP_CELLS * cell.width).round(),
+                (BUTTON_CELLS * cell.width).round(),
+                (ICON_GAP_CELLS * cell.width).round(),
+            ),
+            LabelFont::Proportional => (
+                logical(GAP, scale_factor),
+                line,
+                logical(ICON_GAP, scale_factor),
+            ),
+        };
+        Self {
+            button,
+            col: cell.width,
+            gap,
+            icon_gap,
+            label_line: line_in(theme.label_font),
+            line,
+            pad: popup_title_inset(frame, theme),
+            rows,
+        }
+    }
 }
 
 // ========================================================================
@@ -1758,29 +1856,33 @@ fn draw_hints(frame: &mut Frame, view: &SessionView, line: Rect, keys: HintKeys,
 }
 
 /// Draws `menu`, the action menu, hung from `row`, the selected row, inside
-/// `area`; where its box and entries were drawn.
+/// `area`, measured in `units`; where its box and entries were drawn. Its
+/// filter line is on the cell grid, as a prompt line is; its entries are
+/// labels.
 fn draw_menu(
     frame: &mut Frame,
     menu: &MenuView,
-    row: Rect,
+    (row, units): (Rect, Units),
     area: Rect,
     theme: &Theme,
 ) -> (Rect, Vec<Rect>) {
     let metrics = frame.cell_metrics();
     let scale_factor = frame.scale_factor();
-    let padding = metrics.width.round();
+    let padding = units.pad;
+    let entry_line = units.label_line;
     let inset = Popup::inset(&theme.shape, scale_factor);
     let stroke = logical(SEPARATOR_STROKE, scale_factor);
     // The titles are labels, measured as they are drawn below.
     let widest = menu.actions.iter().map(|action| {
         let title = StyledText::plain(action.title.as_str(), LABEL_COLOR);
-        styled_label_cells(frame, theme, &title)
+        styled_label_width(frame, theme, &title).ceil()
     });
-    let filter = text::width(PROMPT) + text::width(&menu.filter) + 1;
-    let cols = widest.chain([filter]).max().unwrap_or(0).min(MENU_MAX_COLS);
-    let width = (cols as f32 * metrics.width + 2.0 * (padding + inset)).ceil();
-    let lines = 1 + menu.actions.len().max(1);
-    let height = lines as f32 * metrics.height + stroke + 2.0 * inset;
+    let filter = (text::width(PROMPT) + text::width(&menu.filter) + 1) as f32 * metrics.width;
+    let most = MENU_MAX_COLS as f32 * metrics.width;
+    let text_room = widest.fold(filter, f32::max).min(most);
+    let width = (text_room + 2.0 * (padding + inset)).ceil();
+    let entries_height = menu.actions.len().max(1) as f32 * entry_line;
+    let height = metrics.height + entries_height + stroke + 2.0 * inset;
     let anchor = Rect::new(row.x + 2.0 * padding, row.y, row.width, row.height);
     let popup = Popup::new(anchor, width, height, PopupSide::Below, area);
     let style = theme
@@ -1798,8 +1900,8 @@ fn draw_menu(
     frame.fill_rect_over_text(separator, theme.border);
     let mut entries = Vec::new();
     for (at, action) in menu.actions.iter().enumerate() {
-        let top = content.y + metrics.height + stroke + at as f32 * metrics.height;
-        let band = Rect::new(content.x, top, content.width, metrics.height);
+        let top = content.y + metrics.height + stroke + at as f32 * entry_line;
+        let band = Rect::new(content.x, top, content.width, entry_line);
         if at == menu.selected {
             frame.draw_box(
                 band,
@@ -1807,7 +1909,7 @@ fn draw_menu(
             );
         }
         let title = StyledText::plain(action.title.as_str(), LABEL_COLOR).with_ellipsis();
-        let clip = Rect::new(text_x, top, text_width, metrics.height);
+        let clip = Rect::new(text_x, top, text_width, entry_line);
         draw_styled_label(frame, theme, &title, Point::new(text_x, top), clip);
         entries.push(band);
     }
@@ -1821,32 +1923,44 @@ fn default_key(act: PickerAct) -> Option<Key> {
         .and_then(|spec| parse_key(spec).ok())
 }
 
-/// The cells a picker hung from an anchor takes: its widest row's label,
-/// description, and hint, its heading and count (labels in `theme`'s
-/// label font, measured as they are drawn), or its prompt.
-fn anchored_cols(frame: &Frame, theme: &Theme, view: &SessionView, has_icons: bool) -> usize {
-    let icon = usize::from(has_icons) * ICON_CELLS;
+/// How wide the text of a picker hung from an anchor is, measured in
+/// `units`: its widest row's label, description, and hint in the rows'
+/// font, its heading and count in `theme`'s label font, or its prompt, as
+/// each is drawn.
+fn anchored_width(
+    frame: &Frame,
+    theme: &Theme,
+    units: Units,
+    view: &SessionView,
+    has_icons: bool,
+) -> f32 {
+    let measure = |font, text: &str| {
+        styled_label_width_in(frame, font, &StyledText::plain(text, QUIET_COLOR)).ceil()
+    };
+    let row_text = |text: &str| measure(units.rows, text);
+    let icon = match has_icons {
+        true => icon_rect(0.0, 0.0, units.line).width + units.icon_gap,
+        false => 0.0,
+    };
     let rows = view.rows.iter().map(|shown| {
         let row = &shown.row;
         let description = match row.description.is_empty() {
-            true => 0,
-            false => DESCRIPTION_GAP_CELLS + text::width(&row.description),
+            true => 0.0,
+            false => row_text(DESCRIPTION_GAP) + row_text(&row.description),
         };
         let hint = match row.hint.is_empty() {
-            true => 0,
-            false => HINT_GAP_CELLS + text::width(&row.hint),
+            true => 0.0,
+            false => units.gap + row_text(&row.hint),
         };
-        let line = icon + text::width(&row.label) + description + hint;
-        line.max(icon + text::width(&row.detail))
+        let line = icon + row_text(&row.label) + description + hint;
+        line.max(icon + row_text(&row.detail))
     });
-    let label =
-        |text: String| styled_label_cells(frame, theme, &StyledText::plain(text, QUIET_COLOR));
+    let label = |text: &str| measure(theme.label_font, text);
     // The widest count it can show: every match, the last of them at.
-    let count = label(format!("{0}/{0}", view.total));
-    let header = label(view.title.clone()) + HINT_GAP_CELLS + count;
-    rows.chain([header, text::width(PROMPT) + 1])
-        .max()
-        .unwrap_or(0)
+    let count = label(&format!("{0}/{0}", view.total));
+    let header = label(&view.title) + units.pad + count;
+    let prompt = (text::width(PROMPT) + 1) as f32 * units.col;
+    rows.chain([header, prompt]).fold(0.0, f32::max)
 }
 
 /// How far a row's text sits into its band: the shape's row padding, in
@@ -1918,9 +2032,14 @@ fn visible_rows_in_height(
 }
 
 /// How wide the label and each column of the rows on screen in `view`
-/// are drawn, so they line up: each as wide as its widest, at most
-/// [`COLUMN_SHARE`] of `room`; `None` while no row has columns.
-fn column_widths(frame: &Frame, theme: &Theme, view: &SessionView, room: f32) -> Option<Vec<f32>> {
+/// are drawn in `font`, so they line up: each as wide as its widest, at
+/// most [`COLUMN_SHARE`] of `room`; `None` while no row has columns.
+fn column_widths(
+    frame: &Frame,
+    font: LabelFont,
+    view: &SessionView,
+    room: f32,
+) -> Option<Vec<f32>> {
     let count = view
         .rows
         .iter()
@@ -1930,7 +2049,7 @@ fn column_widths(frame: &Frame, theme: &Theme, view: &SessionView, room: f32) ->
     let most = (room * COLUMN_SHARE).round();
     let width = |text: &str| {
         let text = StyledText::plain(text, LABEL_COLOR);
-        styled_label_width(frame, theme, &text).ceil().min(most)
+        styled_label_width_in(frame, font, &text).ceil().min(most)
     };
     let mut widths = vec![0.0_f32; count + 1];
     for shown in &view.rows {
@@ -2018,6 +2137,7 @@ mod tests {
     use super::*;
     use crate::app::offscreen;
     use crate::base::key::parse_key_sequence;
+    use crate::base::theme::POPUP_TITLE_INSET_X;
     use crate::input::event::ButtonInput;
     use crate::testing::{TestWindow, drawn_text};
     use crate::widgets::picker::{Action, Feed, MatchOn, Matching, Resume, Source};
@@ -2063,6 +2183,43 @@ mod tests {
         }
     }
 
+    /// [`Rows`] of source code, set on the cell grid.
+    struct CodeRows(Rows);
+
+    impl Source<u64> for CodeRows {
+        fn id(&self) -> &'static str {
+            self.0.id()
+        }
+
+        fn title(&self) -> String {
+            self.0.title()
+        }
+
+        fn matching(&self) -> Matching {
+            self.0.matching()
+        }
+
+        fn resume(&self) -> Resume {
+            self.0.resume()
+        }
+
+        fn row_font(&self) -> Option<LabelFont> {
+            Some(LabelFont::Cells)
+        }
+
+        fn feed(&mut self, query: &str) -> Feed {
+            self.0.feed(query)
+        }
+
+        fn actions(&self, row: RowKey) -> Vec<Action> {
+            self.0.actions(row)
+        }
+
+        fn run(&mut self, action: ActionId, row: RowKey, query: &str) -> Option<u64> {
+            self.0.run(action, row, query)
+        }
+    }
+
     /// The view of a picker over rows labelled `labels`, keyed by their
     /// places, its rows taken in.
     fn view(labels: &[&str]) -> Picker<u64> {
@@ -2094,16 +2251,18 @@ mod tests {
             Row::new(RowKey(0), "a").with_columns(["long project", "x"]),
             Row::new(RowKey(1), "longer label").with_columns(["p"]),
         ]);
-        let widths = column_widths(&frame, &theme, &pick.picker.view(), 800.0).expect("columns");
+        let widths =
+            column_widths(&frame, theme.label_font, &pick.picker.view(), 800.0).expect("columns");
         assert_eq!(
             widths,
             [width("longer label"), width("long project"), width("x")]
         );
-        let narrow = column_widths(&frame, &theme, &pick.picker.view(), 50.0).expect("columns");
+        let narrow =
+            column_widths(&frame, theme.label_font, &pick.picker.view(), 50.0).expect("columns");
         assert!(narrow.iter().all(|width| *width <= 20.0), "{narrow:?}");
         let plain = picked(vec![Row::new(RowKey(0), "a")]);
         assert_eq!(
-            column_widths(&frame, &theme, &plain.picker.view(), 800.0),
+            column_widths(&frame, theme.label_font, &plain.picker.view(), 800.0),
             None
         );
     }
@@ -2411,6 +2570,58 @@ mod tests {
         assert!(
             pick.icon_column(&view),
             "the column kept, so banana does not jump left"
+        );
+    }
+
+    #[test]
+    fn test_rows_take_their_own_font_and_the_heading_its_inset_in_the_labels() {
+        let segment = |frame: &Frame, text: &str| {
+            frame
+                .overlay
+                .text()
+                .iter()
+                .find(|segment| segment.runs.iter().any(|run| run.text.contains(text)))
+                .cloned()
+                .expect("drawn")
+        };
+        let mut frame = offscreen::plain_frame(800, 600);
+        let mut pick = view(&["fn main"]);
+        draw(&mut pick, &mut frame);
+        assert!(
+            segment(&frame, "fn main").wrap.is_some(),
+            "a label, as the theme's"
+        );
+        let strip = pick.layout.clone().expect("drawn").heading;
+        let inset = segment(&frame, "Rows").origin.x - strip.x;
+        assert_eq!(
+            inset,
+            logical(POPUP_TITLE_INSET_X, 1.0),
+            "pixels, not a cell"
+        );
+        let mut frame = offscreen::plain_frame(800, 600);
+        let rows = vec![Row::new(RowKey(0), "fn main")];
+        let source = Box::new(CodeRows(Rows(rows)));
+        let mut code = Picker::new(PickerSession::synchronous(source, PickerMemory::default()));
+        code.about_to_wait(&mut TestWindow::new(800, 600).cx());
+        draw(&mut code, &mut frame);
+        assert!(
+            segment(&frame, "fn main").wrap.is_none(),
+            "on the cell grid"
+        );
+        assert!(
+            segment(&frame, "Rows").wrap.is_some(),
+            "the heading stays a label"
+        );
+        let mut frame = offscreen::plain_frame(800, 600);
+        let mut grid = view(&["fn main"]);
+        let bounds = frame.bounds();
+        grid.draw(&mut frame, bounds, &Theme::dark().with_grid_look());
+        let strip = grid.layout.clone().expect("drawn").heading;
+        let inset = segment(&frame, "Rows").origin.x - strip.x;
+        assert_eq!(
+            inset,
+            frame.cell_metrics().width.round(),
+            "a cell on the grid"
         );
     }
 

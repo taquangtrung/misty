@@ -29,7 +29,7 @@ use super::super::app::widget::Widget;
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
-use super::super::base::theme::{POPUP_TITLE_SCALE, Theme, ThemeToken};
+use super::super::base::theme::{POPUP_TITLE_INSET_X, POPUP_TITLE_SCALE, Theme, ThemeToken};
 use super::super::render::layout::Align;
 use super::super::widgets::close_button::{CloseButton, CloseButtonResponse};
 use super::controls::{Callback, call};
@@ -52,20 +52,19 @@ const DEFAULT_SIZE: (f32, f32) = (480.0, 360.0);
 /// pixels.
 const DEFAULT_MIN_SIZE: (f32, f32) = (160.0, 96.0);
 
-/// The blank cells left and right of the header's title.
-const TITLE_INSET_CELLS: f32 = 1.0;
+/// The room around a non-resizable header row, in logical pixels: above
+/// and below it, matching a picker's header height alongside
+/// [`CloseButton`], and at its sides, so the close button stands as far
+/// from the right edge as from the top.
+const HEADER_PAD: f32 = 2.0;
 
-/// Vertical padding above and below a non-resizable header row, in logical
-/// pixels, matching a picker's header height alongside [`CloseButton`].
-const HEADER_PAD_Y: f32 = 2.0;
+/// The width of the header's close button, in logical pixels.
+const CLOSE_WIDTH: f32 = 28.0;
 
-/// The width of the header's close button, in cell columns.
-const CLOSE_CELLS: f32 = 3.0;
-
-/// The blank rows above and below the footer, and the cell columns
-/// between its parts.
-const FOOTER_ROWS: f32 = 0.5;
-const FOOTER_GAP_CELLS: f32 = 1.0;
+/// The room above and below the footer, and between its parts, in logical
+/// pixels.
+const FOOTER_PAD_Y: f32 = 8.0;
+const FOOTER_GAP: f32 = 8.0;
 
 /// How far Alt and an arrow move a panel, or Alt+Shift and an arrow its
 /// edge, in logical pixels.
@@ -231,14 +230,13 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
             title,
         } = panel;
         let (width, height) = place.map_or(size, |place| (place.width, place.height));
-        let title = Element::from(text(title).emphasized().scale(POPUP_TITLE_SCALE)).grow(1.0);
+        let title = Element::from(text(title).emphasized().scale(POPUP_TITLE_SCALE))
+            .padding_px(POPUP_TITLE_INSET_X, 0.0)
+            .grow(1.0);
         let close = on_close.map(|on_close| {
-            Element::new(Kind::Control(Box::new(Close { on_close })))
-                .width(Extent::Cells(CLOSE_CELLS))
+            Element::new(Kind::Control(Box::new(Close { on_close }))).width(Extent::Px(CLOSE_WIDTH))
         });
-        let header = row([title].into_iter().chain(close))
-            .align(Align::Center)
-            .padding(TITLE_INSET_CELLS, 0.0);
+        let header = row([title].into_iter().chain(close)).align(Align::Center);
         let resizable = on_place.is_some();
         let edge = Extent::Px(EDGE);
         let header = match resizable {
@@ -255,13 +253,13 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
                     &on_place,
                 )
             }
-            false => header.padding_px(0.0, HEADER_PAD_Y),
+            false => header.padding_px(HEADER_PAD, HEADER_PAD),
         };
         let footer = (footer.is_some() || !actions.is_empty()).then(|| {
             let start = footer.unwrap_or_else(|| column(Vec::new()));
             row([start.grow(1.0)].into_iter().chain(actions))
-                .gap(Space::Cells(FOOTER_GAP_CELLS))
-                .padding(TITLE_INSET_CELLS, FOOTER_ROWS)
+                .gap(Space::Px(FOOTER_GAP))
+                .padding_px(POPUP_TITLE_INSET_X, FOOTER_PAD_Y)
         });
         let line = header_line.then(divider);
         let inside = [header]

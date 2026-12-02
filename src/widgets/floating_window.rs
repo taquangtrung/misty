@@ -37,7 +37,7 @@ use super::super::base::theme::{
 use super::super::input::event::{ButtonInput, Input, PointerButton};
 use super::super::render::icon::{Icon, logical};
 use super::super::render::paragraph::Paragraph;
-use super::popup::{fill_popup_header, popup_close_rect};
+use super::popup::{fill_popup_header, popup_close_rect, popup_title_inset};
 
 // ========================================================================
 // Constants
@@ -49,9 +49,6 @@ const MOVE_STEP: f32 = 16.0;
 /// The gap between a snapped panel and the area's edges, in logical
 /// pixels.
 const SNAP_MARGIN: f32 = 8.0;
-
-/// The blank cells left of the header's title.
-const TITLE_INSET_CELLS: f32 = 1.0;
 
 /// The close cross's size, in logical pixels.
 const CLOSE_ICON_SIZE: f32 = 8.0;
@@ -434,7 +431,6 @@ impl Widget for FloatingWindow {
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) -> Rect {
         let scale_factor = frame.scale_factor();
         let scale = scale_factor as f32;
-        let metrics = frame.cell_metrics();
         let rect = self.place(area, scale);
         let title = Paragraph::new().with(
             Span::new(
@@ -461,7 +457,7 @@ impl Widget for FloatingWindow {
         let line = logical(CLOSE_STROKE, scale_factor);
         let close = self
             .closable
-            .then(|| popup_close_rect(strip, line, metrics.width, scale_factor));
+            .then(|| popup_close_rect(strip, line, scale_factor));
         frame.draw_box(
             rect,
             &theme
@@ -470,7 +466,7 @@ impl Widget for FloatingWindow {
         );
         fill_popup_header(frame, theme, strip);
         let inner_height = (strip.height - line).max(0.0);
-        let title_x = strip.x + (TITLE_INSET_CELLS * metrics.width).round();
+        let title_x = strip.x + popup_title_inset(frame, theme);
         let title_y = (strip.y + (inner_height - title_height) / 2.0).round();
         let title_end = close.map_or(strip.x + strip.width, |close| close.x);
         let title_room = Rect::new(

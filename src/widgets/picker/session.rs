@@ -14,6 +14,7 @@ use super::super::super::app::widget::Widget;
 use super::super::super::base::key::{Key, KeyCode, Mods};
 use super::super::super::base::list::scroll_to_show;
 use super::super::super::base::strings::Strings;
+use super::super::super::base::theme::LabelFont;
 use super::super::super::input::event::ImeInput;
 use super::super::super::platform::waker::Waker;
 use super::super::text_field::{TextField, TextFieldResponse};
@@ -364,6 +365,12 @@ impl<O, P> PickerSession<O, P> {
     /// The picker's name, what the app keeps its memory under.
     pub fn id(&self) -> &'static str {
         self.source.id()
+    }
+
+    /// The font the source sets its rows in, or `None` for the theme's
+    /// label font.
+    pub fn row_font(&self) -> Option<LabelFont> {
+        self.source.row_font()
     }
 
     /// The query field, for the picker's view to draw.

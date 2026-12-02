@@ -101,6 +101,10 @@ pub(crate) const POPUP_TITLE_SCALE: f32 = 1.0;
 /// title, in logical pixels.
 pub(crate) const POPUP_TITLE_PAD_Y: f32 = 6.0;
 
+/// The blank space left of a popup or floating header's title, and at the
+/// sides of a proportional picker's rows, in logical pixels.
+pub(crate) const POPUP_TITLE_INSET_X: f32 = 10.0;
+
 // ========================================================================
 // Data Structures
 // ========================================================================
