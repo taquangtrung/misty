@@ -55,7 +55,7 @@ use super::super::super::render::image::IconSet;
 use super::super::super::render::paragraph::Paragraph;
 use super::super::command::CommandRegistry;
 use super::super::label::{draw_styled_label, label_width, styled_label_cells, styled_label_width};
-use super::super::popup::{Popup, PopupSide, draw_backdrop, popup_close_rect};
+use super::super::popup::{Popup, PopupSide, draw_backdrop, fill_popup_header, popup_close_rect};
 use super::super::text_field::TextFieldResponse;
 use super::super::tooltip::Tooltip;
 use super::{
@@ -1041,6 +1041,7 @@ impl<O, P> Picker<O, P> {
         let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
         let line = logical(SEPARATOR_STROKE, scale_factor);
+        fill_popup_header(frame, theme, strip);
         frame.fill_rect(
             Rect::new(strip.x, strip.y + strip.height - line, strip.width, line),
             theme.border,

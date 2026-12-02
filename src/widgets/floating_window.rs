@@ -37,7 +37,7 @@ use super::super::base::theme::{
 use super::super::input::event::{ButtonInput, Input, PointerButton};
 use super::super::render::icon::{Icon, logical};
 use super::super::render::paragraph::Paragraph;
-use super::popup::popup_close_rect;
+use super::popup::{fill_popup_header, popup_close_rect};
 
 // ========================================================================
 // Constants
@@ -437,9 +437,12 @@ impl Widget for FloatingWindow {
         let metrics = frame.cell_metrics();
         let rect = self.place(area, scale);
         let title = Paragraph::new().with(
-            Span::new(self.title.as_str(), TextColor::Token(ThemeToken::Foreground))
-                .emphasized(theme.emphasis)
-                .size(TextSize::Scale(POPUP_TITLE_SCALE)),
+            Span::new(
+                self.title.as_str(),
+                TextColor::Token(ThemeToken::Foreground),
+            )
+            .emphasized(theme.emphasis)
+            .size(TextSize::Scale(POPUP_TITLE_SCALE)),
         );
         let title_width = frame.paragraph_width(&title).ceil() + 1.0;
         let title_height = frame.measure_paragraph(&title, title_width);
@@ -465,11 +468,17 @@ impl Widget for FloatingWindow {
                 .shape
                 .floating_box(theme.raised, theme.border, scale_factor),
         );
+        fill_popup_header(frame, theme, strip);
         let inner_height = (strip.height - line).max(0.0);
         let title_x = strip.x + (TITLE_INSET_CELLS * metrics.width).round();
         let title_y = (strip.y + (inner_height - title_height) / 2.0).round();
         let title_end = close.map_or(strip.x + strip.width, |close| close.x);
-        let title_room = Rect::new(strip.x, strip.y, (title_end - strip.x).max(0.0), inner_height);
+        let title_room = Rect::new(
+            strip.x,
+            strip.y,
+            (title_end - strip.x).max(0.0),
+            inner_height,
+        );
         frame.clipped(title_room, |frame| {
             frame.draw_paragraph(
                 &title,

@@ -34,8 +34,12 @@ const CLOSE_MAX_CELLS: f32 = 3.0;
 const CLOSE_ICON_SIZE: f32 = 8.0;
 const CLOSE_STROKE: f32 = 1.0;
 
-/// How much of the border color a popup's header strip mixes into the
-/// raised color, setting it a little apart from the body below.
+/// The thickness of the line under a popup's header, in logical pixels, as
+/// a picker's.
+const HEADER_LINE: f32 = 1.0;
+
+/// How much of the border color a filled popup header mixes into the raised
+/// color, setting it a little apart from the body below.
 const HEADER_BORDER_SHARE: f32 = 0.4;
 
 /// A popup header's height as a multiple of the cell height.
@@ -240,15 +244,46 @@ pub fn draw_backdrop(frame: &mut Frame, area: Rect, theme: &Theme) {
     frame.overlay(|frame| frame.fill_rect(area, backdrop));
 }
 
-/// Draws `strip` as a popup's header titled `title`, as a dialog or a
-/// picker heads itself: the raised color a little toward the border color,
-/// the title as styled (a dialog's in bold, a picker's with its error
-/// after it) in the theme's label font, centered when that font is
-/// proportional and a cell in from the start on the cell grid, cut where
-/// it does not fit, with an ellipsis when it asks for one. A popup free to
-/// size its header gives the strip [`Popup::header_height`] at
-/// [`Popup::header_strip`], from one side of the box to the other; the
-/// strip's top corners are rounded as the box's are.
+/// Fills `strip`, a popup's header, a little toward the border color where
+/// the theme asks for it ([`Theme::filled_headers`]), its top corners
+/// rounded as the box's are; draws nothing where it does not. Every popup
+/// header draws it first, so one setting changes them all.
+pub fn fill_popup_header(frame: &mut Frame, theme: &Theme, strip: Rect) {
+    if !theme.filled_headers {
+        return;
+    }
+    let fill = theme.raised.mix(theme.border, HEADER_BORDER_SHARE);
+    let scale_factor = frame.scale_factor();
+    // The box's corners inside its border, which the strip's top follows.
+    let radius = (f32::from(theme.shape.corner_radius) * scale_factor as f32).round()
+        - theme.shape.border(scale_factor);
+    match radius > 0.0 {
+        true => {
+            // Rounded at all four corners a radius taller, then the raised
+            // body painted back over its rounded bottom.
+            let rounded = Rect::new(strip.x, strip.y, strip.width, strip.height + radius);
+            let style = BoxStyle {
+                corner_radius: radius,
+                ..theme.shape.highlight(fill, scale_factor)
+            };
+            frame.draw_box(rounded, &style);
+            let under = Rect::new(strip.x, strip.y + strip.height, strip.width, radius);
+            frame.fill_rect(under, theme.raised);
+        }
+        false => frame.fill_rect(strip, fill),
+    }
+}
+
+/// Draws `strip` as a popup's header titled `title`, as a picker and a
+/// gallery head themselves: on the box's own color, or filled where the
+/// theme asks ([`fill_popup_header`]), a line in the border color along its
+/// bottom, the title as styled (a dialog's in bold,
+/// a picker's with its error after it) in the theme's label font, centered
+/// above the line when that font is proportional and a cell in from the
+/// start on the cell grid, cut where it does not fit, with an ellipsis when
+/// it asks for one. A popup free to size its header gives the strip
+/// [`Popup::header_height`] at [`Popup::header_strip`], from one side of the
+/// box to the other.
 pub fn draw_popup_header(frame: &mut Frame, theme: &Theme, strip: Rect, title: &StyledText) {
     let metrics = frame.cell_metrics();
     let inset = metrics.width.round();
@@ -265,28 +300,12 @@ pub fn draw_popup_header(frame: &mut Frame, theme: &Theme, strip: Rect, title: &
             (room.x + (room.width - width) / 2.0).round()
         }
     };
-    let top = (strip.y + (strip.height - metrics.height) / 2.0).round();
-    let fill = theme.raised.mix(theme.border, HEADER_BORDER_SHARE);
-    let scale_factor = frame.scale_factor();
-    // The box's corners inside its border, which the strip's top follows.
-    let radius = (f32::from(theme.shape.corner_radius) * scale_factor as f32).round()
-        - theme.shape.border(scale_factor);
+    let line = logical(HEADER_LINE, frame.scale_factor());
+    let top = (strip.y + (strip.height - line - metrics.height) / 2.0).round();
+    let under = Rect::new(strip.x, strip.y + strip.height - line, strip.width, line);
     frame.overlay(|frame| {
-        match radius > 0.0 {
-            true => {
-                // Rounded at all four corners a radius taller, then the
-                // raised body painted back over its rounded bottom.
-                let rounded = Rect::new(strip.x, strip.y, strip.width, strip.height + radius);
-                let style = BoxStyle {
-                    corner_radius: radius,
-                    ..theme.shape.highlight(fill, scale_factor)
-                };
-                frame.draw_box(rounded, &style);
-                let under = Rect::new(strip.x, strip.y + strip.height, strip.width, radius);
-                frame.fill_rect(under, theme.raised);
-            }
-            false => frame.fill_rect(strip, fill),
-        }
+        fill_popup_header(frame, theme, strip);
+        frame.fill_rect(under, theme.border);
         draw_styled_label(frame, theme, title, Point::new(x, top), room);
     });
 }
@@ -340,6 +359,39 @@ mod tests {
         assert_eq!(
             popup.header_strip(&borderless, 2.0, 30.0),
             Rect::new(100.0, 50.0, 300.0, 30.0)
+        );
+    }
+
+    #[test]
+    fn test_a_popup_header_is_unfilled_with_a_line_along_its_bottom() {
+        let theme = Theme::dark();
+        let mut frame = offscreen::plain_frame(800, 600);
+        let strip = Rect::new(100.0, 50.0, 300.0, 30.0);
+        let title = StyledText::plain("Buffers", TextColor::Token(ThemeToken::Foreground));
+        draw_popup_header(&mut frame, &theme, strip, &title);
+        let quads: Vec<_> = frame.overlay.quads().collect();
+        assert_eq!(quads.len(), 1, "the line alone, no fill: {quads:?}");
+        assert_eq!(quads[0].color, Rgba::from(theme.border));
+        assert_eq!(quads[0].rect, Rect::new(100.0, 79.0, 300.0, 1.0));
+    }
+
+    #[test]
+    fn test_a_theme_asking_for_it_fills_the_header() {
+        let theme = Theme {
+            filled_headers: true,
+            ..Theme::dark().with_grid_look()
+        };
+        let mut frame = offscreen::plain_frame(800, 600);
+        let strip = Rect::new(100.0, 50.0, 300.0, 30.0);
+        let title = StyledText::plain("Buffers", TextColor::Token(ThemeToken::Foreground));
+        draw_popup_header(&mut frame, &theme, strip, &title);
+        let fill = Rgba::from(theme.raised.mix(theme.border, HEADER_BORDER_SHARE));
+        assert!(
+            frame
+                .overlay
+                .quads()
+                .any(|quad| quad.color == fill && quad.rect == strip),
+            "the strip filled"
         );
     }
 

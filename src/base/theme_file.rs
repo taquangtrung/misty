@@ -51,6 +51,9 @@ const LABEL_FONT: &str = "label-font";
 /// The node naming how controls and bars stress words.
 const EMPHASIS: &str = "emphasis";
 
+/// The node saying whether popup headers are filled.
+const FILLED_HEADERS: &str = "filled-headers";
+
 /// The node holding the words widgets show.
 const STRINGS: &str = "strings";
 
@@ -117,6 +120,10 @@ pub enum ThemeFileError {
     /// carries the node's path.
     #[error("{0}: expected a quoted value")]
     MissingValue(String),
+    /// A node that takes `#true` or `#false` has something else; carries the
+    /// node's path.
+    #[error("{0}: expected #true or #false")]
+    NotABool(String),
     /// A size in a `shape` block is missing, not a whole number, or out of
     /// its range.
     #[error("{path}: expected a whole number of pixels from {min} to {max}")]
@@ -231,6 +238,13 @@ impl Theme {
     /// emphasis "regular"
     /// ```
     ///
+    /// `filled-headers` fills popup headers a little toward the border color
+    /// ([`Theme::filled_headers`]); without it they sit on the box's color:
+    ///
+    /// ```kdl
+    /// filled-headers #true
+    /// ```
+    ///
     /// A `shape` block sets the [`Shape`] of the theme's boxes, in whole
     /// logical pixels. It may start from a built-in shape, `"grid"` (square
     /// and flat) or `"modern"` (rounded, with a shadow under floating boxes),
@@ -288,6 +302,7 @@ impl Theme {
                 SHAPE => apply_shape(&mut theme.shape, node)?,
                 LABEL_FONT => theme.label_font = label_font(node)?,
                 EMPHASIS => theme.emphasis = emphasis(node)?,
+                FILLED_HEADERS => theme.filled_headers = bool_value(node, FILLED_HEADERS)?,
                 STRINGS => apply_strings(&mut theme.strings, node)?,
                 other => return Err(ThemeFileError::UnknownNode(other.to_owned())),
             }
@@ -557,6 +572,14 @@ fn string_value(node: &KdlNode, path: &str) -> Result<String, ThemeFileError> {
         .ok_or_else(|| ThemeFileError::MissingValue(path.to_owned()))
 }
 
+/// `node`'s first value as `#true` or `#false`.
+fn bool_value(node: &KdlNode, path: &str) -> Result<bool, ThemeFileError> {
+    node.entries()
+        .first()
+        .and_then(|entry| entry.value().as_bool())
+        .ok_or_else(|| ThemeFileError::NotABool(path.to_owned()))
+}
+
 /// `node`'s first value as a color.
 fn color_value(node: &KdlNode, path: &str) -> Result<Rgb, ThemeFileError> {
     parse_color(&string_value(node, path)?, path)
@@ -753,6 +776,15 @@ mod tests {
         assert_eq!(shadow.color, Rgba::new(0, 0, 0, 0x80), "its alpha is kept");
         assert_eq!(shadow.blur, ShapeShadow::SOFT.blur);
         assert_eq!(theme.shape.corner_radius, 0, "still square");
+    }
+
+    #[test]
+    fn test_filled_headers_is_off_by_default_and_a_file_turns_it_on() {
+        assert!(!Theme::dark().filled_headers && !Theme::light().filled_headers);
+        let theme = Theme::from_kdl("filled-headers #true").expect("reads");
+        assert!(theme.filled_headers);
+        let wrong = Theme::from_kdl("filled-headers \"yes\"");
+        assert!(matches!(wrong, Err(ThemeFileError::NotABool(path)) if path == "filled-headers"));
     }
 
     #[test]

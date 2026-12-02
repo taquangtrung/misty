@@ -134,6 +134,11 @@ pub struct Theme {
     pub background_alpha: u8,
     /// Window borders and the lines between panes.
     pub border: Rgb,
+    /// Whether a popup's header (a picker's, a transient's, a floating
+    /// panel's) is filled a little toward the border color. Off in the
+    /// built-in themes: the header sits on the box's own color, a line under
+    /// it. See [`fill_popup_header`](crate::widgets::fill_popup_header).
+    pub filled_headers: bool,
     /// The font menus, buttons, and bars set their labels in: the cell
     /// grid's monospace font, or the proportional one.
     pub label_font: LabelFont,
@@ -419,6 +424,7 @@ impl Theme {
             danger: Rgb::new(0xd2, 0x0f, 0x39),
             data: Rgb::new(0xa6, 0xe3, 0xa1),
             emphasis: Emphasis::Bold,
+            filled_headers: false,
             foreground: DARK_FOREGROUND,
             hover: Rgb::new(0x31, 0x32, 0x44),
             match_text: Rgb::new(0x89, 0xb4, 0xfa),
@@ -461,6 +467,7 @@ impl Theme {
             danger: Rgb::new(0xd2, 0x0f, 0x39),
             data: Rgb::new(0x40, 0xa0, 0x2b),
             emphasis: Emphasis::Bold,
+            filled_headers: false,
             foreground: LIGHT_FOREGROUND,
             hover: Rgb::new(0xcc, 0xd0, 0xda),
             match_text: Rgb::new(0x1e, 0x66, 0xf5),
