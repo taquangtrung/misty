@@ -526,6 +526,14 @@ impl<O, P> Picker<O, P> {
         self.picker.field().cursor_area()
     }
 
+    /// The picker's box in the last frame, in physical pixels: for an app
+    /// keeping what the picker covers in sight around it, as one docked
+    /// over a pane's foot does the place it previews. `None` before the
+    /// first frame.
+    pub fn drawn_area(&self) -> Option<Rect> {
+        self.layout.as_ref().map(|layout| layout.popup)
+    }
+
     /// Describes the picker as last drawn to screen readers as `id`: a
     /// dialog named by its title, holding the rows on screen as a list,
     /// each named by its label, the selected one selected, and clickable
@@ -2637,6 +2645,16 @@ mod tests {
             frame.cell_metrics().width.round(),
             "a cell on the grid"
         );
+    }
+
+    #[test]
+    fn test_the_drawn_area_is_the_box_once_drawn() {
+        let mut pick = view(&["apple"]);
+        assert_eq!(pick.drawn_area(), None, "nothing before the first frame");
+        let mut frame = offscreen::plain_frame(800, 600);
+        draw(&mut pick, &mut frame);
+        let popup = pick.layout.clone().expect("drawn").popup;
+        assert_eq!(pick.drawn_area(), Some(popup));
     }
 
     #[test]
