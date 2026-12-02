@@ -55,9 +55,6 @@ const MAX_SOURCE_CELLS: usize = 12;
 /// Maximum corner radius of the completion popup, in logical pixels.
 const POPUP_CORNER_RADIUS: u16 = 2;
 
-/// Maximum vertical padding above and below each row, in logical pixels.
-const ROW_PADDING: u16 = 2;
-
 /// Share of the foreground mixed into the popup background for a hovered
 /// row's subtle highlight.
 const HOVER_FILL_SHARE: f32 = 0.06;
@@ -305,7 +302,7 @@ fn popup_shape(theme: &Theme) -> Shape {
     Shape {
         corner_radius: theme.shape.corner_radius.min(POPUP_CORNER_RADIUS),
         highlight_inset: 0,
-        row_padding: theme.shape.row_padding.min(ROW_PADDING),
+        row_padding: theme.shape.code_row_padding(),
         ..theme.shape
     }
 }

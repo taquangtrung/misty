@@ -814,10 +814,11 @@ impl<O, P> Picker<O, P> {
             true => natural_list + 1 + PANEL_COLS,
             false => natural_list,
         };
-        let slot = row_slot(units.line, theme, scale_factor);
-        let row_height = view.rows.first().map_or(slot, |shown| {
-            row_height(&shown.row, units.line, theme, scale_factor)
-        });
+        let slot = row_slot(units);
+        let row_height = view
+            .rows
+            .first()
+            .map_or(slot, |shown| row_height(&shown.row, units));
         // As many rows as fill the lines every picker shows, so a picker of
         // taller rows is no taller; one hung from an anchor as many as all
         // its rows, up to that, so filtering never shrinks it.
@@ -1243,14 +1244,14 @@ impl<O, P> Picker<O, P> {
         let mut top = rows.y;
         let mut last_section: Option<&str> = None;
         for (at, shown) in view.rows.iter().enumerate() {
-            let height = row_height(&shown.row, units.line, theme, scale_factor);
+            let height = row_height(&shown.row, units);
             let section = shown
                 .row
                 .section
                 .as_deref()
                 .filter(|name| last_section != Some(*name));
             let heading_h = match section {
-                Some(_) => section_heading_height(units.line, theme, scale_factor, top == rows.y),
+                Some(_) => section_heading_height(units, scale_factor, top == rows.y),
                 None => 0.0,
             };
             if top + heading_h + height > rows.y + rows.height {
@@ -1261,7 +1262,7 @@ impl<O, P> Picker<O, P> {
                     true => 0.0,
                     false => logical(SECTION_TOP_GAP, scale_factor),
                 };
-                let label_y = top + gap + row_pad(theme, scale_factor);
+                let label_y = top + gap + units.row_pad;
                 let heading =
                     StyledText::from(Span::new(name, LABEL_COLOR).emphasized(theme.emphasis));
                 let line = Rect::new(
@@ -1310,7 +1311,7 @@ impl<O, P> Picker<O, P> {
         let scale_factor = frame.scale_factor();
         // The text sits the shape's row padding into the band, the detail
         // right under the label.
-        let top = band.y + row_pad(theme, scale_factor);
+        let top = band.y + units.row_pad;
         // In from the band's sides past its highlight, so the icon and the
         // hint sit inside the lit band.
         let side = (2.0 * f32::from(theme.shape.highlight_inset) * scale_factor as f32).round();
@@ -1513,9 +1514,7 @@ impl<O, P> Widget for Picker<O, P> {
         let row_lines = view.rows.first().map_or(1, |shown| shown.row.lines());
         let rows_height = geometry.rows as f32 * geometry.row_height;
         let visible_rows = match view.rows.iter().any(|shown| shown.row.section.is_some()) {
-            true => {
-                visible_rows_in_height(&view, rows_height, units.line, theme, scale_factor).max(1)
-            }
+            true => visible_rows_in_height(&view, rows_height, units, scale_factor).max(1),
             false => geometry.rows,
         };
         self.lines = visible_rows * row_lines;
@@ -1698,6 +1697,9 @@ struct Units {
     label_line: f32,
     /// A line of the rows' text.
     line: f32,
+    /// The room above and below a row's text: the shape's row padding, held
+    /// close for rows of code.
+    row_pad: f32,
     /// The room at each side of the list and the action menu, and between
     /// the heading's parts.
     pad: f32,
@@ -1730,6 +1732,10 @@ impl Units {
             LabelFont::Proportional => frame.ui_line_height(),
         };
         let line = line_in(rows);
+        let row_padding = match rows {
+            LabelFont::Cells => theme.shape.code_row_padding(),
+            LabelFont::Proportional => theme.shape.row_padding,
+        };
         let (gap, button, icon_gap) = match rows {
             LabelFont::Cells => (
                 (GAP_CELLS * cell.width).round(),
@@ -1750,6 +1756,7 @@ impl Units {
             label_line: line_in(theme.label_font),
             line,
             pad: popup_title_inset(frame, theme),
+            row_pad: (f32::from(row_padding) * scale_factor as f32).round(),
             rows,
         }
     }
@@ -1969,53 +1976,47 @@ fn row_pad(theme: &Theme, scale_factor: f64) -> f32 {
     (f32::from(theme.shape.row_padding) * scale_factor as f32).round()
 }
 
-/// The height each line of the rows takes in lines `line` pixels high: the
-/// line with the shape's row padding above and below.
-fn row_slot(line: f32, theme: &Theme, scale_factor: f64) -> f32 {
-    line + 2.0 * row_pad(theme, scale_factor)
+/// The height each line of the rows measured in `units` takes: the line
+/// with the rows' padding above and below.
+fn row_slot(units: Units) -> f32 {
+    units.line + 2.0 * units.row_pad
 }
 
-/// How tall `row` is in lines `line` pixels high: a slot for its label,
-/// and a smaller line right under it for its detail.
-fn row_height(row: &Row, line: f32, theme: &Theme, scale_factor: f64) -> f32 {
-    let slot = row_slot(line, theme, scale_factor);
+/// How tall `row` is measured in `units`: a slot for its label, and a
+/// smaller line right under it for its detail.
+fn row_height(row: &Row, units: Units) -> f32 {
+    let slot = row_slot(units);
     match row.detail.is_empty() {
         true => slot,
-        false => slot + detail_height(line),
+        false => slot + detail_height(units.line),
     }
 }
 
-/// How tall a section heading band is in lines `line` pixels high, with a
+/// How tall a section heading band of rows measured in `units` is, with a
 /// small top gap above later sections.
-fn section_heading_height(line: f32, theme: &Theme, scale_factor: f64, first: bool) -> f32 {
+fn section_heading_height(units: Units, scale_factor: f64, first: bool) -> f32 {
     let gap = match first {
         true => 0.0,
         false => logical(SECTION_TOP_GAP, scale_factor),
     };
-    gap + row_slot(line, theme, scale_factor)
+    gap + row_slot(units)
 }
 
 /// How many data rows in `view` fit inside `room` pixels when section
 /// headings are drawn above each section's first visible row.
-fn visible_rows_in_height(
-    view: &SessionView,
-    room: f32,
-    line: f32,
-    theme: &Theme,
-    scale_factor: f64,
-) -> usize {
+fn visible_rows_in_height(view: &SessionView, room: f32, units: Units, scale_factor: f64) -> usize {
     let mut used = 0.0;
     let mut last_section: Option<&str> = None;
     let mut count = 0;
     for shown in &view.rows {
-        let height = row_height(&shown.row, line, theme, scale_factor);
+        let height = row_height(&shown.row, units);
         let section = shown
             .row
             .section
             .as_deref()
             .filter(|name| last_section != Some(*name));
         let heading_h = match section {
-            Some(_) => section_heading_height(line, theme, scale_factor, used == 0.0),
+            Some(_) => section_heading_height(units, scale_factor, used == 0.0),
             None => 0.0,
         };
         if used + heading_h + height > room {
@@ -2457,13 +2458,25 @@ mod tests {
         let padding = f32::from(modern.shape.row_padding);
         assert_eq!(row_height(&modern), line + 2.0 * padding);
         assert_eq!(row_height(&Theme::dark().with_grid_look()), line);
+        let rows = vec![Row::new(RowKey(0), "fn main() {}")];
+        let source = Box::new(CodeRows(Rows(rows)));
+        let mut code = Picker::new(PickerSession::synchronous(source, PickerMemory::default()));
+        code.about_to_wait(&mut TestWindow::new(800, 600).cx());
+        let bounds = frame.bounds();
+        code.draw(&mut frame, bounds, &modern);
+        let tight = f32::from(modern.shape.code_row_padding());
+        assert!(tight < padding, "code sits closer than labels");
+        assert_eq!(
+            code.layout.clone().expect("drawn").rows[0].height,
+            line + 2.0 * tight
+        );
     }
 
     #[test]
     fn test_a_detail_sits_close_under_its_label_and_as_many_rows_fill_the_same_box() {
         let mut frame = offscreen::plain_frame(800, 600);
         let theme = Theme::dark();
-        let slot = row_slot(frame.cell_metrics().height, &theme, 1.0);
+        let slot = row_slot(Units::new(&frame, &theme, theme.label_font));
         let mut drawn = |rows: Vec<Row>| {
             let picker = PickerSession::synchronous(Box::new(Rows(rows)), PickerMemory::default());
             let mut pick = Picker::new(picker);
@@ -2497,7 +2510,7 @@ mod tests {
     #[test]
     fn test_a_picker_given_a_window_share_takes_it_in_the_middle_grown_to_a_whole_row() {
         let mut frame = offscreen::plain_frame(800, 600);
-        let slot = row_slot(frame.cell_metrics().height, &Theme::dark(), 1.0);
+        let slot = row_slot(Units::new(&frame, &Theme::dark(), LabelFont::Proportional));
         let mut pick = view(&["apple", "banana"]).with_window_share(0.7, 0.6);
         draw(&mut pick, &mut frame);
         let popup = popup(&pick);
@@ -2766,7 +2779,7 @@ mod tests {
         );
         draw(&mut pick, &mut frame);
         let resized = popup(&pick);
-        let slot = row_slot(frame.cell_metrics().height, &Theme::dark(), 1.0);
+        let slot = row_slot(Units::new(&frame, &Theme::dark(), LabelFont::Proportional));
         let asked = moved_box.height + 60.0;
         assert_eq!(resized.width, moved_box.width + 40.0);
         assert!(
