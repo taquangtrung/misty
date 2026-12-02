@@ -98,7 +98,7 @@ const BACKDROP_ALPHA: u8 = 140;
 pub(crate) const POPUP_TITLE_SCALE: f32 = 1.0;
 
 /// The most room above and below a row of source code, in logical pixels.
-const CODE_ROW_PADDING: u16 = 1;
+const CODE_ROW_PADDING: u16 = 2;
 
 /// Minimum vertical padding above and below a popup or floating header's
 /// title, in logical pixels.
@@ -648,7 +648,7 @@ impl Shape {
 
     /// The room above and below a row of source code (a picker's lines, an
     /// outline's entries, a completion's matches), in logical pixels: the
-    /// row padding held to a pixel, so a list of code sits about as close
+    /// row padding held to two pixels, so a list of code sits about as close
     /// as the editor's lines do.
     pub fn code_row_padding(&self) -> u16 {
         self.row_padding.min(CODE_ROW_PADDING)
