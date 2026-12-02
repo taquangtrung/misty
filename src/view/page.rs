@@ -1033,17 +1033,6 @@ pub fn keycap<'a, A: 'static>(label: impl Into<Cow<'a, str>>) -> Element<'a, A> 
         .padding_px(CHIP_PADDING_PX, 0.0)
 }
 
-/// [`keycap`] in the proportional UI font, for a page whose every word is
-/// in it.
-pub fn proportional_keycap<'a, A: 'static>(label: impl Into<Cow<'a, str>>) -> Element<'a, A> {
-    row([ui(label).into()])
-        .width(Extent::Auto)
-        .background(ThemeToken::Raised)
-        .border(ThemeToken::Border)
-        .corners(Corners::Control)
-        .padding_px(CHIP_PADDING_PX, 0.0)
-}
-
 /// A line across its column in the border color, between the parts of a
 /// page or the items of a card.
 pub fn divider<'a, A: 'static>() -> Element<'a, A> {

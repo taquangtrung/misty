@@ -135,8 +135,7 @@ pub use gallery::{Gallery, gallery};
 pub use lazy::{LazyColumn, LazySource, lazy_column};
 pub use page::{
     FilledPage, Item, Page, ScrollingPage, Section, SectionHeader, badge, divider, grid, item,
-    keycap, page, proportional_keycap, section, section_header, sidebar, untitled_page,
-    vertical_divider,
+    keycap, page, section, section_header, sidebar, untitled_page, vertical_divider,
 };
 pub use pick::{Picker, picker};
 pub use popups::{
