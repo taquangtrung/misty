@@ -84,6 +84,8 @@ pub struct Floating<'a, A> {
     body: Element<'a, A>,
     /// The app's elements at its footer's left, if any.
     footer: Option<Element<'a, A>>,
+    /// Whether a line sets its header off from its body.
+    header_line: bool,
     /// The smallest it is resized to, in logical pixels.
     min_size: (f32, f32),
     /// What its close button runs, if it has one.
@@ -182,6 +184,16 @@ impl<'a, A> Floating<'a, A> {
         self
     }
 
+    /// The panel with no line under its header: for a body that starts
+    /// with a bordered field (a gallery's filter), whose border sets the
+    /// header off already.
+    pub fn without_header_line(self) -> Self {
+        Self {
+            header_line: false,
+            ..self
+        }
+    }
+
     /// The panel with `element` at its footer's left, taking the room the
     /// actions leave: a field, a note.
     pub fn footer(self, element: impl Into<Element<'a, A>>) -> Self {
@@ -209,6 +221,7 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
             actions,
             body,
             footer,
+            header_line,
             min_size,
             on_close,
             on_place,
@@ -250,8 +263,11 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
                 .gap(Space::Cells(FOOTER_GAP_CELLS))
                 .padding(TITLE_INSET_CELLS, FOOTER_ROWS)
         });
-        let inside = [header, divider(), body.grow(1.0)]
+        let line = header_line.then(divider);
+        let inside = [header]
             .into_iter()
+            .chain(line)
+            .chain([body.grow(1.0)])
             .chain(footer.into_iter().flat_map(|footer| [divider(), footer]));
         let boxed = match resizable {
             true => {
@@ -453,6 +469,7 @@ pub fn floating<'a, A>(title: &'a str, body: impl Into<Element<'a, A>>) -> Float
         min_size: DEFAULT_MIN_SIZE,
         actions: Vec::new(),
         footer: None,
+        header_line: true,
         on_close: None,
         on_place: None,
         place: None,

@@ -976,10 +976,7 @@ impl Control for TextField {
     /// One row, plus the frame when it has one, whatever the width.
     fn measure(&self, _width: f32, cx: &MeasureCx) -> f32 {
         match self.framed {
-            true => {
-                let frame = logical(BORDER, cx.scale_factor) + logical(PADDING_Y, cx.scale_factor);
-                (cx.cell.height + 2.0 * frame).round()
-            }
+            true => framed_height(cx.cell.height, cx.scale_factor),
             false => cx.cell.height,
         }
     }
@@ -1215,10 +1212,18 @@ fn paste(line: &mut LineEdit, clipboard: &mut SystemClipboard) -> Edit {
     }
 }
 
+/// How tall a framed field is for text `line` pixels high on a display
+/// scaled by `scale_factor`: the line, its border and padding above and
+/// below. A box drawn as a field (a picker's query) takes it too.
+pub(crate) fn framed_height(line: f32, scale_factor: f64) -> f32 {
+    let frame = logical(BORDER, scale_factor) + logical(PADDING_Y, scale_factor);
+    (line + 2.0 * frame).round()
+}
+
 /// Draws a field's frame filling `area`: the background and a border,
 /// accent while `focused`. Returns the room inside it for the text, the
 /// border and a blank cell in from each side, the whole height.
-pub(super) fn draw_frame(frame: &mut Frame, area: Rect, focused: bool, theme: &Theme) -> Rect {
+pub(crate) fn draw_frame(frame: &mut Frame, area: Rect, focused: bool, theme: &Theme) -> Rect {
     let scale_factor = frame.scale_factor();
     let border = logical(BORDER, scale_factor);
     let color = match focused {

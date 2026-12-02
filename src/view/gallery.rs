@@ -193,8 +193,14 @@ impl<'a, A: 'static, S: TileSource + ?Sized> From<Gallery<'a, A, S>> for Overlay
             on_close,
             title,
         } = gallery;
+        // A filter field's border sets the header off, as a picker's does.
+        let filtered = body.query.is_some();
         let body = Element::new(Kind::Control(Box::new(body))).order(-1);
         let panel = floating(title, body).share(SHARE.0, SHARE.1);
+        let panel = match filtered {
+            true => panel.without_header_line(),
+            false => panel,
+        };
         let panel = match on_close {
             Some(on_close) => panel.on_close(move |app: &mut A| on_close(app, ())),
             None => panel,
@@ -644,6 +650,31 @@ mod tests {
             tiles: Agents(7),
         };
         TreeWindow::new(probe, "t", 800, 600)
+    }
+
+    #[test]
+    fn test_a_filter_field_takes_the_place_of_the_line_under_the_header() {
+        // A line across the whole panel: the one under its header.
+        let header_line = |window: &TreeWindow<Probe>| {
+            let border = crate::base::color::Rgba::from(window.app().theme.border);
+            let frame = window.frame();
+            let panel = frame
+                .overlay
+                .quads()
+                .find(|quad| quad.border.is_some())
+                .map(|quad| quad.rect)
+                .expect("the panel");
+            let crossing = frame
+                .overlay
+                .quads()
+                .any(|quad| quad.color == border && quad.rect.width == panel.width);
+            crossing
+        };
+        assert!(header_line(&window(None)), "without a field, the line");
+        assert!(
+            !header_line(&window(Some(""))),
+            "the field's border instead"
+        );
     }
 
     /// The bounds of the grid of tiles the window describes.

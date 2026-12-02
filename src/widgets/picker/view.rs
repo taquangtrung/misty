@@ -38,7 +38,6 @@ use super::super::super::app::control::MeasureCx;
 use super::super::super::app::focus::FocusId;
 use super::super::super::app::frame::Frame;
 use super::super::super::app::widget::{Response, Widget};
-use super::super::super::base::box_style::{Border, BoxStyle};
 use super::super::super::base::color::{Rgb, Rgba};
 use super::super::super::base::geometry::{Point, Rect};
 use super::super::super::base::key::{Key, parse_key};
@@ -56,7 +55,7 @@ use super::super::super::render::paragraph::Paragraph;
 use super::super::command::CommandRegistry;
 use super::super::label::{draw_styled_label, label_width, styled_label_cells, styled_label_width};
 use super::super::popup::{Popup, PopupSide, draw_backdrop, fill_popup_header, popup_close_rect};
-use super::super::text_field::TextFieldResponse;
+use super::super::text_field::{TextFieldResponse, draw_frame, framed_height};
 use super::super::tooltip::Tooltip;
 use super::{
     ActionId, Field, FixedSource, MenuView, PickerAct, PickerMemory, PickerSession, PreviewKind,
@@ -130,10 +129,6 @@ const PROMPT: &str = "> ";
 /// What stands between two of the hints line's keys.
 const HINT_SEPARATOR: &str = " · ";
 
-/// A boxed query's height ([`QueryStyle::Field`]) as a multiple of the
-/// line height, room for the box around the text.
-const FIELD_QUERY_RATIO: f32 = 1.5;
-
 /// The room between a boxed query and the line under it, as a multiple of
 /// the line height, so the box does not sit on the rows.
 const FIELD_GAP_RATIO: f32 = 0.25;
@@ -141,16 +136,6 @@ const FIELD_GAP_RATIO: f32 = 0.25;
 /// The room above a boxed query past what it shares evenly with the line
 /// under it, in logical pixels, so the box stands clear of the heading.
 const FIELD_TOP: f32 = 2.0;
-
-/// How much of the background a boxed query's well mixes into the raised
-/// color, setting it a little in from the picker around it.
-const FIELD_WELL_SHARE: f32 = 0.6;
-
-/// How far a boxed query's text sits in from the box's side, in cells.
-const FIELD_INSET_CELLS: f32 = 0.7;
-
-/// The thickness of a boxed query's border, in logical pixels.
-const FIELD_BORDER: f32 = 1.0;
 
 /// The thickness of the lines between the picker's parts, in logical
 /// pixels.
@@ -988,7 +973,7 @@ impl<O, P> Picker<O, P> {
         match self.query_style {
             QueryStyle::Prompt => line,
             QueryStyle::Field => {
-                (line * FIELD_QUERY_RATIO).round()
+                framed_height(line, scale_factor)
                     + field_gap(line)
                     + logical(FIELD_TOP, scale_factor)
             }
@@ -1042,10 +1027,14 @@ impl<O, P> Picker<O, P> {
         let scale_factor = frame.scale_factor();
         let line = logical(SEPARATOR_STROKE, scale_factor);
         fill_popup_header(frame, theme, strip);
-        frame.fill_rect(
-            Rect::new(strip.x, strip.y + strip.height - line, strip.width, line),
-            theme.border,
-        );
+        // A boxed query under an unfilled heading sets it off with its own
+        // border; a prompt line, or a filled heading, takes the line.
+        if self.query_style == QueryStyle::Prompt || theme.filled_headers {
+            frame.fill_rect(
+                Rect::new(strip.x, strip.y + strip.height - line, strip.width, line),
+                theme.border,
+            );
+        }
         if let Some(close) = close {
             if self.hovered_close {
                 frame.draw_box(close, &theme.shape.highlight(theme.hover, scale_factor));
@@ -1115,16 +1104,13 @@ impl<O, P> Picker<O, P> {
                 // Centered between the heading's strip and the line under
                 // the query, the room above and below it even, then moved
                 // down by the extra room above it: a pixel the two cannot
-                // share goes to the box.
+                // share goes below the box, which is a field's height.
                 let scale_factor = frame.scale_factor();
                 let extra = logical(FIELD_TOP, scale_factor);
                 let above = (top - (strip.y + strip.height)).max(0.0);
                 let room = above + field_gap(metrics.height);
                 let side = (room / 2.0).floor();
-                let height = self.query_height(metrics.height, scale_factor)
-                    - field_gap(metrics.height)
-                    - extra
-                    + (room - 2.0 * side);
+                let height = framed_height(metrics.height, scale_factor);
                 let well_top = top - above + side + extra;
                 // As far in from the picker's border at the sides as from
                 // the heading above it: the rows' highlight band, widened
@@ -1146,20 +1132,12 @@ impl<O, P> Picker<O, P> {
                     (band.width + 2.0 * widen).max(0.0),
                     height,
                 );
-                let style = BoxStyle {
-                    border: Some(Border {
-                        color: Rgba::from(theme.accent),
-                        width: logical(FIELD_BORDER, scale_factor),
-                    }),
-                    fill: Rgba::from(theme.raised.mix(theme.background, FIELD_WELL_SHARE)),
-                    ..theme.shape.highlight(theme.raised, scale_factor)
-                };
-                frame.draw_box(well, &style);
-                let inset = (FIELD_INSET_CELLS * metrics.width).round();
+                // Drawn as a misty text field is, as a gallery's filter is.
+                let room = draw_frame(frame, well, true, theme);
                 Rect::new(
-                    well.x + inset,
+                    room.x,
                     (well.y + (height - metrics.height) / 2.0).round(),
-                    (well.width - 2.0 * inset).max(0.0),
+                    room.width,
                     metrics.height,
                 )
             }
@@ -2241,6 +2219,52 @@ mod tests {
     }
 
     #[test]
+    fn test_a_boxed_query_is_a_field_s_height_and_takes_the_line_under_the_heading_only_if_filled()
+    {
+        // The line along the heading's bottom, if drawn: as wide as the strip.
+        let heading_line = |style: QueryStyle, filled: bool| {
+            let theme = Theme {
+                filled_headers: filled,
+                ..Theme::dark()
+            };
+            let mut frame = offscreen::plain_frame(800, 600);
+            let mut pick = view(&["apple", "banana"]).with_query_style(style);
+            let bounds = frame.bounds();
+            pick.draw(&mut frame, bounds, &theme);
+            let strip = pick.layout.clone().expect("drawn").heading;
+            let border = Rgba::from(theme.border);
+            let line = frame.overlay.quads().any(|quad| {
+                quad.color == border
+                    && quad.rect.width == strip.width
+                    && quad.rect.y + quad.rect.height == strip.y + strip.height
+            });
+            (line, frame)
+        };
+        assert!(
+            !heading_line(QueryStyle::Field, false).0,
+            "the box's border sets it off"
+        );
+        assert!(
+            heading_line(QueryStyle::Prompt, false).0,
+            "a prompt line takes it"
+        );
+        assert!(
+            heading_line(QueryStyle::Field, true).0,
+            "a filled heading takes it"
+        );
+
+        let (_, frame) = heading_line(QueryStyle::Field, false);
+        let accent = Rgba::from(Theme::dark().accent);
+        let field = frame
+            .overlay
+            .quads()
+            .find(|quad| quad.border.is_some_and(|border| border.color == accent))
+            .expect("the query's box");
+        let height = framed_height(frame.cell_metrics().height, frame.scale_factor());
+        assert_eq!(field.rect.height, height, "a text field's height");
+    }
+
+    #[test]
     fn test_a_boxed_query_lowers_the_rows_by_its_box_and_gap_and_they_still_take_clicks() {
         let mut frame = offscreen::plain_frame(800, 600);
         let line = frame.cell_metrics().height;
@@ -2254,7 +2278,7 @@ mod tests {
         let (prompt, _, _) = rows_below(QueryStyle::Prompt);
         let (field, mut pick, banana) = rows_below(QueryStyle::Field);
         let top = logical(FIELD_TOP, frame.scale_factor());
-        let boxed = (line * FIELD_QUERY_RATIO).round() + field_gap(line) + top;
+        let boxed = framed_height(line, frame.scale_factor()) + field_gap(line) + top;
         assert_eq!(field - prompt, boxed - line);
         let on_banana = press(banana.x + 4.0, banana.y + 4.0);
         assert_eq!(send(&mut pick, &[on_banana]), [Reply::Run(10)]);
