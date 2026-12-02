@@ -134,7 +134,7 @@ pub use menu::{Menu, MenuEntry, MenuItem, MenuResponse};
 pub use names_field::{NamesField, NamesFieldProps, NamesFieldResponse};
 pub use number_range::NumberRange;
 pub use picker::{Picker, PickerPlacement, PickerTick, QueryStyle, command_palette};
-pub use popup::{Popup, PopupSide, draw_backdrop, draw_popup_header};
+pub use popup::{Popup, PopupSide, draw_backdrop, draw_popup_close, draw_popup_header};
 pub use progress::{ProgressBar, ProgressProps};
 pub use radio::{RadioGroup, RadioGroupProps, RadioGroupResponse};
 pub use rich_text::{

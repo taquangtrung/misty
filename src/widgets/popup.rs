@@ -11,7 +11,7 @@ use super::super::base::geometry::{Point, Rect};
 use super::super::base::styled::StyledText;
 use super::super::base::theme::{LabelFont, Shape, Theme};
 use super::super::render::font::CellMetrics;
-use super::super::render::icon::logical;
+use super::super::render::icon::{Icon, logical};
 use super::label::{draw_styled_label, styled_label_width};
 
 // ========================================================================
@@ -28,6 +28,11 @@ const CLOSE_PAD_Y: f32 = 2.0;
 
 /// Maximum width and height of a popup header's close button, in cell columns.
 const CLOSE_MAX_CELLS: f32 = 3.0;
+
+/// The close cross's size and the thickness of its strokes, in logical
+/// pixels, as a picker's and a floating panel's are drawn.
+const CLOSE_ICON_SIZE: f32 = 8.0;
+const CLOSE_STROKE: f32 = 1.0;
 
 /// How much of the border color a popup's header strip mixes into the
 /// raised color, setting it a little apart from the body below.
@@ -205,6 +210,26 @@ pub(crate) fn popup_close_rect(
     Rect::new(x, y, side, side)
 }
 
+/// Draws the close button of a popup header drawn in `strip` by
+/// [`draw_popup_header`], as a picker's and a floating panel's: a cross a
+/// cell in from the strip's right end, on the hover light while `hovered`.
+/// Returns where it is, for the app to light it under the pointer and close
+/// the popup when it is pressed.
+pub fn draw_popup_close(frame: &mut Frame, theme: &Theme, strip: Rect, hovered: bool) -> Rect {
+    let scale_factor = frame.scale_factor();
+    let line = logical(CLOSE_STROKE, scale_factor);
+    let close = popup_close_rect(strip, line, frame.cell_metrics().width, scale_factor);
+    frame.overlay(|frame| {
+        if hovered {
+            frame.draw_box(close, &theme.shape.highlight(theme.hover, scale_factor));
+        }
+        for stroke in Icon::Close.strokes(close, CLOSE_ICON_SIZE, CLOSE_STROKE, scale_factor) {
+            frame.fill_rect_over_text(stroke, theme.foreground);
+        }
+    });
+    close
+}
+
 /// Dims `area` behind a modal (a dialog, the settings page, a centered
 /// quick pick, or a modal the app draws itself): the theme's background at
 /// its [`Theme::backdrop_alpha`], drawn in the frame's overlay so it
@@ -280,6 +305,26 @@ mod tests {
     use crate::base::theme::ThemeToken;
 
     const WINDOW: Rect = Rect::new(0.0, 0.0, 800.0, 600.0);
+
+    #[test]
+    fn test_the_close_button_sits_at_the_strip_s_right_end_lit_only_when_hovered() {
+        let theme = Theme::dark();
+        let strip = Rect::new(100.0, 50.0, 300.0, 30.0);
+        let lit = |hovered| {
+            let mut frame = offscreen::plain_frame(800, 600);
+            let close = draw_popup_close(&mut frame, &theme, strip, hovered);
+            let hover = Rgba::from(theme.hover);
+            let drawn = frame.overlay.quads().any(|quad| quad.color == hover);
+            (close, drawn)
+        };
+        let (close, drawn) = lit(false);
+        assert!(!drawn, "no light at rest");
+        assert!(
+            close.x > strip.x + strip.width / 2.0 && close.x + close.width <= strip.x + strip.width
+        );
+        assert!(close.y >= strip.y && close.y + close.height <= strip.y + strip.height);
+        assert!(lit(true).1, "lit under the pointer");
+    }
 
     #[test]
     fn test_a_header_strip_spans_the_box_inside_its_border() {
