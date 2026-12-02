@@ -60,6 +60,8 @@ pub(super) struct MatchReply {
     pub matched: usize,
     /// The rows asked for, with their highlights.
     pub rows: Vec<Shown>,
+    /// Match indices where each section begins; empty when unsectioned.
+    pub section_starts: Vec<usize>,
     /// Where the row being tracked is among the matches, when it matches.
     pub tracked: Option<usize>,
     /// How many rows there are in all.
@@ -177,6 +179,7 @@ struct Candidate {
     prepared: Prepared,
     rank: u64,
     row: Row,
+    section: usize,
 }
 
 /// One match: the candidate's index, and its score. Where it matched is
@@ -215,6 +218,8 @@ struct Engine {
     query: Query,
     /// Whether any row has a rank by use, so ranks must be sorted by.
     ranked: bool,
+    /// Distinct section headings in first-seen order; empty when unsectioned.
+    sections: Vec<String>,
     /// Whether the rows are kept as they came, matched by their source.
     unscored: bool,
 }
@@ -429,6 +434,7 @@ impl Worker {
                 generation: self.generation,
                 matched,
                 rows,
+                section_starts: self.engine.section_starts(),
                 total: self.engine.candidates.len() + usize::from(self.engine.pinned.is_some()),
                 tracked: tracked.map(|(at, _)| at),
                 working: !self.engine.complete,
@@ -498,6 +504,7 @@ impl Engine {
             pinned: None,
             query: Query::parse(""),
             ranked: false,
+            sections: Vec::new(),
             unscored: false,
         }
     }
@@ -524,7 +531,7 @@ impl Engine {
         let Some(scored) = self.score_all(pool, stop) else {
             return;
         };
-        self.hits = match self.ranked {
+        self.hits = match self.ranked || !self.sections.is_empty() {
             true => self.order(scored),
             false => scored,
         };
@@ -612,10 +619,12 @@ impl Engine {
             }
             let rank = ranks.get(at).copied().unwrap_or_default();
             self.ranked |= rank > 0;
+            let section = self.section_index(row.section.as_deref());
             self.candidates.push(Candidate {
                 prepared: prepare(&row, self.on),
                 rank,
                 row,
+                section,
             });
         }
         let fresh: Vec<Hit> = (start..self.candidates.len())
@@ -634,7 +643,22 @@ impl Engine {
         self.held.clear();
         self.hits.clear();
         self.ranked = false;
+        self.sections.clear();
         self.complete = true;
+    }
+
+    /// The order index for `section`, assigning a new one on first sight;
+    /// `usize::MAX` for unsectioned rows so they follow sectioned ones.
+    fn section_index(&mut self, section: Option<&str>) -> usize {
+        let Some(name) = section else {
+            return usize::MAX;
+        };
+        if let Some(at) = self.sections.iter().position(|existing| existing == name) {
+            return at;
+        }
+        let at = self.sections.len();
+        self.sections.push(name.to_string());
+        at
     }
 
     fn score(&self, at: usize) -> Option<Hit> {
@@ -642,12 +666,14 @@ impl Engine {
         Some(Hit { at, score })
     }
 
-    /// The order of matches: score first, then use, then arrival. Rows kept
-    /// unscored stay in arrival order.
-    fn key(&self, hit: &Hit) -> (Reverse<u8>, Reverse<u64>, usize) {
+    /// The order of matches: section first, then score, then use, then
+    /// arrival. Rows kept unscored stay in arrival order within their section.
+    fn key(&self, hit: &Hit) -> (usize, Reverse<u8>, Reverse<u64>, usize) {
+        let section = self.candidates[hit.at].section;
         match self.unscored {
-            true => (Reverse(0), Reverse(0), hit.at),
+            true => (section, Reverse(0), Reverse(0), hit.at),
             false => (
+                section,
                 Reverse(hit.score),
                 Reverse(self.candidates[hit.at].rank),
                 hit.at,
@@ -656,13 +682,13 @@ impl Engine {
     }
 
     /// `hits`, given in arrival order, in the order of matches: by bucket
-    /// when no row has a rank, in one pass that keeps arrival order within a
-    /// score, else by sorting.
+    /// when no row has a rank or section, in one pass that keeps arrival order
+    /// within a score, else by sorting.
     fn order(&self, hits: Vec<Hit>) -> Vec<Hit> {
-        if self.unscored {
+        if self.unscored && self.sections.is_empty() {
             return hits;
         }
-        if self.ranked {
+        if self.ranked || !self.sections.is_empty() {
             let mut hits = hits;
             hits.sort_by_key(|hit| self.key(hit));
             return hits;
@@ -747,6 +773,24 @@ impl Engine {
             .iter()
             .map(|hit| self.candidates[hit.at].row.clone())
             .collect()
+    }
+
+    /// Indices in `self.hits` where each section begins; empty when no
+    /// sections exist.
+    fn section_starts(&self) -> Vec<usize> {
+        if self.sections.is_empty() {
+            return Vec::new();
+        }
+        let mut starts = Vec::new();
+        let mut last: Option<usize> = None;
+        for (index, hit) in self.hits.iter().enumerate() {
+            let section = self.candidates[hit.at].section;
+            if last != Some(section) {
+                starts.push(index);
+                last = Some(section);
+            }
+        }
+        starts
     }
 }
 

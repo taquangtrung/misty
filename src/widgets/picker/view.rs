@@ -54,9 +54,7 @@ use super::super::super::render::icon::{Icon, logical};
 use super::super::super::render::image::IconSet;
 use super::super::super::render::paragraph::Paragraph;
 use super::super::command::CommandRegistry;
-use super::super::label::{
-    draw_styled_label, label_width, styled_label_cells, styled_label_width,
-};
+use super::super::label::{draw_styled_label, label_width, styled_label_cells, styled_label_width};
 use super::super::popup::{Popup, PopupSide, draw_backdrop, popup_close_rect};
 use super::super::text_field::TextFieldResponse;
 use super::super::tooltip::Tooltip;
@@ -163,6 +161,10 @@ const TITLE_INSET_CELLS: f32 = 1.0;
 
 /// The header close cross's size, in logical pixels.
 const CLOSE_ICON_SIZE: f32 = 8.0;
+
+/// Extra room above a later section's heading in the rows list, in logical
+/// pixels.
+const SECTION_TOP_GAP: f32 = 4.0;
 
 /// The color matched characters are drawn in: not the selection color, so
 /// they stay visible on the selected row.
@@ -1073,7 +1075,13 @@ impl<O, P> Picker<O, P> {
             inner_height,
         );
         let count = StyledText::plain(count_text, QUIET_COLOR);
-        draw_styled_label(frame, theme, &count, Point::new(count_x, count_y), count_room);
+        draw_styled_label(
+            frame,
+            theme,
+            &count,
+            Point::new(count_x, count_y),
+            count_room,
+        );
         let title = Self::heading_paragraph(view, theme);
         let title_width = frame.paragraph_width(&title).ceil() + 1.0;
         let title_height = frame.measure_paragraph(&title, title_width);
@@ -1220,20 +1228,51 @@ impl<O, P> Picker<O, P> {
         theme: &Theme,
     ) -> (Vec<Rect>, Vec<DrawnButton>) {
         let metrics = frame.cell_metrics();
+        let scale_factor = frame.scale_factor();
         let has_icons = self.icon_column(view);
         let widths = column_widths(frame, theme, view, rows.width);
+        let side = (2.0 * f32::from(theme.shape.highlight_inset) * scale_factor as f32).round();
         let mut bands = Vec::new();
         let mut buttons = Vec::new();
         let mut top = rows.y;
+        let mut last_section: Option<&str> = None;
         for (at, shown) in view.rows.iter().enumerate() {
-            let height = row_height(&shown.row, metrics.height, theme, frame.scale_factor());
-            if top + height > rows.y + rows.height {
+            let height = row_height(&shown.row, metrics.height, theme, scale_factor);
+            let section = shown
+                .row
+                .section
+                .as_deref()
+                .filter(|name| last_section != Some(*name));
+            let heading_h = match section {
+                Some(_) => {
+                    section_heading_height(metrics.height, theme, scale_factor, top == rows.y)
+                }
+                None => 0.0,
+            };
+            if top + heading_h + height > rows.y + rows.height {
                 break;
+            }
+            if let Some(name) = section {
+                let gap = match top == rows.y {
+                    true => 0.0,
+                    false => logical(SECTION_TOP_GAP, scale_factor),
+                };
+                let label_y = top + gap + row_pad(theme, scale_factor);
+                let heading =
+                    StyledText::from(Span::new(name, LABEL_COLOR).emphasized(theme.emphasis));
+                let line = Rect::new(
+                    rows.x + side,
+                    label_y,
+                    (rows.width - 2.0 * side).max(0.0),
+                    metrics.height,
+                );
+                draw_styled_label(frame, theme, &heading, Point::new(line.x, label_y), line);
+                top += heading_h;
+                last_section = Some(name);
             }
             let band = Rect::new(rows.x, top, rows.width, height);
             let lit = view.selected == Some(at);
             if lit {
-                let scale_factor = frame.scale_factor();
                 let style = theme.shape.highlight(theme.selected_row, scale_factor);
                 frame.draw_box(theme.shape.highlight_band(band, scale_factor), &style);
             }
@@ -1455,15 +1494,26 @@ impl<O, P> Widget for Picker<O, P> {
     /// the top of `area` over a dimmed backdrop across it, or hung from its
     /// anchor inside `area`.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
-        let view = self.picker.view();
+        let mut view = self.picker.view();
         self.icons_seen |= view.rows.iter().any(|shown| shown.row.icon.is_some());
         let geometry = self.geometry(frame, &view, area, theme);
-        // The session counts lines, each row the lines it takes.
-        let row_lines = view.rows.first().map_or(1, |shown| shown.row.lines());
-        self.lines = geometry.rows * row_lines;
-        self.picker.set_lines(self.lines);
         let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
+        // The session counts lines, each row the lines it takes. When section
+        // headings consume vertical room, cap the session's visible lines to
+        // the rows that actually fit so the selection stays scrolled in sight.
+        let row_lines = view.rows.first().map_or(1, |shown| shown.row.lines());
+        let rows_height = geometry.rows as f32 * geometry.row_height;
+        let visible_rows = match view.rows.iter().any(|shown| shown.row.section.is_some()) {
+            true => visible_rows_in_height(&view, rows_height, metrics.height, theme, scale_factor)
+                .max(1),
+            false => geometry.rows,
+        };
+        self.lines = visible_rows * row_lines;
+        self.picker.set_lines(self.lines);
+        if view.selected.is_some_and(|at| at >= visible_rows) {
+            view = self.picker.view();
+        }
         let stroke = logical(SEPARATOR_STROKE, scale_factor);
         if self.anchor.is_none() && self.placement == PickerPlacement::Window {
             draw_backdrop(frame, area, theme);
@@ -1676,10 +1726,7 @@ pub fn command_palette<M: Send + 'static>(
 
 /// `earlier` and what the tick after it took in, `later`, as one: the
 /// first outcome and rows saved, and the latest preview.
-fn merge_ticks<O, P>(
-    earlier: PickerTick<O, P>,
-    later: PickerTick<O, P>,
-) -> PickerTick<O, P> {
+fn merge_ticks<O, P>(earlier: PickerTick<O, P>, later: PickerTick<O, P>) -> PickerTick<O, P> {
     PickerTick {
         outcome: earlier.outcome.or(later.outcome),
         preview: later.preview.or(earlier.preview),
@@ -1706,9 +1753,11 @@ fn draw_hints(frame: &mut Frame, view: &SessionView, line: Rect, keys: HintKeys,
             | PickerAct::HistoryNext
             | PickerAct::HistoryPrevious
             | PickerAct::Next
+            | PickerAct::NextSection
             | PickerAct::PageDown
             | PickerAct::PageUp
-            | PickerAct::Previous => continue,
+            | PickerAct::Previous
+            | PickerAct::PreviousSection => continue,
         };
         if !hints.spans().is_empty() {
             hints.push(Span::new(HINT_SEPARATOR, QUIET_COLOR));
@@ -1841,6 +1890,52 @@ fn row_height(row: &Row, line: f32, theme: &Theme, scale_factor: f64) -> f32 {
         true => slot,
         false => slot + detail_height(line),
     }
+}
+
+/// How tall a section heading band is in lines `line` pixels high, with a
+/// small top gap above later sections.
+fn section_heading_height(line: f32, theme: &Theme, scale_factor: f64, first: bool) -> f32 {
+    let gap = match first {
+        true => 0.0,
+        false => logical(SECTION_TOP_GAP, scale_factor),
+    };
+    gap + row_slot(line, theme, scale_factor)
+}
+
+/// How many data rows in `view` fit inside `room` pixels when section
+/// headings are drawn above each section's first visible row.
+fn visible_rows_in_height(
+    view: &SessionView,
+    room: f32,
+    line: f32,
+    theme: &Theme,
+    scale_factor: f64,
+) -> usize {
+    let mut used = 0.0;
+    let mut last_section: Option<&str> = None;
+    let mut count = 0;
+    for shown in &view.rows {
+        let height = row_height(&shown.row, line, theme, scale_factor);
+        let section = shown
+            .row
+            .section
+            .as_deref()
+            .filter(|name| last_section != Some(*name));
+        let heading_h = match section {
+            Some(_) => section_heading_height(line, theme, scale_factor, used == 0.0),
+            None => 0.0,
+        };
+        if used + heading_h + height > room {
+            break;
+        }
+        if let Some(name) = section {
+            used += heading_h;
+            last_section = Some(name);
+        }
+        used += height;
+        count += 1;
+    }
+    count
 }
 
 /// How wide the label and each column of the rows on screen in `view`

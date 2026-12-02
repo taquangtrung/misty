@@ -111,6 +111,8 @@ pub struct PickerSession<O, P = ()> {
     recency: Recency,
     /// Whether the matched rows were asked for, to save them.
     saving: bool,
+    /// Match indices where each section begins; empty when unsectioned.
+    section_starts: Vec<usize>,
     /// The index among the matches of the selected row.
     selected: usize,
     /// The selected row's key, once it has been on screen.
@@ -346,6 +348,7 @@ impl<O, P> PickerSession<O, P> {
             previewed: None,
             recency: memory.recency,
             saving: false,
+            section_starts: Vec::new(),
             selected: 0,
             selected_key: None,
             shown: Vec::new(),
@@ -418,9 +421,11 @@ impl<O, P> PickerSession<O, P> {
             PickerAct::HistoryNext => self.step_history(false, now),
             PickerAct::HistoryPrevious => self.step_history(true, now),
             PickerAct::Next => self.move_selection(1),
+            PickerAct::NextSection => self.move_section(true),
             PickerAct::PageDown => self.move_selection(self.fit() as isize),
             PickerAct::PageUp => self.move_selection(-(self.fit() as isize)),
             PickerAct::Previous => self.move_selection(-1),
+            PickerAct::PreviousSection => self.move_section(false),
             PickerAct::Save => self.save(),
             PickerAct::TogglePanel => self.toggle_panel(now),
         }
@@ -812,6 +817,7 @@ impl<O, P> PickerSession<O, P> {
             None => {}
         }
         self.held = reply.first;
+        self.section_starts = reply.section_starts;
         self.shown = reply.rows;
         self.selected = self.selected.min(self.matched.saturating_sub(1));
         self.first = self.first.min(self.selected);
@@ -936,6 +942,26 @@ impl<O, P> PickerSession<O, P> {
         let last = self.matched - 1;
         let to = self.selected.saturating_add_signed(by).min(last);
         self.select(to);
+        Reply::Consumed
+    }
+
+    /// Jump to the first row of the next (or previous) section, wrapping
+    /// around at the ends.
+    fn move_section(&mut self, forward: bool) -> Reply<O> {
+        let count = self.section_starts.len();
+        if count <= 1 || self.matched == 0 {
+            return Reply::Consumed;
+        }
+        let current = self
+            .section_starts
+            .partition_point(|&start| start <= self.selected)
+            .saturating_sub(1);
+        let next = match forward {
+            true => (current + 1) % count,
+            false => (current + count - 1) % count,
+        };
+        let target = self.section_starts[next].min(self.matched - 1);
+        self.select(target);
         Reply::Consumed
     }
 
@@ -1076,6 +1102,8 @@ impl<O, P> PickerSession<O, P> {
             }
             PickerAct::HistoryNext
             | PickerAct::HistoryPrevious
+            | PickerAct::NextSection
+            | PickerAct::PreviousSection
             | PickerAct::Save
             | PickerAct::TogglePanel => Reply::Ignored,
         }

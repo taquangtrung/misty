@@ -35,6 +35,7 @@ pub(crate) mod harness;
 mod history;
 mod list;
 mod matcher;
+mod multi;
 mod query;
 mod row;
 mod session;
@@ -44,6 +45,7 @@ mod view;
 pub use act::PickerAct;
 pub use history::{History, Recency, Use};
 pub use list::FixedSource;
+pub use multi::MultiSource;
 pub use query::Query;
 pub use row::{Field, Highlights, MatchOn, Row, RowKey};
 pub use session::{

@@ -36,6 +36,9 @@ pub struct Row {
     pub key: RowKey,
     /// What the row is, drawn first.
     pub label: String,
+    /// Optional section heading grouping this row with neighboring rows of
+    /// the same section.
+    pub section: Option<String>,
 }
 
 /// What names a row to its source: the source keeps the typed data behind a
@@ -95,6 +98,7 @@ impl Row {
             icon: None,
             key,
             label: label.into(),
+            section: None,
         }
     }
 
@@ -140,6 +144,14 @@ impl Row {
     pub fn with_icon(self, icon: impl Into<String>) -> Self {
         Self {
             icon: Some(icon.into()),
+            ..self
+        }
+    }
+
+    /// The same row, grouped under the section heading `section`.
+    pub fn with_section(self, section: impl Into<String>) -> Self {
+        Self {
+            section: Some(section.into()),
             ..self
         }
     }

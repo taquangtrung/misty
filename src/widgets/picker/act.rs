@@ -11,13 +11,15 @@ use super::super::super::base::key::{Key, parse_key};
 // ========================================================================
 
 /// Every act, in the order a keymap lists them.
-const ALL: [PickerAct; 11] = [
+const ALL: [PickerAct; 13] = [
     PickerAct::Accept,
     PickerAct::ActionMenu,
     PickerAct::TogglePanel,
     PickerAct::Save,
     PickerAct::Next,
     PickerAct::Previous,
+    PickerAct::NextSection,
+    PickerAct::PreviousSection,
     PickerAct::PageDown,
     PickerAct::PageUp,
     PickerAct::HistoryPrevious,
@@ -45,12 +47,16 @@ pub enum PickerAct {
     HistoryPrevious,
     /// Select the next row.
     Next,
+    /// Jump to the first row of the next section.
+    NextSection,
     /// Move the selection a page down.
     PageDown,
     /// Move the selection a page up.
     PageUp,
     /// Select the previous row.
     Previous,
+    /// Jump to the first row of the previous section.
+    PreviousSection,
     /// Hand over the rows that match, to keep.
     Save,
     /// Show or hide the side panel.
@@ -77,9 +83,11 @@ impl PickerAct {
             Self::HistoryNext => &["M-n"],
             Self::HistoryPrevious => &["M-p"],
             Self::Next => &["C-n", "<down>"],
+            Self::NextSection => &["C-o", "M-]"],
             Self::PageDown => &["<pagedown>"],
             Self::PageUp => &["<pageup>"],
             Self::Previous => &["C-p", "<up>"],
+            Self::PreviousSection => &["C-S-o", "M-["],
             Self::Save => &["<f3>", "C-S-s"],
             Self::TogglePanel => &["<f6>"],
         }
