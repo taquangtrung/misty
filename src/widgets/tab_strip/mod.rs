@@ -31,9 +31,9 @@
 //! [`TabStrip::about_to_wait`] so it turns; in a strip of icons alone it
 //! takes the icon's place), and a dot there while it holds unsaved changes ([`TabStrip::set_modified`]), or one in the accent
 //! color while it waits on the user ([`TabStrip::set_attention`]), or a
-//! symbol with a count in its corner for a state of the app's own
-//! ([`TabStrip::set_badge`]); the pointer over the tab brings the close
-//! button back.
+//! symbol or a spinner of its own color, with a count in its corner, for a
+//! state of the app's own ([`TabStrip::set_badge`]); the pointer over the
+//! tab brings the close button back.
 //!
 //! A strip in a pane that does not have the focus, as one of several
 //! editor groups, says so with [`TabStrip::set_focused`]: its active tab
@@ -295,16 +295,27 @@ struct Tab {
 }
 
 /// A state of the app's own a tab shows in its close button's place: a
-/// symbol, with a count small in its corner when it counts two or more.
-/// Its name is what screen readers say of it.
+/// symbol, or a spinner in a color of its own, with a count small in its
+/// corner when it counts two or more. Its name is what screen readers say
+/// of it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TabBadge {
     /// How many it stands for, shown from two up.
     count: u32,
-    /// The symbol, tinted as it says.
-    icon: RowIcon,
+    /// What it draws.
+    mark: BadgeMark,
     /// What it means, in words.
     name: String,
+}
+
+/// What a [`TabBadge`] draws.
+#[derive(Clone, Debug, PartialEq)]
+enum BadgeMark {
+    /// A symbol, tinted as it says.
+    Icon(RowIcon),
+    /// A spinner in a theme color, for work under way apart from the
+    /// tab's own, which spins in the busy color.
+    Spinner(ThemeToken),
 }
 
 /// Names one tab of a [`TabStrip`] for as long as it is open. Ids are never
@@ -696,7 +707,9 @@ impl TabStrip {
     /// the accent dot show over it, and it over the dot of unsaved
     /// changes. Returns whether the tab exists.
     pub fn set_badge(&mut self, id: TabId, badge: Option<TabBadge>) -> bool {
-        self.update_tab(id, |tab| tab.badge = badge)
+        let found = self.update_tab(id, |tab| tab.badge = badge);
+        self.sync_spinner_epoch();
+        found
     }
 
     /// Says whether the strip's window has the focus: while it does not,
@@ -718,12 +731,23 @@ impl TabStrip {
     /// `false` when no tab has that id. Ask for a redraw after.
     pub fn set_busy(&mut self, id: TabId, busy: bool) -> bool {
         let found = self.update_tab(id, |tab| tab.busy = busy);
-        if self.tabs.iter().any(|tab| tab.busy) {
-            self.spinner_epoch.get_or_insert_with(Instant::now);
-        } else {
-            self.spinner_epoch = None;
-        }
+        self.sync_spinner_epoch();
         found
+    }
+
+    /// Start the spinners' clock while a tab is busy or its badge spins,
+    /// and stop it once none is.
+    fn sync_spinner_epoch(&mut self) {
+        let turning = self
+            .tabs
+            .iter()
+            .any(|tab| tab.busy || tab.badge.as_ref().is_some_and(TabBadge::spins));
+        match turning {
+            true => {
+                self.spinner_epoch.get_or_insert_with(Instant::now);
+            }
+            false => self.spinner_epoch = None,
+        }
     }
 
     /// Makes the tab `id` active and scrolls it into view; `false` when no
@@ -1001,7 +1025,13 @@ impl TabStrip {
             && !icon_only
             && !(is_hovered && show_close)
         {
-            return draw_badge(frame, theme, badge, slot.mark);
+            return draw_badge(
+                frame,
+                theme,
+                badge,
+                slot.mark,
+                self.spinner_epoch.map(|epoch| (epoch, slot.title_origin.y)),
+            );
         }
         // A strip that shows no close buttons made no room for one, nor
         // for the dot that stands in for it.
@@ -1776,9 +1806,24 @@ impl TabBadge {
     pub fn new(icon: RowIcon, name: impl Into<String>) -> Self {
         Self {
             count: 1,
-            icon,
+            mark: BadgeMark::Icon(icon),
             name: name.into(),
         }
+    }
+
+    /// A badge of a spinner in `color`, standing for `name`, counting one.
+    /// It turns as a busy tab's does ([`TabStrip::about_to_wait`]).
+    pub fn spinner(color: ThemeToken, name: impl Into<String>) -> Self {
+        Self {
+            count: 1,
+            mark: BadgeMark::Spinner(color),
+            name: name.into(),
+        }
+    }
+
+    /// Whether it turns.
+    fn spins(&self) -> bool {
+        matches!(self.mark, BadgeMark::Spinner(_))
     }
 
     /// This badge counting `count`, shown in its corner from two up.
@@ -1843,16 +1888,34 @@ fn draw_fade(frame: &mut Frame, body: Rect, color: Rgb, side: FadeSide) {
     }
 }
 
-/// Draws `badge` across `square`: its symbol, and from two up its count
-/// small in the lower right corner, the symbol drawn smaller at the top left
-/// to leave it room, `9+` past nine.
-fn draw_badge(frame: &mut Frame, theme: &Theme, badge: &TabBadge, square: Rect) {
-    if badge.count < 2 {
-        return draw_row_icon(frame, &badge.icon, square, theme);
+/// Draws `badge` across `square`: its symbol, or its spinner turning from
+/// `spinning`'s epoch on the title's line at its top, and from two up its
+/// count small in the lower right corner, the mark drawn smaller at the top
+/// left to leave it room, `9+` past nine.
+fn draw_badge(
+    frame: &mut Frame,
+    theme: &Theme,
+    badge: &TabBadge,
+    square: Rect,
+    spinning: Option<(Instant, f32)>,
+) {
+    let mark = match badge.count {
+        0 | 1 => square,
+        _ => {
+            let side = (square.width.min(square.height) * BADGE_ICON_SHARE).round();
+            Rect::new(square.x, square.y, side, side)
+        }
+    };
+    match (&badge.mark, spinning) {
+        (BadgeMark::Icon(icon), _) => draw_row_icon(frame, icon, mark, theme),
+        (BadgeMark::Spinner(color), Some((epoch, top))) => {
+            frame.draw_spinner(epoch, mark, top, theme.color(*color));
+        }
+        (BadgeMark::Spinner(_), None) => {}
     }
-    let side = (square.width.min(square.height) * BADGE_ICON_SHARE).round();
-    let icon = Rect::new(square.x, square.y, side, side);
-    draw_row_icon(frame, &badge.icon, icon, theme);
+    if badge.count < 2 {
+        return;
+    }
     let count = match badge.count {
         n if n > BADGE_COUNT_MAX => format!("{BADGE_COUNT_MAX}+"),
         n => n.to_string(),
@@ -2417,6 +2480,24 @@ mod tests {
         let update = frame.access.tree_update("t");
         let tab = find_node(&update, id.child(a.0)).expect("described");
         assert_eq!(tab.description(), Some("Two shells running"));
+    }
+
+    #[test]
+    fn test_a_spinning_badge_turns_until_it_is_taken_away() {
+        let mut window = crate::testing::TestWindow::new(600, 300);
+        let (mut strip, [a, _, _]) = strip();
+        let still = Some(square_badge(ThemeToken::Busy, 2));
+        strip.set_badge(a, still);
+        assert_eq!(
+            strip.about_to_wait(&mut window.cx()),
+            None,
+            "a symbol is still"
+        );
+        let spinner = TabBadge::spinner(ThemeToken::Muted, "Two shells running").with_count(2);
+        strip.set_badge(a, Some(spinner));
+        assert!(strip.about_to_wait(&mut window.cx()).is_some(), "it turns");
+        strip.set_badge(a, None);
+        assert_eq!(strip.about_to_wait(&mut window.cx()), None);
     }
 
     #[test]
