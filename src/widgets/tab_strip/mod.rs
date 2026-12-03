@@ -2013,8 +2013,8 @@ fn draw_counted_spinner(
     let left = (area.x + (area.width - width) / 2.0).round();
     let spinner = Rect::new(left, area.y, line.width, area.height);
     frame.draw_spinner(epoch, spinner, top, theme.color(color));
-    // Small, at the bottom of the spinner's line.
-    let y = (top + line.height - small.height).round();
+    // Small, standing on the line's baseline, as the title's letters do.
+    let y = (top + line.baseline - small.baseline).round();
     let mut x = left + line.width;
     frame.with_font(&font, |frame| {
         for (text, color) in counts {
