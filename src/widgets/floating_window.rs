@@ -30,14 +30,11 @@ use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
-use super::super::base::styled::{Span, TextColor, TextSize};
-use super::super::base::theme::{
-    ControlSize, POPUP_TITLE_PAD_Y, POPUP_TITLE_SCALE, Theme, ThemeToken,
-};
+use super::super::base::theme::Theme;
 use super::super::input::event::{ButtonInput, Input, PointerButton};
-use super::super::render::icon::{Icon, logical};
-use super::super::render::paragraph::Paragraph;
-use super::popup::{fill_popup_header, popup_close_rect, popup_title_inset};
+use super::popup_frame::{
+    FrameHeader, FrameParts, PopupFrame, draw_frame_header, frame_header_height, frame_title,
+};
 
 // ========================================================================
 // Constants
@@ -49,13 +46,6 @@ const MOVE_STEP: f32 = 16.0;
 /// The gap between a snapped panel and the area's edges, in logical
 /// pixels.
 const SNAP_MARGIN: f32 = 8.0;
-
-/// The close cross's size, in logical pixels.
-const CLOSE_ICON_SIZE: f32 = 8.0;
-
-/// The thickness of the close cross's strokes and of the line under the
-/// header, in logical pixels.
-const CLOSE_STROKE: f32 = 1.0;
 
 /// The child index of the close button's accessibility node.
 const CLOSE_NODE: u64 = 0;
@@ -432,69 +422,24 @@ impl Widget for FloatingWindow {
         let scale_factor = frame.scale_factor();
         let scale = scale_factor as f32;
         let rect = self.place(area, scale);
-        let title = Paragraph::new().with(
-            Span::new(
-                self.title.as_str(),
-                TextColor::Token(ThemeToken::Foreground),
-            )
-            .emphasized(theme.emphasis)
-            .size(TextSize::Scale(POPUP_TITLE_SCALE)),
-        );
-        let title_width = frame.paragraph_width(&title).ceil() + 1.0;
-        let title_height = frame.measure_paragraph(&title, title_width);
-        let header_height = MeasureCx::new(frame, theme)
-            .control_height(ControlSize::Regular)
-            .max((title_height + 2.0 * logical(POPUP_TITLE_PAD_Y, scale_factor)).ceil())
-            .min(rect.height);
-        let header = Rect::new(rect.x, rect.y, rect.width, header_height);
-        let border = theme.shape.border(scale_factor);
-        let strip = Rect::new(
-            rect.x + border,
-            rect.y + border,
-            (rect.width - 2.0 * border).max(0.0),
-            (header_height - border).max(0.0),
-        );
-        let line = logical(CLOSE_STROKE, scale_factor);
-        let close = self
-            .closable
-            .then(|| popup_close_rect(strip, line, scale_factor));
+        // Every popup's header: its height, strip, title, line, and close
+        // button the frame's, as a picker's and a floating panel's are.
+        let title = frame_title(&self.title, theme);
+        let header_height = frame_header_height(&MeasureCx::new(frame, theme)).min(rect.height);
+        let parts = PopupFrame::default().parts(rect, &theme.shape, scale_factor, header_height);
+        let close = parts.close.filter(|_| self.closable);
+        let parts = FrameParts { close, ..parts };
+        let strip = parts.strip;
+        let header = Rect::new(rect.x, rect.y, rect.width, strip.y + strip.height - rect.y);
         frame.draw_box(
             rect,
             &theme
                 .shape
                 .floating_box(theme.raised, theme.border, scale_factor),
         );
-        fill_popup_header(frame, theme, strip);
-        let inner_height = (strip.height - line).max(0.0);
-        let title_x = strip.x + popup_title_inset(frame, theme);
-        let title_y = (strip.y + (inner_height - title_height) / 2.0).round();
-        let title_end = close.map_or(strip.x + strip.width, |close| close.x);
-        let title_room = Rect::new(
-            strip.x,
-            strip.y,
-            (title_end - strip.x).max(0.0),
-            inner_height,
-        );
-        frame.clipped(title_room, |frame| {
-            frame.draw_paragraph(
-                &title,
-                Rect::new(title_x, title_y, title_width, title_height),
-                theme,
-            );
-        });
-        if let Some(close) = close {
-            if self.hovered_close {
-                frame.draw_box(close, &theme.shape.highlight(theme.hover, scale_factor));
-            }
-            let strokes = Icon::Close.strokes(close, CLOSE_ICON_SIZE, CLOSE_STROKE, scale_factor);
-            for stroke in strokes {
-                frame.fill_rect_over_text(stroke, theme.foreground);
-            }
-        }
-        frame.fill_rect(
-            Rect::new(strip.x, strip.y + strip.height - line, strip.width, line),
-            theme.border,
-        );
+        let mut frame_header = FrameHeader::new(frame, theme, &title);
+        frame_header.close_lit = self.hovered_close;
+        draw_frame_header(frame, theme, &parts, &frame_header);
         if self.close_label != theme.strings.close {
             self.close_label = theme.strings.close.to_string();
         }
