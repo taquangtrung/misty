@@ -143,12 +143,12 @@ const BADGE_COUNT_MAX: u32 = 9;
 /// its corner, at the top left, out of the count's way.
 const BADGE_ICON_SHARE: f32 = 0.75;
 
-/// The cells a badge's square holds: a spinner and one digit.
-const SQUARE_CELLS: usize = 2;
+/// The cells a badge's square holds: a spinner and a little more.
+const SQUARE_CELLS: f32 = 2.0;
 
-/// How far a spinner badge's count beside it is raised, as a share of the
-/// line's height, to center it on the spinner's dots.
-const COUNT_RAISE_SHARE: f32 = 0.1;
+/// The size of the counts after a spinner, as a share of the line's font:
+/// small, set at the bottom of its line, so the spinner leads.
+const ROW_COUNT_SHARE: f32 = 0.6;
 
 /// The child index of the new-tab button's accessibility node; each tab's
 /// is its id's number, which never reaches it.
@@ -1879,15 +1879,16 @@ impl TabBadge {
             .collect()
     }
 
-    /// The cells it takes past the square of a spinner alone: its counts
-    /// and the gaps between them.
-    pub(crate) fn extra_cells(&self) -> usize {
+    /// The cells of the line's font it takes past the square of a spinner
+    /// alone: its counts, small, and the gaps between them.
+    pub(crate) fn extra_cells(&self) -> f32 {
         let counts = self.row_counts();
         if counts.is_empty() {
-            return 0;
+            return 0.0;
         }
         let written: usize = counts.iter().map(|(text, _)| text.chars().count()).sum();
-        (1 + written + counts.len() - 1).saturating_sub(SQUARE_CELLS)
+        let small = (written + counts.len() - 1) as f32 * ROW_COUNT_SHARE;
+        (1.0 + small - SQUARE_CELLS).max(0.0)
     }
 }
 
@@ -2003,20 +2004,28 @@ fn draw_counted_spinner(
     area: Rect,
     (epoch, top): (Instant, f32),
 ) {
-    let cell = frame.cell_metrics().width;
+    let line = frame.cell_metrics();
+    let font = Font::new(line.height * ROW_COUNT_SHARE / frame.scale_factor() as f32);
+    let small = frame.cell_metrics_of(&font);
     let written: usize = counts.iter().map(|(text, _)| text.chars().count()).sum();
-    let cells = 1 + written + counts.len().saturating_sub(1);
-    let left = (area.x + (area.width - cell * cells as f32) / 2.0).round();
-    let spinner = Rect::new(left, area.y, cell, area.height);
+    let gaps = counts.len().saturating_sub(1);
+    let width = line.width + small.width * (written + gaps) as f32;
+    let left = (area.x + (area.width - width) / 2.0).round();
+    let spinner = Rect::new(left, area.y, line.width, area.height);
     frame.draw_spinner(epoch, spinner, top, theme.color(color));
-    // A digit stands on the line's baseline while the spinner's dots sit
-    // higher in their cell: raised, the two read as one row.
-    let raise = (frame.cell_metrics().height * COUNT_RAISE_SHARE).round();
-    let mut x = left + cell;
-    for (text, color) in counts {
-        frame.draw_plain_text(text, Point::new(x, top - raise), theme.color(*color));
-        x += cell * (text.chars().count() + 1) as f32;
-    }
+    // Small, at the bottom of the spinner's line.
+    let y = (top + line.height - small.height).round();
+    let mut x = left + line.width;
+    frame.with_font(&font, |frame| {
+        for (text, color) in counts {
+            let cells = text.chars().count() as f32;
+            let label =
+                StyledText::plain(text.as_str(), TextColor::Rgba(theme.color(*color).into()));
+            let clip = Rect::new(x, y, small.width * cells, small.height);
+            frame.draw_text(&label, Point::new(x, y), clip, theme);
+            x += small.width * (cells + 1.0);
+        }
+    });
 }
 
 /// `count` as a badge writes it, `9+` past nine.
@@ -2572,22 +2581,38 @@ mod tests {
             return;
         };
         let slot = &strip.layout.as_ref().expect("drawn").slots[0];
-        let (mark, top) = (slot.mark, slot.title_origin.y);
+        let mark = slot.mark;
         let middle = mark.x + mark.width / 2.0;
-        // The count is the spinner's color on the title's line, right of
-        // the middle: not small, in the foreground, in the lower corner.
-        let beside = Rect::new(middle, top, mark.x + mark.width - middle, mark.height / 2.0);
-        assert!(counted.contains_color(beside, theme.color(ThemeToken::Busy)));
-        let corner = Rect::new(
-            middle,
-            mark.y + mark.height * 0.75,
-            mark.width / 2.0,
-            mark.height / 4.0,
-        );
+        // The count is the spinner's color, right of the middle: not in the
+        // foreground, as a symbol's corner count is.
+        let right = Rect::new(middle, mark.y, mark.x + mark.width - middle, mark.height);
+        let busy = theme.color(ThemeToken::Busy);
+        assert!(tinted(&counted, right, busy, &[theme.foreground]));
         assert!(
-            !counted.contains_color(corner, theme.foreground),
+            !tinted(&counted, right, theme.foreground, &[busy]),
             "no corner count"
         );
+    }
+
+    /// Whether some pixel of `drawn` inside `rect` is plainly `color`:
+    /// nearer it than to `others` and to the background, as a small digit's
+    /// smoothed strokes are where they never reach it exactly.
+    fn tinted(drawn: &offscreen::Snapshot, rect: Rect, color: Rgb, others: &[Rgb]) -> bool {
+        let far = |a: Rgb, b: Rgb| {
+            [(a.r, b.r), (a.g, b.g), (a.b, b.b)]
+                .iter()
+                .map(|(x, y)| (i32::from(*x) - i32::from(*y)).pow(2))
+                .sum::<i32>()
+        };
+        let background = drawn.pixel(rect.x, rect.y);
+        (rect.y as u32..(rect.y + rect.height) as u32).any(|y| {
+            (rect.x as u32..(rect.x + rect.width) as u32).any(|x| {
+                let pixel = drawn.pixel(x as f32, y as f32);
+                let near = far(pixel, color);
+                near < far(pixel, background) / 4
+                    && others.iter().all(|other| near < far(pixel, *other))
+            })
+        })
     }
 
     /// A spinner badge counting `helpers` in the subtasks color, then
@@ -2613,13 +2638,14 @@ mod tests {
         };
         let slots = &strip.layout.as_ref().expect("drawn").slots;
         let subtasks = theme.color(ThemeToken::Subtasks);
+        let running = theme.color(ThemeToken::Running);
         assert!(
-            drawn.contains_color(slots[0].mark, subtasks),
+            tinted(&drawn, slots[0].mark, subtasks, &[running]),
             "the helpers' count"
         );
-        assert!(drawn.contains_color(slots[0].mark, theme.color(ThemeToken::Running)));
+        assert!(tinted(&drawn, slots[0].mark, running, &[subtasks]));
         assert!(
-            !drawn.contains_color(slots[1].mark, subtasks),
+            !tinted(&drawn, slots[1].mark, subtasks, &[running]),
             "none left out"
         );
         assert!(

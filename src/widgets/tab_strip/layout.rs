@@ -142,7 +142,7 @@ struct Marks {
     /// buttons, which leaves no room there otherwise.
     trail: bool,
     /// The cells a badge's counts take past its square, after the title.
-    extra_cells: usize,
+    extra_cells: f32,
 }
 
 /// The sizes every tab shares, in physical pixels.
@@ -412,12 +412,12 @@ impl TabSizes {
             true => Marks {
                 lead: tab.busy || tab.icon.is_some(),
                 trail: false,
-                extra_cells: 0,
+                extra_cells: 0.0,
             },
             false => Marks {
                 lead: tab.icon.is_some(),
                 trail: tab.busy && self.close == 0.0,
-                extra_cells: tab.badge.as_ref().map_or(0, TabBadge::extra_cells),
+                extra_cells: tab.badge.as_ref().map_or(0.0, TabBadge::extra_cells),
             },
         }
     }
@@ -433,7 +433,7 @@ impl TabSizes {
             MAX_TITLE_CELLS as f32 * self.cell,
         );
         let lead = self.lead_width(marks);
-        let extra = marks.extra_cells as f32 * self.cell;
+        let extra = (marks.extra_cells * self.cell).ceil();
         (2.0 * self.padding + lead + room + self.trail_width(marks) + extra).round()
     }
 
@@ -464,7 +464,7 @@ impl TabSizes {
         let close_x = x + width - inset - self.close;
         let close_y = y + ((self.height - self.close) / 2.0).round();
         let trail = self.trail_width(marks);
-        let extra = marks.extra_cells as f32 * self.cell;
+        let extra = (marks.extra_cells * self.cell).ceil();
         let mark = Rect::new(
             x + width - inset - trail - extra,
             y + ((self.height - trail) / 2.0).round(),
