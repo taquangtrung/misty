@@ -143,6 +143,10 @@ const BADGE_COUNT_MAX: u32 = 9;
 /// its corner, at the top left, out of the count's way.
 const BADGE_ICON_SHARE: f32 = 0.75;
 
+/// How far a spinner badge's count beside it is raised, as a share of the
+/// line's height, to center it on the spinner's dots.
+const COUNT_RAISE_SHARE: f32 = 0.1;
+
 /// The child index of the new-tab button's accessibility node; each tab's
 /// is its id's number, which never reaches it.
 const NEW_TAB_NODE: u64 = u64::MAX;
@@ -1906,20 +1910,27 @@ fn draw_badge(
             Rect::new(square.x, square.y, side, side)
         }
     };
+    let count = match badge.count {
+        n if n > BADGE_COUNT_MAX => format!("{BADGE_COUNT_MAX}+"),
+        n => n.to_string(),
+    };
     match (&badge.mark, spinning) {
         (BadgeMark::Icon(icon), _) => draw_row_icon(frame, icon, mark, theme),
         (BadgeMark::Spinner(color), Some((epoch, top))) => {
-            frame.draw_spinner(epoch, mark, top, theme.color(*color));
+            return draw_counted_spinner(
+                frame,
+                theme.color(*color),
+                badge.count,
+                &count,
+                square,
+                (epoch, top),
+            );
         }
         (BadgeMark::Spinner(_), None) => {}
     }
     if badge.count < 2 {
         return;
     }
-    let count = match badge.count {
-        n if n > BADGE_COUNT_MAX => format!("{BADGE_COUNT_MAX}+"),
-        n => n.to_string(),
-    };
     let size = square.height * BADGE_COUNT_SHARE / frame.scale_factor() as f32;
     let font = Font::new(size);
     let cell = frame.cell_metrics_of(&font);
@@ -1933,6 +1944,32 @@ fn draw_badge(
     frame.with_font(&font, |frame| {
         frame.draw_text(&label, origin, clip, theme);
     });
+}
+
+/// Draws a spinner badge in `color` across `square`, turning from `epoch`
+/// on the title's line at `top`; from two up, its `count`, written `text`,
+/// on the same line just after it, in its color, the two centered together.
+fn draw_counted_spinner(
+    frame: &mut Frame,
+    color: Rgb,
+    count: u32,
+    text: &str,
+    square: Rect,
+    (epoch, top): (Instant, f32),
+) {
+    if count < 2 {
+        frame.draw_spinner(epoch, square, top, color);
+        return;
+    }
+    let cell = frame.cell_metrics().width;
+    let digits = text.chars().count() as f32;
+    let left = (square.x + (square.width - cell * (1.0 + digits)) / 2.0).round();
+    let spinner = Rect::new(left, square.y, cell, square.height);
+    frame.draw_spinner(epoch, spinner, top, color);
+    // A digit stands on the line's baseline while the spinner's dots sit
+    // higher in their cell: raised, the two read as one row.
+    let raise = (frame.cell_metrics().height * COUNT_RAISE_SHARE).round();
+    frame.draw_plain_text(text, Point::new(left + cell, top - raise), color);
 }
 
 /// `tab`'s title as its label in `color`, ending in an ellipsis when cut.
@@ -2462,6 +2499,39 @@ mod tests {
             mark.y + 1.0,
             theme.color(ThemeToken::Busy),
             "the symbol at the top left",
+        );
+    }
+
+    #[test]
+    fn test_a_counted_spinner_writes_its_count_beside_it_in_its_color() {
+        let theme = Theme::dark();
+        let (mut strip, [a, _, _]) = strip();
+        strip.set_badge(
+            a,
+            Some(TabBadge::spinner(ThemeToken::Busy, "two").with_count(2)),
+        );
+        let area = Rect::new(0.0, 0.0, 480.0, 40.0);
+        let Some(counted) = offscreen::render(480, 40, |frame| {
+            strip.draw(frame, area, &theme);
+        }) else {
+            return;
+        };
+        let slot = &strip.layout.as_ref().expect("drawn").slots[0];
+        let (mark, top) = (slot.mark, slot.title_origin.y);
+        let middle = mark.x + mark.width / 2.0;
+        // The count is the spinner's color on the title's line, right of
+        // the middle: not small, in the foreground, in the lower corner.
+        let beside = Rect::new(middle, top, mark.x + mark.width - middle, mark.height / 2.0);
+        assert!(counted.contains_color(beside, theme.color(ThemeToken::Busy)));
+        let corner = Rect::new(
+            middle,
+            mark.y + mark.height * 0.75,
+            mark.width / 2.0,
+            mark.height / 4.0,
+        );
+        assert!(
+            !counted.contains_color(corner, theme.foreground),
+            "no corner count"
         );
     }
 
