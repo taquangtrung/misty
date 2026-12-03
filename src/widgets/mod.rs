@@ -16,6 +16,7 @@ pub(crate) mod code_view;
 pub(crate) mod color_field;
 pub(crate) mod command;
 pub(crate) mod completion_list;
+pub(crate) mod date_picker;
 pub(crate) mod dialog;
 pub(crate) mod document;
 pub(crate) mod draft;
@@ -105,6 +106,7 @@ pub use command::{
     KeyScope, MenuSlot,
 };
 pub use completion_list::{CompletionList, CompletionListResponse, CompletionRow};
+pub use date_picker::{CalendarDate, DatePicker, DatePickerResponse};
 pub use dialog::{Dialog, DialogButton, DialogResponse};
 #[cfg(feature = "html")]
 pub use document::html::{ClassStyle, HtmlOptions, ImageSource};
