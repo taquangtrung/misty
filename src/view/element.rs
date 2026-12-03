@@ -524,6 +524,14 @@ impl<'a, A> Element<'a, A> {
         self
     }
 
+    /// This element's children kept inside a border as thick as the
+    /// theme's boxes, from its edges in: for a box whose border is drawn
+    /// along its edge, as a popup's is, so nothing inside covers the line.
+    pub fn inside_border(mut self) -> Self {
+        self.extras().surface.inside_border = true;
+        self
+    }
+
     /// This element's background and border drawn with `corners` from the
     /// theme's shape.
     pub fn corners(mut self, corners: Corners) -> Self {

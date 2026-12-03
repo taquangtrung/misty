@@ -423,6 +423,9 @@ struct Room {
     /// The right padding around it that a scrollbar along its right edge
     /// may run in, if a container gave it one.
     bar_room: Option<BarRoom>,
+    /// How thick the theme's borders are, which a container keeps its
+    /// children inside when it asks to, in physical pixels.
+    border: f32,
     /// The frame's cell size.
     metrics: CellMetrics,
     /// The theme's paddings an element may take.
@@ -508,6 +511,7 @@ impl Store {
         let flat = &tree.flat;
         let room = Room {
             bar_room: None,
+            border: theme.shape.border(frame.scale_factor()),
             metrics: frame.cell_metrics(),
             padding: ThemePadding {
                 row_padding: theme.shape.row_padding,
@@ -1737,11 +1741,20 @@ impl Store {
                 return layout::Element::leaf(rooted(base, sizing, place, room)).with_key(index);
             }
             FlatKind::Container(shape) => {
-                let style = sized(base, sizing, place, room).with_padding(padding(
-                    node.padding,
-                    sizing,
-                    room,
-                ));
+                // A box whose border is drawn along its edge keeps its
+                // children inside it ([`Element::inside_border`]).
+                let mut edges = padding(node.padding, sizing, room);
+                let inside = node
+                    .extras
+                    .as_ref()
+                    .is_some_and(|extras| extras.surface.inside_border);
+                if inside {
+                    edges.top += room.border;
+                    edges.right += room.border;
+                    edges.bottom += room.border;
+                    edges.left += room.border;
+                }
+                let style = sized(base, sizing, place, room).with_padding(edges);
                 return self.container_layout(flat, index, shape, style, room);
             }
         };

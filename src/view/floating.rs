@@ -300,7 +300,9 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
                 ]);
                 column([top, middle.grow(1.0), bottom])
             }
-            false => column(inside),
+            // Inside the box's line, as a popup's header and content are;
+            // a resizable panel's edges keep them clear of it already.
+            false => column(inside).inside_border(),
         }
         .background(ThemeToken::Raised)
         .border(ThemeToken::Border);

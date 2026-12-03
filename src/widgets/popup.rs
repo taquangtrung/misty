@@ -13,6 +13,7 @@ use super::super::base::theme::{LabelFont, POPUP_TITLE_INSET_X, Shape, Theme};
 use super::super::render::font::CellMetrics;
 use super::super::render::icon::{Icon, logical};
 use super::label::{draw_styled_label, styled_label_width};
+use super::text_field::framed_height;
 
 // ========================================================================
 // Constants
@@ -41,6 +42,15 @@ const HEADER_BORDER_SHARE: f32 = 0.4;
 
 /// A popup header's height as a multiple of the cell height.
 pub(crate) const HEADER_HEIGHT_RATIO: f32 = 1.5;
+
+/// The room between a popup's search field and what is under it, as a
+/// multiple of the line height, so the field does not sit on it.
+const FIELD_GAP_RATIO: f32 = 0.25;
+
+/// The room above a popup's search field past what it shares evenly with
+/// the room under it, in logical pixels, so the field stands clear of the
+/// header.
+pub(crate) const FIELD_TOP: f32 = 2.0;
 
 // ========================================================================
 // Data Structures
@@ -158,6 +168,24 @@ impl Popup {
         )
     }
 
+    /// Where a popup's search field goes in `under`, the room under its
+    /// header across the box's inside, in lines `line` pixels high, in a box
+    /// of `shape` on a display scaled by `scale_factor`: as far in from the
+    /// sides as down from the header, which is half the room the box's
+    /// inset and [`field_gap`] make, and [`FIELD_TOP`] more, so the field
+    /// stands clear of the header. Every popup with a field, the picker's
+    /// query and a gallery's filter, places it here, so none drifts.
+    pub fn field_rect(under: Rect, shape: &Shape, scale_factor: f64, line: f32) -> Rect {
+        let above = (Self::inset(shape, scale_factor) - shape.border(scale_factor)).max(0.0);
+        let side = ((above + field_gap(line)) / 2.0).floor() + logical(FIELD_TOP, scale_factor);
+        Rect::new(
+            under.x + side,
+            under.y + side,
+            (under.width - 2.0 * side).max(0.0),
+            framed_height(line, scale_factor),
+        )
+    }
+
     /// How tall a header strip from [`draw_popup_header`] is for cells of
     /// `metrics`, for a popup that sizes its own header.
     pub fn header_height(metrics: CellMetrics) -> f32 {
@@ -191,6 +219,12 @@ impl Popup {
 // ========================================================================
 // Functions
 // ========================================================================
+
+/// The room between a popup's search field and what is under it, for lines
+/// `line` pixels high.
+pub(crate) fn field_gap(line: f32) -> f32 {
+    (line * FIELD_GAP_RATIO).round()
+}
 
 /// Where a popup header's square close button sits inside `strip` (whose
 /// bottom divider is `divider` pixels tall): vertically centered above the

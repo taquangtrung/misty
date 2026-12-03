@@ -57,7 +57,8 @@ use super::super::label::{
     draw_styled_label, draw_styled_label_in, label_width, styled_label_width, styled_label_width_in,
 };
 use super::super::popup::{
-    Popup, PopupSide, draw_backdrop, fill_popup_header, popup_close_rect, popup_title_inset,
+    FIELD_TOP, Popup, PopupSide, draw_backdrop, field_gap, fill_popup_header, popup_close_rect,
+    popup_title_inset,
 };
 use super::super::text_field::{TextFieldResponse, draw_frame, framed_height};
 use super::super::tooltip::Tooltip;
@@ -136,14 +137,6 @@ const PROMPT: &str = "> ";
 
 /// What stands between two of the hints line's keys.
 const HINT_SEPARATOR: &str = " · ";
-
-/// The room between a boxed query and the line under it, as a multiple of
-/// the line height, so the box does not sit on the rows.
-const FIELD_GAP_RATIO: f32 = 0.25;
-
-/// The room above a boxed query past what it shares evenly with the line
-/// under it, in logical pixels, so the box stands clear of the heading.
-const FIELD_TOP: f32 = 2.0;
 
 /// The thickness of the lines between the picker's parts, in logical
 /// pixels.
@@ -1140,36 +1133,17 @@ impl<O, P> Picker<O, P> {
                 )
             }
             QueryStyle::Field => {
-                // Centered between the heading's strip and the line under
-                // the query, the room above and below it even, then moved
-                // down by the extra room above it: a pixel the two cannot
-                // share goes below the box, which is a field's height.
+                // Where every popup's search field goes (see
+                // [`Popup::field_rect`]), under the heading's strip.
                 let query_line = self.query_line(frame, theme);
-                let extra = logical(FIELD_TOP, scale_factor);
-                let above = (top - (strip.y + strip.height)).max(0.0);
-                let room = above + field_gap(query_line);
-                let side = (room / 2.0).floor();
                 let height = framed_height(query_line, scale_factor);
-                let well_top = top - above + side + extra;
-                // As far in from the picker's border at the sides as from
-                // the heading above it: the rows' highlight band, widened
-                // (or narrowed) evenly to that, so beside a panel it still
-                // ends where the rows do.
-                let rows = Rect::new(
-                    list.x - units.pad,
-                    well_top,
-                    list.width + 2.0 * units.pad,
-                    height,
+                let under = Rect::new(
+                    strip.x,
+                    strip.y + strip.height,
+                    strip.width,
+                    (top + height - (strip.y + strip.height)).max(0.0),
                 );
-                let band = theme.shape.highlight_band(rows, scale_factor);
-                let gap = well_top - (strip.y + strip.height);
-                let widen = band.x - (strip.x + gap);
-                let well = Rect::new(
-                    band.x - widen,
-                    well_top,
-                    (band.width + 2.0 * widen).max(0.0),
-                    height,
-                );
+                let well = Popup::field_rect(under, &theme.shape, scale_factor, query_line);
                 // Drawn as a misty text field is, as a gallery's filter is.
                 let room = draw_frame(frame, well, true, theme);
                 Rect::new(
@@ -1824,11 +1798,6 @@ fn merge_ticks<O, P>(earlier: PickerTick<O, P>, later: PickerTick<O, P>) -> Pick
         preview: later.preview.or(earlier.preview),
         saved: earlier.saved.or(later.saved),
     }
-}
-
-/// The room under a boxed query in lines `line` pixels high.
-fn field_gap(line: f32) -> f32 {
-    (line * FIELD_GAP_RATIO).round()
 }
 
 /// Draws the line naming the keys of what the picker offers now, at

@@ -28,10 +28,10 @@ use super::super::base::geometry::Rect;
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::theme::{LabelFont, Theme};
 use super::super::input::event::Input;
-use super::super::render::icon::logical;
 use super::super::widgets::list_keys::{FilterLayout, FilterNav, filter_nav};
+use super::super::widgets::popup::Popup;
 use super::super::widgets::text_field::{TextField, TextFieldProps};
-use super::super::widgets::tile_grid::{TILE_GAP, TileGrid, TileGridResponse, TileSource};
+use super::super::widgets::tile_grid::{TileGrid, TileGridResponse, TileSource};
 use super::controls::{Callback, call};
 use super::element::{Element, Kind, Overlay};
 use super::floating::floating;
@@ -263,16 +263,17 @@ impl<A: 'static, S: TileSource + ?Sized> Spec<A> for GalleryBody<'_, A, S> {
         let mut room = rect;
         widget.area = Some(rect);
         if let Some(field) = &mut widget.field {
-            let gap = logical(TILE_GAP, frame.scale_factor());
-            let width = (rect.width - 2.0 * gap).max(0.0);
-            let height = field.measure(width, &MeasureCx::new(frame, theme));
-            field.set_proportional_font(theme.label_font == LabelFont::Proportional);
-            field.draw(
-                frame,
-                Rect::new(rect.x + gap, rect.y + gap, width, height),
-                theme,
-            );
-            let top = rect.y + gap + height;
+            // Where every popup's search field goes (see
+            // [`Popup::field_rect`]), in the line its text is set in.
+            let proportional = theme.label_font == LabelFont::Proportional;
+            field.set_proportional_font(proportional);
+            let line = match proportional {
+                true => frame.ui_line_height(),
+                false => frame.cell_metrics().height,
+            };
+            let well = Popup::field_rect(rect, &theme.shape, frame.scale_factor(), line);
+            field.draw(frame, well, theme);
+            let top = well.y + well.height;
             room = Rect::new(
                 rect.x,
                 top,
@@ -654,9 +655,11 @@ mod tests {
 
     #[test]
     fn test_a_filter_field_takes_the_place_of_the_line_under_the_header() {
-        // A line across the whole panel: the one under its header.
+        // A line across the whole panel inside its border: the one under
+        // its header.
         let header_line = |window: &TreeWindow<Probe>| {
             let border = crate::base::color::Rgba::from(window.app().theme.border);
+            let line = window.app().theme.shape.border(1.0);
             let frame = window.frame();
             let panel = frame
                 .overlay
@@ -667,7 +670,7 @@ mod tests {
             let crossing = frame
                 .overlay
                 .quads()
-                .any(|quad| quad.color == border && quad.rect.width == panel.width);
+                .any(|quad| quad.color == border && quad.rect.width == panel.width - 2.0 * line);
             crossing
         };
         assert!(header_line(&window(None)), "without a field, the line");
@@ -675,6 +678,40 @@ mod tests {
             !header_line(&window(Some(""))),
             "the field's border instead"
         );
+    }
+
+    /// The boxes with a border `frame` drew, in the order drawn: a popup's
+    /// own box first, then its search field's.
+    fn bordered(frame: &Frame) -> Vec<Rect> {
+        frame
+            .draw
+            .quads()
+            .chain(frame.overlay.quads())
+            .filter(|quad| quad.border.is_some())
+            .map(|quad| quad.rect)
+            .collect()
+    }
+
+    #[test]
+    fn test_a_gallery_s_filter_sits_where_a_picker_s_query_does() {
+        use crate::widgets::picker::{
+            FixedSource, Picker, PickerMemory, PickerSession, QueryStyle, Row, RowKey,
+        };
+        let gallery = bordered(window(Some("")).frame());
+        let rows = vec![Row::new(RowKey(0), "apple")];
+        let source = FixedSource::new("t", "Things", rows, "Open", |_| None::<()>);
+        let session: PickerSession<()> =
+            PickerSession::synchronous(Box::new(source), PickerMemory::default());
+        let mut pick = Picker::new(session).with_query_style(QueryStyle::Field);
+        pick.about_to_wait(&mut crate::testing::TestWindow::new(800, 600).cx());
+        let mut frame = crate::app::offscreen::plain_frame(800, 600);
+        let bounds = frame.bounds();
+        pick.draw(&mut frame, bounds, &Theme::dark());
+        let picker = bordered(&frame);
+        // Each a field inside a box: the same distance in from its top and
+        // its side, as `Popup::field_rect` places every popup's.
+        let inside = |boxes: &[Rect]| (boxes[1].y - boxes[0].y, boxes[1].x - boxes[0].x);
+        assert_eq!(inside(&gallery), inside(&picker));
     }
 
     /// The bounds of the grid of tiles the window describes.

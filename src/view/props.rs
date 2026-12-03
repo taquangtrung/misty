@@ -247,6 +247,9 @@ pub(crate) struct Surface {
     /// The line around it while the pointer is over it, in place of a
     /// hover fill: the pointer outlines it and its own fill stays.
     pub(crate) hover_border: Option<ThemeToken>,
+    /// Whether its children keep inside a border as thick as the theme's
+    /// boxes, as a popup's content does inside the box's line.
+    pub(crate) inside_border: bool,
     /// Whether it stays unlit under the pointer though it can be pressed:
     /// what shows its own answer to the pointer, as a field its caret.
     pub(crate) unlit: bool,
