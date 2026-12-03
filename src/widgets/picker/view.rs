@@ -44,9 +44,7 @@ use super::super::super::base::key::{Key, parse_key};
 use super::super::super::base::spinner;
 use super::super::super::base::styled::{Span, StyledText, TextColor, TextSize};
 use super::super::super::base::text;
-use super::super::super::base::theme::{
-    ControlSize, LabelFont, POPUP_TITLE_PAD_Y, POPUP_TITLE_SCALE, Theme, ThemeToken,
-};
+use super::super::super::base::theme::{LabelFont, POPUP_TITLE_SCALE, Theme, ThemeToken};
 use super::super::super::input::event::{Input, PointerButton, WheelDelta};
 use super::super::super::platform::waker::Waker;
 use super::super::super::render::icon::logical;
@@ -60,7 +58,8 @@ use super::super::popup::{
     FIELD_TOP, Popup, PopupSide, draw_backdrop, field_gap, popup_title_inset,
 };
 use super::super::popup_frame::{
-    FrameHeader, FrameParts, PopupFrame, PopupPlacement, draw_frame_header,
+    FrameHeader, FrameParts, PopupFrame, PopupPlacement, draw_frame_header, frame_header_height,
+    frame_title,
 };
 use super::super::text_field::{TextFieldResponse, draw_frame, framed_height};
 use super::super::tooltip::Tooltip;
@@ -944,11 +943,7 @@ impl<O, P> Picker<O, P> {
     /// The header's title (and any source error) as a styled paragraph at
     /// [`POPUP_TITLE_SCALE`].
     fn heading_paragraph(view: &SessionView, theme: &Theme) -> Paragraph {
-        let mut paragraph = Paragraph::new().with(
-            Span::new(view.title.as_str(), LABEL_COLOR)
-                .emphasized(theme.emphasis)
-                .size(TextSize::Scale(POPUP_TITLE_SCALE)),
-        );
+        let mut paragraph = frame_title(view.title.as_str(), theme);
         if let Some(error) = &view.error {
             paragraph = paragraph.with(
                 Span::new(format!(": {error}"), ERROR_COLOR)
@@ -958,14 +953,9 @@ impl<O, P> Picker<O, P> {
         paragraph
     }
 
-    /// How tall the heading's strip is: matching a floating panel's header.
-    fn heading_height(frame: &Frame, view: &SessionView, theme: &Theme) -> f32 {
-        let title = Self::heading_paragraph(view, theme);
-        let title_width = frame.paragraph_width(&title).ceil() + 1.0;
-        let title_height = frame.measure_paragraph(&title, title_width);
-        MeasureCx::new(frame, theme)
-            .control_height(ControlSize::Regular)
-            .max((title_height + 2.0 * logical(POPUP_TITLE_PAD_Y, frame.scale_factor())).ceil())
+    /// How tall the heading's strip is: every popup's header's height.
+    fn heading_height(frame: &Frame, _view: &SessionView, theme: &Theme) -> f32 {
+        frame_header_height(&MeasureCx::new(frame, theme))
     }
 
     /// How tall the heading and the query line are together.

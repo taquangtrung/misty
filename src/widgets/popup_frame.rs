@@ -10,14 +10,23 @@
 //! content the frame leaves, its search field where [`Popup::field_rect`]
 //! puts it.
 
+use super::super::app::access::AccessAction;
+use super::super::app::context::EventCx;
+use super::super::app::control::{Control, MeasureCx};
+use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
+use super::super::app::widget::Widget;
 use super::super::base::geometry::{Point, Rect};
-use super::super::base::styled::StyledText;
-use super::super::base::theme::{Shape, Theme};
+use super::super::base::styled::{Span, StyledText, TextColor, TextSize};
+use super::super::base::theme::{
+    ControlSize, POPUP_TITLE_PAD_Y, POPUP_TITLE_SCALE, Shape, Theme, ThemeToken,
+};
+use super::super::input::event::Input;
 use super::super::render::icon::{Icon, logical};
 use super::super::render::paragraph::Paragraph;
+use super::close_button::{CloseButton, CloseButtonResponse};
 use super::label::draw_styled_label;
-use super::popup::{Popup, PopupSide, fill_popup_header, popup_close_rect};
+use super::popup::{Popup, PopupSide, fill_popup_header, popup_close_rect, popup_title_inset};
 
 // ========================================================================
 // Constants
@@ -93,6 +102,29 @@ pub struct FrameParts {
     pub popup: Rect,
     /// The header strip, across the top just inside the border.
     pub strip: Rect,
+}
+
+/// A popup's header as a control, for a panel built of elements: as tall
+/// as every popup's ([`frame_header_height`]), drawn by
+/// [`draw_frame_header`], its close button the one control in it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FrameHeaderBar {
+    /// Its close button, while the panel can be closed.
+    close: Option<CloseButton>,
+    /// Whether a line sets it off from what is under it.
+    line: bool,
+    /// What it says.
+    title: String,
+}
+
+/// What a [`FrameHeaderBar`] shows.
+pub(crate) struct FrameHeaderProps<'a> {
+    /// Whether it has a close button.
+    pub(crate) closable: bool,
+    /// Whether a line sets it off from what is under it.
+    pub(crate) line: bool,
+    /// What it says.
+    pub(crate) title: &'a str,
 }
 
 /// What a popup's header shows, for [`draw_frame_header`].
@@ -232,8 +264,128 @@ impl PopupFrame {
 }
 
 // ========================================================================
+// FrameHeaderBar Implementations
+// ========================================================================
+
+impl FrameHeaderBar {
+    /// Describes its close button, if it has one, to screen readers as
+    /// `id`.
+    pub(crate) fn access(&self, frame: &mut Frame, id: FocusId) {
+        if let Some(close) = &self.close {
+            close.access(frame, id);
+        }
+    }
+
+    /// Does what a screen reader's `action` on its close button asks.
+    pub(crate) fn access_action(
+        &mut self,
+        id: FocusId,
+        action: AccessAction,
+    ) -> CloseButtonResponse {
+        match &mut self.close {
+            Some(close) => close.access_action(id, action),
+            None => CloseButtonResponse::Ignored,
+        }
+    }
+}
+
+impl Widget for FrameHeaderBar {
+    type Output = Rect;
+    type Response = CloseButtonResponse;
+
+    fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> CloseButtonResponse {
+        match &mut self.close {
+            Some(close) => close.handle(input, cx),
+            None => CloseButtonResponse::Ignored,
+        }
+    }
+
+    /// Draws the header across `area`, its close button where every
+    /// popup's goes.
+    fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) -> Rect {
+        let scale_factor = frame.scale_factor();
+        let line = logical(HEADER_LINE, scale_factor);
+        let close = self
+            .close
+            .is_some()
+            .then(|| popup_close_rect(area, line, scale_factor));
+        let title = frame_title(&self.title, theme);
+        let parts = FrameParts {
+            popup: area,
+            strip: area,
+            ..FrameParts::default()
+        };
+        let header = FrameHeader {
+            close_lit: false,
+            count: None,
+            count_line: 0.0,
+            line: self.line,
+            pad: popup_title_inset(frame, theme),
+            right: close.map_or(area.x + area.width, |close| close.x),
+            title: &title,
+        };
+        draw_frame_header(frame, theme, &parts, &header);
+        if let (Some(button), Some(rect)) = (&mut self.close, close) {
+            button.draw(frame, rect, theme);
+        }
+        area
+    }
+
+    fn set_focused(&mut self, focused: bool) {
+        if let Some(close) = &mut self.close {
+            close.set_focused(focused);
+        }
+    }
+}
+
+impl Control for FrameHeaderBar {
+    type Props<'a> = FrameHeaderProps<'a>;
+    type Value = ();
+
+    fn sync(&mut self, props: FrameHeaderProps<'_>) {
+        if self.title != props.title {
+            self.title = props.title.to_owned();
+        }
+        self.line = props.line;
+        match (props.closable, self.close.is_some()) {
+            (true, false) => self.close = Some(CloseButton::default()),
+            (false, true) => self.close = None,
+            _ => {}
+        }
+    }
+
+    fn measure(&self, _width: f32, cx: &MeasureCx) -> f32 {
+        frame_header_height(cx)
+    }
+
+    /// A press of its close button, for the app to close the panel.
+    fn changed(&self, response: CloseButtonResponse) -> Option<()> {
+        (response == CloseButtonResponse::Pressed).then_some(())
+    }
+}
+
+// ========================================================================
 // Functions
 // ========================================================================
+
+/// How tall every popup's header is, for controls measured in `cx`: a
+/// regular control's height, the close button's, or a line of its title
+/// and the room above and below it, whichever is taller. One rule, so a
+/// picker's heading and a panel's header are always one height.
+pub fn frame_header_height(cx: &MeasureCx) -> f32 {
+    let title = cx.label_line + 2.0 * logical(POPUP_TITLE_PAD_Y, cx.scale_factor);
+    cx.control_height(ControlSize::Regular).max(title.ceil())
+}
+
+/// A popup's title `title` as its header shows it, in `theme`: in the text
+/// color, emphasized as the theme says.
+pub fn frame_title(title: &str, theme: &Theme) -> Paragraph {
+    Paragraph::new().with(
+        Span::new(title, TextColor::Token(ThemeToken::Foreground))
+            .emphasized(theme.emphasis)
+            .size(TextSize::Scale(POPUP_TITLE_SCALE)),
+    )
+}
 
 /// Draws the header `header` on `parts`' strip in `theme`: its fill, the
 /// line under it when asked, the close button (lit under the pointer), the

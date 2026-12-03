@@ -29,11 +29,12 @@ use super::super::app::widget::Widget;
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
-use super::super::base::theme::{POPUP_TITLE_INSET_X, POPUP_TITLE_SCALE, Theme, ThemeToken};
+use super::super::base::theme::{POPUP_TITLE_INSET_X, Theme, ThemeToken};
 use super::super::render::layout::Align;
-use super::super::widgets::close_button::{CloseButton, CloseButtonResponse};
+use super::super::widgets::close_button::CloseButtonResponse;
+use super::super::widgets::popup_frame::{FrameHeaderBar, FrameHeaderProps};
 use super::controls::{Callback, call};
-use super::element::{Element, Kind, Overlay, column, overlay, row, text};
+use super::element::{Element, Kind, Overlay, column, overlay, row};
 use super::node::{Call, Drawn, Spec};
 use super::page::divider;
 use super::props::{Extent, PointerDrag, Space};
@@ -51,15 +52,6 @@ const DEFAULT_SIZE: (f32, f32) = (480.0, 360.0);
 /// The smallest a panel is resized to unless the app says, in logical
 /// pixels.
 const DEFAULT_MIN_SIZE: (f32, f32) = (160.0, 96.0);
-
-/// The room around a non-resizable header row, in logical pixels: above
-/// and below it, matching a picker's header height alongside
-/// [`CloseButton`], and at its sides, so the close button stands as far
-/// from the right edge as from the top.
-const HEADER_PAD: f32 = 2.0;
-
-/// The width of the header's close button, in logical pixels.
-const CLOSE_WIDTH: f32 = 28.0;
 
 /// The room above and below the footer, and between its parts, in logical
 /// pixels.
@@ -102,10 +94,15 @@ pub struct Floating<'a, A> {
     title: &'a str,
 }
 
-/// A panel's close button as an element.
-struct Close<A> {
-    /// What pressing it runs.
-    on_close: Callback<A, ()>,
+/// A panel's header as an element: every popup's header
+/// ([`FrameHeaderBar`]), its title, its line, and its close button.
+struct Header<'a, A> {
+    /// Whether a line sets it off from the body.
+    line: bool,
+    /// What its close button runs, if it has one.
+    on_close: Option<Callback<A, ()>>,
+    /// What it says.
+    title: &'a str,
 }
 
 /// What dragging a part of a panel does.
@@ -230,13 +227,13 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
             title,
         } = panel;
         let (width, height) = place.map_or(size, |place| (place.width, place.height));
-        let title = Element::from(text(title).emphasized().scale(POPUP_TITLE_SCALE))
-            .padding_px(POPUP_TITLE_INSET_X, 0.0)
-            .grow(1.0);
-        let close = on_close.map(|on_close| {
-            Element::new(Kind::Control(Box::new(Close { on_close }))).width(Extent::Px(CLOSE_WIDTH))
-        });
-        let header = row([title].into_iter().chain(close)).align(Align::Center);
+        // Every popup's header, as a picker's heading is: its height, title,
+        // line, and close button the frame's.
+        let header = Element::new(Kind::Control(Box::new(Header {
+            line: header_line,
+            on_close,
+            title,
+        })));
         let resizable = on_place.is_some();
         let edge = Extent::Px(EDGE);
         let header = match resizable {
@@ -253,7 +250,7 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
                     &on_place,
                 )
             }
-            false => header.padding_px(HEADER_PAD, HEADER_PAD),
+            false => header,
         };
         let footer = (footer.is_some() || !actions.is_empty()).then(|| {
             let start = footer.unwrap_or_else(|| column(Vec::new()));
@@ -261,10 +258,8 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
                 .gap(Space::Px(FOOTER_GAP))
                 .padding_px(POPUP_TITLE_INSET_X, FOOTER_PAD_Y)
         });
-        let line = header_line.then(divider);
         let inside = [header]
             .into_iter()
-            .chain(line)
             .chain([body.grow(1.0)])
             .chain(footer.into_iter().flat_map(|footer| [divider(), footer]));
         let boxed = match resizable {
@@ -361,24 +356,30 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Overlay<'a, A> {
 // Close Implementations
 // ========================================================================
 
-impl<A: 'static> Spec<A> for Close<A> {
-    type Widget = CloseButton;
+impl<A: 'static> Spec<A> for Header<'_, A> {
+    type Widget = FrameHeaderBar;
 
-    const KIND: &'static str = "close_button";
+    const KIND: &'static str = "frame_header";
 
-    fn create(&self) -> CloseButton {
-        CloseButton::default()
+    fn create(&self) -> FrameHeaderBar {
+        FrameHeaderBar::default()
     }
 
-    fn props<'b>(&'b self, _name: Option<&'b str>) {}
+    fn props<'b>(&'b self, _name: Option<&'b str>) -> FrameHeaderProps<'b> {
+        FrameHeaderProps {
+            closable: self.on_close.is_some(),
+            line: self.line,
+            title: self.title,
+        }
+    }
 
     fn call(&self, (): ()) -> Option<Call<A>> {
-        call(Some(&self.on_close), ())
+        call(self.on_close.as_ref(), ())
     }
 
     fn draw(
         &self,
-        widget: &mut CloseButton,
+        widget: &mut FrameHeaderBar,
         frame: &mut Frame,
         rect: Rect,
         theme: &Theme,
@@ -386,13 +387,13 @@ impl<A: 'static> Spec<A> for Close<A> {
         widget.draw(frame, rect, theme).into()
     }
 
-    fn describe(&self, widget: &CloseButton, frame: &mut Frame, id: FocusId) {
+    fn describe(&self, widget: &FrameHeaderBar, frame: &mut Frame, id: FocusId) {
         widget.access(frame, id);
     }
 
     fn act(
         &self,
-        widget: &mut CloseButton,
+        widget: &mut FrameHeaderBar,
         id: FocusId,
         action: AccessAction,
     ) -> Option<CloseButtonResponse> {
@@ -625,8 +626,10 @@ mod tests {
     use accesskit::Role;
 
     use super::*;
+    use crate::base::theme::POPUP_TITLE_SCALE;
     use crate::testing::TreeWindow;
     use crate::view::button;
+    use crate::view::element::text;
     use crate::{App, Element, Input, WindowId};
 
     /// An app showing one panel over its window, its place its own.

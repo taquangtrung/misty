@@ -138,7 +138,10 @@ pub use picker::{Picker, PickerPlacement, PickerTick, QueryStyle, command_palett
 pub use popup::{
     Popup, PopupSide, draw_backdrop, draw_popup_close, draw_popup_header, fill_popup_header,
 };
-pub use popup_frame::{FrameHeader, FrameParts, PopupFrame, PopupPlacement, draw_frame_header};
+pub use popup_frame::{
+    FrameHeader, FrameParts, PopupFrame, PopupPlacement, draw_frame_header, frame_header_height,
+    frame_title,
+};
 pub use progress::{ProgressBar, ProgressProps};
 pub use radio::{RadioGroup, RadioGroupProps, RadioGroupResponse};
 pub use rich_text::{
