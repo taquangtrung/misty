@@ -170,20 +170,26 @@ impl SplitView {
         divider_at(self.layout.as_ref()?, point, grab)
     }
 
-    /// Moves the hover to `divider`, changing the pointer shape and
-    /// redrawing when it changed.
+    /// A resize arrow across the divider under `point`, as last drawn, and
+    /// wherever a divider being dragged is held.
+    pub fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
+        let grab = logical(DIVIDER_GRAB, self.scale_factor);
+        let divider = self
+            .dragging
+            .or_else(|| divider_at(self.layout.as_ref()?, point, grab))?;
+        Some(match divider.axis {
+            Axis::Horizontal => CursorIcon::ColResize,
+            Axis::Vertical => CursorIcon::RowResize,
+        })
+    }
+
+    /// Moves the hover to `divider`, redrawing when it changed.
     fn set_hovered(&mut self, cx: &mut EventCx<'_>, divider: Option<Divider>) {
         let id = divider.map(|divider| divider.id);
         if self.hovered == id {
             return;
         }
         self.hovered = id;
-        let icon = match divider.map(|divider| divider.axis) {
-            Some(Axis::Horizontal) => CursorIcon::ColResize,
-            Some(Axis::Vertical) => CursorIcon::RowResize,
-            None => CursorIcon::Default,
-        };
-        cx.set_cursor(icon);
         cx.request_redraw();
     }
 }
@@ -191,6 +197,10 @@ impl SplitView {
 impl Widget for Lent<'_, SplitView, &mut SplitTree> {
     type Output = Vec<PaneRect>;
     type Response = SplitViewResponse;
+
+    fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
+        self.widget.cursor_at(point)
+    }
 
     /// Reacts to `input`: the resize pointer over a divider, dragging it to
     /// change the tree's ratios, and a press in an unfocused pane focusing

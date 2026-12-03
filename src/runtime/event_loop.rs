@@ -116,6 +116,9 @@ struct OpenWindow {
     frameless: bool,
     /// The window's identity, as the app knows it.
     id: WindowId,
+    /// The pointer shape shown over the window, set again only when the
+    /// app's answer changes.
+    cursor: CursorIcon,
     /// Reads the window's events into inputs.
     input: InputReader,
     /// Whether the window is maximized, read again after each resize.
@@ -237,6 +240,7 @@ impl<A: Application> Runtime<A> {
             ui_font,
             frameless: options.is_frameless(),
             id,
+            cursor: CursorIcon::Default,
             input: InputReader::default(),
             maximized,
             metrics,
@@ -303,7 +307,6 @@ impl<A: Application> Runtime<A> {
         let Requests {
             actions,
             closed,
-            cursors,
             exit,
             // Always empty: only a headless test mints windows.
             minted: _,
@@ -374,11 +377,7 @@ impl<A: Application> Runtime<A> {
                 (action, _) => open.carry_out(action),
             }
         }
-        for (id, icon) in pointer_shapes(&cursors) {
-            if let Some(open) = self.find(id) {
-                open.window.set_cursor(winit_cursor(icon));
-            }
-        }
+        self.show_cursors();
         if settlement.exit {
             event_loop.exit();
         }
@@ -462,6 +461,27 @@ impl<A: Application> Runtime<A> {
             // Some window systems drop what was presented while the window
             // was unmapped; draw once more now that it is on screen.
             open.window.request_redraw();
+        }
+        // What is under a still pointer may have moved.
+        self.show_cursors();
+    }
+
+    /// Shows over each window the pointer is over the shape the app gives
+    /// for where it is, setting it only when it changed. An app that
+    /// panics answering keeps the shape shown.
+    fn show_cursors(&mut self) {
+        for open in &mut self.windows {
+            let Some(point) = open.input.pointer() else {
+                continue;
+            };
+            let app = &self.app;
+            let Ok(icon) = survive(&mut self.panics, || app.cursor_at(open.id, point)) else {
+                continue;
+            };
+            if icon != open.cursor {
+                open.cursor = icon;
+                open.window.set_cursor(winit_cursor(icon));
+            }
         }
     }
 
@@ -844,22 +864,6 @@ fn winit_cursor(icon: CursorIcon) -> window::CursorIcon {
     }
 }
 
-/// The pointer shape each window ends a callback with, from the shapes
-/// `requested` in it in order: the last that is not the default, else the
-/// default, so a widget the pointer left never undoes the shape of the one
-/// it entered.
-fn pointer_shapes(requested: &[(WindowId, CursorIcon)]) -> Vec<(WindowId, CursorIcon)> {
-    let mut shapes: Vec<(WindowId, CursorIcon)> = Vec::new();
-    for &(id, icon) in requested {
-        match shapes.iter_mut().find(|(window, _)| *window == id) {
-            Some(shape) if icon != CursorIcon::Default => shape.1 = icon,
-            Some(_) => {}
-            None => shapes.push((id, icon)),
-        }
-    }
-    shapes
-}
-
 /// What to do after a callback in which the app asked to close `closed`,
 /// redraw `redraws`, and quit when `exit`, while `open` windows are open:
 /// close each open window asked for once, redraw each open window asked
@@ -921,27 +925,6 @@ mod tests {
             "no redraw of a closing or unknown window"
         );
         assert!(!settled.exit, "a window is still open");
-    }
-
-    #[test]
-    fn test_a_pointer_shape_beats_the_default_whichever_widget_asked_first() {
-        let text = CursorIcon::Text;
-        let default = CursorIcon::Default;
-        assert_eq!(
-            pointer_shapes(&[(id(1), text), (id(1), default)]),
-            [(id(1), text)],
-            "the field entered asked first"
-        );
-        assert_eq!(
-            pointer_shapes(&[(id(1), default), (id(1), text), (id(2), default)]),
-            [(id(1), text), (id(2), default)],
-            "each window apart"
-        );
-        assert_eq!(
-            pointer_shapes(&[(id(1), text), (id(1), CursorIcon::ColResize)]),
-            [(id(1), CursorIcon::ColResize)],
-            "the last of two shapes"
-        );
     }
 
     #[test]

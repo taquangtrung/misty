@@ -40,7 +40,8 @@ use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
-use super::super::base::geometry::Rect;
+use super::super::base::cursor::CursorIcon;
+use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::Key;
 use super::super::base::theme::Theme;
 use super::super::input::event::Input;
@@ -175,6 +176,16 @@ impl<S: HostedView> ViewHost<S> {
     /// method's candidates; `None` while no text is being typed.
     pub fn ime_area(&self) -> Option<Rect> {
         self.store.ime_caret()
+    }
+
+    /// The pointer's shape over `point`, in window coordinates, as the
+    /// view was last drawn: a text beam over a field, a resize arrow over a
+    /// divider, the arrow over the rest of what takes the pointer. `None`
+    /// where the view drew nothing that does, for the app to answer
+    /// [`Application::cursor_at`](crate::Application::cursor_at) with what
+    /// is under it.
+    pub fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
+        self.store.cursor_at(point)
     }
 
     /// Moves the keyboard `delta` tab stops on (back for a negative

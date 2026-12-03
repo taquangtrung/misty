@@ -35,6 +35,7 @@ use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::cell::{Cell, CellHighlight, CellSource, Cursor};
 use super::super::base::clock;
+use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::Key;
 use super::super::base::list::ListState;
@@ -908,6 +909,10 @@ impl<'a, A: 'static, S: TableSource + ?Sized> From<Table<'a, A, S>> for Element<
 impl Widget for TableBox {
     type Output = ();
     type Response = TableAnswer;
+
+    fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
+        self.table.cursor_at(point)
+    }
 
     /// Nothing: the [`Table`] element hands its widget inputs lent the
     /// app's rows.

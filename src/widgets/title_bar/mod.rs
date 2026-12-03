@@ -483,14 +483,10 @@ impl TitleBar {
         }
     }
 
-    /// Moves the hover to `hit`, redrawing when a button's hover changed and
-    /// changing the pointer shape when it should look different.
+    /// Moves the hover to `hit`, redrawing when a button's hover changed.
     fn set_hovered(&mut self, cx: &mut EventCx<'_>, hit: Option<TitleBarHit>) {
         if self.hovered == hit {
             return;
-        }
-        if cursor_for(self.hovered) != cursor_for(hit) {
-            cx.set_cursor(cursor_for(hit));
         }
         let is_button = |hit: Option<TitleBarHit>| {
             matches!(
@@ -757,6 +753,18 @@ impl TitleBar {
 impl Widget for TitleBar {
     type Output = Rect;
     type Response = TitleBarResponse;
+
+    /// A resize arrow on the window's border, the arrow elsewhere.
+    fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
+        match self.hit_test(point)? {
+            TitleBarHit::Resize(edge) => Some(edge.cursor()),
+            TitleBarHit::AppButton(_)
+            | TitleBarHit::Button(_)
+            | TitleBarHit::Drag
+            | TitleBarHit::MenuButton
+            | TitleBarHit::MenuTitle(_) => None,
+        }
+    }
 
     /// Reacts to `input`: hover and pointer shapes, button
     /// clicks, moving and resizing the window, double-click to maximize,
@@ -1064,22 +1072,6 @@ fn centered_x(bar: Rect, start: f32, room: f32, width: f32) -> f32 {
     let centered = bar.x + (bar.width - width) / 2.0;
     let last = start + (room - width).max(0.0);
     centered.clamp(start, last).round()
-}
-
-/// The pointer shape over `hit`: a resize arrow on the border, the
-/// default elsewhere.
-fn cursor_for(hit: Option<TitleBarHit>) -> CursorIcon {
-    match hit {
-        Some(TitleBarHit::Resize(edge)) => edge.cursor(),
-        Some(
-            TitleBarHit::AppButton(_)
-            | TitleBarHit::Button(_)
-            | TitleBarHit::Drag
-            | TitleBarHit::MenuButton
-            | TitleBarHit::MenuTitle(_),
-        )
-        | None => CursorIcon::Default,
-    }
 }
 
 // ========================================================================
@@ -1616,9 +1608,10 @@ mod tests {
     fn test_a_press_on_the_border_resizes_and_hovering_it_shows_the_resize_pointer() {
         let mut window = TestWindow::new(800, 600);
         let mut bar = laid_out();
-        let corner = Input::PointerMoved(Point::new(1.0, 1.0));
-        window.send(&corner, |input, cx| bar.handle(input, cx));
-        assert_eq!(window.cursor(), Some(ResizeEdge::NorthWest.cursor()));
+        assert_eq!(
+            bar.cursor_at(Point::new(1.0, 1.0)),
+            Some(ResizeEdge::NorthWest.cursor())
+        );
         window.send(&left(true, 1.0, 1.0), |input, cx| bar.handle(input, cx));
         assert_eq!(
             window.take_actions(),

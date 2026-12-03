@@ -11,6 +11,8 @@ use super::super::app::application::{AppContext, Application};
 use super::super::app::frame::Frame;
 use super::super::app::hang::HangWatch;
 use super::super::app::window::{Size, WindowOptions};
+use super::super::base::cursor::CursorIcon;
+use super::super::base::geometry::Point;
 use super::super::base::key::KeyScheme;
 use super::super::input::event::Input;
 use super::super::platform::error::Error;
@@ -72,6 +74,14 @@ impl<A: App> Application for TreeRunner<A> {
 
     fn hang_watch(&self) -> HangWatch {
         self.app.hang_watch()
+    }
+
+    /// The shape of what the window's view drew under `point`.
+    fn cursor_at(&self, window: WindowId, point: Point) -> CursorIcon {
+        self.stores
+            .get(&window)
+            .and_then(|store| store.cursor_at(point))
+            .unwrap_or_default()
     }
 
     fn key_scheme(&self) -> KeyScheme {

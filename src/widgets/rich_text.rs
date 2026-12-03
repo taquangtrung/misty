@@ -173,8 +173,6 @@ pub struct RichText {
     caret_shape: CursorShape,
     /// The last press and how many quick presses on one spot led to it.
     clicks: Option<Clicks>,
-    /// The pointer shape last asked for.
-    cursor: Option<CursorIcon>,
     /// Where the parts were drawn last, for the pointer.
     drawn: Option<Drawn>,
     /// Whether a left press is held, selecting as it moves.
@@ -1591,14 +1589,8 @@ impl RichText {
                     _,
                 ) => RichTextResponse::Ignored,
             },
-            Input::PointerMoved(point) => {
-                self.hover(Some(*point), cx);
-                self.drag_to(*point)
-            }
-            Input::PointerLeft => {
-                self.hover(None, cx);
-                RichTextResponse::Ignored
-            }
+            Input::PointerMoved(point) => self.drag_to(*point),
+            Input::PointerLeft => RichTextResponse::Ignored,
             Input::FocusLost => {
                 self.dragging = false;
                 RichTextResponse::Ignored
@@ -1708,20 +1700,6 @@ impl RichText {
             self.scroll.reveal(caret);
         }
         RichTextResponse::Handled
-    }
-
-    /// Follows the pointer to `point` (`None` outside the window): a hand
-    /// over a link, a text beam over the rest of the text.
-    fn hover(&mut self, point: Option<Point>, cx: &mut EventCx<'_>) {
-        let over = point.filter(|point| self.pane_at(*point).is_some());
-        let icon = over.map(|point| match self.link_at(point) {
-            Some(_) => CursorIcon::Pointer,
-            None => CursorIcon::Text,
-        });
-        if icon != self.cursor {
-            cx.set_cursor(icon.unwrap_or(CursorIcon::Default));
-            self.cursor = icon;
-        }
     }
 
     /// Writes the selection to `clipboard`'s primary selection when it is
@@ -2331,6 +2309,19 @@ impl RichText {
 impl Widget for RichText {
     type Output = ();
     type Response = RichTextResponse;
+
+    /// A hand over a link, a text beam over the rest of the text, and
+    /// wherever a press made in it is held, selecting.
+    fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
+        if self.dragging {
+            return Some(CursorIcon::Text);
+        }
+        self.pane_at(point)?;
+        Some(match self.link_at(point) {
+            Some(_) => CursorIcon::Pointer,
+            None => CursorIcon::Text,
+        })
+    }
 
     /// Reacts to `input`: keys while focused and the pointer, as the
     /// module documentation lists. Asks for a redraw whenever it used the

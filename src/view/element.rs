@@ -640,9 +640,11 @@ impl<'a, A> Element<'a, A> {
     }
 
     /// This element showing `icon` as the pointer while the pointer is
-    /// over it or drags it: a resize shape over a handle. It takes effect
-    /// on an element that takes the pointer.
-    pub(crate) fn cursor(mut self, icon: CursorIcon) -> Self {
+    /// over it or drags it: a resize shape over a handle, a grab over a
+    /// card that moves. The rest keep misty's shapes, which need no asking:
+    /// a text beam over a field, a hand over a link, the arrow over a
+    /// button, whose hover light says it can be clicked.
+    pub fn cursor(mut self, icon: CursorIcon) -> Self {
         self.extras().cursor = Some(icon);
         self
     }

@@ -359,6 +359,7 @@ impl<A> Extras<'_, A> {
             || self.file_drop.is_some()
             || self.surface.hover_background.is_some()
             || self.surface.hover_border.is_some()
+            || self.cursor.is_some()
     }
 
     /// The fill the element takes while the pointer is over it: the one it

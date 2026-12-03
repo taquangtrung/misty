@@ -14,7 +14,6 @@ use std::time::Instant;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{self, Window};
 
-use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{KeyScheme, Mods, PhysicalKey};
 use super::super::platform::clipboard::SystemClipboard;
@@ -91,8 +90,6 @@ pub(crate) struct Requests {
     pub(crate) actions: Vec<(WindowId, WindowAction)>,
     /// The windows the app asked to close.
     pub(crate) closed: Vec<WindowId>,
-    /// The pointer shapes widgets asked for, in the order they asked.
-    pub(crate) cursors: Vec<(WindowId, CursorIcon)>,
     /// Whether the app asked to quit.
     pub(crate) exit: bool,
     /// The windows a headless test opened, with what they were opened
@@ -333,15 +330,6 @@ impl<'a> EventCx<'a> {
     /// then, the earliest time wins.
     pub fn request_redraw_at(&mut self, at: Instant) {
         self.requests.scheduled.push((self.window, at));
-    }
-
-    /// Shows `icon` as the pointer over the window once the callback
-    /// returns. Within one callback any other shape wins over
-    /// [`CursorIcon::Default`], so a widget the pointer left asking for the
-    /// default never undoes the shape of the widget it entered; among
-    /// other shapes the last wins.
-    pub fn set_cursor(&mut self, icon: CursorIcon) {
-        self.requests.cursors.push((self.window, icon));
     }
 
     /// Lets the user move the window with the pointer, as if dragging a

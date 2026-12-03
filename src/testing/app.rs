@@ -13,6 +13,7 @@ use super::super::app::application::{AppContext, Application, OpenView};
 use super::super::app::context::Requests;
 use super::super::app::frame::Frame;
 use super::super::base::appearance::Appearance;
+use super::super::base::cursor::CursorIcon;
 use super::super::base::key::parse_key_sequence;
 use super::super::input::event::Input;
 use super::super::platform::waker::{UserEvent, Waker};
@@ -136,9 +137,17 @@ impl<A: Application> TestApp<A> {
     }
 
     /// The window the inputs come through: its clipboard, its pointer, and
-    /// what the app asked of it (redraws, a pointer shape).
+    /// what the app asked of it (redraws, a timer).
     pub fn window(&mut self) -> &mut TestWindow {
         &mut self.window
+    }
+
+    /// The pointer's shape as the runtime would show it: the app's answer
+    /// for where the inputs sent left the pointer, `None` while it is
+    /// outside the window.
+    pub fn cursor(&self) -> Option<CursorIcon> {
+        let point = self.window.pointer()?;
+        Some(self.app.cursor_at(self.window.id(), point))
     }
 
     // --------------------------------------------------------------------
@@ -297,7 +306,6 @@ impl<A: Application> TestApp<A> {
         let Requests {
             actions,
             closed,
-            cursors,
             exit,
             // Always empty: a test app's requests never mint windows.
             minted: _,
@@ -316,7 +324,6 @@ impl<A: Application> TestApp<A> {
         }
         let asked = &mut self.window.requests;
         asked.actions.extend(actions);
-        asked.cursors.extend(cursors);
         asked.redraws.extend(redraws);
         asked.scheduled.extend(scheduled);
     }

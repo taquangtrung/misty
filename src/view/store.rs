@@ -62,6 +62,7 @@ use super::super::app::ime::ImeFocus;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::box_style::{Border, BoxStyle};
 use super::super::base::clock;
+use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::split::Axis;
@@ -205,6 +206,9 @@ pub(crate) struct Store {
     /// reading order, for a menu asked for from the keyboard to open
     /// under the focused one.
     hits: Vec<(FocusId, Rect)>,
+    /// What takes the pointer, in the order drawn, the topmost last: what
+    /// the pointer's shape is asked of.
+    shapes: Vec<Shaped>,
     /// The size each element with an `on_size_change` was laid out at in
     /// the last frame, by id.
     laid_out: HashMap<FocusId, ElementSize>,
@@ -272,6 +276,31 @@ pub(crate) struct Store {
 
 /// A window's tree flattened: its elements in reading order, the base
 /// tree's first, then each layer's.
+/// One thing drawn that takes the pointer, as the store asks it the
+/// pointer's shape.
+struct Shaped {
+    /// The entry it is kept under.
+    id: FocusId,
+    /// Where it was drawn.
+    rect: Rect,
+    /// Whether the pointer's shape over it, where it has none of its own,
+    /// is what is under it rather than the arrow: a split, whose divider
+    /// grab lies over its sides.
+    through: bool,
+}
+
+impl Shaped {
+    /// What was drawn at `rect`, kept under `id`, with the arrow where it
+    /// has no shape of its own.
+    fn new(rect: Rect, id: FocusId) -> Self {
+        Self {
+            id,
+            rect,
+            through: false,
+        }
+    }
+}
+
 struct Tree<'a, A> {
     /// The elements.
     flat: Vec<Flat<'a, A>>,
@@ -541,6 +570,7 @@ impl Store {
         self.drops_covered = 0;
         self.file_targets.clear();
         self.hits.clear();
+        self.shapes.clear();
         self.access_covered = 0;
         self.laid_out.clear();
         self.rows_shown.clear();
@@ -1046,6 +1076,35 @@ impl Store {
             hints: false,
         };
         (asks, used)
+    }
+
+    /// The pointer's shape over `point`, as last drawn: that of a drag
+    /// holding the pointer, else of the topmost thing there, the arrow for
+    /// one with none of its own; `None` where nothing that takes the
+    /// pointer was drawn.
+    pub(crate) fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
+        let ask = |shaped: &Shaped| {
+            let entry = self.entries.get(&shaped.id)?;
+            entry.widget.cursor_at(point)
+        };
+        let held = self
+            .shapes
+            .iter()
+            .filter(|shaped| !shaped.rect.contains(point))
+            .find_map(ask);
+        if held.is_some() {
+            return held;
+        }
+        let mut under = self
+            .shapes
+            .iter()
+            .rev()
+            .filter(|shaped| shaped.rect.contains(point));
+        under.find_map(|shaped| match (ask(shaped), shaped.through) {
+            (Some(icon), _) => Some(icon),
+            (None, true) => None,
+            (None, false) => Some(CursorIcon::Default),
+        })
     }
 
     /// Where the focused text element's caret was drawn in the last
@@ -1944,6 +2003,7 @@ impl Store {
                 };
                 let drawn = control.draw(&mut *entry.widget, frame, rect, theme);
                 let hit = drawn.hit;
+                self.shapes.push(Shaped::new(hit, node.id));
                 if control.takes_drops() {
                     self.drops.push((hit, node.id));
                 }
@@ -2006,6 +2066,11 @@ impl Store {
                 // a press in a side falls through to the elements there.
                 if shape.on_resize.is_some() {
                     self.focus.register_hit(node.id, rect);
+                    self.shapes.push(Shaped {
+                        id: node.id,
+                        rect,
+                        through: true,
+                    });
                 }
             }
             FlatKind::Container(Shape {
@@ -2308,13 +2373,14 @@ impl Store {
             .get_mut(&region)
             .and_then(|entry| downcast_region(&mut *entry.widget))
             .is_some_and(|kept| {
-                kept.place(rect);
+                kept.place(rect, extras.cursor);
                 kept.is_hovered()
             });
         draw_surface(frame, rect, extras, hovered, theme);
         if !extras.has_region() {
             return;
         }
+        self.shapes.push(Shaped::new(rect, region));
         let is_control = matches!(&node.kind, FlatKind::Control(control) if control.is_focusable());
         if (extras.on_press.is_some() || extras.on_pointer_press.is_some()) && !is_control {
             frame.note_pressable(rect, || access_name(flat, index), !extras.surface.unlit);
@@ -3468,6 +3534,63 @@ mod tests {
             probe.extra = true;
         })
         .overlay_if(probe.menu.is_some(), menu)
+    }
+
+    /// A card that moves, pressable and dragged by the pointer, its shape a
+    /// grab, over a field.
+    fn grabbed(probe: &Probe) -> Element<'_, Probe> {
+        column([
+            column([text("card").monospace().into()])
+                .on_press(|_: &mut Probe, _| {})
+                .on_pointer_drag(|_: &mut Probe, _| {})
+                .cursor(CursorIcon::Grab)
+                .access_name("Card"),
+            name_field(probe),
+        ])
+    }
+
+    #[test]
+    fn test_the_pointer_takes_the_shape_of_what_is_under_it_and_a_menu_over_a_field_hides_it() {
+        let mut window = window(200, noted);
+        let field = window.center(Role::TextInput, "");
+        window.send(&Input::PointerMoved(field));
+        assert_eq!(
+            window.cursor(),
+            Some(CursorIcon::Text),
+            "a field asks for no shape"
+        );
+        right_click_at(&mut window, field);
+        let cut = window.center(Role::MenuItem, "Cut");
+        window.send(&Input::PointerMoved(cut));
+        assert_eq!(
+            window.cursor(),
+            Some(CursorIcon::Default),
+            "the menu is on top"
+        );
+    }
+
+    #[test]
+    fn test_a_drag_keeps_its_shape_wherever_the_pointer_goes_until_let_go() {
+        let mut window = window(200, grabbed);
+        let card = window.center(Role::Button, "Card");
+        let field = window.center(Role::TextInput, "");
+        window.send(&Input::PointerMoved(card));
+        assert_eq!(window.cursor(), Some(CursorIcon::Grab));
+        window.send(&Input::PointerButton(ButtonInput::press(
+            PointerButton::Left,
+            card,
+        )));
+        window.send(&Input::PointerMoved(field));
+        assert_eq!(
+            window.cursor(),
+            Some(CursorIcon::Grab),
+            "held over the field"
+        );
+        window.send(&Input::PointerButton(ButtonInput::release(
+            PointerButton::Left,
+            field,
+        )));
+        assert_eq!(window.cursor(), Some(CursorIcon::Text), "let go");
     }
 
     /// A press and release of the right button at `point`.

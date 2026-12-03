@@ -45,7 +45,6 @@ use super::app::frame::Frame;
 use super::app::offscreen;
 use super::app::widget::Widget;
 use super::app::window::{Size, WindowGeometry, WindowOptions};
-use super::base::cursor::CursorIcon;
 use super::base::geometry::{Point, Rect};
 use super::base::key::{Key, KeyCode, KeyScheme, Mods, PhysicalKey, folded_shift_place};
 use super::input::event::{Input, InputReader};
@@ -279,12 +278,6 @@ impl TestWindow {
             .drain(..)
             .map(|(_, action)| action)
             .collect()
-    }
-
-    /// The pointer shape last asked for, if any, as the runtime would pick
-    /// it among the shapes asked in one callback.
-    pub fn cursor(&self) -> Option<CursorIcon> {
-        self.requests.cursors.last().map(|(_, icon)| *icon)
     }
 
     /// Where the pointer is in the window, as the inputs sent left it.

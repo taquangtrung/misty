@@ -7,7 +7,7 @@
 //!
 //! What a widget needs besides the input reaches it through the
 //! [`EventCx`]: the window's pointer and modifiers, the clipboard, and the
-//! requests it makes (a redraw, a pointer shape). A widget that shows data
+//! requests it makes (a redraw, a timer). A widget that shows data
 //! the app owns (a list's rows, an editor's text, the panes of a split) is
 //! [`Lent`] that data for one call by its `lend` method, and the loan is
 //! the widget: `list.lend(&rows).draw(frame, area, theme)`.
@@ -16,7 +16,7 @@
 //! owns its widgets and decides which input goes where, by hand or
 //! through a [`FocusTree`](crate::FocusTree).
 //!
-//! Two more calls complete it, each with a default for the widgets it
+//! Three more calls complete it, each with a default for the widgets it
 //! does not concern:
 //!
 //! - **Focus.** A widget never asks a tree whether it has the keyboard;
@@ -34,13 +34,22 @@
 //!   may be animating (a caret blinking, a scroll gliding, a spinner, a
 //!   tooltip's delay) and returns the earliest instant they answer.
 //!
+//! - **Pointer shape.** A widget never sets the pointer's shape; it says
+//!   what the shape is over a point through [`Widget::cursor_at`], and the
+//!   app answers the runtime's
+//!   [`Application::cursor_at`](crate::Application::cursor_at) from the
+//!   widget under the pointer. The runtime asks after every input and
+//!   every frame, so the shape follows the pointer, a press, and a page
+//!   moving under a still pointer alike.
+//!
 //! Animations follow the user's reduced-motion setting on their own: a
 //! widget reads [`EventCx::reduced_motion`] and
 //! [`Frame::reduced_motion`] where it starts or steps one.
 
 use std::time::Instant;
 
-use super::super::base::geometry::Rect;
+use super::super::base::cursor::CursorIcon;
+use super::super::base::geometry::{Point, Rect};
 use super::super::base::theme::Theme;
 use super::super::input::event::Input;
 use super::context::EventCx;
@@ -133,6 +142,17 @@ pub trait Widget {
     /// instant; a widget whose app never calls it shows its animations'
     /// ends at once. The default, for a widget that never animates, rests.
     fn about_to_wait(&mut self, _cx: &mut EventCx<'_>) -> Option<Instant> {
+        None
+    }
+
+    /// The pointer's shape over `point`, in window coordinates, as the
+    /// widget was last drawn: a text beam over text, a resize arrow over a
+    /// divider. `None` where the widget is not, or where it keeps the
+    /// arrow. A widget dragging something of its own (a divider, a
+    /// selection) answers its drag's shape wherever the pointer is, which
+    /// is how the app knows the drag holds the pointer. The default, for a
+    /// widget that keeps the arrow, answers `None`.
+    fn cursor_at(&self, _point: Point) -> Option<CursorIcon> {
         None
     }
 }

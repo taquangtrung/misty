@@ -130,8 +130,6 @@ pub struct TextField {
     focused: bool,
     /// Whether the field draws its own background and border.
     framed: bool,
-    /// Whether the pointer is over the field, as last told the window.
-    hovered: bool,
     /// The name screen readers give it, if any.
     label: Option<String>,
     /// Where the field was drawn last, or `None` before the first frame.
@@ -482,11 +480,11 @@ impl TextField {
                 }
             }
             Input::PointerLeft => {
-                self.hover(cx, None);
+                self.hover(None);
                 TextFieldResponse::Ignored
             }
             Input::PointerMoved(point) => {
-                self.hover(cx, Some(*point));
+                self.hover(Some(*point));
                 self.drag_to(*point)
             }
             Input::KeyReleased(_)
@@ -534,19 +532,9 @@ impl TextField {
         response_of(self.line.insert(&text))
     }
 
-    /// Follows the pointer to `pointer` (`None` outside the window),
-    /// showing a text beam over the field.
-    fn hover(&mut self, cx: &mut EventCx<'_>, pointer: Option<Point>) {
+    /// Follows the pointer to `pointer` (`None` outside the window).
+    fn hover(&mut self, pointer: Option<Point>) {
         self.pointer = pointer;
-        let over = self.pointer_point().is_some();
-        if over != self.hovered {
-            self.hovered = over;
-            let icon = match over {
-                true => CursorIcon::Text,
-                false => CursorIcon::Default,
-            };
-            cx.set_cursor(icon);
-        }
     }
 
     /// Where the pointer is over the field as last drawn, or `None` when
@@ -840,6 +828,13 @@ impl TextField {
 impl Widget for TextField {
     type Output = ();
     type Response = TextFieldResponse;
+
+    /// A text beam over the field, and wherever a press made in it is
+    /// held, selecting.
+    fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
+        let area = self.layout.as_ref()?.area;
+        (self.dragging || area.contains(point)).then_some(CursorIcon::Text)
+    }
 
     /// Reacts to `input`: keys edit the text, as the module documentation
     /// lists, copying to and pasting from the context's clipboard; input
@@ -1665,7 +1660,15 @@ mod tests {
         assert_eq!(field.selection(), Some(0..6));
         let release = ButtonInput::release(PointerButton::Left, Point::new(61.0, 5.0));
         send(Input::PointerButton(release), &mut field);
-        assert_eq!(window.cursor(), Some(CursorIcon::Text));
+        assert_eq!(
+            field.cursor_at(Point::new(61.0, 5.0)),
+            Some(CursorIcon::Text)
+        );
+        assert_eq!(
+            field.cursor_at(Point::new(1.0, 500.0)),
+            None,
+            "the arrow past the field once the press is let go"
+        );
         if HAS_PRIMARY_SELECTION {
             assert_eq!(
                 window

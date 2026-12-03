@@ -23,6 +23,7 @@ use super::super::app::control::MeasureCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
+use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::theme::Theme;
 use super::super::input::event::Input;
@@ -110,6 +111,9 @@ pub(crate) trait Stored: Any {
 
     /// Steps the widget's animation, returning when it next needs this.
     fn about_to_wait(&mut self, cx: &mut EventCx<'_>) -> Option<Instant>;
+
+    /// The pointer's shape over `point` ([`Widget::cursor_at`]).
+    fn cursor_at(&self, point: Point) -> Option<CursorIcon>;
 }
 
 /// A control builder: the widget it keeps in the store, and how its props,
@@ -405,6 +409,10 @@ impl<W: Widget + 'static> Stored for W {
 
     fn about_to_wait(&mut self, cx: &mut EventCx<'_>) -> Option<Instant> {
         Widget::about_to_wait(self, cx)
+    }
+
+    fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
+        Widget::cursor_at(self, point)
     }
 }
 

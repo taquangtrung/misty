@@ -19,6 +19,7 @@ use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::clock;
+use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{KeyCode, Mods};
 use super::super::base::notice::Notifier;
@@ -584,6 +585,10 @@ impl TitleBuild {
 impl Widget for TitleBox {
     type Output = ();
     type Response = TitleReply;
+
+    fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
+        self.bar.cursor_at(point)
+    }
 
     /// While its buttons have the keyboard, Enter or Space presses the one
     /// the keyboard is on (the menu button asks for its menu) and Left and
@@ -1280,6 +1285,11 @@ impl SplitBox {
 impl Widget for SplitBox {
     type Output = ();
     type Response = SplitViewResponse;
+
+    /// A resize arrow across the divider, and while it is held.
+    fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
+        self.view.cursor_at(point)
+    }
 
     /// Nothing: the store hands a split's input to [`SplitBox::follow`].
     fn handle(&mut self, _input: &Input, _cx: &mut EventCx<'_>) -> SplitViewResponse {

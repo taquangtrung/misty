@@ -163,9 +163,6 @@ pub struct Table {
     cell_cursor: Option<usize>,
     /// The columns, left to right.
     columns: Vec<TableColumn>,
-    /// Whether the pointer is over a column border, as last told the
-    /// window.
-    edge_hovered: bool,
     /// The font the cells' text is set in.
     font: RowFont,
     /// How many leading columns stay in place while the others scroll
@@ -1013,7 +1010,6 @@ impl Table {
                     cx.request_redraw();
                     return TableResponse::Handled;
                 }
-                self.show_pointer_shape(cx, *point);
             }
             Input::Wheel(wheel) if self.is_pointer_inside() => {
                 let shift = wheel.mods.contains(Mods::SHIFT);
@@ -1121,20 +1117,12 @@ impl Table {
         }
     }
 
-    /// Shows a column resize pointer over a column border, the default
-    /// pointer once it leaves one.
-    fn show_pointer_shape(&mut self, cx: &mut EventCx<'_>, point: Point) {
-        let over = self.layout.as_ref().is_some_and(|layout| {
-            layout.header.contains(point) && layout.border_at(point.x).is_some()
-        });
-        if over != self.edge_hovered {
-            self.edge_hovered = over;
-            let icon = match over {
-                true => CursorIcon::ColResize,
-                false => CursorIcon::Default,
-            };
-            cx.set_cursor(icon);
-        }
+    /// A column resize arrow over a column border in the header, and
+    /// wherever a border being dragged is held.
+    pub fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
+        let layout = self.layout.as_ref()?;
+        let over = layout.header.contains(point) && layout.border_at(point.x).is_some();
+        (over || self.resizing.is_some()).then_some(CursorIcon::ColResize)
     }
 
     // --------------------------------------------------------------------
@@ -1589,6 +1577,10 @@ impl Table {
 impl<S: TableSource + ?Sized> Widget for Lent<'_, Table, &S> {
     type Output = ();
     type Response = TableResponse;
+
+    fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
+        self.widget.cursor_at(point)
+    }
 
     /// Reacts to `input`: keys as a list's, with Left and Right (`h`,
     /// `l`), `0`, and `$` scrolling columns wider than the table sideways

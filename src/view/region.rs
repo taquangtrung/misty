@@ -39,13 +39,16 @@ const REGION_NODE: u64 = 1 << 35;
 // ========================================================================
 
 /// What lasts of an element's region between rebuilds: where it was
-/// drawn, whether the pointer is over it, and whether it has the
-/// keyboard.
+/// drawn, the pointer's shape over it, whether the pointer is over it, and
+/// whether it has the keyboard.
 #[derive(Debug, Default)]
 pub(crate) struct RegionBox {
     /// Where, from its top left, the left or middle button was pressed on
     /// it for a pointer drag still under way, and which.
     dragging_from: Option<(Point, PointerButton)>,
+    /// The pointer's shape over it, as its element asks
+    /// ([`Element::cursor`](crate::view::Element::cursor)).
+    cursor: Option<CursorIcon>,
     /// Where, from its top left, a press that a drag source asking for
     /// modifiers took landed, and the modifiers held, until it starts a
     /// drag or is released as a click.
@@ -97,8 +100,9 @@ impl RegionBox {
     }
 
     /// Notes that it was drawn at `rect`.
-    pub(crate) fn place(&mut self, rect: Rect) {
+    pub(crate) fn place(&mut self, rect: Rect, cursor: Option<CursorIcon>) {
         self.rect = rect;
+        self.cursor = cursor;
     }
 
     /// Hands `input` to the region of the element with `extras`: a press
@@ -162,7 +166,6 @@ impl RegionBox {
                 }
                 let mods = rcx.cx.mods();
                 self.follow_pointer_drag(extras, input, origin, mods, rcx, &mut answer);
-                self.show_cursor(extras, rcx.cx);
                 match rcx.drag.handle_event(input, rcx.cx) {
                     DragResponse::Dropped(dropped) => {
                         self.held_click = None;
@@ -179,7 +182,6 @@ impl RegionBox {
             }
             Input::PointerLeft => {
                 self.follow_hover(extras, false, &mut answer);
-                self.show_cursor(extras, rcx.cx);
                 self.report_left(extras, &mut answer);
             }
             Input::Wheel(wheel) => {
@@ -350,18 +352,6 @@ impl RegionBox {
             .extend(call(extras.on_pointer_move.as_ref(), None));
     }
 
-    /// Shows the region's pointer shape through `cx` while the pointer is
-    /// over it or drags it, and the arrow once it has left and let go.
-    fn show_cursor<A: 'static>(&self, extras: &Extras<'_, A>, cx: &mut EventCx<'_>) {
-        let Some(icon) = extras.cursor else {
-            return;
-        };
-        match self.hovered || self.dragging_from.is_some() {
-            true => cx.set_cursor(icon),
-            false => cx.set_cursor(CursorIcon::Default),
-        }
-    }
-
     /// Notes whether the pointer is `over` the region, running `on_hover`
     /// into `answer` when that changed.
     fn follow_hover<A: 'static>(
@@ -391,6 +381,13 @@ impl Widget for RegionBox {
 
     /// Draws nothing: the store draws the element's surface.
     fn draw(&mut self, _frame: &mut Frame, _area: Rect, _theme: &Theme) {}
+
+    /// Its element's shape where it was drawn, and wherever a press made
+    /// in it is held, dragging.
+    fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
+        self.cursor
+            .filter(|_| self.dragging_from.is_some() || self.rect.contains(point))
+    }
 
     fn set_focused(&mut self, focused: bool) {
         self.focused = focused;

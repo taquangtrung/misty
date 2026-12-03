@@ -18,6 +18,7 @@ use super::super::app::frame::Frame;
 use super::super::app::offscreen::Snapshot;
 use super::super::app::window::Size;
 use super::super::base::clock;
+use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::parse_key_sequence;
 use super::super::input::event::{ButtonInput, Input, PointerButton};
@@ -203,6 +204,14 @@ impl<A: App> TreeWindow<A> {
     /// what widgets asked of it.
     pub fn window(&mut self) -> &mut TestWindow {
         &mut self.window
+    }
+
+    /// The pointer's shape as the runtime would show it over what the
+    /// view last drew, where the inputs sent left the pointer; `None`
+    /// while it is outside the window.
+    pub fn cursor(&self) -> Option<CursorIcon> {
+        let point = self.window.pointer()?;
+        Some(self.store.cursor_at(point).unwrap_or_default())
     }
 
     // --------------------------------------------------------------------

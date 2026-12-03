@@ -732,9 +732,9 @@ mod tests {
     fn test_an_edge_shows_a_resize_pointer_and_the_body_the_arrow() {
         let mut window = window(Some(Rect::new(40.0, 50.0, 200.0, 100.0)));
         window.send(&Input::PointerMoved(Point::new(237.0, 147.0)));
-        assert_eq!(window.window().cursor(), Some(CursorIcon::NwseResize));
+        assert_eq!(window.cursor(), Some(CursorIcon::NwseResize));
         window.send(&Input::PointerMoved(Point::new(140.0, 120.0)));
-        assert_eq!(window.window().cursor(), Some(CursorIcon::Default));
+        assert_eq!(window.cursor(), Some(CursorIcon::Default));
     }
 
     #[test]

@@ -24,7 +24,8 @@ use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
-use super::super::base::geometry::Rect;
+use super::super::base::cursor::CursorIcon;
+use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::Key;
 use super::super::base::theme::Theme;
 use super::super::input::event::Input;
@@ -330,6 +331,10 @@ impl<'a, A: 'static, W: Widget + 'static> From<Custom<'a, A, W>> for Element<'a,
 impl<A, W: Widget> Widget for Embedded<A, W> {
     type Output = ();
     type Response = Used;
+
+    fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
+        self.widget.cursor_at(point)
+    }
 
     fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> Used {
         Used(!self.widget.handle(input, cx).is_ignored())

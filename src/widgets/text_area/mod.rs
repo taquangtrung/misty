@@ -121,8 +121,6 @@ pub struct TextArea {
     /// The column Up and Down keep to, from the first of a run of them: in
     /// cells, or in pixels in the proportional font.
     goal: Option<f32>,
-    /// Whether the pointer is over the area, as last told the window.
-    hovered: bool,
     /// The name screen readers give it, if any.
     label: Option<String>,
     /// Where the area was drawn last, or `None` before the first frame.
@@ -256,7 +254,6 @@ impl TextArea {
             font: None,
             framed: false,
             goal: None,
-            hovered: false,
             label: None,
             layout: None,
             no_wrap: false,
@@ -621,11 +618,11 @@ impl TextArea {
                 }
             }
             Input::PointerLeft => {
-                self.hover(cx, None);
+                self.hover(None);
                 TextAreaResponse::Ignored
             }
             Input::PointerMoved(point) => {
-                self.hover(cx, Some(*point));
+                self.hover(Some(*point));
                 self.drag_to(*point)
             }
             Input::Wheel(wheel) => {
@@ -696,19 +693,9 @@ impl TextArea {
         response_of(self.edit.insert(&text))
     }
 
-    /// Follows the pointer to `pointer` (`None` outside the window),
-    /// showing a text beam over the area.
-    fn hover(&mut self, cx: &mut EventCx<'_>, pointer: Option<Point>) {
+    /// Follows the pointer to `pointer` (`None` outside the window).
+    fn hover(&mut self, pointer: Option<Point>) {
         self.pointer = pointer;
-        let over = self.pointer_point().is_some();
-        if over != self.hovered {
-            self.hovered = over;
-            let icon = match over {
-                true => CursorIcon::Text,
-                false => CursorIcon::Default,
-            };
-            cx.set_cursor(icon);
-        }
     }
 
     /// Where the pointer is over the area as last drawn, or `None` when it
@@ -1102,6 +1089,13 @@ impl Default for TextArea {
 impl Widget for TextArea {
     type Output = ();
     type Response = TextAreaResponse;
+
+    /// A text beam over the area, and wherever a press made in it is
+    /// held, selecting.
+    fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
+        let area = self.layout?.area;
+        (self.dragging || area.contains(point)).then_some(CursorIcon::Text)
+    }
 
     /// Reacts to `input`: keys edit the text, as the module documentation
     /// lists, copying to and pasting from the context's clipboard; input

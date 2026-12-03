@@ -11,6 +11,8 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
 use super::super::base::appearance::Appearance;
+use super::super::base::cursor::CursorIcon;
+use super::super::base::geometry::Point;
 use super::super::base::key::KeyScheme;
 use super::super::input::event::Input;
 use super::super::platform::clipboard::SystemClipboard;
@@ -142,6 +144,18 @@ pub trait Application: 'static {
     /// [`Widget::about_to_wait`]: crate::Widget::about_to_wait
     fn about_to_wait(&mut self, _cx: &mut AppContext<'_, Self::Message>) -> Option<Instant> {
         None
+    }
+
+    /// The pointer's shape over `point` of `window`, asked after every
+    /// input and every frame while the pointer is over the window: the
+    /// shape of what is under it, from the widget there
+    /// ([`Widget::cursor_at`]), or the app's own for what it draws itself.
+    /// The runtime shows it, so a shape never outlives what asked for it.
+    /// The default keeps the arrow.
+    ///
+    /// [`Widget::cursor_at`]: crate::Widget::cursor_at
+    fn cursor_at(&self, _window: WindowId, _point: Point) -> CursorIcon {
+        CursorIcon::Default
     }
 
     /// Draws the next frame of `window` into `frame`, describing it to
