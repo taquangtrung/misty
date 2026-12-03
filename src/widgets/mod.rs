@@ -85,7 +85,7 @@ pub use self::status_bar::{
     ModeBadge, StatusBar, StatusBarResponse, StatusLine, StatusPrompt, StatusSegment,
 };
 pub use self::tab_strip::{
-    TabClose, TabDrag, TabId, TabStrip, TabStripHit, TabStripResponse, TabStyle, TabWidth,
+    TabBadge, TabClose, TabDrag, TabId, TabStrip, TabStripHit, TabStripResponse, TabStyle, TabWidth,
 };
 pub use self::title_bar::{
     TitleAlign, TitleBar, TitleBarButton, TitleBarHit, TitleBarResponse, WindowButton,

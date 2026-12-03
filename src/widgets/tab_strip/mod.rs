@@ -30,8 +30,10 @@
 //! its work is under way ([`TabStrip::set_busy`]; call
 //! [`TabStrip::about_to_wait`] so it turns; in a strip of icons alone it
 //! takes the icon's place), and a dot there while it holds unsaved changes ([`TabStrip::set_modified`]), or one in the accent
-//! color while it waits on the user ([`TabStrip::set_attention`]); the
-//! pointer over the tab brings the close button back.
+//! color while it waits on the user ([`TabStrip::set_attention`]), or a
+//! symbol with a count in its corner for a state of the app's own
+//! ([`TabStrip::set_badge`]); the pointer over the tab brings the close
+//! button back.
 //!
 //! A strip in a pane that does not have the focus, as one of several
 //! editor groups, says so with [`TabStrip::set_focused`]: its active tab
@@ -72,7 +74,8 @@ use super::super::render::image::IconSet;
 use super::super::widgets::drag::{Drag, DragResponse, Dropped};
 use super::super::widgets::label::{draw_styled_label, styled_label_width};
 
-use super::super::render::font::CellMetrics;
+use super::super::render::font::{CellMetrics, Font};
+use super::super::widgets::row_content::{RowIcon, draw_row_icon};
 use layout::{TabOptions, TabSlot, TabStripLayout, strip_height};
 
 // ========================================================================
@@ -130,6 +133,15 @@ const ACTIVE_EDGE_SHARE: f32 = 0.2;
 /// The side of the dot marking a modified or waiting tab, as a share of
 /// the close button's.
 const MODIFIED_DOT_SHARE: f32 = 0.4;
+
+/// The height of a badge's count as a share of the badge's square, and the
+/// most it counts before saying `9+`.
+const BADGE_COUNT_SHARE: f32 = 0.55;
+const BADGE_COUNT_MAX: u32 = 9;
+
+/// The share of its square a badge's symbol keeps when a count sits in
+/// its corner, at the top left, out of the count's way.
+const BADGE_ICON_SHARE: f32 = 0.75;
 
 /// The child index of the new-tab button's accessibility node; each tab's
 /// is its id's number, which never reaches it.
@@ -265,6 +277,8 @@ pub enum TabWidth {
 struct Tab {
     /// Whether it waits on the user, which shows an accent dot.
     attention: bool,
+    /// The app's state it shows as a symbol, or `None`.
+    badge: Option<TabBadge>,
     /// Whether its work is under way, which shows a spinner.
     busy: bool,
     /// Whether it can be closed from the strip: its close button and a
@@ -278,6 +292,19 @@ struct Tab {
     modified: bool,
     /// The text shown on the tab.
     title: String,
+}
+
+/// A state of the app's own a tab shows in its close button's place: a
+/// symbol, with a count small in its corner when it counts two or more.
+/// Its name is what screen readers say of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TabBadge {
+    /// How many it stands for, shown from two up.
+    count: u32,
+    /// The symbol, tinted as it says.
+    icon: RowIcon,
+    /// What it means, in words.
+    name: String,
 }
 
 /// Names one tab of a [`TabStrip`] for as long as it is open. Ids are never
@@ -665,6 +692,13 @@ impl TabStrip {
         self.update_tab(id, |tab| tab.attention = attention)
     }
 
+    /// Gives tab `id` `badge`, or takes it away with `None`. A spinner and
+    /// the accent dot show over it, and it over the dot of unsaved
+    /// changes. Returns whether the tab exists.
+    pub fn set_badge(&mut self, id: TabId, badge: Option<TabBadge>) -> bool {
+        self.update_tab(id, |tab| tab.badge = badge)
+    }
+
     /// Says whether the strip's window has the focus: while it does not,
     /// the active tab's accent line is dimmed. Ask for a redraw after.
     pub fn set_window_active(&mut self, active: bool) {
@@ -961,12 +995,20 @@ impl TabStrip {
         } else if tab.busy && !icon_only && !(is_hovered && show_close) {
             return self.draw_spinner(frame, theme, slot.mark, slot.title_origin.y);
         }
+        if let Some(badge) = &tab.badge
+            && !tab.busy
+            && !tab.attention
+            && !icon_only
+            && !(is_hovered && show_close)
+        {
+            return draw_badge(frame, theme, badge, slot.mark);
+        }
         // A strip that shows no close buttons made no room for one, nor
         // for the dot that stands in for it.
         if !can_close {
             return;
         }
-        let dot_color = match (tab.attention, tab.modified) {
+        let dot_color = match (tab.attention, tab.modified && tab.badge.is_none()) {
             (true, _) => Some(theme.accent),
             (false, true) => Some(text_color),
             (false, false) => None,
@@ -1268,6 +1310,9 @@ impl TabStrip {
                 .map_or_else(Rect::default, |slot| slot.body);
             let mut node = Node::new(Role::Tab);
             node.set_label(tab.title.as_str());
+            if let Some(badge) = &tab.badge {
+                node.set_description(badge.name.as_str());
+            }
             node.set_selected(self.active == Some(index));
             node.add_action(Action::Click);
             let tab_id = id.child(tab.id.0);
@@ -1723,6 +1768,26 @@ impl Response for TabStripResponse {
 }
 
 // ========================================================================
+// TabBadge Implementations
+// ========================================================================
+
+impl TabBadge {
+    /// A badge of the symbol `icon`, standing for `name`, counting one.
+    pub fn new(icon: RowIcon, name: impl Into<String>) -> Self {
+        Self {
+            count: 1,
+            icon,
+            name: name.into(),
+        }
+    }
+
+    /// This badge counting `count`, shown in its corner from two up.
+    pub fn with_count(self, count: u32) -> Self {
+        Self { count, ..self }
+    }
+}
+
+// ========================================================================
 // Tab Implementations
 // ========================================================================
 
@@ -1731,6 +1796,7 @@ impl Tab {
     fn new(id: TabId, title: String) -> Self {
         Self {
             attention: false,
+            badge: None,
             busy: false,
             closable: true,
             icon: None,
@@ -1775,6 +1841,35 @@ fn draw_fade(frame: &mut Frame, body: Rect, color: Rgb, side: FadeSide) {
         let fill = Rgba::new(color.r, color.g, color.b, alpha);
         frame.fill_rect(Rect::new(x, body.y, step.ceil(), body.height), fill);
     }
+}
+
+/// Draws `badge` across `square`: its symbol, and from two up its count
+/// small in the lower right corner, the symbol drawn smaller at the top left
+/// to leave it room, `9+` past nine.
+fn draw_badge(frame: &mut Frame, theme: &Theme, badge: &TabBadge, square: Rect) {
+    if badge.count < 2 {
+        return draw_row_icon(frame, &badge.icon, square, theme);
+    }
+    let side = (square.width.min(square.height) * BADGE_ICON_SHARE).round();
+    let icon = Rect::new(square.x, square.y, side, side);
+    draw_row_icon(frame, &badge.icon, icon, theme);
+    let count = match badge.count {
+        n if n > BADGE_COUNT_MAX => format!("{BADGE_COUNT_MAX}+"),
+        n => n.to_string(),
+    };
+    let size = square.height * BADGE_COUNT_SHARE / frame.scale_factor() as f32;
+    let font = Font::new(size);
+    let cell = frame.cell_metrics_of(&font);
+    let width = cell.width * count.chars().count() as f32;
+    let origin = Point::new(
+        square.x + square.width - width,
+        square.y + square.height - cell.height,
+    );
+    let clip = Rect::new(origin.x, origin.y, width, cell.height);
+    let label = StyledText::plain(count, TextColor::Rgba(theme.foreground.into()));
+    frame.with_font(&font, |frame| {
+        frame.draw_text(&label, origin, clip, theme);
+    });
 }
 
 /// `tab`'s title as its label in `color`, ending in an ellipsis when cut.
@@ -2250,6 +2345,78 @@ mod tests {
         );
         dotted.assert_pixel(x, y, theme.accent, "the accent dot");
         assert!(!strip.set_attention(TabId(99), true), "no such tab");
+    }
+
+    /// A badge of a solid square tinted `tint`, counting `count`.
+    fn square_badge(tint: ThemeToken, count: u32) -> TabBadge {
+        let svg = crate::render::image::Svg::parse(
+            b"<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'>\
+              <rect width='8' height='8'/></svg>",
+        )
+        .expect("an svg");
+        TabBadge::new(RowIcon::tinted(svg, tint), "Two shells running").with_count(count)
+    }
+
+    #[test]
+    fn test_a_badge_shows_in_the_dot_s_place_under_the_accent_dot() {
+        let theme = Theme::dark();
+        let (mut strip, [a, _, _]) = strip();
+        assert!(strip.set_badge(a, Some(square_badge(ThemeToken::Busy, 1))));
+        let area = Rect::new(0.0, 0.0, 480.0, 80.0);
+        let render = |strip: &mut TabStrip| {
+            offscreen::render(480, 80, |frame| {
+                strip.draw(frame, area, &theme);
+            })
+        };
+        let Some(badged) = render(&mut strip) else {
+            return;
+        };
+        let mark = strip.layout.as_ref().expect("drawn").slots[0].mark;
+        let (x, y) = (mark.x + mark.width / 2.0, mark.y + mark.height / 2.0);
+        badged.assert_pixel(x, y, theme.color(ThemeToken::Busy), "the badge's symbol");
+        strip.set_attention(a, true);
+        let Some(waiting) = render(&mut strip) else {
+            return;
+        };
+        waiting.assert_pixel(x, y, theme.accent, "the accent dot over it");
+        assert!(!strip.set_badge(TabId(99), None), "no such tab");
+    }
+
+    #[test]
+    fn test_a_counted_badge_keeps_its_symbol_clear_of_the_count() {
+        let theme = Theme::dark();
+        let (mut strip, [a, _, _]) = strip();
+        strip.set_badge(a, Some(square_badge(ThemeToken::Busy, 12)));
+        let area = Rect::new(0.0, 0.0, 480.0, 80.0);
+        let Some(counted) = offscreen::render(480, 80, |frame| {
+            strip.draw(frame, area, &theme);
+        }) else {
+            return;
+        };
+        let mark = strip.layout.as_ref().expect("drawn").slots[0].mark;
+        counted.assert_pixel(
+            mark.x + 1.0,
+            mark.y + 1.0,
+            theme.color(ThemeToken::Busy),
+            "the symbol at the top left",
+        );
+    }
+
+    #[test]
+    fn test_screen_readers_hear_what_a_tab_s_badge_means() {
+        let id = FocusId::new("tabs");
+        let (mut strip, [a, _, _]) = strip();
+        strip.set_badge(a, Some(square_badge(ThemeToken::Busy, 2)));
+        let mut frame = offscreen::plain_frame(600, 100);
+        strip.draw(
+            &mut frame,
+            Rect::new(0.0, 0.0, 600.0, 100.0),
+            &Theme::dark(),
+        );
+        strip.access(&mut frame, id);
+        let update = frame.access.tree_update("t");
+        let tab = find_node(&update, id.child(a.0)).expect("described");
+        assert_eq!(tab.description(), Some("Two shells running"));
     }
 
     #[test]
