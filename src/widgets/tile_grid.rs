@@ -163,6 +163,9 @@ pub struct Tile {
     pub badge: Option<TileBadge>,
     /// Whether it is at work: a spinner turns at its top right.
     pub busy: bool,
+    /// The theme color the spinner turns in: the busy color, unless work
+    /// of another kind asks for its own ([`Tile::with_spinner`]).
+    pub spinner: ThemeToken,
     /// The icon at its top left, before the title.
     pub icon: Option<RowIcon>,
     /// The lines under the title, each on one line, cut with an ellipsis.
@@ -292,6 +295,7 @@ impl Tile {
             busy: false,
             icon: None,
             lines: Vec::new(),
+            spinner: ThemeToken::Busy,
             title,
             tooltip: None,
         }
@@ -344,6 +348,16 @@ impl Tile {
     /// is.
     pub fn with_busy(self, busy: bool) -> Self {
         Self { busy, ..self }
+    }
+
+    /// This tile busy, its spinner turning in `color` rather than the busy
+    /// color, for work of another kind than its own.
+    pub fn with_spinner(self, color: ThemeToken) -> Self {
+        Self {
+            busy: true,
+            spinner: color,
+            ..self
+        }
     }
 
     /// This tile showing `tooltip` while the pointer rests on it.
@@ -1196,7 +1210,7 @@ fn draw_tile(
     let mut title_width = inner.width;
     if tile.busy {
         let square = Rect::new(inner.x + inner.width - line, inner.y, line, line);
-        frame.draw_spinner(epoch, square, inner.y, theme.color(ThemeToken::Busy));
+        frame.draw_spinner(epoch, square, inner.y, theme.color(tile.spinner));
         title_width = (title_width - line - (padding / 2.0).round()).max(0.0);
     }
     let title = Rect::new(inner.x, inner.y, title_width, line);
