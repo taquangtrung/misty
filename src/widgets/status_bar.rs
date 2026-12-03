@@ -609,8 +609,10 @@ impl Widget for Lent<'_, StatusBar, (&StatusLine, &Notifier)> {
         if cx.reduced_motion() {
             return None;
         }
-        cx.request_redraw();
-        Some(spinner::next_turn(task.started, clock::now()))
+        // A frame when the spinner next turns, never at once.
+        let next = spinner::next_turn(task.started, clock::now());
+        cx.request_redraw_at(next);
+        Some(next)
     }
 }
 

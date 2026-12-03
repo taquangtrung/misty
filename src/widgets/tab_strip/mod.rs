@@ -1799,16 +1799,19 @@ impl Widget for TabStrip {
     fn about_to_wait(&mut self, cx: &mut EventCx<'_>) -> Option<Instant> {
         let epoch = self.spinner_epoch.filter(|_| !cx.reduced_motion())?;
         let now = Instant::now();
-        cx.request_redraw();
         // Only calm spinners turning, the strip is drawn at their pace.
         let busy = self
             .tabs
             .iter()
             .any(|tab| tab.busy || tab.badge.as_ref().is_some_and(TabBadge::spins_busily));
-        Some(match busy {
+        let next = match busy {
             true => spinner::next_turn(epoch, now),
             false => spinner::next_calm_turn(epoch, now),
-        })
+        };
+        // A frame when the spinner next turns, never at once: asked at once,
+        // each frame drawn would ask for the next straight away.
+        cx.request_redraw_at(next);
+        Some(next)
     }
 }
 
@@ -2744,6 +2747,17 @@ mod tests {
             turn <= Instant::now() + spinner::FRAME,
             "a busy one sets the pace"
         );
+    }
+
+    #[test]
+    fn test_a_spinner_asks_for_its_next_turn_never_a_frame_at_once() {
+        // Asked at once, each frame drawn would ask for the next straight
+        // away: the window drawing hundreds a second for a spinner.
+        let mut window = crate::testing::TestWindow::new(600, 300);
+        let (mut strip, [a, _, _]) = strip();
+        strip.set_busy(a, true);
+        assert!(strip.about_to_wait(&mut window.cx()).is_some(), "it turns");
+        assert!(!window.take_redraw(), "no frame asked at once");
     }
 
     #[test]
