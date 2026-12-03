@@ -296,9 +296,8 @@ struct Tab {
 
 /// A state of the app's own a tab shows in its close button's place: a
 /// symbol, or a spinner in a color of its own, with a count small in its
-/// corner when it counts two or more; or a count of things running, a bar
-/// gliding along the line under it. Its name is what screen readers say of
-/// it.
+/// corner when it counts two or more. Its name is what screen readers say
+/// of it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TabBadge {
     /// How many it stands for, shown from two up.
@@ -317,10 +316,6 @@ enum BadgeMark {
     /// A spinner in a theme color, for work under way apart from the
     /// tab's own, which spins in the busy color.
     Spinner(ThemeToken),
-    /// The count in a theme color over a line, a bar gliding to and fro
-    /// along it: things the tab started left running in the background
-    /// (a shell, a server) while the tab itself waits.
-    Running(ThemeToken),
 }
 
 /// Names one tab of a [`TabStrip`] for as long as it is open. Ids are never
@@ -1826,20 +1821,9 @@ impl TabBadge {
         }
     }
 
-    /// A badge of `count` things running in `color`, standing for `name`:
-    /// the count drawn as the mark, a bar gliding along the line under it,
-    /// for what the tab left running while it waits rather than works.
-    pub fn running(color: ThemeToken, count: u32, name: impl Into<String>) -> Self {
-        Self {
-            count,
-            mark: BadgeMark::Running(color),
-            name: name.into(),
-        }
-    }
-
-    /// Whether it moves.
+    /// Whether it turns.
     fn spins(&self) -> bool {
-        matches!(self.mark, BadgeMark::Spinner(_) | BadgeMark::Running(_))
+        matches!(self.mark, BadgeMark::Spinner(_))
     }
 
     /// This badge counting `count`, shown in its corner from two up.
@@ -1915,11 +1899,6 @@ fn draw_badge(
     square: Rect,
     spinning: Option<(Instant, f32)>,
 ) {
-    if let BadgeMark::Running(color) = badge.mark {
-        let (epoch, top) = spinning.unwrap_or((Instant::now(), square.y));
-        frame.draw_running(epoch, badge.count, square, top, theme.color(color));
-        return;
-    }
     let mark = match badge.count {
         0 | 1 => square,
         _ => {
@@ -1932,7 +1911,7 @@ fn draw_badge(
         (BadgeMark::Spinner(color), Some((epoch, top))) => {
             frame.draw_spinner(epoch, mark, top, theme.color(*color));
         }
-        (BadgeMark::Spinner(_), None) | (BadgeMark::Running(_), _) => {}
+        (BadgeMark::Spinner(_), None) => {}
     }
     if badge.count < 2 {
         return;
@@ -2517,17 +2496,6 @@ mod tests {
         let spinner = TabBadge::spinner(ThemeToken::Muted, "Two shells running").with_count(2);
         strip.set_badge(a, Some(spinner));
         assert!(strip.about_to_wait(&mut window.cx()).is_some(), "it turns");
-        strip.set_badge(a, None);
-        assert_eq!(strip.about_to_wait(&mut window.cx()), None);
-    }
-
-    #[test]
-    fn test_a_running_badge_moves_until_it_is_taken_away() {
-        let mut window = crate::testing::TestWindow::new(600, 300);
-        let (mut strip, [a, _, _]) = strip();
-        let running = TabBadge::running(ThemeToken::Muted, 2, "Two shells running");
-        strip.set_badge(a, Some(running));
-        assert!(strip.about_to_wait(&mut window.cx()).is_some(), "it moves");
         strip.set_badge(a, None);
         assert_eq!(strip.about_to_wait(&mut window.cx()), None);
     }

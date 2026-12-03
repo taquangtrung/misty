@@ -23,6 +23,11 @@ use super::syntax::SyntaxColors;
 // Constants
 // ========================================================================
 
+/// The purple of work left running in the background, in the dark and the
+/// light theme.
+const RUNNING_DARK: Rgb = Rgb::new(0xcb, 0xa6, 0xf7);
+const RUNNING_LIGHT: Rgb = Rgb::new(0x88, 0x39, 0xef);
+
 /// The dark theme's ANSI colors, normal then bright: black, red, green,
 /// yellow, blue, magenta, cyan, white.
 const DARK_ANSI: [Rgb; ANSI_COLORS] = [
@@ -240,6 +245,10 @@ pub struct Theme {
     /// `None` for [`Theme::accent`] brightened toward [`Theme::foreground`],
     /// so it stands out from the accent's other marks.
     pub busy: Option<Rgb>,
+    /// The spinner of work left running in the background while its owner
+    /// waits (an agent's shells and subagents), told apart from
+    /// [`Theme::busy`] at a glance: purple by default.
+    pub running: Rgb,
     /// The colors of highlighted source text, by highlight name.
     pub syntax: SyntaxColors,
     /// The mark of a warning, such as the bar on a warning toast.
@@ -287,6 +296,8 @@ pub enum ThemeToken {
     SearchMatch,
     /// [`Theme::busy`], else the accent brightened.
     Busy,
+    /// [`Theme::running`].
+    Running,
     /// [`Theme::selected_row`].
     SelectedRow,
     /// [`Theme::selected_border`], else [`Theme::accent`].
@@ -454,6 +465,7 @@ impl Theme {
             strings: Strings::english(),
             surface: Rgb::new(0x18, 0x18, 0x25),
             busy: None,
+            running: RUNNING_DARK,
             syntax: dark_syntax(),
             warning: Rgb::new(0xf9, 0xe2, 0xaf),
         }
@@ -497,6 +509,7 @@ impl Theme {
             strings: Strings::english(),
             surface: Rgb::new(0xe6, 0xe9, 0xef),
             busy: None,
+            running: RUNNING_LIGHT,
             syntax: light_syntax(),
             warning: Rgb::new(0xdf, 0x8e, 0x1d),
         }
@@ -551,6 +564,7 @@ impl Theme {
             ThemeToken::Scrollbar => self.scrollbar,
             ThemeToken::SearchCurrent => self.search_current,
             ThemeToken::SearchMatch => self.search_match,
+            ThemeToken::Running => self.running,
             ThemeToken::Busy => self
                 .busy
                 .unwrap_or_else(|| self.accent.mix(self.foreground, BUSY_SHARE)),

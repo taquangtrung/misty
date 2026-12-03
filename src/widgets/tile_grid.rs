@@ -170,10 +170,6 @@ pub struct Tile {
     pub icon: Option<RowIcon>,
     /// The lines under the title, each on one line, cut with an ellipsis.
     pub lines: Vec<RowContent>,
-    /// How many things it left running while it waits, drawn in place of
-    /// its spinner as their count over a gliding bar
-    /// ([`Frame::draw_running`](crate::Frame::draw_running)).
-    pub running: Option<u32>,
     /// The title, on one line in the theme's stressed weight, cut with an
     /// ellipsis.
     pub title: StyledText,
@@ -299,7 +295,6 @@ impl Tile {
             busy: false,
             icon: None,
             lines: Vec::new(),
-            running: None,
             spinner: ThemeToken::Busy,
             title,
             tooltip: None,
@@ -360,18 +355,6 @@ impl Tile {
     pub fn with_spinner(self, color: ThemeToken) -> Self {
         Self {
             busy: true,
-            spinner: color,
-            ..self
-        }
-    }
-
-    /// This tile waiting with `count` things it left running, their count
-    /// over a gliding bar in `color` at its top right in place of a
-    /// spinner, moving as one turns.
-    pub fn with_running(self, color: ThemeToken, count: u32) -> Self {
-        Self {
-            busy: true,
-            running: Some(count),
             spinner: color,
             ..self
         }
@@ -1227,11 +1210,7 @@ fn draw_tile(
     let mut title_width = inner.width;
     if tile.busy {
         let square = Rect::new(inner.x + inner.width - line, inner.y, line, line);
-        let color = theme.color(tile.spinner);
-        match tile.running {
-            Some(count) => frame.draw_running(epoch, count, square, inner.y, color),
-            None => frame.draw_spinner(epoch, square, inner.y, color),
-        }
+        frame.draw_spinner(epoch, square, inner.y, theme.color(tile.spinner));
         title_width = (title_width - line - (padding / 2.0).round()).max(0.0);
     }
     let title = Rect::new(inner.x, inner.y, title_width, line);

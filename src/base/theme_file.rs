@@ -546,6 +546,7 @@ fn scalar_slot<'a>(theme: &'a mut Theme, name: &str) -> Option<&'a mut Rgb> {
         "muted" => Some(&mut theme.muted),
         "on-danger" => Some(&mut theme.on_danger),
         "raised" => Some(&mut theme.raised),
+        "running" => Some(&mut theme.running),
         "scrollbar" => Some(&mut theme.scrollbar),
         "scrollbar-hover" => Some(&mut theme.scrollbar_hover),
         "search-current" => Some(&mut theme.search_current),
