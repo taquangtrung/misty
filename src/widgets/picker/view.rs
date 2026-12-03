@@ -1010,7 +1010,7 @@ impl<O, P> Picker<O, P> {
             // own border; a prompt line, or a filled heading, takes the line.
             line: self.query_style == QueryStyle::Prompt || theme.filled_headers,
             pad: units.pad,
-            right: list.x + list.width,
+            right: Some(list.x + list.width),
             title: &title,
         };
         draw_frame_header(frame, theme, parts, &header);

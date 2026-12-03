@@ -22,6 +22,7 @@
 //! run, with the switches that are on.
 
 use super::super::app::context::EventCx;
+use super::super::app::control::MeasureCx;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
@@ -33,7 +34,10 @@ use super::super::input::event::{Input, PointerButton};
 use super::super::render::icon::logical;
 use super::checkbox::{LABEL_GAP_CELLS, MARK_SHARE, draw_check_box};
 use super::label::draw_styled_label;
-use super::popup::{Popup, draw_popup_header};
+use super::popup::Popup;
+use super::popup_frame::{
+    FrameHeader, FrameParts, draw_frame_header, frame_header_height, frame_title,
+};
 use super::radio::draw_radio_dot;
 
 // ========================================================================
@@ -510,9 +514,10 @@ impl Widget for Transient {
         // A row has the shape's room above and below its text; the title is
         // a header strip; a heading or a space is a line.
         let pad = (f32::from(theme.shape.row_padding) * scale_factor as f32).round();
+        let header_height = frame_header_height(&MeasureCx::new(frame, theme));
         let line_height = |line: &Line<'_>| match line {
             Line::Row(_) => metrics.height + 2.0 * pad,
-            Line::Title => Popup::header_height(metrics),
+            Line::Title => header_height,
             Line::Heading(_) | Line::Space => metrics.height,
         };
         let lines_height: f32 = lines.iter().map(line_height).sum();
@@ -562,11 +567,15 @@ impl Widget for Transient {
                     Line::Title => {
                         let strip = popup.header_strip(&theme.shape, scale_factor, height);
                         drawn_title = Some(strip);
-                        let foreground = TextColor::Token(ThemeToken::Foreground);
-                        let title = StyledText::new()
-                            .with(Span::new(&self.title, foreground).emphasized(theme.emphasis))
-                            .with_ellipsis();
-                        draw_popup_header(frame, theme, strip, &title);
+                        // Every popup's header: its title, as a picker's.
+                        let title = frame_title(&self.title, theme);
+                        let parts = FrameParts {
+                            popup: popup.rect(),
+                            strip,
+                            ..FrameParts::default()
+                        };
+                        let header = FrameHeader::new(frame, theme, &title);
+                        draw_frame_header(frame, theme, &parts, &header);
                     }
                 }
                 top += height;

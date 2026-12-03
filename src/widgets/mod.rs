@@ -135,9 +135,7 @@ pub use menu::{Menu, MenuEntry, MenuItem, MenuResponse};
 pub use names_field::{NamesField, NamesFieldProps, NamesFieldResponse};
 pub use number_range::NumberRange;
 pub use picker::{Picker, PickerPlacement, PickerTick, QueryStyle, command_palette};
-pub use popup::{
-    Popup, PopupSide, draw_backdrop, draw_popup_close, draw_popup_header, fill_popup_header,
-};
+pub use popup::{Popup, PopupSide, draw_backdrop, fill_popup_header};
 pub use popup_frame::{
     FrameHeader, FrameParts, PopupFrame, PopupPlacement, draw_frame_header, frame_header_height,
     frame_title,

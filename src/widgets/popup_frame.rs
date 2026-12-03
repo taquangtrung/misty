@@ -139,8 +139,9 @@ pub struct FrameHeader<'a> {
     pub line: bool,
     /// How far in from the strip's ends the title and count stand.
     pub pad: f32,
-    /// Where the count ends without a close button.
-    pub right: f32,
+    /// Where the count ends without a close button: the strip's right end
+    /// less the pad, unless the popup says.
+    pub right: Option<f32>,
     /// The title, at its left.
     pub title: &'a Paragraph,
 }
@@ -264,6 +265,27 @@ impl PopupFrame {
 }
 
 // ========================================================================
+// FrameHeader Implementations
+// ========================================================================
+
+impl<'a> FrameHeader<'a> {
+    /// The header every popup has, titled `title` (see [`frame_title`]),
+    /// drawn in `frame` with `theme`: the title in from the left as every
+    /// popup's is, a line under it, no count, the close button unlit.
+    pub fn new(frame: &Frame, theme: &Theme, title: &'a Paragraph) -> Self {
+        Self {
+            close_lit: false,
+            count: None,
+            count_line: MeasureCx::new(frame, theme).label_line,
+            line: true,
+            pad: popup_title_inset(frame, theme),
+            right: None,
+            title,
+        }
+    }
+}
+
+// ========================================================================
 // FrameHeaderBar Implementations
 // ========================================================================
 
@@ -321,7 +343,7 @@ impl Widget for FrameHeaderBar {
             count_line: 0.0,
             line: self.line,
             pad: popup_title_inset(frame, theme),
-            right: close.map_or(area.x + area.width, |close| close.x),
+            right: close.map(|close| close.x),
             title: &title,
         };
         draw_frame_header(frame, theme, &parts, &header);
@@ -416,9 +438,10 @@ pub fn draw_frame_header(
         }
     }
     let inner_height = (strip.height - line).max(0.0);
-    let right_edge = match parts.close {
-        Some(close) => close.x - header.pad,
-        None => header.right,
+    let right_edge = match (parts.close, header.right) {
+        (Some(close), _) => close.x - header.pad,
+        (None, Some(right)) => right,
+        (None, None) => strip.x + strip.width - header.pad,
     };
     let count_x = match &header.count {
         Some(count) => {
@@ -467,6 +490,71 @@ mod tests {
         x: 0.0,
         y: 0.0,
     };
+
+    /// A header across a box at (100, 50) of 300 by 200, its strip `height`
+    /// tall, drawn in `theme` with its close button lit if `lit`: the parts
+    /// laid out, and every box drawn, in both layers.
+    fn drawn_header(theme: &Theme, lit: bool) -> (FrameParts, Vec<(Rect, crate::Rgba)>) {
+        let mut frame = crate::app::offscreen::plain_frame(800, 600);
+        let height = frame_header_height(&MeasureCx::new(&frame, theme));
+        let popup = Rect::new(100.0, 50.0, 300.0, 200.0);
+        let parts = PopupFrame::default().parts(popup, &theme.shape, 1.0, height);
+        let title = frame_title("Buffers", theme);
+        let mut header = FrameHeader::new(&frame, theme, &title);
+        header.close_lit = lit;
+        draw_frame_header(&mut frame, theme, &parts, &header);
+        let quads = frame
+            .draw
+            .quads()
+            .chain(frame.overlay.quads())
+            .map(|quad| (quad.rect, quad.color))
+            .collect();
+        (parts, quads)
+    }
+
+    #[test]
+    fn test_a_header_is_unfilled_with_a_line_along_its_bottom() {
+        let theme = Theme::dark();
+        let (parts, quads) = drawn_header(&theme, false);
+        let strip = parts.strip;
+        let line = Rect::new(strip.x, strip.y + strip.height - 1.0, strip.width, 1.0);
+        let border = crate::Rgba::from(theme.border);
+        assert!(quads.contains(&(line, border)), "the line: {quads:?}");
+        assert!(!quads.iter().any(|(rect, _)| *rect == strip), "no fill");
+    }
+
+    #[test]
+    fn test_a_theme_asking_for_it_fills_the_header() {
+        let theme = Theme {
+            filled_headers: true,
+            ..Theme::dark().with_grid_look()
+        };
+        let (parts, quads) = drawn_header(&theme, false);
+        assert!(
+            quads.iter().any(|(rect, _)| *rect == parts.strip),
+            "the strip filled"
+        );
+    }
+
+    #[test]
+    fn test_the_close_button_sits_at_the_strip_s_right_end_lit_only_when_hovered() {
+        let theme = Theme::dark();
+        let hover = crate::Rgba::from(theme.hover);
+        let (parts, rest) = drawn_header(&theme, false);
+        assert!(
+            !rest.iter().any(|(_, color)| *color == hover),
+            "no light at rest"
+        );
+        let (strip, close) = (parts.strip, parts.close.expect("a placed box closes"));
+        assert!(close.x > strip.x + strip.width / 2.0);
+        assert!(close.x + close.width <= strip.x + strip.width);
+        assert!(close.y >= strip.y && close.y + close.height <= strip.y + strip.height);
+        let (_, lit) = drawn_header(&theme, true);
+        assert!(
+            lit.iter().any(|(_, color)| *color == hover),
+            "lit under the pointer"
+        );
+    }
 
     #[test]
     fn test_a_window_popup_sits_near_the_top_or_in_the_middle_by_its_share() {

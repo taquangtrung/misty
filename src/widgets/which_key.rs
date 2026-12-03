@@ -31,6 +31,7 @@
 use std::time::{Duration, Instant};
 
 use super::super::app::context::EventCx;
+use super::super::app::control::MeasureCx;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::clock;
@@ -43,7 +44,10 @@ use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::icon::logical;
 use super::checkbox::{MARK_SHARE, draw_check_box};
-use super::popup::{Popup, draw_popup_header};
+use super::popup::Popup;
+use super::popup_frame::{
+    FrameHeader, FrameParts, draw_frame_header, frame_header_height, frame_title,
+};
 
 // ========================================================================
 // Constants
@@ -364,7 +368,7 @@ impl Widget for WhichKey {
         // The header: a line on the strip at the bottom, a dialog's strip
         // on a centered box.
         let header_height = match centered {
-            true => Popup::header_height(metrics),
+            true => frame_header_height(&MeasureCx::new(frame, theme)),
             false => HEADER_ROWS as f32 * metrics.height,
         };
         let room = metrics
@@ -421,11 +425,12 @@ impl Widget for WhichKey {
             None => key_label(&self.prefix, &theme.strings),
         };
         let mut header = StyledText::from(
-            Span::new(named, ThemeToken::Accent.into()).emphasized(theme.emphasis),
+            Span::new(named.clone(), ThemeToken::Accent.into()).emphasized(theme.emphasis),
         );
         let hidden = self.entries.len() - grid.shown;
+        let note = strings::fill(&theme.strings.which_key_hidden, &[&hidden.to_string()]);
+        let hidden_note = StyledText::from(Span::new(note.clone(), ThemeToken::Muted.into()));
         if hidden > 0 {
-            let note = strings::fill(&theme.strings.which_key_hidden, &[&hidden.to_string()]);
             header.push(Span::new(
                 format!("{HIDDEN_GAP}{note}"),
                 ThemeToken::Muted.into(),
@@ -435,8 +440,18 @@ impl Widget for WhichKey {
         frame.overlay(|frame| {
             match centered {
                 true => {
+                    // Every popup's header: the prefix as its title, the
+                    // keys not shown as its count.
                     let strip = popup.header_strip(&theme.shape, scale_factor, header_height);
-                    draw_popup_header(frame, theme, strip, &header);
+                    let title = frame_title(&named, theme);
+                    let parts = FrameParts {
+                        popup: popup.rect(),
+                        strip,
+                        ..FrameParts::default()
+                    };
+                    let mut frame_header = FrameHeader::new(frame, theme, &title);
+                    frame_header.count = (hidden > 0).then(|| hidden_note.clone());
+                    draw_frame_header(frame, theme, &parts, &frame_header);
                 }
                 false => {
                     frame.draw_text(&header, Point::new(left, header_top), content, theme);
