@@ -271,14 +271,14 @@ pub(crate) enum ContextAnswer<I> {
 
 /// The widget kept for a [`KeyHint`]: the popup, and what it was last
 /// told.
-pub(crate) struct WhichBox {
+pub(crate) struct KeyHintBox {
     /// What the popup was made with and last told.
     told: WhichTold,
     /// The popup.
     popup: key_hint::KeyHint,
 }
 
-/// What a [`WhichBox`]'s popup was made with and last told, to tell it
+/// What a [`KeyHintBox`]'s popup was made with and last told, to tell it
 /// again only what changed.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct WhichTold {
@@ -294,7 +294,7 @@ pub(crate) struct WhichTold {
     prefix: Vec<Key>,
 }
 
-/// What the app's state says a [`WhichBox`] shows.
+/// What the app's state says a [`KeyHintBox`] shows.
 pub(crate) struct WhichProps<'a> {
     /// The popup's delay.
     delay: Option<Duration>,
@@ -1130,12 +1130,12 @@ impl<'a, A> KeyHint<'a, A> {
 }
 
 impl<A: 'static> Spec<A> for KeyHint<'_, A> {
-    type Widget = WhichBox;
+    type Widget = KeyHintBox;
 
-    const KIND: &'static str = "which key";
+    const KIND: &'static str = "key hint";
 
-    fn create(&self) -> WhichBox {
-        WhichBox {
+    fn create(&self) -> KeyHintBox {
+        KeyHintBox {
             told: WhichTold::default(),
             popup: key_hint::KeyHint::new(),
         }
@@ -1161,7 +1161,7 @@ impl<A: 'static> Spec<A> for KeyHint<'_, A> {
 
     /// Draws the hints in `rect`, the whole window, while they show; they
     /// take the pointer then.
-    fn draw(&self, widget: &mut WhichBox, frame: &mut Frame, rect: Rect, theme: &Theme) -> Drawn {
+    fn draw(&self, widget: &mut KeyHintBox, frame: &mut Frame, rect: Rect, theme: &Theme) -> Drawn {
         widget.popup.draw(frame, rect, theme);
         match widget.popup.is_shown() {
             true => rect.into(),
@@ -1170,11 +1170,11 @@ impl<A: 'static> Spec<A> for KeyHint<'_, A> {
     }
 
     /// Nothing: the hints describe nothing to screen readers yet.
-    fn describe(&self, _widget: &WhichBox, _frame: &mut Frame, _id: FocusId) {}
+    fn describe(&self, _widget: &KeyHintBox, _frame: &mut Frame, _id: FocusId) {}
 
     fn act(
         &self,
-        _widget: &mut WhichBox,
+        _widget: &mut KeyHintBox,
         _id: FocusId,
         _action: AccessAction,
     ) -> Option<KeyHintResponse> {
@@ -1199,10 +1199,10 @@ impl<'a, A: 'static> From<KeyHint<'a, A>> for Overlay<'a, A> {
 }
 
 // ========================================================================
-// WhichBox Implementations
+// KeyHintBox Implementations
 // ========================================================================
 
-impl Widget for WhichBox {
+impl Widget for KeyHintBox {
     type Output = ();
     type Response = KeyHintResponse;
 
@@ -1220,7 +1220,7 @@ impl Widget for WhichBox {
     }
 }
 
-impl Control for WhichBox {
+impl Control for KeyHintBox {
     type Props<'a> = WhichProps<'a>;
     type Value = KeyHintResponse;
 

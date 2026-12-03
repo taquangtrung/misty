@@ -205,7 +205,7 @@ The examples each show one part of misty, most of them as tree apps like this on
 | --- | --- |
 | `controls` | Form controls: checkbox, radio buttons, slider, stepper, select, text field. |
 | `dialog` | A dialog with rich text and a link in its body. |
-| `list` | A list of 100,000 rows: selection, dragging rows, which-key hints. |
+| `list` | A list of 100,000 rows: selection, dragging rows, key hints. |
 | `table` | A table of 100,000 rows in columns. |
 | `tree` | A folder tree over the file system. |
 | `bars` | A frameless window with misty's title bar, menus, tabs, and status bar. |

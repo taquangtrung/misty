@@ -169,20 +169,3 @@ pub use transient::{
 };
 pub use tree_view::{TreeDrop, TreeItem, TreeItems, TreeView, TreeViewResponse};
 pub use viewport::{Viewport, ViewportResponse};
-
-/// The key-hint widget's former name, kept while dependents move to
-/// [`KeyHint`].
-#[deprecated(note = "renamed to KeyHint")]
-pub type WhichKey = KeyHint;
-
-/// The former name of [`KeyHintEntry`].
-#[deprecated(note = "renamed to KeyHintEntry")]
-pub type WhichKeyEntry = KeyHintEntry;
-
-/// The former name of [`KeyHintPlacement`].
-#[deprecated(note = "renamed to KeyHintPlacement")]
-pub type WhichKeyPlacement = KeyHintPlacement;
-
-/// The former name of [`KeyHintResponse`].
-#[deprecated(note = "renamed to KeyHintResponse")]
-pub type WhichKeyResponse = KeyHintResponse;
