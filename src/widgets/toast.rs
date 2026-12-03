@@ -26,43 +26,53 @@ use super::super::base::clock;
 use super::super::base::color::Rgb;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::strings::{self, Strings};
-use super::super::base::styled::{Span, StyledText};
+use super::super::base::styled::{Span, StyledText, TextColor, TextSize};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::font::CellMetrics;
 use super::super::render::icon::logical;
+use super::super::render::image::Svg;
+use super::super::render::paragraph::Paragraph;
 use super::floating_window::Corner;
 use super::label::{draw_label, draw_styled_label, label_width, styled_label_width};
 use super::popup::Popup;
 use super::progress::ProgressBar;
-use crate::base::notice::{Notifier, ProgressId, Task, Toast, ToastId};
+use crate::base::notice::{Notifier, ProgressId, Severity, Task, Toast, ToastId};
 
 // ========================================================================
 // Constants
 // ========================================================================
 
 /// The space between the stack and the window's edges, in logical pixels.
-const MARGIN: f32 = 12.0;
+const MARGIN: f32 = 14.0;
 
 /// The space between two cards, in logical pixels.
-const GAP: f32 = 8.0;
+const GAP: f32 = 10.0;
 
-/// The space above and below a card's text, in logical pixels.
-const PADDING_Y: f32 = 6.0;
+/// The space at the left and right of a card's content, in logical pixels.
+const PADDING_X: f32 = 14.0;
+
+/// The space above and below a card's content, in logical pixels.
+const PADDING_Y: f32 = 12.0;
 
 /// The width of the severity bar at a card's left, in logical pixels.
 const SEVERITY_BAR: f32 = 3.0;
 
-/// The cells a severity icon takes before a card's text, the gap after it
-/// included.
-const SEVERITY_ICON_CELLS: usize = 2;
+/// The side length of a severity icon before a card's text, in logical pixels.
+const SEVERITY_ICON_SIZE: f32 = 20.0;
+
+/// The space between a severity icon and the card's text, in logical pixels.
+const SEVERITY_ICON_GAP: f32 = 10.0;
+
+/// The font scale for a fallback severity glyph when no SVG icon is set.
+const SEVERITY_GLYPH_SCALE: f32 = 1.45;
 
 /// The fewest cells of text a card is wide.
-const MIN_TEXT_CELLS: usize = 20;
+const MIN_TEXT_CELLS: usize = 28;
 
 /// The most cells of text a card shows; a longer message ends in an
 /// ellipsis.
-const MAX_TEXT_CELLS: usize = 48;
+const MAX_TEXT_CELLS: usize = 64;
 
 /// What a toast's close button shows.
 const CLOSE_GLYPH: &str = "\u{00d7}";
@@ -96,6 +106,9 @@ pub struct Toasts {
     drawn: Vec<DrawnCard>,
     /// The card under the pointer, if any.
     hovered: Option<Card>,
+    /// Optional SVG icons per severity, drawn tinted when [`SeverityMark::Icon`]
+    /// is active.
+    icons: HashMap<Severity, Svg>,
     /// How a card shows its severity.
     mark: SeverityMark,
 }
@@ -183,8 +196,16 @@ impl Toasts {
             corner: Corner::BottomRight,
             drawn: Vec::new(),
             hovered: None,
+            icons: HashMap::new(),
             mark: SeverityMark::default(),
         }
+    }
+
+    /// Uses `svg` for `severity` when [`SeverityMark::Icon`] is set, tinted
+    /// in the severity's color.
+    pub fn with_icon(mut self, severity: Severity, svg: Svg) -> Self {
+        self.icons.insert(severity, svg);
+        self
     }
 
     /// These cards showing their severity as `mark` says.
@@ -328,13 +349,15 @@ impl Toasts {
     ) {
         let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
-        let padding = metrics.width.round();
+        let padding_x = logical(PADDING_X, scale_factor);
         let padding_y = logical(PADDING_Y, scale_factor);
+        let icon_size = logical(SEVERITY_ICON_SIZE, scale_factor);
+        let icon_gap = logical(SEVERITY_ICON_GAP, scale_factor);
         let inset = Popup::inset(&theme.shape, scale_factor);
         // The room the severity mark takes before the text's padding.
         let lead = match self.mark {
             SeverityMark::Bar => logical(SEVERITY_BAR, scale_factor),
-            SeverityMark::Icon => SEVERITY_ICON_CELLS as f32 * metrics.width,
+            SeverityMark::Icon => icon_size + icon_gap,
         };
         let cards: Vec<Shown> = notifier
             .cards()
@@ -348,6 +371,10 @@ impl Toasts {
             )
             .collect();
         let line = metrics.height;
+        let min_body_height = match self.mark {
+            SeverityMark::Bar => 0.0,
+            SeverityMark::Icon => icon_size,
+        };
         let sizes: Vec<(f32, f32)> = cards
             .iter()
             .map(|shown| {
@@ -356,9 +383,10 @@ impl Toasts {
                     metrics,
                 );
                 let button = shown.button_width(frame, theme);
-                let width = room + button + 2.0 * (padding + inset) + lead;
+                let width = room + button + 2.0 * (padding_x + inset) + lead;
                 let lines = shown.lines() as f32;
-                (width.ceil(), lines * line + 2.0 * (padding_y + inset))
+                let body_height = (lines * line).max(min_body_height);
+                (width.ceil(), body_height + 2.0 * (padding_y + inset))
             })
             .collect();
         let rects = stack_rects(
@@ -379,7 +407,9 @@ impl Toasts {
         for (shown, rect) in cards.iter().zip(rects) {
             let popup = Popup::with_rect(rect);
             let content = popup.content(&theme.shape, scale_factor);
-            let origin = Point::new(content.x + lead + padding, content.y + padding_y);
+            let lines_height = shown.lines() as f32 * line;
+            let origin_y = (content.y + (content.height - lines_height) / 2.0).round();
+            let origin = Point::new(content.x + lead + padding_x, origin_y);
             let label = shown.line(theme);
             let room = text_room(styled_label_width(frame, theme, &label), metrics);
             let hovered = self.hovered == Some(shown.card());
@@ -387,18 +417,42 @@ impl Toasts {
             let button = shown.button_rect(rect, origin.y, button_width, metrics);
             let color = shown.color(theme);
             let bars = &mut self.bars;
+            let icons = &self.icons;
             let mark = self.mark;
             frame.overlay(|frame| {
-                match (mark, shown.icon()) {
+                match (mark, shown.severity()) {
                     (SeverityMark::Bar, _) => {
                         frame.fill_rect(
                             Rect::new(content.x, content.y, lead, content.height),
                             color,
                         );
                     }
-                    (SeverityMark::Icon, Some(icon)) => {
-                        let at = Point::new(content.x + padding, origin.y);
-                        frame.draw_plain_text(icon, at, color);
+                    (SeverityMark::Icon, Some(severity)) => {
+                        if let Some(svg) = icons.get(&severity) {
+                            let icon_y = (content.y + (content.height - icon_size) / 2.0).round();
+                            let icon_rect =
+                                Rect::new(content.x + padding_x, icon_y, icon_size, icon_size);
+                            frame.draw_icon(svg, icon_rect, color);
+                        } else {
+                            let glyph = Paragraph::new().with(
+                                Span::new(
+                                    severity.glyph(),
+                                    TextColor::Rgba(color.with_alpha(u8::MAX)),
+                                )
+                                .size(TextSize::Scale(SEVERITY_GLYPH_SCALE)),
+                            );
+                            let glyph_w = frame.paragraph_width(&glyph).ceil() + 1.0;
+                            let glyph_h = frame.measure_paragraph(&glyph, glyph_w);
+                            let glyph_x =
+                                (content.x + padding_x + (icon_size - glyph_w).max(0.0) / 2.0)
+                                    .round();
+                            let glyph_y = (content.y + (content.height - glyph_h) / 2.0).round();
+                            frame.draw_paragraph(
+                                &glyph,
+                                Rect::new(glyph_x, glyph_y, glyph_w, glyph_h),
+                                theme,
+                            );
+                        }
                     }
                     (SeverityMark::Icon, None) => {}
                 }
@@ -430,7 +484,7 @@ impl Toasts {
                         let track = Rect::new(
                             origin.x,
                             origin.y + line,
-                            (content.x + content.width - padding - origin.x).max(0.0),
+                            (content.x + content.width - padding_x - origin.x).max(0.0),
                             line,
                         );
                         let progress = bars.entry(task.id).or_default();
@@ -592,12 +646,11 @@ impl Shown<'_> {
         })
     }
 
-    /// The icon [`SeverityMark::Icon`] marks it with; `None` for a task,
-    /// which has no severity.
-    fn icon(&self) -> Option<&'static str> {
+    /// Its severity when it is a toast; `None` for a task, which has none.
+    fn severity(&self) -> Option<Severity> {
         match self {
             Self::Task(_) => None,
-            Self::Toast(toast) => Some(toast.severity.glyph()),
+            Self::Toast(toast) => Some(toast.severity),
         }
     }
 
@@ -718,9 +771,9 @@ mod tests {
             let width = styled_label_width(&frame, &Theme::dark().with_grid_look(), &label);
             text_room(width, metrics) / metrics.width
         };
-        assert_eq!(room(&"x".repeat(60)), MAX_TEXT_CELLS as f32);
+        assert_eq!(room(&"x".repeat(80)), MAX_TEXT_CELLS as f32);
         assert_eq!(room("hi"), MIN_TEXT_CELLS as f32);
-        assert_eq!(room(&"漢".repeat(15)), 30.0, "two cells each");
+        assert_eq!(room(&"漢".repeat(20)), 40.0, "two cells each");
     }
 
     #[test]
@@ -836,5 +889,41 @@ mod tests {
         });
         assert!(notifier.toasts().held().is_some());
         assert_eq!(notifier.toasts().next_expiry(), None, "held");
+    }
+
+    #[test]
+    fn test_an_svg_icon_replaces_the_fallback_glyph_at_full_icon_size() {
+        let svg = Svg::parse(
+            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>"#,
+        )
+        .expect("a valid svg");
+        let mut notifier = Notifier::new();
+        notifier.notify(Notice::warning(
+            r#"keybindings.kdl: window: "none" is not a chord"#,
+        ));
+        let mut toasts = Toasts::new()
+            .with_severity_mark(SeverityMark::Icon)
+            .with_icon(Severity::Warning, svg);
+        let mut frame = offscreen::plain_frame(800, 600);
+        let bounds = frame.bounds();
+        toasts
+            .lend(&mut notifier)
+            .draw(&mut frame, bounds, &Theme::dark());
+        let text = drawn_text(&frame);
+        assert!(
+            !text
+                .iter()
+                .any(|segment| segment == Severity::Warning.glyph()),
+            "svg replaces the text glyph: {text:?}"
+        );
+        assert!(
+            text.iter()
+                .any(|segment| segment.contains(r#"window: "none" is not a chord"#)),
+            "long warning fits without truncation: {text:?}"
+        );
+        assert_eq!(frame.overlay.pictures().len(), 1, "one svg icon drawn");
+        let icon_rect = frame.overlay.pictures()[0].rect;
+        assert_eq!(icon_rect.width, SEVERITY_ICON_SIZE);
+        assert_eq!(icon_rect.height, SEVERITY_ICON_SIZE);
     }
 }
