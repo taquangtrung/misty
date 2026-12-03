@@ -412,7 +412,9 @@ pub fn frame_title(title: &str, theme: &Theme) -> Paragraph {
 /// Draws the header `header` on `parts`' strip in `theme`: its fill, the
 /// line under it when asked, the close button (lit under the pointer), the
 /// count at the right before it, and the title at the left, cut short of
-/// the count; each centered on the strip above the line.
+/// the count; each centered on the strip above the line. Draw it in the
+/// layer its box is in: inside [`Frame::overlay`] for a [`Popup`], whose box
+/// is drawn there, or the box covers it.
 pub fn draw_frame_header(
     frame: &mut Frame,
     theme: &Theme,
