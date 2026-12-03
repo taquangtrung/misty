@@ -52,7 +52,7 @@
 mod layout;
 
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use accesskit::{Action, Node, Role};
 
@@ -142,19 +142,6 @@ const BADGE_COUNT_MAX: u32 = 9;
 /// The share of its square a badge's symbol keeps when a count sits in
 /// its corner, at the top left, out of the count's way.
 const BADGE_ICON_SHARE: f32 = 0.75;
-
-/// How long a running badge's bar takes to glide along its line and back.
-const RUNNING_PERIOD: Duration = Duration::from_millis(1600);
-
-/// A running badge's line as a share of its square's width, and its bar as
-/// a share of the line.
-const RUNNING_LINE_SHARE: f32 = 0.8;
-const RUNNING_BAR_SHARE: f32 = 0.4;
-
-/// How thick a running badge's line is, in logical pixels, and how opaque
-/// the line is under its bar, out of 255.
-const RUNNING_THICKNESS: f32 = 2.0;
-const RUNNING_TRACK_ALPHA: u8 = 70;
 
 /// The child index of the new-tab button's accessibility node; each tab's
 /// is its id's number, which never reaches it.
@@ -1929,9 +1916,9 @@ fn draw_badge(
     spinning: Option<(Instant, f32)>,
 ) {
     if let BadgeMark::Running(color) = badge.mark {
-        let epoch = spinning.map(|(epoch, _)| epoch);
-        let top = spinning.map_or(square.y, |(_, top)| top);
-        return draw_running(frame, theme.color(color), badge.count, square, top, epoch);
+        let (epoch, top) = spinning.unwrap_or((Instant::now(), square.y));
+        frame.draw_running(epoch, badge.count, square, top, theme.color(color));
+        return;
     }
     let mark = match badge.count {
         0 | 1 => square,
@@ -1967,65 +1954,6 @@ fn draw_badge(
     frame.with_font(&font, |frame| {
         frame.draw_text(&label, origin, clip, theme);
     });
-}
-
-/// Draws a running badge counting `count` in `color` across `square`: the
-/// count on the title's line at `top`, and under it a faint line with a bar
-/// gliding to and fro along it from `epoch` on, held still in the middle
-/// while motion is reduced or before the clock starts.
-fn draw_running(
-    frame: &mut Frame,
-    color: Rgb,
-    count: u32,
-    square: Rect,
-    top: f32,
-    epoch: Option<Instant>,
-) {
-    let text = match count {
-        n if n > BADGE_COUNT_MAX => format!("{BADGE_COUNT_MAX}+"),
-        n => n.to_string(),
-    };
-    let metrics = frame.cell_metrics();
-    let width = metrics.width * text.chars().count() as f32;
-    let x = (square.x + (square.width - width) / 2.0).round();
-    frame.draw_plain_text(&text, Point::new(x, top), color);
-
-    let thickness = (RUNNING_THICKNESS * frame.scale_factor() as f32)
-        .round()
-        .max(1.0);
-    let line_width = (square.width * RUNNING_LINE_SHARE).max(width).round();
-    let bottom = square.y + square.height - thickness;
-    let line = Rect::new(
-        (square.x + (square.width - line_width) / 2.0).round(),
-        (top + metrics.height).min(bottom).round(),
-        line_width,
-        thickness,
-    );
-    frame.fill_rect(line, color.with_alpha(RUNNING_TRACK_ALPHA));
-    let bar_width = (line.width * RUNNING_BAR_SHARE).round();
-    let along = match epoch.filter(|_| !frame.reduced_motion()) {
-        Some(epoch) => glide_at(Instant::now().saturating_duration_since(epoch)),
-        None => 0.5,
-    };
-    let bar = Rect::new(
-        (line.x + (line.width - bar_width) * along).round(),
-        line.y,
-        bar_width,
-        thickness,
-    );
-    frame.fill_rect(bar, color);
-}
-
-/// How far along its line, from 0 to 1, a running badge's bar is
-/// `elapsed` after its clock started: there in half a period, back in the
-/// other half.
-fn glide_at(elapsed: Duration) -> f32 {
-    let period = RUNNING_PERIOD.as_secs_f32();
-    let phase = (elapsed.as_secs_f32() % period) / period;
-    match phase < 0.5 {
-        true => phase * 2.0,
-        false => 2.0 - phase * 2.0,
-    }
 }
 
 /// `tab`'s title as its label in `color`, ending in an ellipsis when cut.
@@ -2591,16 +2519,6 @@ mod tests {
         assert!(strip.about_to_wait(&mut window.cx()).is_some(), "it turns");
         strip.set_badge(a, None);
         assert_eq!(strip.about_to_wait(&mut window.cx()), None);
-    }
-
-    #[test]
-    fn test_a_running_badge_s_bar_glides_along_its_line_and_back() {
-        let half = RUNNING_PERIOD / 2;
-        assert_eq!(glide_at(Duration::ZERO), 0.0);
-        assert_eq!(glide_at(half / 2), 0.5);
-        assert_eq!(glide_at(half), 1.0, "at the far end");
-        assert_eq!(glide_at(half + half / 2), 0.5, "on its way back");
-        assert_eq!(glide_at(RUNNING_PERIOD), 0.0, "home, and round again");
     }
 
     #[test]

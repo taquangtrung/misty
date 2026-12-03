@@ -43,6 +43,19 @@ use super::focus::FocusId;
 /// head's length: inside the head, overlapping it enough to leave no seam.
 const ARROW_SHAFT_INSIDE_HEAD: f32 = 0.8;
 
+/// A running mark's line as a share of its square's width, and its bar as
+/// a share of the line.
+const RUNNING_LINE_SHARE: f32 = 0.8;
+const RUNNING_BAR_SHARE: f32 = 0.4;
+
+/// How thick a running mark's line is, in logical pixels, and how opaque
+/// the line is under its bar, out of 255.
+const RUNNING_THICKNESS: f32 = 2.0;
+const RUNNING_TRACK_ALPHA: u8 = 70;
+
+/// The most a running mark counts before saying `9+`.
+const RUNNING_COUNT_MAX: u32 = 9;
+
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -304,6 +317,48 @@ impl Frame {
         let glyph = spinner::glyph_at(epoch, now).to_string();
         let x = (square.x + (square.width - self.metrics.width) / 2.0).round();
         self.draw_plain_text(&glyph, Point::new(x, top), color);
+    }
+
+    /// Draws the running mark of `count` things in `color` across `square`,
+    /// moved from `epoch` as spinners are: the count on the line of text at
+    /// `top`, and under it a faint line with a bar gliding to and fro along
+    /// it ([`spinner::glide_at`]), held still in the middle while motion is
+    /// reduced. For what was left running (a shell, a server) while its
+    /// owner waits rather than works, which a spinner would say. Redraw
+    /// each [`spinner::FRAME`] while it shows, as for a spinner.
+    pub fn draw_running(&mut self, epoch: Instant, count: u32, square: Rect, top: f32, color: Rgb) {
+        let text = match count {
+            n if n > RUNNING_COUNT_MAX => format!("{RUNNING_COUNT_MAX}+"),
+            n => n.to_string(),
+        };
+        let width = self.metrics.width * text.chars().count() as f32;
+        let x = (square.x + (square.width - width) / 2.0).round();
+        self.draw_plain_text(&text, Point::new(x, top), color);
+
+        let thickness = (RUNNING_THICKNESS * self.scale_factor() as f32)
+            .round()
+            .max(1.0);
+        let line_width = (square.width * RUNNING_LINE_SHARE).max(width).round();
+        let bottom = square.y + square.height - thickness;
+        let line = Rect::new(
+            (square.x + (square.width - line_width) / 2.0).round(),
+            (top + self.metrics.height).min(bottom).round(),
+            line_width,
+            thickness,
+        );
+        self.fill_rect(line, color.with_alpha(RUNNING_TRACK_ALPHA));
+        let along = match self.reduced_motion() {
+            true => 0.5,
+            false => spinner::glide_at(epoch, Instant::now()),
+        };
+        let bar_width = (line.width * RUNNING_BAR_SHARE).round();
+        let bar = Rect::new(
+            (line.x + (line.width - bar_width) * along).round(),
+            line.y,
+            bar_width,
+            thickness,
+        );
+        self.fill_rect(bar, color);
     }
 
     /// The whole window, at 0, 0 and as large as the window, in physical
