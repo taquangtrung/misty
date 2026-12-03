@@ -41,6 +41,7 @@ pub(crate) mod names_field;
 pub(crate) mod number_range;
 pub mod picker;
 pub(crate) mod popup;
+pub(crate) mod popup_frame;
 pub(crate) mod progress;
 pub(crate) mod radio;
 pub(crate) mod rich_text;
@@ -137,6 +138,7 @@ pub use picker::{Picker, PickerPlacement, PickerTick, QueryStyle, command_palett
 pub use popup::{
     Popup, PopupSide, draw_backdrop, draw_popup_close, draw_popup_header, fill_popup_header,
 };
+pub use popup_frame::{FrameHeader, FrameParts, PopupFrame, PopupPlacement, draw_frame_header};
 pub use progress::{ProgressBar, ProgressProps};
 pub use radio::{RadioGroup, RadioGroupProps, RadioGroupResponse};
 pub use rich_text::{

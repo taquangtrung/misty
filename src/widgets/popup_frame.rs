@@ -1,0 +1,375 @@
+//! [`PopupFrame`]: the frame every popup is laid out and drawn in, so no
+//! popup places a part of its own frame. It says where the box goes (hung
+//! from an anchor, centered in the window or in a rect, docked along a
+//! rect's bottom, or filling a rect), the size the user gave it and how
+//! far they moved it; lays out the parts of the box ([`FrameParts`]: the
+//! header strip, its close button, the resize grip, the content under the
+//! header); and draws the header ([`draw_frame_header`]): its fill, the
+//! line under it, the close button, a count at the right, and the title.
+//! What a popup shows (a picker's rows, a gallery's tiles) goes in the
+//! content the frame leaves, its search field where [`Popup::field_rect`]
+//! puts it.
+
+use super::super::app::frame::Frame;
+use super::super::base::geometry::{Point, Rect};
+use super::super::base::styled::StyledText;
+use super::super::base::theme::{Shape, Theme};
+use super::super::render::icon::{Icon, logical};
+use super::super::render::paragraph::Paragraph;
+use super::label::draw_styled_label;
+use super::popup::{Popup, PopupSide, fill_popup_header, popup_close_rect};
+
+// ========================================================================
+// Constants
+// ========================================================================
+
+/// How far down the window a popup sized by its content sits, as a share
+/// of the window's height: near the top, where its rows grow down from.
+const TOP_SHARE: f32 = 0.12;
+
+/// The side of the resize grip at the box's bottom right corner, in
+/// logical pixels.
+const GRIP: f32 = 16.0;
+
+/// The thickness of the line under the header, in logical pixels.
+const HEADER_LINE: f32 = 1.0;
+
+/// The size of the close button's cross, and its strokes' thickness, in
+/// logical pixels.
+const CLOSE_ICON_SIZE: f32 = 8.0;
+const CLOSE_STROKE: f32 = 1.0;
+
+// ========================================================================
+// Data Structures
+// ========================================================================
+
+/// Where a popup goes in the window, unless it hangs from an anchor.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum PopupPlacement {
+    /// Centered in this rect: a list an app's pane asked for, over the
+    /// pane.
+    CenteredIn(Rect),
+    /// Along the bottom of this rect, across its width: a live picker over
+    /// the pane whose view it moves, which stays in sight above it.
+    DockedBottom(Rect),
+    /// Filling this rect: a list taking the place of the box it opened
+    /// from, such as a transient's.
+    Filling(Rect),
+    /// Centered near the top of the window over a dimmed backdrop (the
+    /// default).
+    #[default]
+    Window,
+}
+
+/// Where a popup's box goes and how the user changed it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PopupFrame {
+    /// The rect it hangs from as a menu, or `None` for one placed as
+    /// `placement` says.
+    pub anchor: Option<Rect>,
+    /// How far the user moved it from where it was placed.
+    pub offset: Point,
+    /// Where it goes, unless it hangs from an anchor.
+    pub placement: PopupPlacement,
+    /// Its share (0 to 1) of the window across and down, for a popup
+    /// placed in the window and sized by it rather than by its content.
+    pub share: Option<(f32, f32)>,
+    /// The size the user gave it, if they resized it.
+    pub size: Option<(f32, f32)>,
+}
+
+/// The parts of a popup's box, as [`PopupFrame::parts`] lays them out.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameParts {
+    /// The header's close button, for a popup the user may close.
+    pub close: Option<Rect>,
+    /// The inside of the box, past its inset, which the header spans the
+    /// top of and the content takes the rest of.
+    pub content: Rect,
+    /// The resize grip at the bottom right corner, for a popup the user
+    /// may resize.
+    pub grip: Option<Rect>,
+    /// The whole box, border included.
+    pub popup: Rect,
+    /// The header strip, across the top just inside the border.
+    pub strip: Rect,
+}
+
+/// What a popup's header shows, for [`draw_frame_header`].
+pub struct FrameHeader<'a> {
+    /// Whether the pointer is over the close button.
+    pub close_lit: bool,
+    /// What it counts, at its right, before the close button.
+    pub count: Option<StyledText>,
+    /// How tall a line of the count is, in the label font.
+    pub count_line: f32,
+    /// Whether a line sets the header off from the content under it.
+    pub line: bool,
+    /// How far in from the strip's ends the title and count stand.
+    pub pad: f32,
+    /// Where the count ends without a close button.
+    pub right: f32,
+    /// The title, at its left.
+    pub title: &'a Paragraph,
+}
+
+// ========================================================================
+// PopupFrame Implementations
+// ========================================================================
+
+impl PopupFrame {
+    /// The size of the box in `area` before the user's: a share of it for
+    /// a window popup given one, else `natural`, what its content takes.
+    pub fn sized(&self, area: Rect, natural: (f32, f32)) -> (f32, f32) {
+        match (self.anchor, self.placement, self.share) {
+            (None, PopupPlacement::Window, Some((across, down))) => {
+                ((area.width * across).round(), (area.height * down).round())
+            }
+            _ => natural,
+        }
+    }
+
+    /// Where a box `(width, height)` goes in `area` as it is placed, before
+    /// the user's size and move: under its anchor; in the window centered
+    /// across and near the top, or in the middle when sized by a share;
+    /// centered in a rect, no bigger than it; along a rect's bottom across
+    /// its width; or filling a rect.
+    pub fn placed(&self, area: Rect, (width, height): (f32, f32)) -> Rect {
+        if let Some(anchor) = self.anchor {
+            return Popup::new(anchor, width, height, PopupSide::Below, area).rect();
+        }
+        match self.placement {
+            PopupPlacement::Window => {
+                let x = (area.x + (area.width - width) / 2.0).round().max(area.x);
+                let y = match self.share {
+                    Some(_) => (area.y + (area.height - height) / 2.0).round(),
+                    None => (area.y + area.height * TOP_SHARE).round(),
+                };
+                Rect::new(x, y, width, height)
+            }
+            PopupPlacement::CenteredIn(pane) => {
+                let (width, height) = (width.min(pane.width), height.min(pane.height));
+                let x = (pane.x + (pane.width - width) / 2.0).round();
+                let y = (pane.y + (pane.height - height) / 2.0).round();
+                Rect::new(x, y, width, height)
+            }
+            PopupPlacement::DockedBottom(pane) => {
+                let height = height.min(pane.height);
+                Rect::new(pane.x, pane.y + pane.height - height, pane.width, height)
+            }
+            PopupPlacement::Filling(rect) => rect,
+        }
+    }
+
+    /// The box `placed` as the user left it: their size, if they gave one,
+    /// moved by their offset.
+    pub fn moved(&self, placed: Rect) -> Rect {
+        let (width, height) = self.size.unwrap_or((placed.width, placed.height));
+        Rect::new(
+            placed.x + self.offset.x,
+            placed.y + self.offset.y,
+            width,
+            height,
+        )
+    }
+
+    /// What the box stays inside when it grows to fit its content whole:
+    /// the window or the rect it is centered in. `None` for one hung from
+    /// an anchor, docked, or filling a rect, which keeps its height.
+    pub fn bound(&self, area: Rect) -> Option<Rect> {
+        if self.anchor.is_some() {
+            return None;
+        }
+        match self.placement {
+            PopupPlacement::CenteredIn(pane) => Some(pane),
+            PopupPlacement::Window => Some(area),
+            PopupPlacement::DockedBottom(_) | PopupPlacement::Filling(_) => None,
+        }
+    }
+
+    /// Whether a refit keeps the box's middle where it was: one sized by a
+    /// share the user has not resized.
+    pub fn centered(&self) -> bool {
+        self.share.is_some() && self.size.is_none()
+    }
+
+    /// Whether a dimmed backdrop goes under the box: one in the window, not
+    /// hung from an anchor.
+    pub fn backdrop(&self) -> bool {
+        self.anchor.is_none() && self.placement == PopupPlacement::Window
+    }
+
+    /// The parts of the box `popup` in a box of `shape` on a display scaled
+    /// by `scale_factor`, under a header `header_height` tall: a popup hung
+    /// from an anchor, as a menu, has no close button and no grip.
+    pub fn parts(
+        &self,
+        popup: Rect,
+        shape: &Shape,
+        scale_factor: f64,
+        header_height: f32,
+    ) -> FrameParts {
+        let frame = Popup::with_rect(popup);
+        let strip = frame.header_strip(shape, scale_factor, header_height);
+        let line = logical(HEADER_LINE, scale_factor);
+        let placed = self.anchor.is_none();
+        let grip_side = logical(GRIP, scale_factor);
+        FrameParts {
+            close: placed.then(|| popup_close_rect(strip, line, scale_factor)),
+            content: frame.content(shape, scale_factor),
+            grip: placed.then(|| {
+                Rect::new(
+                    popup.x + popup.width - grip_side,
+                    popup.y + popup.height - grip_side,
+                    grip_side,
+                    grip_side,
+                )
+            }),
+            popup,
+            strip,
+        }
+    }
+}
+
+// ========================================================================
+// Functions
+// ========================================================================
+
+/// Draws the header `header` on `parts`' strip in `theme`: its fill, the
+/// line under it when asked, the close button (lit under the pointer), the
+/// count at the right before it, and the title at the left, cut short of
+/// the count; each centered on the strip above the line.
+pub fn draw_frame_header(
+    frame: &mut Frame,
+    theme: &Theme,
+    parts: &FrameParts,
+    header: &FrameHeader,
+) {
+    let strip = parts.strip;
+    let scale_factor = frame.scale_factor();
+    let line = logical(HEADER_LINE, scale_factor);
+    fill_popup_header(frame, theme, strip);
+    if header.line {
+        frame.fill_rect(
+            Rect::new(strip.x, strip.y + strip.height - line, strip.width, line),
+            theme.border,
+        );
+    }
+    if let Some(close) = parts.close {
+        if header.close_lit {
+            frame.draw_box(close, &theme.shape.highlight(theme.hover, scale_factor));
+        }
+        for stroke in Icon::Close.strokes(close, CLOSE_ICON_SIZE, CLOSE_STROKE, scale_factor) {
+            frame.fill_rect_over_text(stroke, theme.foreground);
+        }
+    }
+    let inner_height = (strip.height - line).max(0.0);
+    let right_edge = match parts.close {
+        Some(close) => close.x - header.pad,
+        None => header.right,
+    };
+    let count_x = match &header.count {
+        Some(count) => {
+            let width = super::label::styled_label_width(frame, theme, count);
+            let height = header.count_line;
+            let x = (right_edge - width).max(strip.x);
+            let y = (strip.y + (inner_height - height) / 2.0).round();
+            let room = Rect::new(
+                strip.x,
+                strip.y,
+                (right_edge - strip.x).max(0.0),
+                inner_height,
+            );
+            draw_styled_label(frame, theme, count, Point::new(x, y), room);
+            x
+        }
+        None => right_edge,
+    };
+    let title = header.title;
+    let title_width = frame.paragraph_width(title).ceil() + 1.0;
+    let title_height = frame.measure_paragraph(title, title_width);
+    let title_x = strip.x + header.pad;
+    let title_y = (strip.y + (inner_height - title_height) / 2.0).round();
+    let title_end = (count_x - header.pad).max(title_x);
+    let room = Rect::new(strip.x, strip.y, title_end - strip.x, inner_height);
+    frame.clipped(room, |frame| {
+        frame.draw_paragraph(
+            title,
+            Rect::new(title_x, title_y, title_width, title_height),
+            theme,
+        );
+    });
+}
+
+// ========================================================================
+// Tests
+// ========================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const AREA: Rect = Rect {
+        height: 600.0,
+        width: 800.0,
+        x: 0.0,
+        y: 0.0,
+    };
+
+    #[test]
+    fn test_a_window_popup_sits_near_the_top_or_in_the_middle_by_its_share() {
+        let natural = PopupFrame::default();
+        let placed = natural.placed(AREA, natural.sized(AREA, (400.0, 200.0)));
+        assert_eq!(placed, Rect::new(200.0, 72.0, 400.0, 200.0), "near the top");
+        let shared = PopupFrame {
+            share: Some((0.5, 0.5)),
+            ..PopupFrame::default()
+        };
+        let placed = shared.placed(AREA, shared.sized(AREA, (100.0, 100.0)));
+        assert_eq!(
+            placed,
+            Rect::new(200.0, 150.0, 400.0, 300.0),
+            "in the middle"
+        );
+        assert!(shared.centered() && shared.backdrop());
+    }
+
+    #[test]
+    fn test_a_docked_popup_spans_its_pane_s_bottom_and_keeps_its_height() {
+        let pane = Rect::new(10.0, 20.0, 300.0, 400.0);
+        let docked = PopupFrame {
+            placement: PopupPlacement::DockedBottom(pane),
+            ..PopupFrame::default()
+        };
+        let placed = docked.placed(AREA, (100.0, 150.0));
+        assert_eq!(placed, Rect::new(10.0, 270.0, 300.0, 150.0));
+        assert_eq!(docked.bound(AREA), None, "it never grows");
+        assert!(!docked.backdrop());
+    }
+
+    #[test]
+    fn test_the_user_s_size_and_move_apply_to_the_placed_box() {
+        let moved = PopupFrame {
+            offset: Point::new(5.0, -5.0),
+            size: Some((120.0, 80.0)),
+            ..PopupFrame::default()
+        };
+        let placed = Rect::new(100.0, 100.0, 400.0, 200.0);
+        assert_eq!(moved.moved(placed), Rect::new(105.0, 95.0, 120.0, 80.0));
+        assert!(!moved.centered(), "resized, it no longer keeps its middle");
+    }
+
+    #[test]
+    fn test_a_popup_hung_from_an_anchor_has_no_close_button_or_grip() {
+        let shape = Theme::dark().shape;
+        let menu = PopupFrame {
+            anchor: Some(Rect::new(50.0, 50.0, 10.0, 10.0)),
+            ..PopupFrame::default()
+        };
+        let parts = menu.parts(Rect::new(50.0, 60.0, 200.0, 100.0), &shape, 1.0, 32.0);
+        assert_eq!((parts.close, parts.grip), (None, None));
+        assert_eq!(menu.bound(AREA), None);
+        let placed = PopupFrame::default().parts(parts.popup, &shape, 1.0, 32.0);
+        assert!(placed.close.is_some() && placed.grip.is_some());
+    }
+}

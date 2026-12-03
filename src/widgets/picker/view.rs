@@ -49,16 +49,18 @@ use super::super::super::base::theme::{
 };
 use super::super::super::input::event::{Input, PointerButton, WheelDelta};
 use super::super::super::platform::waker::Waker;
-use super::super::super::render::icon::{Icon, logical};
+use super::super::super::render::icon::logical;
 use super::super::super::render::image::IconSet;
 use super::super::super::render::paragraph::Paragraph;
 use super::super::command::CommandRegistry;
 use super::super::label::{
-    draw_styled_label, draw_styled_label_in, label_width, styled_label_width, styled_label_width_in,
+    draw_styled_label, draw_styled_label_in, styled_label_width, styled_label_width_in,
 };
 use super::super::popup::{
-    FIELD_TOP, Popup, PopupSide, draw_backdrop, field_gap, fill_popup_header, popup_close_rect,
-    popup_title_inset,
+    FIELD_TOP, Popup, PopupSide, draw_backdrop, field_gap, popup_title_inset,
+};
+use super::super::popup_frame::{
+    FrameHeader, FrameParts, PopupFrame, PopupPlacement, draw_frame_header,
 };
 use super::super::text_field::{TextFieldResponse, draw_frame, framed_height};
 use super::super::tooltip::Tooltip;
@@ -85,14 +87,6 @@ const PANEL_LINES: usize = 10;
 
 /// The widest the action menu is, in cells.
 const MENU_MAX_COLS: usize = 40;
-
-/// How far down the window the picker's top sits, as a share of the
-/// window's height.
-const TOP_SHARE: f32 = 0.12;
-
-/// The side of the grip at a placed picker's bottom right corner that
-/// resizes it, in logical pixels.
-const GRIP: f32 = 16.0;
 
 /// The fewest lines of rows a picker resized by the user keeps.
 const MIN_LINES: usize = 3;
@@ -141,9 +135,6 @@ const HINT_SEPARATOR: &str = " · ";
 /// The thickness of the lines between the picker's parts, in logical
 /// pixels.
 const SEPARATOR_STROKE: f32 = 1.0;
-
-/// The header close cross's size, in logical pixels.
-const CLOSE_ICON_SIZE: f32 = 8.0;
 
 /// Extra room above a later section's heading in the rows list, in logical
 /// pixels.
@@ -267,23 +258,8 @@ pub struct PickerTick<O, P = ()> {
     pub saved: Option<SavedLines>,
 }
 
-/// Where a [`Picker`] goes in the window.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum PickerPlacement {
-    /// Centered in this rect: a list an app's pane asked for, over the
-    /// pane.
-    CenteredIn(Rect),
-    /// Along the bottom of this rect, across its width: a live picker over
-    /// the pane whose view it moves, which stays in sight above it.
-    DockedBottom(Rect),
-    /// Filling this rect: a list taking the place of the box it opened
-    /// from, such as a transient's.
-    Filling(Rect),
-    /// Centered near the top of the window over a dimmed backdrop (the
-    /// default).
-    #[default]
-    Window,
-}
+/// Where a [`Picker`] goes in the window: where any popup goes.
+pub type PickerPlacement = PopupPlacement;
 
 /// A drag of the picker under way.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -792,6 +768,18 @@ impl<O, P> Picker<O, P> {
     /// Where the parts go in `area`, for `view`: the box its placement (or
     /// its anchor) gives it at the size it takes, then the size and the
     /// offset the user gave it, and the lines and columns fitted inside.
+    /// Where the box goes and how the user changed it, as every popup's
+    /// frame says.
+    fn popup_frame(&self) -> PopupFrame {
+        PopupFrame {
+            anchor: self.anchor,
+            offset: self.offset,
+            placement: self.placement,
+            share: self.window_share,
+            size: self.size,
+        }
+    }
+
     fn geometry(&self, frame: &Frame, view: &SessionView, area: Rect, theme: &Theme) -> Geometry {
         let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
@@ -849,47 +837,12 @@ impl<O, P> Picker<O, P> {
         };
         let width = (natural_width_cols as f32 * metrics.width + margins).ceil();
         let natural_height = natural_rows as f32 * row_height + around_rows(natural_beside);
-        let (width, height) = match (self.anchor, self.placement, self.window_share) {
-            (None, PickerPlacement::Window, Some((width_share, height_share))) => (
-                (area.width * width_share).round(),
-                (area.height * height_share).round(),
-            ),
-            _ => (width, natural_height),
-        };
-        let placed = match (self.anchor, self.placement) {
-            (Some(anchor), _) => Popup::new(anchor, width, height, PopupSide::Below, area).rect(),
-            (None, PickerPlacement::Window) => {
-                let x = (area.x + (area.width - width) / 2.0).round().max(area.x);
-                // A picker sized by its share sits in the middle; one sized by
-                // its rows near the top, where its rows grow down from.
-                let y = match self.window_share {
-                    Some(_) => (area.y + (area.height - height) / 2.0).round(),
-                    None => (area.y + area.height * TOP_SHARE).round(),
-                };
-                Rect::new(x, y, width, height)
-            }
-            (None, PickerPlacement::CenteredIn(pane)) => {
-                let (width, height) = (width.min(pane.width), height.min(pane.height));
-                let x = (pane.x + (pane.width - width) / 2.0).round();
-                let y = (pane.y + (pane.height - height) / 2.0).round();
-                Rect::new(x, y, width, height)
-            }
-            (None, PickerPlacement::DockedBottom(pane)) => {
-                let height = height.min(pane.height);
-                Rect::new(pane.x, pane.y + pane.height - height, pane.width, height)
-            }
-            (None, PickerPlacement::Filling(rect)) => rect,
-        };
-        let sized = match self.size {
-            Some((width, height)) => Rect::new(placed.x, placed.y, width, height),
-            None => placed,
-        };
-        let popup = Rect::new(
-            sized.x + self.offset.x,
-            sized.y + self.offset.y,
-            sized.width,
-            sized.height,
-        );
+        // Where the box goes is the frame's, as every popup's is.
+        let popup_frame = self.popup_frame();
+        let (width, height) = popup_frame.sized(area, (width, natural_height));
+        let placed = popup_frame.placed(area, (width, height));
+        let popup = popup_frame.moved(placed);
+        let sized = Rect::new(placed.x, placed.y, popup.width, popup.height);
         // What fits the box as it ended up.
         let cols = metrics.cols_in(popup.width - margins);
         let beside = match sized == placed && self.anchor.is_none() && placed.width == width {
@@ -913,13 +866,9 @@ impl<O, P> Picker<O, P> {
         // row that only partly fit, where the room around it allows, else
         // trimmed to the rows that fit whole. One sized by its share stays
         // in the middle. A docked or filling box keeps the height it fills.
-        let bound = match self.placement {
-            PickerPlacement::CenteredIn(pane) => Some(pane),
-            PickerPlacement::Window => Some(area),
-            PickerPlacement::DockedBottom(_) | PickerPlacement::Filling(_) => None,
-        };
+        let bound = popup_frame.bound(area);
         let whole = |rows: usize| rows as f32 * row_height + around_rows(beside);
-        let centered = self.window_share.is_some() && self.size.is_none();
+        let centered = popup_frame.centered();
         let refit = |height: f32| {
             let rise = match centered {
                 true => ((popup.height - height) / 2.0).round(),
@@ -927,7 +876,7 @@ impl<O, P> Picker<O, P> {
             };
             Rect::new(popup.x, popup.y + rise, popup.width, height)
         };
-        let (rows, popup) = match bound.filter(|_| self.anchor.is_none()) {
+        let (rows, popup) = match bound {
             Some(bound) if whole(rows) < popup.height => {
                 let grown = refit(whole(rows + 1));
                 let fits = grown.y >= bound.y && grown.y + grown.height <= bound.y + bound.height;
@@ -1047,77 +996,34 @@ impl<O, P> Picker<O, P> {
         Units::new(frame, theme, rows)
     }
 
-    /// Draws the heading on `strip`, across the top of the box, with its
-    /// count and optional close button at the right, and the query line under
-    /// it, from the top of `list`.
+    /// Draws the heading across the top of the box, as every popup's
+    /// frame draws it ([`draw_frame_header`]): the title, the count and the
+    /// close button at the right; then the query line under it, from the
+    /// top of `list`.
     fn draw_header(
         &mut self,
         frame: &mut Frame,
         view: &SessionView,
-        (strip, list, close): (Rect, Rect, Option<Rect>),
+        (parts, list): (&FrameParts, Rect),
         theme: &Theme,
     ) {
         let metrics = frame.cell_metrics();
         let units = self.units(frame, theme);
         let scale_factor = frame.scale_factor();
-        let line = logical(SEPARATOR_STROKE, scale_factor);
-        fill_popup_header(frame, theme, strip);
-        // A boxed query under an unfilled heading sets it off with its own
-        // border; a prompt line, or a filled heading, takes the line.
-        if self.query_style == QueryStyle::Prompt || theme.filled_headers {
-            frame.fill_rect(
-                Rect::new(strip.x, strip.y + strip.height - line, strip.width, line),
-                theme.border,
-            );
-        }
-        if let Some(close) = close {
-            if self.hovered_close {
-                frame.draw_box(close, &theme.shape.highlight(theme.hover, scale_factor));
-            }
-            let strokes =
-                Icon::Close.strokes(close, CLOSE_ICON_SIZE, SEPARATOR_STROKE, scale_factor);
-            for stroke in strokes {
-                frame.fill_rect_over_text(stroke, theme.foreground);
-            }
-        }
-        let inner_height = (strip.height - line).max(0.0);
-        let count_text = view.count(&theme.strings);
-        let count_w = label_width(frame, theme, &count_text);
-        let count_h = units.label_line;
-        let right_edge = match close {
-            Some(close) => close.x - units.pad,
-            None => list.x + list.width,
-        };
-        let count_x = (right_edge - count_w).max(strip.x);
-        let count_y = (strip.y + (inner_height - count_h) / 2.0).round();
-        let count_room = Rect::new(
-            strip.x,
-            strip.y,
-            (right_edge - strip.x).max(0.0),
-            inner_height,
-        );
-        let count = StyledText::plain(count_text, QUIET_COLOR);
-        draw_styled_label(
-            frame,
-            theme,
-            &count,
-            Point::new(count_x, count_y),
-            count_room,
-        );
+        let strip = parts.strip;
         let title = Self::heading_paragraph(view, theme);
-        let title_width = frame.paragraph_width(&title).ceil() + 1.0;
-        let title_height = frame.measure_paragraph(&title, title_width);
-        let title_x = strip.x + units.pad;
-        let title_y = (strip.y + (inner_height - title_height) / 2.0).round();
-        let title_end = (count_x - units.pad).max(title_x);
-        let title_room = Rect::new(strip.x, strip.y, title_end - strip.x, inner_height);
-        frame.clipped(title_room, |frame| {
-            frame.draw_paragraph(
-                &title,
-                Rect::new(title_x, title_y, title_width, title_height),
-                theme,
-            );
-        });
+        let header = FrameHeader {
+            close_lit: self.hovered_close,
+            count: Some(StyledText::plain(view.count(&theme.strings), QUIET_COLOR)),
+            count_line: units.label_line,
+            // A boxed query under an unfilled heading sets it off with its
+            // own border; a prompt line, or a filled heading, takes the line.
+            line: self.query_style == QueryStyle::Prompt || theme.filled_headers,
+            pad: units.pad,
+            right: list.x + list.width,
+            title: &title,
+        };
+        draw_frame_header(frame, theme, parts, &header);
         let top = list.y + strip.height;
         let field = match self.query_style {
             QueryStyle::Prompt => {
@@ -1505,14 +1411,15 @@ impl<O, P> Widget for Picker<O, P> {
             view = self.picker.view();
         }
         let stroke = logical(SEPARATOR_STROKE, scale_factor);
-        if self.anchor.is_none() && self.placement == PickerPlacement::Window {
+        let popup_frame = self.popup_frame();
+        if popup_frame.backdrop() {
             draw_backdrop(frame, area, theme);
         }
-        let popup = Popup::with_rect(geometry.popup);
-        popup.draw(frame, theme);
-        let content = popup.content(&theme.shape, scale_factor);
-        let list = geometry.list;
+        Popup::with_rect(geometry.popup).draw(frame, theme);
         let heading_height = Self::heading_height(frame, &view, theme);
+        let parts = popup_frame.parts(geometry.popup, &theme.shape, scale_factor, heading_height);
+        let content = parts.content;
+        let list = geometry.list;
         let separator_y = list.y
             + heading_height
             + self.query_height(self.query_line(frame, theme), scale_factor);
@@ -1528,34 +1435,20 @@ impl<O, P> Widget for Picker<O, P> {
             list_right - content.x,
             geometry.rows as f32 * geometry.row_height,
         );
-        let grip_side = logical(GRIP, scale_factor);
-        let popup_rect = geometry.popup;
-        let strip = popup.header_strip(&theme.shape, scale_factor, heading_height);
-        let close = self
-            .anchor
-            .is_none()
-            .then(|| popup_close_rect(strip, stroke, scale_factor));
         if self.close_label != theme.strings.close {
             self.close_label = theme.strings.close.to_string();
         }
         let mut layout = PickLayout {
-            close,
-            grip: self.anchor.is_none().then(|| {
-                Rect::new(
-                    popup_rect.x + popup_rect.width - grip_side,
-                    popup_rect.y + popup_rect.height - grip_side,
-                    grip_side,
-                    grip_side,
-                )
-            }),
-            heading: strip,
+            close: parts.close,
+            grip: parts.grip,
+            heading: parts.strip,
             line: metrics.height,
-            popup: popup_rect,
+            popup: geometry.popup,
             scale_factor,
             ..PickLayout::default()
         };
         frame.overlay(|frame| {
-            self.draw_header(frame, &view, (strip, list, close), theme);
+            self.draw_header(frame, &view, (&parts, list), theme);
             // A boxed query's border already sets it off from the rows.
             if self.query_style == QueryStyle::Prompt {
                 let separator = Rect::new(content.x, separator_y, list_right - content.x, stroke);
