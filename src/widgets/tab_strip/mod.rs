@@ -2615,12 +2615,12 @@ mod tests {
         })
     }
 
-    /// A spinner badge counting `helpers` in the subtasks color, then
-    /// `shells` in the running one.
+    /// A running spinner counting `helpers` in the subtasks color, then
+    /// `shells` in the processes one.
     fn two_counts(helpers: u32, shells: u32) -> TabBadge {
         TabBadge::spinner(ThemeToken::Running, "running").with_counts([
             (helpers, ThemeToken::Subtasks),
-            (shells, ThemeToken::Running),
+            (shells, ThemeToken::Processes),
         ])
     }
 
@@ -2638,14 +2638,25 @@ mod tests {
         };
         let slots = &strip.layout.as_ref().expect("drawn").slots;
         let subtasks = theme.color(ThemeToken::Subtasks);
+        let processes = theme.color(ThemeToken::Processes);
         let running = theme.color(ThemeToken::Running);
+        let others = [processes, running];
         assert!(
-            tinted(&drawn, slots[0].mark, subtasks, &[running]),
+            tinted(&drawn, slots[0].mark, subtasks, &others),
             "the helpers' count"
         );
-        assert!(tinted(&drawn, slots[0].mark, running, &[subtasks]));
+        assert!(tinted(
+            &drawn,
+            slots[0].mark,
+            processes,
+            &[subtasks, running]
+        ));
         assert!(
-            !tinted(&drawn, slots[1].mark, subtasks, &[running]),
+            tinted(&drawn, slots[0].mark, running, &[subtasks, processes]),
+            "the spinner"
+        );
+        assert!(
+            !tinted(&drawn, slots[1].mark, subtasks, &others),
             "none left out"
         );
         assert!(

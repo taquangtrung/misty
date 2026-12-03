@@ -23,10 +23,15 @@ use super::syntax::SyntaxColors;
 // Constants
 // ========================================================================
 
-/// The purple of work left running in the background, in the dark and the
-/// light theme.
-const RUNNING_DARK: Rgb = Rgb::new(0xcb, 0xa6, 0xf7);
-const RUNNING_LIGHT: Rgb = Rgb::new(0x88, 0x39, 0xef);
+/// The orange of the spinner of work left running in the background, in
+/// the dark and the light theme.
+const RUNNING_DARK: Rgb = Rgb::new(0xfa, 0xb3, 0x87);
+const RUNNING_LIGHT: Rgb = Rgb::new(0xfe, 0x64, 0x0b);
+
+/// The purple of processes a waiting worker left running, in the dark and
+/// the light theme.
+const PROCESSES_DARK: Rgb = Rgb::new(0xcb, 0xa6, 0xf7);
+const PROCESSES_LIGHT: Rgb = Rgb::new(0x88, 0x39, 0xef);
 
 /// The teal of helpers a waiting worker started, in the dark and the light
 /// theme.
@@ -252,11 +257,14 @@ pub struct Theme {
     pub busy: Option<Rgb>,
     /// The spinner of work left running in the background while its owner
     /// waits (an agent's shells and subagents), told apart from
-    /// [`Theme::busy`] at a glance: purple by default.
+    /// [`Theme::busy`] at a glance: orange by default.
     pub running: Rgb,
+    /// The count of processes a waiting worker left running (an agent's
+    /// shells), after [`Theme::running`]'s spinner: purple by default.
+    pub processes: Rgb,
     /// The count of helpers a waiting worker started (an agent's
-    /// subagents), beside [`Theme::running`]'s spinner and told apart from
-    /// its count: teal by default.
+    /// subagents), after [`Theme::running`]'s spinner and told apart from
+    /// [`Theme::processes`]' count: teal by default.
     pub subtasks: Rgb,
     /// The colors of highlighted source text, by highlight name.
     pub syntax: SyntaxColors,
@@ -307,6 +315,8 @@ pub enum ThemeToken {
     Busy,
     /// [`Theme::running`].
     Running,
+    /// [`Theme::processes`].
+    Processes,
     /// [`Theme::subtasks`].
     Subtasks,
     /// [`Theme::selected_row`].
@@ -477,6 +487,7 @@ impl Theme {
             surface: Rgb::new(0x18, 0x18, 0x25),
             busy: None,
             running: RUNNING_DARK,
+            processes: PROCESSES_DARK,
             subtasks: SUBTASKS_DARK,
             syntax: dark_syntax(),
             warning: Rgb::new(0xf9, 0xe2, 0xaf),
@@ -522,6 +533,7 @@ impl Theme {
             surface: Rgb::new(0xe6, 0xe9, 0xef),
             busy: None,
             running: RUNNING_LIGHT,
+            processes: PROCESSES_LIGHT,
             subtasks: SUBTASKS_LIGHT,
             syntax: light_syntax(),
             warning: Rgb::new(0xdf, 0x8e, 0x1d),
@@ -578,6 +590,7 @@ impl Theme {
             ThemeToken::SearchCurrent => self.search_current,
             ThemeToken::SearchMatch => self.search_match,
             ThemeToken::Running => self.running,
+            ThemeToken::Processes => self.processes,
             ThemeToken::Subtasks => self.subtasks,
             ThemeToken::Busy => self
                 .busy
