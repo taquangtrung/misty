@@ -307,6 +307,9 @@ struct Tab {
 /// it. Its name is what screen readers say of it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TabBadge {
+    /// Whether its spinner turns at the calm pace, for work left running
+    /// in the background ([`TabBadge::calm`]).
+    calm: bool,
     /// How many it stands for, shown from two up.
     count: u32,
     /// What a spinner counts of each kind, after it on its line, each in
@@ -1797,7 +1800,15 @@ impl Widget for TabStrip {
         let epoch = self.spinner_epoch.filter(|_| !cx.reduced_motion())?;
         let now = Instant::now();
         cx.request_redraw();
-        Some(spinner::next_turn(epoch, now))
+        // Only calm spinners turning, the strip is drawn at their pace.
+        let busy = self
+            .tabs
+            .iter()
+            .any(|tab| tab.busy || tab.badge.as_ref().is_some_and(TabBadge::spins_busily));
+        Some(match busy {
+            true => spinner::next_turn(epoch, now),
+            false => spinner::next_calm_turn(epoch, now),
+        })
     }
 }
 
@@ -1815,6 +1826,7 @@ impl TabBadge {
     /// A badge of the symbol `icon`, standing for `name`, counting one.
     pub fn new(icon: RowIcon, name: impl Into<String>) -> Self {
         Self {
+            calm: false,
             count: 1,
             counts: Vec::new(),
             mark: BadgeMark::Icon(icon),
@@ -1826,6 +1838,7 @@ impl TabBadge {
     /// It turns as a busy tab's does ([`TabStrip::about_to_wait`]).
     pub fn spinner(color: ThemeToken, name: impl Into<String>) -> Self {
         Self {
+            calm: false,
             count: 1,
             counts: Vec::new(),
             mark: BadgeMark::Spinner(color),
@@ -1842,6 +1855,18 @@ impl TabBadge {
     /// corner, or after a spinner on its line.
     pub fn with_count(self, count: u32) -> Self {
         Self { count, ..self }
+    }
+
+    /// This spinner turning at half the pace of a busy one
+    /// ([`Frame::draw_calm_spinner`]), for work left running in the
+    /// background rather than under way.
+    pub fn calm(self) -> Self {
+        Self { calm: true, ..self }
+    }
+
+    /// Whether it turns at the busy pace.
+    fn spins_busily(&self) -> bool {
+        self.spins() && !self.calm
     }
 
     /// This spinner counting things of several kinds, each a count and the
@@ -1971,7 +1996,8 @@ fn draw_badge(
         (BadgeMark::Icon(icon), _) => draw_row_icon(frame, icon, mark, theme),
         (BadgeMark::Spinner(color), Some((epoch, top))) => {
             let counts = badge.row_counts();
-            return draw_counted_spinner(frame, theme, *color, &counts, square, (epoch, top));
+            let spinner = (epoch, top, badge.calm);
+            return draw_counted_spinner(frame, theme, *color, &counts, square, spinner);
         }
         (BadgeMark::Spinner(_), None) => {}
     }
@@ -1994,15 +2020,16 @@ fn draw_badge(
 }
 
 /// Draws a spinner badge in `color` across `area`, turning from `epoch`
-/// on the title's line at `top`, and after it on that line `counts`, each
-/// as written in its color, a cell apart, all centered together.
+/// on the title's line at `top`, at the calm pace when `calm`, and after
+/// it on that line `counts`, each as written in its color, all centered
+/// together.
 fn draw_counted_spinner(
     frame: &mut Frame,
     theme: &Theme,
     color: ThemeToken,
     counts: &[(String, ThemeToken)],
     area: Rect,
-    (epoch, top): (Instant, f32),
+    (epoch, top, calm): (Instant, f32, bool),
 ) {
     let line = frame.cell_metrics();
     let font = Font::new(line.height * ROW_COUNT_SHARE / frame.scale_factor() as f32);
@@ -2012,7 +2039,10 @@ fn draw_counted_spinner(
     let width = line.width + small.width * (written + gaps) as f32;
     let left = (area.x + (area.width - width) / 2.0).round();
     let spinner = Rect::new(left, area.y, line.width, area.height);
-    frame.draw_spinner(epoch, spinner, top, theme.color(color));
+    match calm {
+        true => frame.draw_calm_spinner(epoch, spinner, top, theme.color(color)),
+        false => frame.draw_spinner(epoch, spinner, top, theme.color(color)),
+    }
     // Small, standing on the line's baseline, as the title's letters do.
     let y = (top + line.baseline - small.baseline).round();
     let mut x = left + line.width;
@@ -2698,6 +2728,22 @@ mod tests {
         assert!(strip.about_to_wait(&mut window.cx()).is_some(), "it turns");
         strip.set_badge(a, None);
         assert_eq!(strip.about_to_wait(&mut window.cx()), None);
+    }
+
+    #[test]
+    fn test_a_strip_of_calm_spinners_alone_is_drawn_at_their_pace() {
+        let mut window = crate::testing::TestWindow::new(600, 300);
+        let (mut strip, [a, b, _]) = strip();
+        let calm = TabBadge::spinner(ThemeToken::Running, "in the background").calm();
+        strip.set_badge(a, Some(calm));
+        let turn = strip.about_to_wait(&mut window.cx()).expect("it turns");
+        assert!(turn > Instant::now() + spinner::FRAME, "the calm pace");
+        strip.set_busy(b, true);
+        let turn = strip.about_to_wait(&mut window.cx()).expect("it turns");
+        assert!(
+            turn <= Instant::now() + spinner::FRAME,
+            "a busy one sets the pace"
+        );
     }
 
     #[test]

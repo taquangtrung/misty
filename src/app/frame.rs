@@ -297,13 +297,32 @@ impl Frame {
     /// as busy work wears it wherever it shows: held on its first frame where
     /// motion is reduced.
     pub fn draw_spinner(&mut self, epoch: Instant, square: Rect, top: f32, color: Rgb) {
-        let now = match self.reduced_motion() {
+        let glyph = spinner::glyph_at(epoch, self.spinner_now(epoch));
+        self.draw_spinner_glyph(glyph, square, top, color);
+    }
+
+    /// Draws a calm spinner as [`Frame::draw_spinner`] draws a busy one, at
+    /// half its pace ([`spinner::calm_glyph_at`]): for work left running
+    /// in the background, which a busy spinner would say is under way.
+    pub fn draw_calm_spinner(&mut self, epoch: Instant, square: Rect, top: f32, color: Rgb) {
+        let glyph = spinner::calm_glyph_at(epoch, self.spinner_now(epoch));
+        self.draw_spinner_glyph(glyph, square, top, color);
+    }
+
+    /// The moment a spinner started at `epoch` is drawn at: now, or its
+    /// first frame where motion is reduced.
+    fn spinner_now(&self, epoch: Instant) -> Instant {
+        match self.reduced_motion() {
             true => epoch,
             false => Instant::now(),
-        };
-        let glyph = spinner::glyph_at(epoch, now).to_string();
+        }
+    }
+
+    /// Draws `glyph` in `color` centered across `square` on the line at
+    /// `top`.
+    fn draw_spinner_glyph(&mut self, glyph: char, square: Rect, top: f32, color: Rgb) {
         let x = (square.x + (square.width - self.metrics.width) / 2.0).round();
-        self.draw_plain_text(&glyph, Point::new(x, top), color);
+        self.draw_plain_text(&glyph.to_string(), Point::new(x, top), color);
     }
 
     /// The whole window, at 0, 0 and as large as the window, in physical

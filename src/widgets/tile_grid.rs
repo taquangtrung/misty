@@ -163,6 +163,9 @@ pub struct Tile {
     pub badge: Option<TileBadge>,
     /// Whether it is at work: a spinner turns at its top right.
     pub busy: bool,
+    /// Whether its spinner turns at the calm pace
+    /// ([`Tile::with_calm_spinner`]).
+    pub calm: bool,
     /// The theme color the spinner turns in: the busy color, unless work
     /// of another kind asks for its own ([`Tile::with_spinner`]).
     pub spinner: ThemeToken,
@@ -293,6 +296,7 @@ impl Tile {
         Self {
             badge: None,
             busy: false,
+            calm: false,
             icon: None,
             lines: Vec::new(),
             spinner: ThemeToken::Busy,
@@ -357,6 +361,16 @@ impl Tile {
             busy: true,
             spinner: color,
             ..self
+        }
+    }
+
+    /// This tile waiting on work it left running in the background: its
+    /// spinner in `color`, turning at half the busy pace
+    /// ([`Frame::draw_calm_spinner`](crate::Frame::draw_calm_spinner)).
+    pub fn with_calm_spinner(self, color: ThemeToken) -> Self {
+        Self {
+            calm: true,
+            ..self.with_spinner(color)
         }
     }
 
@@ -1210,7 +1224,11 @@ fn draw_tile(
     let mut title_width = inner.width;
     if tile.busy {
         let square = Rect::new(inner.x + inner.width - line, inner.y, line, line);
-        frame.draw_spinner(epoch, square, inner.y, theme.color(tile.spinner));
+        let color = theme.color(tile.spinner);
+        match tile.calm {
+            true => frame.draw_calm_spinner(epoch, square, inner.y, color),
+            false => frame.draw_spinner(epoch, square, inner.y, color),
+        }
         title_width = (title_width - line - (padding / 2.0).round()).max(0.0);
     }
     let title = Rect::new(inner.x, inner.y, title_width, line);
