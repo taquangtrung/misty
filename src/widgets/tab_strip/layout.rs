@@ -4,7 +4,7 @@
 //! drawing and the hit testing always agree.
 
 use super::super::super::base::geometry::{Point, Rect};
-use super::{Tab, TabClose, TabStripHit, TabStyle, TabWidth};
+use super::{Tab, TabBadge, TabClose, TabStripHit, TabStyle, TabWidth};
 use crate::render::font::CellMetrics;
 
 // ========================================================================
@@ -141,6 +141,8 @@ struct Marks {
     /// Whether a spinner goes after the title in a strip without close
     /// buttons, which leaves no room there otherwise.
     trail: bool,
+    /// The cells a badge's counts take past its square, after the title.
+    extra_cells: usize,
 }
 
 /// The sizes every tab shares, in physical pixels.
@@ -410,10 +412,12 @@ impl TabSizes {
             true => Marks {
                 lead: tab.busy || tab.icon.is_some(),
                 trail: false,
+                extra_cells: 0,
             },
             false => Marks {
                 lead: tab.icon.is_some(),
                 trail: tab.busy && self.close == 0.0,
+                extra_cells: tab.badge.as_ref().map_or(0, TabBadge::extra_cells),
             },
         }
     }
@@ -429,7 +433,8 @@ impl TabSizes {
             MAX_TITLE_CELLS as f32 * self.cell,
         );
         let lead = self.lead_width(marks);
-        (2.0 * self.padding + lead + room + self.trail_width(marks)).round()
+        let extra = marks.extra_cells as f32 * self.cell;
+        (2.0 * self.padding + lead + room + self.trail_width(marks) + extra).round()
     }
 
     /// The width the icon takes before the title, its gap included.
@@ -459,10 +464,11 @@ impl TabSizes {
         let close_x = x + width - inset - self.close;
         let close_y = y + ((self.height - self.close) / 2.0).round();
         let trail = self.trail_width(marks);
+        let extra = marks.extra_cells as f32 * self.cell;
         let mark = Rect::new(
-            x + width - inset - trail,
+            x + width - inset - trail - extra,
             y + ((self.height - trail) / 2.0).round(),
-            trail,
+            trail + extra,
             trail,
         );
         let lead_width = self.lead_width(marks);
@@ -472,7 +478,7 @@ impl TabSizes {
         });
         let title_x = x + self.padding + lead_width;
         // The half pixel gives back what rounding the tab's width took.
-        let free = width - 2.0 * self.padding - lead_width - trail + ROUNDING_SLACK;
+        let free = width - 2.0 * self.padding - lead_width - trail - extra + ROUNDING_SLACK;
         TabSlot {
             body: Rect::new(x, y, width, self.height),
             close: Rect::new(close_x, close_y, self.close, self.close),

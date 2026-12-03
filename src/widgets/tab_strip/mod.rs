@@ -143,6 +143,9 @@ const BADGE_COUNT_MAX: u32 = 9;
 /// its corner, at the top left, out of the count's way.
 const BADGE_ICON_SHARE: f32 = 0.75;
 
+/// The cells a badge's square holds: a spinner and one digit.
+const SQUARE_CELLS: usize = 2;
+
 /// How far a spinner badge's count beside it is raised, as a share of the
 /// line's height, to center it on the spinner's dots.
 const COUNT_RAISE_SHARE: f32 = 0.1;
@@ -299,13 +302,16 @@ struct Tab {
 }
 
 /// A state of the app's own a tab shows in its close button's place: a
-/// symbol, or a spinner in a color of its own, with a count small in its
-/// corner when it counts two or more. Its name is what screen readers say
-/// of it.
+/// symbol, with a count small in its corner when it counts two or more; or
+/// a spinner in a color of its own, with what it counts on its line after
+/// it. Its name is what screen readers say of it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TabBadge {
     /// How many it stands for, shown from two up.
     count: u32,
+    /// What a spinner counts of each kind, after it on its line, each in
+    /// its color ([`TabBadge::with_counts`]); none for a single count.
+    counts: Vec<(u32, ThemeToken)>,
     /// What it draws.
     mark: BadgeMark,
     /// What it means, in words.
@@ -1810,6 +1816,7 @@ impl TabBadge {
     pub fn new(icon: RowIcon, name: impl Into<String>) -> Self {
         Self {
             count: 1,
+            counts: Vec::new(),
             mark: BadgeMark::Icon(icon),
             name: name.into(),
         }
@@ -1820,6 +1827,7 @@ impl TabBadge {
     pub fn spinner(color: ThemeToken, name: impl Into<String>) -> Self {
         Self {
             count: 1,
+            counts: Vec::new(),
             mark: BadgeMark::Spinner(color),
             name: name.into(),
         }
@@ -1830,9 +1838,56 @@ impl TabBadge {
         matches!(self.mark, BadgeMark::Spinner(_))
     }
 
-    /// This badge counting `count`, shown in its corner from two up.
+    /// This badge counting `count`, shown from two up: in a symbol's
+    /// corner, or after a spinner on its line.
     pub fn with_count(self, count: u32) -> Self {
         Self { count, ..self }
+    }
+
+    /// This spinner counting things of several kinds, each a count and the
+    /// color it is written in, after the spinner on its line in the order
+    /// given; a count of none is left out, so the colors say which is
+    /// which.
+    pub fn with_counts(self, counts: impl IntoIterator<Item = (u32, ThemeToken)>) -> Self {
+        Self {
+            counts: counts.into_iter().collect(),
+            ..self
+        }
+    }
+
+    /// What a spinner writes after it on its line, each count as written
+    /// and its color; none for a symbol.
+    fn row_counts(&self) -> Vec<(String, ThemeToken)> {
+        let BadgeMark::Spinner(color) = self.mark else {
+            return Vec::new();
+        };
+        let counts = match self.counts.is_empty() {
+            true => vec![(self.count, color)]
+                .into_iter()
+                .filter(|(count, _)| *count >= 2)
+                .collect(),
+            false => self
+                .counts
+                .iter()
+                .copied()
+                .filter(|(count, _)| *count > 0)
+                .collect::<Vec<_>>(),
+        };
+        counts
+            .into_iter()
+            .map(|(count, color)| (counted(count), color))
+            .collect()
+    }
+
+    /// The cells it takes past the square of a spinner alone: its counts
+    /// and the gaps between them.
+    pub(crate) fn extra_cells(&self) -> usize {
+        let counts = self.row_counts();
+        if counts.is_empty() {
+            return 0;
+        }
+        let written: usize = counts.iter().map(|(text, _)| text.chars().count()).sum();
+        (1 + written + counts.len() - 1).saturating_sub(SQUARE_CELLS)
     }
 }
 
@@ -1910,21 +1965,12 @@ fn draw_badge(
             Rect::new(square.x, square.y, side, side)
         }
     };
-    let count = match badge.count {
-        n if n > BADGE_COUNT_MAX => format!("{BADGE_COUNT_MAX}+"),
-        n => n.to_string(),
-    };
+    let count = counted(badge.count);
     match (&badge.mark, spinning) {
         (BadgeMark::Icon(icon), _) => draw_row_icon(frame, icon, mark, theme),
         (BadgeMark::Spinner(color), Some((epoch, top))) => {
-            return draw_counted_spinner(
-                frame,
-                theme.color(*color),
-                badge.count,
-                &count,
-                square,
-                (epoch, top),
-            );
+            let counts = badge.row_counts();
+            return draw_counted_spinner(frame, theme, *color, &counts, square, (epoch, top));
         }
         (BadgeMark::Spinner(_), None) => {}
     }
@@ -1946,30 +1992,39 @@ fn draw_badge(
     });
 }
 
-/// Draws a spinner badge in `color` across `square`, turning from `epoch`
-/// on the title's line at `top`; from two up, its `count`, written `text`,
-/// on the same line just after it, in its color, the two centered together.
+/// Draws a spinner badge in `color` across `area`, turning from `epoch`
+/// on the title's line at `top`, and after it on that line `counts`, each
+/// as written in its color, a cell apart, all centered together.
 fn draw_counted_spinner(
     frame: &mut Frame,
-    color: Rgb,
-    count: u32,
-    text: &str,
-    square: Rect,
+    theme: &Theme,
+    color: ThemeToken,
+    counts: &[(String, ThemeToken)],
+    area: Rect,
     (epoch, top): (Instant, f32),
 ) {
-    if count < 2 {
-        frame.draw_spinner(epoch, square, top, color);
-        return;
-    }
     let cell = frame.cell_metrics().width;
-    let digits = text.chars().count() as f32;
-    let left = (square.x + (square.width - cell * (1.0 + digits)) / 2.0).round();
-    let spinner = Rect::new(left, square.y, cell, square.height);
-    frame.draw_spinner(epoch, spinner, top, color);
+    let written: usize = counts.iter().map(|(text, _)| text.chars().count()).sum();
+    let cells = 1 + written + counts.len().saturating_sub(1);
+    let left = (area.x + (area.width - cell * cells as f32) / 2.0).round();
+    let spinner = Rect::new(left, area.y, cell, area.height);
+    frame.draw_spinner(epoch, spinner, top, theme.color(color));
     // A digit stands on the line's baseline while the spinner's dots sit
     // higher in their cell: raised, the two read as one row.
     let raise = (frame.cell_metrics().height * COUNT_RAISE_SHARE).round();
-    frame.draw_plain_text(text, Point::new(left + cell, top - raise), color);
+    let mut x = left + cell;
+    for (text, color) in counts {
+        frame.draw_plain_text(text, Point::new(x, top - raise), theme.color(*color));
+        x += cell * (text.chars().count() + 1) as f32;
+    }
+}
+
+/// `count` as a badge writes it, `9+` past nine.
+fn counted(count: u32) -> String {
+    match count {
+        n if n > BADGE_COUNT_MAX => format!("{BADGE_COUNT_MAX}+"),
+        n => n.to_string(),
+    }
 }
 
 /// `tab`'s title as its label in `color`, ending in an ellipsis when cut.
@@ -2532,6 +2587,44 @@ mod tests {
         assert!(
             !counted.contains_color(corner, theme.foreground),
             "no corner count"
+        );
+    }
+
+    /// A spinner badge counting `helpers` in the subtasks color, then
+    /// `shells` in the running one.
+    fn two_counts(helpers: u32, shells: u32) -> TabBadge {
+        TabBadge::spinner(ThemeToken::Running, "running").with_counts([
+            (helpers, ThemeToken::Subtasks),
+            (shells, ThemeToken::Running),
+        ])
+    }
+
+    #[test]
+    fn test_a_spinner_writes_each_count_in_its_color_and_leaves_out_none() {
+        let theme = Theme::dark();
+        let (mut strip, [a, b, _]) = strip();
+        strip.set_badge(a, Some(two_counts(1, 2)));
+        strip.set_badge(b, Some(two_counts(0, 3)));
+        let area = Rect::new(0.0, 0.0, 480.0, 40.0);
+        let Some(drawn) = offscreen::render(480, 40, |frame| {
+            strip.draw(frame, area, &theme);
+        }) else {
+            return;
+        };
+        let slots = &strip.layout.as_ref().expect("drawn").slots;
+        let subtasks = theme.color(ThemeToken::Subtasks);
+        assert!(
+            drawn.contains_color(slots[0].mark, subtasks),
+            "the helpers' count"
+        );
+        assert!(drawn.contains_color(slots[0].mark, theme.color(ThemeToken::Running)));
+        assert!(
+            !drawn.contains_color(slots[1].mark, subtasks),
+            "none left out"
+        );
+        assert!(
+            slots[0].mark.width > slots[1].mark.width,
+            "room made for both"
         );
     }
 

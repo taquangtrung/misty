@@ -28,6 +28,11 @@ use super::syntax::SyntaxColors;
 const RUNNING_DARK: Rgb = Rgb::new(0xcb, 0xa6, 0xf7);
 const RUNNING_LIGHT: Rgb = Rgb::new(0x88, 0x39, 0xef);
 
+/// The teal of helpers a waiting worker started, in the dark and the light
+/// theme.
+const SUBTASKS_DARK: Rgb = Rgb::new(0x94, 0xe2, 0xd5);
+const SUBTASKS_LIGHT: Rgb = Rgb::new(0x17, 0x92, 0x99);
+
 /// The dark theme's ANSI colors, normal then bright: black, red, green,
 /// yellow, blue, magenta, cyan, white.
 const DARK_ANSI: [Rgb; ANSI_COLORS] = [
@@ -249,6 +254,10 @@ pub struct Theme {
     /// waits (an agent's shells and subagents), told apart from
     /// [`Theme::busy`] at a glance: purple by default.
     pub running: Rgb,
+    /// The count of helpers a waiting worker started (an agent's
+    /// subagents), beside [`Theme::running`]'s spinner and told apart from
+    /// its count: teal by default.
+    pub subtasks: Rgb,
     /// The colors of highlighted source text, by highlight name.
     pub syntax: SyntaxColors,
     /// The mark of a warning, such as the bar on a warning toast.
@@ -298,6 +307,8 @@ pub enum ThemeToken {
     Busy,
     /// [`Theme::running`].
     Running,
+    /// [`Theme::subtasks`].
+    Subtasks,
     /// [`Theme::selected_row`].
     SelectedRow,
     /// [`Theme::selected_border`], else [`Theme::accent`].
@@ -466,6 +477,7 @@ impl Theme {
             surface: Rgb::new(0x18, 0x18, 0x25),
             busy: None,
             running: RUNNING_DARK,
+            subtasks: SUBTASKS_DARK,
             syntax: dark_syntax(),
             warning: Rgb::new(0xf9, 0xe2, 0xaf),
         }
@@ -510,6 +522,7 @@ impl Theme {
             surface: Rgb::new(0xe6, 0xe9, 0xef),
             busy: None,
             running: RUNNING_LIGHT,
+            subtasks: SUBTASKS_LIGHT,
             syntax: light_syntax(),
             warning: Rgb::new(0xdf, 0x8e, 0x1d),
         }
@@ -565,6 +578,7 @@ impl Theme {
             ThemeToken::SearchCurrent => self.search_current,
             ThemeToken::SearchMatch => self.search_match,
             ThemeToken::Running => self.running,
+            ThemeToken::Subtasks => self.subtasks,
             ThemeToken::Busy => self
                 .busy
                 .unwrap_or_else(|| self.accent.mix(self.foreground, BUSY_SHARE)),
