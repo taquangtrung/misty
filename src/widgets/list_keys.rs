@@ -45,7 +45,7 @@
 //! passes to the app. As in Vim, a press of any mouse button or a wheel
 //! scroll over the widget drops a pending count or prefix, and so does
 //! the window losing focus. The widgets expose what is pending through
-//! [`ListKeys`] for a status bar or a which-key popup.
+//! [`ListKeys`] for a status bar or a key-hint popup.
 //!
 //! The bare `Ctrl` letters are the vim paging chords and the emacs line
 //! keys, never app commands, so a widget may take them while it has the
@@ -55,7 +55,7 @@ use super::super::base::key::{Key, KeyCode, KeyScheme, Mods};
 use super::super::base::list::ListState;
 use super::super::base::strings::Strings;
 use super::super::input::event::Input;
-use super::which_key::WhichKeyEntry;
+use super::key_hint::KeyHintEntry;
 
 // ========================================================================
 // Constants
@@ -84,7 +84,7 @@ const SCROLL_PREFIX: char = 'z';
 /// a prefix (`g`, `z`), plus the half-page amount a count before `C-d` or
 /// `C-u` set. Each list-like widget keeps one; read it through the
 /// widget's `keys` to show what is pending in a status bar or a
-/// [`WhichKey`](crate::widgets::WhichKey) popup. The widget drops what is pending
+/// [`KeyHint`](crate::widgets::KeyHint) popup. The widget drops what is pending
 /// on a mouse press or wheel scroll over it and when the window loses
 /// focus, as Vim does.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -232,9 +232,9 @@ impl ListKeys {
 
     /// The keys that may follow the pending prefix and what each does, in
     /// `strings`' words (pass the theme's, `&theme.strings`), for
-    /// [`WhichKey::set_pending`](crate::widgets::WhichKey::set_pending); empty when
+    /// [`KeyHint::set_pending`](crate::widgets::KeyHint::set_pending); empty when
     /// no prefix is pending.
-    pub fn hints(&self, strings: &Strings) -> Vec<WhichKeyEntry> {
+    pub fn hints(&self, strings: &Strings) -> Vec<KeyHintEntry> {
         let hints: &[(char, &str)] = match self.prefix.map(|prefix| prefix.code) {
             Some(KeyCode::Char(GO_PREFIX)) => &[
                 ('g', &strings.list_first_row),
@@ -250,7 +250,7 @@ impl ListKeys {
         };
         hints
             .iter()
-            .map(|&(key, title)| WhichKeyEntry::new(char_key(key), title, false))
+            .map(|&(key, title)| KeyHintEntry::new(char_key(key), title, false))
             .collect()
     }
 

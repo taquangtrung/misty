@@ -1648,7 +1648,7 @@ pub fn command_palette<M: Send + 'static>(
         .zip(0..)
         .map(|(command, key)| {
             let row = Row::new(RowKey(key), format!("{}: {}", command.group, command.title));
-            match registry.key_hint(command.id, &theme.strings) {
+            match registry.chord_hint(command.id, &theme.strings) {
                 Some(hint) => row.with_hint(hint),
                 None => row,
             }

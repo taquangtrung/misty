@@ -71,7 +71,7 @@
 //!   [`toasts`] of the app's notifier, a [`picker`] filtering rows as
 //!   the user types, a [`context_menu`] open where the user asked for one
 //!   ([`Element::on_context_menu`](crate::Element::on_context_menu), a
-//!   right click or Shift+F10, reports where), the [`which_key`] hints of
+//!   right click or Shift+F10, reports where), the [`key_hint`] hints of
 //!   a prefix the app's keymap waits on, a [`floating`] panel the user
 //!   moves and resizes, a [`gallery`] of tiles to choose from, or
 //!   elements made with [`overlay()`].
@@ -139,8 +139,8 @@ pub use page::{
 };
 pub use pick::{Picker, picker};
 pub use popups::{
-    ContextMenu, Dialog, Menu, Toasts, WhichKey, confirm, context_menu, dialog, menu, toasts,
-    which_key,
+    ContextMenu, Dialog, KeyHint, Menu, Toasts, confirm, context_menu, dialog, key_hint, menu,
+    toasts,
 };
 pub use props::{Corners, ElementSize, Extent, PointerDrag, Press, Space};
 pub use settings::{

@@ -1,7 +1,7 @@
 //! The elements that float over the window: [`dialog`], a modal question
 //! with buttons; [`menu`], a button that opens a menu of commands;
 //! [`context_menu`], a menu open where the user asked for it;
-//! [`which_key`], the keys that may follow a prefix the app's keymap waits
+//! [`key_hint`], the keys that may follow a prefix the app's keymap waits
 //! on; and [`toasts`], the cards of the app's notifier in a corner. Each
 //! wraps the widget of the same name, keeping its view state (the focused
 //! button, the open menu and its highlight, the card under the pointer) in
@@ -31,11 +31,11 @@ use super::super::render::paragraph::Paragraph;
 use super::super::widgets::button::{self, ButtonProps, ButtonResponse, ButtonVariant};
 use super::super::widgets::dialog::{self, DialogButton, DialogResponse};
 use super::super::widgets::floating_window::Corner;
+use super::super::widgets::key_hint::{self, KeyHintEntry, KeyHintPlacement, KeyHintResponse};
 use super::super::widgets::menu::{self, MenuEntry, MenuResponse};
 use super::super::widgets::popup::PopupSide;
 use super::super::widgets::text_field::{self, TextFieldProps, TextFieldResponse};
 use super::super::widgets::toast::{self, ToastEffect, ToastsResponse};
-use super::super::widgets::which_key::{self, WhichKeyEntry, WhichKeyPlacement, WhichKeyResponse};
 use super::controls::{Callback, call};
 use super::element::{Element, Kind, MenuRequest, Overlay, overlay};
 use super::node::{Call, Drawn, Spec, layer_id};
@@ -107,14 +107,14 @@ pub struct ContextMenu<A, I> {
 }
 
 /// The keys that may follow a prefix the app's keymap waits on, and what
-/// each does, as a layer along the window's bottom. Made by [`which_key`],
+/// each does, as a layer along the window's bottom. Made by [`key_hint`],
 /// it becomes an [`Overlay`] where [`Element::overlay`] takes one.
-pub struct WhichKey<'a, A> {
+pub struct KeyHint<'a, A> {
     /// How long the prefix waits before the hints show, or `None` for the
     /// popup's own delay.
     delay: Option<Duration>,
     /// What may follow the prefix.
-    entries: Vec<WhichKeyEntry>,
+    entries: Vec<KeyHintEntry>,
     /// The header the app names its hints by, shown at once, or `None` to
     /// name the prefix after its delay.
     header: Option<&'a str>,
@@ -123,7 +123,7 @@ pub struct WhichKey<'a, A> {
     /// What a click outside the hints runs.
     on_close: Option<Callback<A, ()>>,
     /// Where the hints sit in the window.
-    placement: WhichKeyPlacement,
+    placement: KeyHintPlacement,
     /// The keys typed so far, empty when nothing is pending.
     prefix: &'a [Key],
 }
@@ -269,13 +269,13 @@ pub(crate) enum ContextAnswer<I> {
     Closed,
 }
 
-/// The widget kept for a [`WhichKey`]: the popup, and what it was last
+/// The widget kept for a [`KeyHint`]: the popup, and what it was last
 /// told.
 pub(crate) struct WhichBox {
     /// What the popup was made with and last told.
     told: WhichTold,
     /// The popup.
-    popup: which_key::WhichKey,
+    popup: key_hint::KeyHint,
 }
 
 /// What a [`WhichBox`]'s popup was made with and last told, to tell it
@@ -285,11 +285,11 @@ pub(crate) struct WhichTold {
     /// Its delay, or `None` for its own.
     delay: Option<Duration>,
     /// The entries last shown at once with a header.
-    entries: Vec<WhichKeyEntry>,
+    entries: Vec<KeyHintEntry>,
     /// The header last shown at once.
     header: Option<String>,
     /// Where it sits.
-    placement: WhichKeyPlacement,
+    placement: KeyHintPlacement,
     /// The prefix last told.
     prefix: Vec<Key>,
 }
@@ -299,11 +299,11 @@ pub(crate) struct WhichProps<'a> {
     /// The popup's delay.
     delay: Option<Duration>,
     /// What may follow the prefix.
-    entries: &'a [WhichKeyEntry],
+    entries: &'a [KeyHintEntry],
     /// The header shown at once, if any.
     header: Option<&'a str>,
     /// Where it sits.
-    placement: WhichKeyPlacement,
+    placement: KeyHintPlacement,
     /// The keys typed so far.
     prefix: &'a [Key],
 }
@@ -1081,10 +1081,10 @@ impl<I: Copy + PartialEq> Control for ContextBox<I> {
 }
 
 // ========================================================================
-// WhichKey Implementations
+// KeyHint Implementations
 // ========================================================================
 
-impl<'a, A> WhichKey<'a, A> {
+impl<'a, A> KeyHint<'a, A> {
     /// These hints shown at once under `header`, the app's own name for
     /// its prefix, rather than after the prefix has waited a moment: for
     /// an app that times its hints itself.
@@ -1106,7 +1106,7 @@ impl<'a, A> WhichKey<'a, A> {
 
     /// These hints placed as `placement` says: along the bottom (the
     /// default), or centered as a box.
-    pub fn placement(self, placement: WhichKeyPlacement) -> Self {
+    pub fn placement(self, placement: KeyHintPlacement) -> Self {
         Self { placement, ..self }
     }
 
@@ -1129,7 +1129,7 @@ impl<'a, A> WhichKey<'a, A> {
     }
 }
 
-impl<A: 'static> Spec<A> for WhichKey<'_, A> {
+impl<A: 'static> Spec<A> for KeyHint<'_, A> {
     type Widget = WhichBox;
 
     const KIND: &'static str = "which key";
@@ -1137,7 +1137,7 @@ impl<A: 'static> Spec<A> for WhichKey<'_, A> {
     fn create(&self) -> WhichBox {
         WhichBox {
             told: WhichTold::default(),
-            popup: which_key::WhichKey::new(),
+            popup: key_hint::KeyHint::new(),
         }
     }
 
@@ -1151,11 +1151,11 @@ impl<A: 'static> Spec<A> for WhichKey<'_, A> {
         }
     }
 
-    fn call(&self, response: WhichKeyResponse) -> Option<Call<A>> {
+    fn call(&self, response: KeyHintResponse) -> Option<Call<A>> {
         match response {
-            WhichKeyResponse::Activated(index) => call(self.on_activate.as_ref(), index),
-            WhichKeyResponse::Closed => call(self.on_close.as_ref(), ()),
-            WhichKeyResponse::Handled | WhichKeyResponse::Ignored => None,
+            KeyHintResponse::Activated(index) => call(self.on_activate.as_ref(), index),
+            KeyHintResponse::Closed => call(self.on_close.as_ref(), ()),
+            KeyHintResponse::Handled | KeyHintResponse::Ignored => None,
         }
     }
 
@@ -1177,7 +1177,7 @@ impl<A: 'static> Spec<A> for WhichKey<'_, A> {
         _widget: &mut WhichBox,
         _id: FocusId,
         _action: AccessAction,
-    ) -> Option<WhichKeyResponse> {
+    ) -> Option<KeyHintResponse> {
         None
     }
 
@@ -1190,10 +1190,10 @@ impl<A: 'static> Spec<A> for WhichKey<'_, A> {
     }
 }
 
-impl<'a, A: 'static> From<WhichKey<'a, A>> for Overlay<'a, A> {
+impl<'a, A: 'static> From<KeyHint<'a, A>> for Overlay<'a, A> {
     /// The hints as a layer that is not modal: the keys go on to the app,
     /// whose keymap resolves the prefix.
-    fn from(hints: WhichKey<'a, A>) -> Self {
+    fn from(hints: KeyHint<'a, A>) -> Self {
         overlay(Element::new(Kind::Control(Box::new(hints))))
     }
 }
@@ -1204,13 +1204,13 @@ impl<'a, A: 'static> From<WhichKey<'a, A>> for Overlay<'a, A> {
 
 impl Widget for WhichBox {
     type Output = ();
-    type Response = WhichKeyResponse;
+    type Response = KeyHintResponse;
 
-    fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> WhichKeyResponse {
+    fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> KeyHintResponse {
         self.popup.handle(input, cx)
     }
 
-    /// Nothing: the [`WhichKey`] element draws the popup.
+    /// Nothing: the [`KeyHint`] element draws the popup.
     fn draw(&mut self, _frame: &mut Frame, _area: Rect, _theme: &Theme) {}
 
     /// Shows the hints once the prefix has waited its delay, returning when
@@ -1222,14 +1222,14 @@ impl Widget for WhichBox {
 
 impl Control for WhichBox {
     type Props<'a> = WhichProps<'a>;
-    type Value = WhichKeyResponse;
+    type Value = KeyHintResponse;
 
     /// Makes the popup again when its delay or placement changed, then
     /// tells it what changed: the hints to show at once under a header, or
     /// the prefix waiting (an empty one hides it).
     fn sync(&mut self, props: WhichProps<'_>) {
         if props.delay != self.told.delay || props.placement != self.told.placement {
-            let popup = which_key::WhichKey::new().with_placement(props.placement);
+            let popup = key_hint::KeyHint::new().with_placement(props.placement);
             self.popup = match props.delay {
                 Some(delay) => popup.with_delay(delay),
                 None => popup,
@@ -1270,10 +1270,10 @@ impl Control for WhichBox {
         0.0
     }
 
-    fn changed(&self, response: WhichKeyResponse) -> Option<WhichKeyResponse> {
+    fn changed(&self, response: KeyHintResponse) -> Option<KeyHintResponse> {
         matches!(
             response,
-            WhichKeyResponse::Activated(_) | WhichKeyResponse::Closed
+            KeyHintResponse::Activated(_) | KeyHintResponse::Closed
         )
         .then_some(response)
     }
@@ -1629,15 +1629,15 @@ pub fn context_menu<A, I: Copy>(
 /// once the same prefix has waited half a second (so a user typing a
 /// sequence they know never sees them) and hide when the prefix is empty
 /// again. Keys go on to the app as before; a click on an entry runs
-/// [`WhichKey::on_activate`], one outside the hints [`WhichKey::on_close`].
-pub fn which_key<'a, A>(prefix: &'a [Key], entries: Vec<WhichKeyEntry>) -> WhichKey<'a, A> {
-    WhichKey {
+/// [`KeyHint::on_activate`], one outside the hints [`KeyHint::on_close`].
+pub fn key_hint<'a, A>(prefix: &'a [Key], entries: Vec<KeyHintEntry>) -> KeyHint<'a, A> {
+    KeyHint {
         delay: None,
         entries,
         header: None,
         on_activate: None,
         on_close: None,
-        placement: WhichKeyPlacement::default(),
+        placement: KeyHintPlacement::default(),
         prefix,
     }
 }

@@ -7,7 +7,7 @@
 //! jump to the ends, `z t`, `z z`, and `z b` scroll the cursor's row to
 //! the top, middle, or bottom, and a count repeats a motion or names a row
 //! (`5j`, `10G`). The status line shows a pending count or prefix, and a
-//! prefix left waiting opens a which-key popup of what may follow. Space
+//! prefix left waiting opens a key-hint popup of what may follow. Space
 //! toggles the cursor row's selection, Enter activates it. Click a row to
 //! move the cursor, Ctrl+click to toggle its selection, double-click to
 //! activate it, and use the wheel to scroll. Drag a row to move it: a
@@ -158,7 +158,7 @@ impl App for ListDemo {
         column([
             list(&self.rows, self.cursor)
                 .selected(&self.selected)
-                .which_key()
+                .key_hint()
                 .on_cursor_move(|demo: &mut Self, row| demo.cursor = row)
                 .on_select(|demo: &mut Self, rows| demo.selected = rows)
                 .on_keys(|demo: &mut Self, keys| demo.keys = keys)

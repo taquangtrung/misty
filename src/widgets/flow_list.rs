@@ -276,7 +276,7 @@ impl FlowList {
     }
 
     /// The count and prefix typed toward a motion, to show in a status bar
-    /// or a [`WhichKey`](crate::widgets::WhichKey) popup.
+    /// or a [`KeyHint`](crate::widgets::KeyHint) popup.
     pub fn keys(&self) -> &ListKeys {
         &self.keys
     }

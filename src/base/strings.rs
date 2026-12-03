@@ -84,17 +84,17 @@ pub struct Strings {
     /// The Super (Windows, Command) modifier as a key label names it, as in
     /// `Super+Q`.
     pub key_super: Cow<'static, str>,
-    /// What a list's which-key hints say `g g` does.
+    /// What a list's key hints say `g g` does.
     pub list_first_row: Cow<'static, str>,
-    /// What a list's which-key hints say `g j` does.
+    /// What a list's key hints say `g j` does.
     pub list_row_down: Cow<'static, str>,
-    /// What a list's which-key hints say `z b` does.
+    /// What a list's key hints say `z b` does.
     pub list_row_to_bottom: Cow<'static, str>,
-    /// What a list's which-key hints say `z z` does.
+    /// What a list's key hints say `z z` does.
     pub list_row_to_middle: Cow<'static, str>,
-    /// What a list's which-key hints say `z t` does.
+    /// What a list's key hints say `z t` does.
     pub list_row_to_top: Cow<'static, str>,
-    /// What a list's which-key hints say `g k` does.
+    /// What a list's key hints say `g k` does.
     pub list_row_up: Cow<'static, str>,
     /// A tree row whose children failed to load: a template, `{}` taking
     /// the reason.
@@ -163,9 +163,9 @@ pub struct Strings {
     pub transient_switches: Cow<'static, str>,
     /// What the settings page shows for a command with no key.
     pub unbound: Cow<'static, str>,
-    /// What a which-key popup's heading adds when some keys did not fit: a
+    /// What a key-hint popup's heading adds when some keys did not fit: a
     /// template, `{}` taking how many.
-    pub which_key_hidden: Cow<'static, str>,
+    pub key_hint_hidden: Cow<'static, str>,
 }
 
 // ========================================================================
@@ -226,7 +226,7 @@ impl Strings {
             transient_commands: Cow::Borrowed("Commands"),
             transient_switches: Cow::Borrowed("Switches"),
             unbound: Cow::Borrowed("unbound"),
-            which_key_hidden: Cow::Borrowed("{} more not shown"),
+            key_hint_hidden: Cow::Borrowed("{} more not shown"),
         }
     }
 
@@ -281,7 +281,7 @@ impl Strings {
             "transient-commands" => Some(&mut self.transient_commands),
             "transient-switches" => Some(&mut self.transient_switches),
             "unbound" => Some(&mut self.unbound),
-            "which-key-hidden" => Some(&mut self.which_key_hidden),
+            "key-hint-hidden" => Some(&mut self.key_hint_hidden),
             _ => None,
         }
     }
@@ -433,7 +433,7 @@ mod tests {
             "transient-commands",
             "transient-switches",
             "unbound",
-            "which-key-hidden",
+            "key-hint-hidden",
         ];
         for name in names {
             *strings.named_mut(name).expect(name) = Cow::Borrowed("x");
@@ -486,7 +486,7 @@ mod tests {
             transient_commands: "x".into(),
             transient_switches: "x".into(),
             unbound: "x".into(),
-            which_key_hidden: "x".into(),
+            key_hint_hidden: "x".into(),
         };
         assert_eq!(strings, all_set, "each name sets its own field");
     }

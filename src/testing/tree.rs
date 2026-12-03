@@ -359,7 +359,7 @@ impl<A: App> TreeWindow<A> {
 
     /// Moves time on by `by` without waiting, then steps everything that
     /// runs on time as [`TreeWindow::about_to_wait`] does: the tree's
-    /// animations (caret blinks, glides, a tooltip's or which-key popup's
+    /// animations (caret blinks, glides, a tooltip's or key-hint popup's
     /// delay, toasts expiring) and the app's timers, told the new time.
     /// Returns when the next step is due, or `None` at rest. The first
     /// call holds the clock misty reads on this thread at the time it is

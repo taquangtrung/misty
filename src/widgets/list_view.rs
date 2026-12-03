@@ -17,7 +17,7 @@
 //! row (`5j`, `10G`); Space toggles the cursor row's selection, Shift
 //! with Down, Up, Page Down, Page Up, Home, or End extends the selection
 //! from its anchor to the cursor, and Enter activates it. [`List::keys`] tells what count or prefix is pending, for
-//! a status bar or a which-key popup. An app that wants
+//! a status bar or a key-hint popup. An app that wants
 //! its own keys drives the [`ListState`] methods
 //! ([`ListState::move_cursor`], [`ListState::page`],
 //! [`ListState::set_cursor`], [`ListState::toggle_selected`]) through
@@ -310,7 +310,7 @@ impl List {
     }
 
     /// The count and prefix typed toward a motion, to show in a status bar
-    /// or a [`WhichKey`](crate::widgets::WhichKey) popup.
+    /// or a [`KeyHint`](crate::widgets::KeyHint) popup.
     pub fn keys(&self) -> &ListKeys {
         &self.keys
     }

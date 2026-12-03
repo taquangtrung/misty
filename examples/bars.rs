@@ -23,11 +23,11 @@ use std::borrow::Cow;
 use std::time::Duration;
 
 use misty::view::{
-    MenuRequest, button, column, context_menu, field, form, list, overlay, radio, split,
-    status_bar, stepper, tab, tab_strip, text, text_area, title_bar, which_key,
+    MenuRequest, button, column, context_menu, field, form, key_hint, list, overlay, radio, split,
+    status_bar, stepper, tab, tab_strip, text, text_area, title_bar,
 };
 use misty::widgets::{
-    ListSource, MenuEntry, MenuItem, NumberRange, StatusLine, StatusSegment, WhichKeyEntry,
+    KeyHintEntry, ListSource, MenuEntry, MenuItem, NumberRange, StatusLine, StatusSegment,
 };
 use misty::{
     App, AppCx, Axis, Decorations, Element, Key, KeyCode, Mods, Point, Size, StyledText, Theme,
@@ -381,10 +381,10 @@ impl App for Notes {
         let hints = commands
             .iter()
             .map(|(key, _, title)| {
-                WhichKeyEntry::new(Key::new(KeyCode::Char(*key), Mods::NONE), *title, false)
+                KeyHintEntry::new(Key::new(KeyCode::Char(*key), Mods::NONE), *title, false)
             })
             .collect();
-        let hints = which_key(&self.prefix, hints)
+        let hints = key_hint(&self.prefix, hints)
             .delay(self.hint_delay)
             .on_activate(move |app: &mut Self, index| {
                 app.prefix.clear();
@@ -657,7 +657,7 @@ mod tests {
     }
 
     #[test]
-    fn test_the_prefix_shows_which_key_hints_and_the_next_key_runs_a_command() {
+    fn test_the_prefix_shows_key_hints_and_the_next_key_runs_a_command() {
         let mut window = window();
         window.press("C-x");
         window.about_to_wait();

@@ -52,7 +52,7 @@ More examples are in the repository's [`examples`](https://github.com/taquangtru
 ## What it has
 
 - Window runtime: several windows, frameless windows with misty's own title bar, tabs, split panes, and a status bar.
-- Widgets: lists, tables, trees, text fields and areas, menus, dialogs, a command palette, which-key hints, toasts, a settings page, and form controls.
+- Widgets: lists, tables, trees, text fields and areas, menus, dialogs, a command palette, key hints, toasts, a settings page, and form controls.
 - Keyboard: every widget takes the platform's keys, and an app opts into the Vim and Emacs keys with `KeyScheme`. A key notation (`C-x`, `<esc>`, `g g`) and a command registry keep each command's keys and report clashes. Misty resolves no app key presses itself, so an app picks its own keymap library.
 - Themes, with theme files in KDL and every built-in word translatable.
 - Text: right-to-left and mixed text, and emoji and CJK falling back to whatever system font covers them; wrapped rich paragraphs, justified or aligned, with inline boxes for images and formulas, laid out on worker threads too.

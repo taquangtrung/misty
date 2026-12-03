@@ -168,7 +168,7 @@ pub struct Theme {
     pub danger: Rgb,
     /// How misty's controls and bars set the words they stress (a status toast, the
     /// mode badge, a dialog's or a popup's title, a menu heading, keycaps
-    /// and which-key headers): in bold, the built-in themes' choice, or at
+    /// and key-hint headers): in bold, the built-in themes' choice, or at
     /// the regular weight, for an app drawn at one weight throughout.
     pub emphasis: Emphasis,
     /// Primary text and icons: labels, content, the active item's title,

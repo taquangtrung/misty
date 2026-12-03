@@ -327,7 +327,7 @@ impl CommandRegistry {
     /// The first key sequence in force for command `id`, as menus and the
     /// palette show it (`Ctrl+T`) in `strings`' words (pass the theme's,
     /// `&theme.strings`), or `None` when it has no keys.
-    pub fn key_hint(&self, id: &str, strings: &Strings) -> Option<String> {
+    pub fn chord_hint(&self, id: &str, strings: &Strings) -> Option<String> {
         self.keys(id)
             .first()
             .map(|sequence| key_label(sequence, strings))
@@ -350,7 +350,7 @@ impl CommandRegistry {
                         .ok_or_else(|| CommandError::UnknownId((*id).to_owned()))?;
                     let item =
                         MenuItem::new(command.id, command.title).with_enabled(self.is_enabled(id));
-                    let item = match self.key_hint(id, strings) {
+                    let item = match self.chord_hint(id, strings) {
                         Some(hint) => item.with_accelerator(hint),
                         None => item,
                     };
@@ -579,7 +579,9 @@ mod tests {
             "the default is gone"
         );
         assert_eq!(
-            registry.key_hint("tab.new", &Strings::english()).as_deref(),
+            registry
+                .chord_hint("tab.new", &Strings::english())
+                .as_deref(),
             Some("Ctrl+N")
         );
         registry.reset_keys("tab.new");

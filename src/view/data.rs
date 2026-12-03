@@ -41,6 +41,7 @@ use super::super::base::list::ListState;
 use super::super::base::theme::Theme;
 use super::super::input::event::Input;
 use super::super::widgets::icon_grid::{GridSource, IconGrid, IconGridResponse};
+use super::super::widgets::key_hint::KeyHint;
 use super::super::widgets::list_keys::ListKeys;
 use super::super::widgets::list_view::{self, ListResponse, ListSource, RowDrop};
 use super::super::widgets::table::{
@@ -48,7 +49,6 @@ use super::super::widgets::table::{
 };
 use super::super::widgets::thumbnails::Thumbnails;
 use super::super::widgets::tree_view::{TreeDrop, TreeItems, TreeView, TreeViewResponse};
-use super::super::widgets::which_key::WhichKey;
 use super::controls::{Callback, call};
 use super::custom::Accepts;
 use super::element::{Element, Kind};
@@ -85,7 +85,7 @@ pub struct List<'a, A, S: ?Sized> {
     /// The rows the app has selected.
     selected: &'a BTreeSet<usize>,
     /// Whether a prefix left waiting opens a popup of what may follow.
-    which_key: bool,
+    key_hint: bool,
 }
 
 /// A virtualized table of rows in columns the app lends, as an element.
@@ -240,14 +240,14 @@ pub(crate) struct RowsProps<'a> {
     selected: &'a BTreeSet<usize>,
 }
 
-/// The widget kept for a [`List`]: the list and its which-key popup.
+/// The widget kept for a [`List`]: the list and its key-hint popup.
 pub(crate) struct ListBox {
     /// The list: its cursor, selection, scroll, and the keys typed.
     list: list_view::List,
-    /// The keys the which-key popup was last told of.
+    /// The keys the key-hint popup was last told of.
     shown_keys: ListKeys,
     /// What may follow a prefix left waiting.
-    which_key: WhichKey,
+    key_hint: KeyHint,
 }
 
 /// The props a [`Table`] gives its widget.
@@ -460,9 +460,9 @@ impl<'a, A, S: ?Sized> List<'a, A, S> {
 
     /// This list showing a popup of the keys that may follow a prefix left
     /// waiting (`g`, `z`), along its bottom, after a moment.
-    pub fn which_key(self) -> Self {
+    pub fn key_hint(self) -> Self {
         Self {
-            which_key: true,
+            key_hint: true,
             ..self
         }
     }
@@ -487,7 +487,7 @@ impl<A: 'static, S: ListSource + ?Sized> Spec<A> for List<'_, A, S> {
         ListBox {
             list,
             shown_keys: ListKeys::default(),
-            which_key: WhichKey::new(),
+            key_hint: KeyHint::new(),
         }
     }
 
@@ -511,15 +511,15 @@ impl<A: 'static, S: ListSource + ?Sized> Spec<A> for List<'_, A, S> {
 
     fn draw(&self, widget: &mut ListBox, frame: &mut Frame, rect: Rect, theme: &Theme) -> Drawn {
         widget.list.lend(self.rows).draw(frame, rect, theme);
-        if self.which_key {
+        if self.key_hint {
             let keys = widget.list.keys();
             if *keys != widget.shown_keys {
                 widget
-                    .which_key
+                    .key_hint
                     .set_pending(keys.pending_keys(), keys.hints(&theme.strings));
                 widget.shown_keys = keys.clone();
             }
-            widget.which_key.draw(frame, rect, theme);
+            widget.key_hint.draw(frame, rect, theme);
         }
         rect.into()
     }
@@ -590,8 +590,8 @@ impl Widget for ListBox {
 
     fn about_to_wait(&mut self, cx: &mut EventCx<'_>) -> Option<Instant> {
         let glide = self.list.about_to_wait(cx);
-        let which_key = self.which_key.about_to_wait(cx);
-        glide.into_iter().chain(which_key).min()
+        let key_hint = self.key_hint.about_to_wait(cx);
+        glide.into_iter().chain(key_hint).min()
     }
 }
 
@@ -1903,7 +1903,7 @@ pub fn list<'a, A, S: ListSource + ?Sized>(rows: &'a S, cursor: usize) -> List<'
         proportional: true,
         rows,
         selected: &NO_ROWS,
-        which_key: false,
+        key_hint: false,
     }
 }
 

@@ -1,32 +1,32 @@
-//! [`WhichKey`]: a popup listing the keys that may follow a pending key
+//! [`KeyHint`]: a popup listing the keys that may follow a pending key
 //! prefix and what each one does, so a user who typed the first key of a
 //! sequence can read the rest instead of remembering it.
 //!
 //! The app tells the popup the prefix its resolver is waiting on after
-//! every key and every tick, with a [`WhichKeyEntry`] for each key that
+//! every key and every tick, with a [`KeyHintEntry`] for each key that
 //! may follow, from whatever keymap the app resolves keys with. The popup shows only after the prefix has waited a
 //! short delay, so a user typing a sequence they know never sees it, and
 //! hides as soon as the prefix resolves or is reset (an empty prefix). The
-//! delay runs on the event loop's deadlines: [`WhichKey::about_to_wait`],
+//! delay runs on the event loop's deadlines: [`KeyHint::about_to_wait`],
 //! called from
 //! [`Application::about_to_wait`](crate::Application::about_to_wait), shows
 //! the popup when it is due and returns when it will be.
 //!
 //! An app that times the hint itself, or names its keys in its own words,
-//! shows it at once with [`WhichKey::show`]: a header of its choosing and
+//! shows it at once with [`KeyHint::show`]: a header of its choosing and
 //! entries whose keys are written as it writes them
-//! ([`WhichKeyEntry::written`]).
+//! ([`KeyHintEntry::written`]).
 //!
-//! A click on an entry answers [`WhichKeyResponse::Activated`], for the app
+//! A click on an entry answers [`KeyHintResponse::Activated`], for the app
 //! to act as if its key were typed; a click elsewhere while the popup shows
-//! answers [`WhichKeyResponse::Closed`].
+//! answers [`KeyHintResponse::Closed`].
 //!
 //! The popup sits along the bottom of the area the app gives it, as wide as
 //! the area, with a header naming the prefix and the entries in columns,
 //! filled top to bottom then left to right; or, placed
-//! [`WhichKeyPlacement::Centered`], as a box as big as its entries in the
+//! [`KeyHintPlacement::Centered`], as a box as big as its entries in the
 //! middle of the area, headed like a dialog. An entry for an option that is
-//! on or off shows a check box ([`WhichKeyEntry::with_checked`]).
+//! on or off shows a check box ([`KeyHintEntry::with_checked`]).
 
 use std::time::{Duration, Instant};
 
@@ -54,7 +54,7 @@ use super::popup_frame::{
 // ========================================================================
 
 /// How long a prefix waits before the popup shows, unless
-/// [`WhichKey::with_delay`] says otherwise.
+/// [`KeyHint::with_delay`] says otherwise.
 const DEFAULT_DELAY: Duration = Duration::from_millis(500);
 
 /// What stands before the title of an entry that leads to more keys.
@@ -97,16 +97,16 @@ const CHECK_CELLS: usize = 2;
 // Data Structures
 // ========================================================================
 
-/// The which-key popup of a window. The app owns it and tells it the
+/// The key-hint popup of a window. The app owns it and tells it the
 /// pending prefix after every key.
 #[derive(Clone, Debug)]
-pub struct WhichKey {
+pub struct KeyHint {
     /// How long a prefix waits before the popup shows.
     delay: Duration,
     /// Where each entry shown was drawn last, by index, and the whole box.
     drawn: Option<DrawnPopup>,
     /// What may follow the prefix.
-    entries: Vec<WhichKeyEntry>,
+    entries: Vec<KeyHintEntry>,
     /// The entry under the pointer, lit as a menu's rows are; `None` while
     /// the pointer is off the entries.
     hovered: Option<usize>,
@@ -114,7 +114,7 @@ pub struct WhichKey {
     /// shows the popup itself.
     header: Option<String>,
     /// Where the popup sits in its area.
-    placement: WhichKeyPlacement,
+    placement: KeyHintPlacement,
     /// The keys typed so far, empty when nothing is pending.
     prefix: Vec<Key>,
     /// Whether the popup is showing.
@@ -123,9 +123,9 @@ pub struct WhichKey {
     since: Option<Instant>,
 }
 
-/// Where a [`WhichKey`] popup sits in the area the app gives it.
+/// Where a [`KeyHint`] popup sits in the area the app gives it.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub enum WhichKeyPlacement {
+pub enum KeyHintPlacement {
     /// Along the bottom, as wide as the area, as an editor's key hints sit.
     /// The default.
     #[default]
@@ -137,7 +137,7 @@ pub enum WhichKeyPlacement {
 
 /// One key that may follow the prefix, and what it does.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct WhichKeyEntry {
+pub struct KeyHintEntry {
     /// Whether the option the key toggles is on, for an entry that shows a
     /// check box; `None` for one that does not.
     checked: Option<bool>,
@@ -158,10 +158,10 @@ struct DrawnPopup {
     rect: Rect,
 }
 
-/// What became of an input offered to a [`WhichKey`].
+/// What became of an input offered to a [`KeyHint`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
-pub enum WhichKeyResponse {
+pub enum KeyHintResponse {
     /// The entry at this index was clicked: act as if its key were typed.
     Activated(usize),
     /// A click landed outside the popup while it showed: hide it.
@@ -195,10 +195,10 @@ struct EntryGrid {
 }
 
 // ========================================================================
-// WhichKey Implementations
+// KeyHint Implementations
 // ========================================================================
 
-impl WhichKey {
+impl KeyHint {
     /// A hidden popup showing after half a second of waiting.
     pub fn new() -> Self {
         Self {
@@ -207,7 +207,7 @@ impl WhichKey {
             entries: Vec::new(),
             hovered: None,
             header: None,
-            placement: WhichKeyPlacement::default(),
+            placement: KeyHintPlacement::default(),
             prefix: Vec::new(),
             shown: false,
             since: None,
@@ -220,7 +220,7 @@ impl WhichKey {
     }
 
     /// This popup placed in its area as `placement` says.
-    pub fn with_placement(self, placement: WhichKeyPlacement) -> Self {
+    pub fn with_placement(self, placement: KeyHintPlacement) -> Self {
         Self { placement, ..self }
     }
 
@@ -229,14 +229,14 @@ impl WhichKey {
     /// at once while the popup shows; the same prefix again changes
     /// nothing; an empty prefix (resolved or reset) hides the popup.
     /// Returns whether what is drawn changed, when the app should redraw.
-    pub fn set_pending(&mut self, prefix: &[Key], entries: Vec<WhichKeyEntry>) -> bool {
+    pub fn set_pending(&mut self, prefix: &[Key], entries: Vec<KeyHintEntry>) -> bool {
         self.set_pending_at(prefix, entries, clock::now())
     }
 
     /// Shows the popup at once, headed `header`, listing `entries`: for an
     /// app that times the hint itself and names its prefix in its own
-    /// words. [`WhichKey::reset`] hides it. Whether what is drawn changed.
-    pub fn show(&mut self, header: impl Into<String>, entries: Vec<WhichKeyEntry>) -> bool {
+    /// words. [`KeyHint::reset`] hides it. Whether what is drawn changed.
+    pub fn show(&mut self, header: impl Into<String>, entries: Vec<KeyHintEntry>) -> bool {
         let header = Some(header.into());
         let changed = !self.shown || self.header != header || self.entries != entries;
         self.header = header;
@@ -258,13 +258,8 @@ impl WhichKey {
         self.shown
     }
 
-    /// [`WhichKey::set_pending`] at `now`.
-    fn set_pending_at(
-        &mut self,
-        prefix: &[Key],
-        entries: Vec<WhichKeyEntry>,
-        now: Instant,
-    ) -> bool {
+    /// [`KeyHint::set_pending`] at `now`.
+    fn set_pending_at(&mut self, prefix: &[Key], entries: Vec<KeyHintEntry>, now: Instant) -> bool {
         if prefix.is_empty() {
             let was_shown = self.shown;
             self.header = None;
@@ -307,16 +302,16 @@ impl WhichKey {
     }
 }
 
-impl Widget for WhichKey {
+impl Widget for KeyHint {
     type Output = ();
-    type Response = WhichKeyResponse;
+    type Response = KeyHintResponse;
 
     /// Answers a left press while the popup shows: on an entry, which one;
     /// elsewhere in the popup, nothing more; outside it, that it should go.
     /// The entry under the pointer is lit.
-    fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> WhichKeyResponse {
+    fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> KeyHintResponse {
         let (true, Some(drawn)) = (self.shown, &self.drawn) else {
-            return WhichKeyResponse::Ignored;
+            return KeyHintResponse::Ignored;
         };
         let hovered = match input {
             Input::PointerMoved(point) => {
@@ -331,21 +326,21 @@ impl Widget for WhichKey {
                 cx.request_redraw();
             }
             return match hovered {
-                Some(_) => WhichKeyResponse::Handled,
-                None => WhichKeyResponse::Ignored,
+                Some(_) => KeyHintResponse::Handled,
+                None => KeyHintResponse::Ignored,
             };
         }
         let Input::PointerButton(button) = input else {
-            return WhichKeyResponse::Ignored;
+            return KeyHintResponse::Ignored;
         };
         if !button.pressed || button.button != PointerButton::Left {
-            return WhichKeyResponse::Ignored;
+            return KeyHintResponse::Ignored;
         }
         let point = button.position;
         match drawn.entries.iter().position(|rect| rect.contains(point)) {
-            Some(index) => WhichKeyResponse::Activated(index),
-            None if drawn.rect.contains(point) => WhichKeyResponse::Handled,
-            None => WhichKeyResponse::Closed,
+            Some(index) => KeyHintResponse::Activated(index),
+            None if drawn.rect.contains(point) => KeyHintResponse::Handled,
+            None => KeyHintResponse::Closed,
         }
     }
 
@@ -360,7 +355,7 @@ impl Widget for WhichKey {
         let scale_factor = frame.scale_factor();
         let inset = Popup::inset(&theme.shape, scale_factor);
         let padding_y = logical(PADDING_Y, scale_factor);
-        let centered = self.placement == WhichKeyPlacement::Centered;
+        let centered = self.placement == KeyHintPlacement::Centered;
         let (width_share, height_share) = match centered {
             true => (CENTERED_WIDTH_SHARE, CENTERED_HEIGHT_SHARE),
             false => (1.0, MAX_HEIGHT_SHARE),
@@ -428,7 +423,7 @@ impl Widget for WhichKey {
             Span::new(named.clone(), ThemeToken::Accent.into()).emphasized(theme.emphasis),
         );
         let hidden = self.entries.len() - grid.shown;
-        let note = strings::fill(&theme.strings.which_key_hidden, &[&hidden.to_string()]);
+        let note = strings::fill(&theme.strings.key_hint_hidden, &[&hidden.to_string()]);
         let hidden_note = StyledText::from(Span::new(note.clone(), ThemeToken::Muted.into()));
         if hidden > 0 {
             header.push(Span::new(
@@ -507,23 +502,23 @@ impl Widget for WhichKey {
     }
 }
 
-impl Response for WhichKeyResponse {
+impl Response for KeyHintResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }
 }
 
-impl Default for WhichKey {
+impl Default for KeyHint {
     fn default() -> Self {
         Self::new()
     }
 }
 
 // ========================================================================
-// WhichKeyEntry Implementations
+// KeyHintEntry Implementations
 // ========================================================================
 
-impl WhichKeyEntry {
+impl KeyHintEntry {
     /// An entry for `key`, which runs `title` and, when `continues`, may
     /// also be followed by more keys.
     pub fn new(key: Key, title: impl Into<String>, continues: bool) -> Self {
@@ -633,10 +628,10 @@ mod tests {
         Key::new(KeyCode::Char(c), Mods::NONE)
     }
 
-    fn entries(count: usize) -> Vec<WhichKeyEntry> {
+    fn entries(count: usize) -> Vec<KeyHintEntry> {
         ('a'..)
             .take(count)
-            .map(|c| WhichKeyEntry::new(key(c), "run", false))
+            .map(|c| KeyHintEntry::new(key(c), "run", false))
             .collect()
     }
 
@@ -662,10 +657,10 @@ mod tests {
 
     #[test]
     fn test_a_centered_popup_is_as_big_as_its_entries_in_the_middle_of_its_area() {
-        let mut which = WhichKey::new().with_placement(WhichKeyPlacement::Centered);
+        let mut which = KeyHint::new().with_placement(KeyHintPlacement::Centered);
         let entries = vec![
-            WhichKeyEntry::written("w", "Wrap lines", false).with_checked(true),
-            WhichKeyEntry::written("n", "Line numbers", false).with_checked(false),
+            KeyHintEntry::written("w", "Wrap lines", false).with_checked(true),
+            KeyHintEntry::written("n", "Line numbers", false).with_checked(false),
         ];
         which.show("Toggle", entries);
         let mut frame = crate::app::offscreen::plain_frame(800, 600);
@@ -688,15 +683,15 @@ mod tests {
 
     #[test]
     fn test_a_checked_entry_makes_room_for_its_box() {
-        let plain = WhichKeyEntry::written("w", "Wrap", false);
+        let plain = KeyHintEntry::written("w", "Wrap", false);
         let toggle = plain.clone().with_checked(false);
         assert_eq!(toggle.title_width(), plain.title_width() + CHECK_CELLS);
     }
 
     #[test]
     fn test_an_app_shows_its_own_header_and_written_keys_at_once() {
-        let mut which = WhichKey::new();
-        let entries = vec![WhichKeyEntry::written("SPC f", "Find file", false)];
+        let mut which = KeyHint::new();
+        let entries = vec![KeyHintEntry::written("SPC f", "Find file", false)];
         assert!(which.show("Leader", entries.clone()));
         assert!(which.is_shown(), "no delay");
         assert!(
@@ -716,62 +711,62 @@ mod tests {
                 Point::new(x, y),
             ))
         };
-        let click = |which: &mut WhichKey, window: &mut crate::testing::TestWindow, x, y| {
+        let click = |which: &mut KeyHint, window: &mut crate::testing::TestWindow, x, y| {
             window.send(&press(x, y), |input, cx| which.handle(input, cx))
         };
         assert_eq!(
             click(&mut which, &mut window, entry.x + 1.0, entry.y + 1.0),
-            WhichKeyResponse::Activated(0)
+            KeyHintResponse::Activated(0)
         );
         assert_eq!(
             click(&mut which, &mut window, 5.0, 5.0),
-            WhichKeyResponse::Closed
+            KeyHintResponse::Closed
         );
         assert!(which.reset());
         assert!(!which.is_shown());
         assert_eq!(
             click(&mut which, &mut window, 5.0, 5.0),
-            WhichKeyResponse::Ignored
+            KeyHintResponse::Ignored
         );
     }
 
     #[test]
     fn test_the_popup_shows_after_the_delay_and_hides_when_the_prefix_resolves() {
-        let mut which_key = WhichKey::new();
+        let mut key_hint = KeyHint::new();
         let now = Instant::now();
-        assert!(!which_key.set_pending_at(&[key('g')], entries(2), now));
-        assert_eq!(which_key.next_deadline(), Some(now + DEFAULT_DELAY));
-        assert!(!which_key.reveal(now + DEFAULT_DELAY / 2));
+        assert!(!key_hint.set_pending_at(&[key('g')], entries(2), now));
+        assert_eq!(key_hint.next_deadline(), Some(now + DEFAULT_DELAY));
+        assert!(!key_hint.reveal(now + DEFAULT_DELAY / 2));
         // The same prefix again does not restart the delay.
-        which_key.set_pending_at(&[key('g')], entries(2), now + DEFAULT_DELAY / 2);
-        assert!(which_key.reveal(now + DEFAULT_DELAY));
-        assert!(which_key.is_shown());
-        assert_eq!(which_key.next_deadline(), None);
-        assert!(which_key.set_pending_at(&[], Vec::new(), now + DEFAULT_DELAY));
-        assert!(!which_key.is_shown());
-        assert_eq!(which_key.next_deadline(), None);
+        key_hint.set_pending_at(&[key('g')], entries(2), now + DEFAULT_DELAY / 2);
+        assert!(key_hint.reveal(now + DEFAULT_DELAY));
+        assert!(key_hint.is_shown());
+        assert_eq!(key_hint.next_deadline(), None);
+        assert!(key_hint.set_pending_at(&[], Vec::new(), now + DEFAULT_DELAY));
+        assert!(!key_hint.is_shown());
+        assert_eq!(key_hint.next_deadline(), None);
     }
 
     #[test]
     fn test_a_longer_prefix_switches_at_once_while_shown_and_waits_while_hidden() {
-        let mut which_key = WhichKey::new();
+        let mut key_hint = KeyHint::new();
         let now = Instant::now();
-        which_key.set_pending_at(&[key('g')], entries(2), now);
-        which_key.reveal(now + DEFAULT_DELAY);
+        key_hint.set_pending_at(&[key('g')], entries(2), now);
+        key_hint.reveal(now + DEFAULT_DELAY);
         let later = now + 2 * DEFAULT_DELAY;
-        assert!(which_key.set_pending_at(&[key('g'), key('z')], entries(1), later));
-        assert!(which_key.is_shown());
-        assert_eq!(which_key.entries.len(), 1);
-        which_key.reset();
-        which_key.set_pending_at(&[key('z')], entries(1), later);
-        assert!(!which_key.is_shown());
-        assert_eq!(which_key.next_deadline(), Some(later + DEFAULT_DELAY));
+        assert!(key_hint.set_pending_at(&[key('g'), key('z')], entries(1), later));
+        assert!(key_hint.is_shown());
+        assert_eq!(key_hint.entries.len(), 1);
+        key_hint.reset();
+        key_hint.set_pending_at(&[key('z')], entries(1), later);
+        assert!(!key_hint.is_shown());
+        assert_eq!(key_hint.next_deadline(), Some(later + DEFAULT_DELAY));
     }
 
     #[test]
     fn test_a_long_title_is_cut_to_its_cells_ending_in_an_ellipsis() {
         let long = "x".repeat(MAX_TITLE_CELLS + 8);
-        let title = WhichKeyEntry::new(key('a'), long, false).title_text();
+        let title = KeyHintEntry::new(key('a'), long, false).title_text();
         assert_eq!(title.width(), MAX_TITLE_CELLS);
         let last = title.spans().last().expect("a span");
         assert!(last.text.ends_with(text::ELLIPSIS), "{last:?}");
@@ -780,16 +775,16 @@ mod tests {
     #[test]
     fn test_a_shown_popup_paints_a_bordered_box_along_the_bottom_with_accent_keys() {
         let theme = Theme::dark();
-        let mut which_key = WhichKey::new();
+        let mut key_hint = KeyHint::new();
         let now = Instant::now();
         let mut entries = entries(3);
-        entries.push(WhichKeyEntry::new(key('W'), "MMMMMMMM", false));
-        which_key.set_pending_at(&[key('g')], entries, now);
-        which_key.reveal(now + DEFAULT_DELAY);
+        entries.push(KeyHintEntry::new(key('W'), "MMMMMMMM", false));
+        key_hint.set_pending_at(&[key('g')], entries, now);
+        key_hint.reveal(now + DEFAULT_DELAY);
         let area = Rect::new(0.0, 0.0, 400.0, 300.0);
         let Some(snapshot) = offscreen::render(400, 300, |frame| {
             frame.clear(Rgba::from(theme.background));
-            which_key.draw(frame, area, &theme);
+            key_hint.draw(frame, area, &theme);
         }) else {
             return;
         };

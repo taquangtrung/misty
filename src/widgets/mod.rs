@@ -33,6 +33,7 @@ pub(crate) mod icon_grid;
 pub(crate) mod image_view;
 pub(crate) mod info_card;
 pub(crate) mod key_capture;
+pub(crate) mod key_hint;
 pub(crate) mod label;
 pub(crate) mod list_keys;
 pub(crate) mod list_view;
@@ -66,7 +67,6 @@ pub(crate) mod tooltip;
 pub(crate) mod transient;
 pub(crate) mod tree_view;
 pub(crate) mod viewport;
-pub(crate) mod which_key;
 
 // ========================================================================
 // Constants
@@ -126,6 +126,7 @@ pub use icon_grid::{GridData, GridSource, IconGrid, IconGridResponse};
 pub use image_view::ImageView;
 pub use info_card::InfoCard;
 pub use key_capture::{KeyCapture, KeyCaptureProps, KeyCaptureResponse, KeyEdit};
+pub use key_hint::{KeyHint, KeyHintEntry, KeyHintPlacement, KeyHintResponse};
 pub use label::{
     draw_keycap, draw_label, draw_styled_label, fit_label, label_width, styled_label_width,
 };
@@ -168,4 +169,20 @@ pub use transient::{
 };
 pub use tree_view::{TreeDrop, TreeItem, TreeItems, TreeView, TreeViewResponse};
 pub use viewport::{Viewport, ViewportResponse};
-pub use which_key::{WhichKey, WhichKeyEntry, WhichKeyPlacement, WhichKeyResponse};
+
+/// The key-hint widget's former name, kept while dependents move to
+/// [`KeyHint`].
+#[deprecated(note = "renamed to KeyHint")]
+pub type WhichKey = KeyHint;
+
+/// The former name of [`KeyHintEntry`].
+#[deprecated(note = "renamed to KeyHintEntry")]
+pub type WhichKeyEntry = KeyHintEntry;
+
+/// The former name of [`KeyHintPlacement`].
+#[deprecated(note = "renamed to KeyHintPlacement")]
+pub type WhichKeyPlacement = KeyHintPlacement;
+
+/// The former name of [`KeyHintResponse`].
+#[deprecated(note = "renamed to KeyHintResponse")]
+pub type WhichKeyResponse = KeyHintResponse;

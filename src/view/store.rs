@@ -3113,14 +3113,14 @@ mod tests {
     use crate::view::custom::canvas;
     use crate::view::data::list;
     use crate::view::element::{column, field, form, heading, overlay, row, text};
-    use crate::view::popups::{ToastCards, confirm, context_menu, dialog, menu, toasts, which_key};
+    use crate::view::popups::{ToastCards, confirm, context_menu, dialog, key_hint, menu, toasts};
     use crate::view::props::PointerDrag;
     use crate::widgets::button::ButtonVariant;
+    use crate::widgets::key_hint::KeyHintEntry;
     use crate::widgets::list_view::ListSource;
     use crate::widgets::menu::{MenuEntry, MenuItem};
     use crate::widgets::number_range::NumberRange;
     use crate::widgets::title_bar::TitleBarButton;
-    use crate::widgets::which_key::WhichKeyEntry;
 
     /// The values the probe's slider takes.
     const RANGE: NumberRange = NumberRange::new(0.0, 10.0, 1.0);
@@ -3555,12 +3555,12 @@ mod tests {
     /// entry clicked noted as the probe's chosen id; or under a header
     /// when the probe says `extra`.
     fn hints(probe: &Probe) -> Element<'_, Probe> {
-        let entries = vec![WhichKeyEntry::new(
+        let entries = vec![KeyHintEntry::new(
             Key::new(KeyCode::Char('s'), Mods::NONE),
             "Save the file",
             false,
         )];
-        let hints = which_key(&probe.prefix, entries)
+        let hints = key_hint(&probe.prefix, entries)
             .delay(Duration::ZERO)
             .on_activate(|probe: &mut Probe, index| probe.chosen = Some(index as u8))
             .on_close(|probe: &mut Probe| probe.prefix.clear());
@@ -3580,7 +3580,7 @@ mod tests {
     }
 
     #[test]
-    fn test_which_key_hints_show_once_the_prefix_waits_and_hide_with_it() {
+    fn test_key_hints_show_once_the_prefix_waits_and_hide_with_it() {
         let mut window = window(300, hints);
         assert!(!shows_hints(&window));
         window.update(|probe| probe.prefix = vec![Key::new(KeyCode::Char('g'), Mods::NONE)]);
