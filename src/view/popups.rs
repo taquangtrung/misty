@@ -31,7 +31,7 @@ use super::super::render::paragraph::Paragraph;
 use super::super::widgets::button::{self, ButtonProps, ButtonResponse, ButtonVariant};
 use super::super::widgets::dialog::{self, DialogButton, DialogResponse};
 use super::super::widgets::floating_window::Corner;
-use super::super::widgets::key_hint::{self, KeyHintEntry, KeyHintPlacement, KeyHintResponse};
+use super::super::widgets::key_hint::{self, KeyHintEntry, KeyHintResponse};
 use super::super::widgets::menu::{self, MenuEntry, MenuResponse};
 use super::super::widgets::popup::PopupSide;
 use super::super::widgets::text_field::{self, TextFieldProps, TextFieldResponse};
@@ -122,8 +122,6 @@ pub struct KeyHint<'a, A> {
     on_activate: Option<Callback<A, usize>>,
     /// What a click outside the hints runs.
     on_close: Option<Callback<A, ()>>,
-    /// Where the hints sit in the window.
-    placement: KeyHintPlacement,
     /// The keys typed so far, empty when nothing is pending.
     prefix: &'a [Key],
 }
@@ -273,7 +271,7 @@ pub(crate) enum ContextAnswer<I> {
 /// told.
 pub(crate) struct KeyHintBox {
     /// What the popup was made with and last told.
-    told: WhichTold,
+    told: KeyHintTold,
     /// The popup.
     popup: key_hint::KeyHint,
 }
@@ -281,29 +279,25 @@ pub(crate) struct KeyHintBox {
 /// What a [`KeyHintBox`]'s popup was made with and last told, to tell it
 /// again only what changed.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct WhichTold {
+pub(crate) struct KeyHintTold {
     /// Its delay, or `None` for its own.
     delay: Option<Duration>,
     /// The entries last shown at once with a header.
     entries: Vec<KeyHintEntry>,
     /// The header last shown at once.
     header: Option<String>,
-    /// Where it sits.
-    placement: KeyHintPlacement,
     /// The prefix last told.
     prefix: Vec<Key>,
 }
 
 /// What the app's state says a [`KeyHintBox`] shows.
-pub(crate) struct WhichProps<'a> {
+pub(crate) struct KeyHintProps<'a> {
     /// The popup's delay.
     delay: Option<Duration>,
     /// What may follow the prefix.
     entries: &'a [KeyHintEntry],
     /// The header shown at once, if any.
     header: Option<&'a str>,
-    /// Where it sits.
-    placement: KeyHintPlacement,
     /// The keys typed so far.
     prefix: &'a [Key],
 }
@@ -1104,12 +1098,6 @@ impl<'a, A> KeyHint<'a, A> {
         }
     }
 
-    /// These hints placed as `placement` says: along the bottom (the
-    /// default), or centered as a box.
-    pub fn placement(self, placement: KeyHintPlacement) -> Self {
-        Self { placement, ..self }
-    }
-
     /// What runs, with the entry's index, when the user clicks an entry:
     /// act as if its key were typed.
     pub fn on_activate(self, apply: impl Fn(&mut A, usize) + 'static) -> Self {
@@ -1136,17 +1124,16 @@ impl<A: 'static> Spec<A> for KeyHint<'_, A> {
 
     fn create(&self) -> KeyHintBox {
         KeyHintBox {
-            told: WhichTold::default(),
+            told: KeyHintTold::default(),
             popup: key_hint::KeyHint::new(),
         }
     }
 
-    fn props<'b>(&'b self, _name: Option<&'b str>) -> WhichProps<'b> {
-        WhichProps {
+    fn props<'b>(&'b self, _name: Option<&'b str>) -> KeyHintProps<'b> {
+        KeyHintProps {
             delay: self.delay,
             entries: &self.entries,
             header: self.header,
-            placement: self.placement,
             prefix: self.prefix,
         }
     }
@@ -1221,23 +1208,22 @@ impl Widget for KeyHintBox {
 }
 
 impl Control for KeyHintBox {
-    type Props<'a> = WhichProps<'a>;
+    type Props<'a> = KeyHintProps<'a>;
     type Value = KeyHintResponse;
 
-    /// Makes the popup again when its delay or placement changed, then
+    /// Makes the popup again when its delay changed, then
     /// tells it what changed: the hints to show at once under a header, or
     /// the prefix waiting (an empty one hides it).
-    fn sync(&mut self, props: WhichProps<'_>) {
-        if props.delay != self.told.delay || props.placement != self.told.placement {
-            let popup = key_hint::KeyHint::new().with_placement(props.placement);
+    fn sync(&mut self, props: KeyHintProps<'_>) {
+        if props.delay != self.told.delay {
+            let popup = key_hint::KeyHint::new();
             self.popup = match props.delay {
                 Some(delay) => popup.with_delay(delay),
                 None => popup,
             };
-            self.told = WhichTold {
+            self.told = KeyHintTold {
                 delay: props.delay,
-                placement: props.placement,
-                ..WhichTold::default()
+                ..KeyHintTold::default()
             };
         }
         match props.header {
@@ -1637,7 +1623,6 @@ pub fn key_hint<'a, A>(prefix: &'a [Key], entries: Vec<KeyHintEntry>) -> KeyHint
         header: None,
         on_activate: None,
         on_close: None,
-        placement: KeyHintPlacement::default(),
         prefix,
     }
 }

@@ -157,10 +157,10 @@ pub struct Strings {
     /// A toolbar button's tooltip naming its command and the keys that run
     /// it: a template, `{0}` taking the command's title and `{1}` its keys.
     pub tooltip_keys: Cow<'static, str>,
-    /// The heading over a transient's commands, when it has switches too.
-    pub transient_commands: Cow<'static, str>,
-    /// The heading over a transient's switches, when it has commands too.
-    pub transient_switches: Cow<'static, str>,
+    /// The heading over an action menu's commands, when it has switches too.
+    pub action_menu_commands: Cow<'static, str>,
+    /// The heading over an action menu's switches, when it has commands too.
+    pub action_menu_switches: Cow<'static, str>,
     /// What the settings page shows for a command with no key.
     pub unbound: Cow<'static, str>,
     /// What a key-hint popup's heading adds when some keys did not fit: a
@@ -223,8 +223,8 @@ impl Strings {
                 "This scope sets its own value, in force over the wider scope's",
             ),
             tooltip_keys: Cow::Borrowed("{0} ({1})"),
-            transient_commands: Cow::Borrowed("Commands"),
-            transient_switches: Cow::Borrowed("Switches"),
+            action_menu_commands: Cow::Borrowed("Commands"),
+            action_menu_switches: Cow::Borrowed("Switches"),
             unbound: Cow::Borrowed("unbound"),
             key_hint_hidden: Cow::Borrowed("{} more not shown"),
         }
@@ -278,8 +278,8 @@ impl Strings {
             "settings-overridden" => Some(&mut self.settings_overridden),
             "settings-own-value" => Some(&mut self.settings_own_value),
             "tooltip-keys" => Some(&mut self.tooltip_keys),
-            "transient-commands" => Some(&mut self.transient_commands),
-            "transient-switches" => Some(&mut self.transient_switches),
+            "action-menu-commands" => Some(&mut self.action_menu_commands),
+            "action-menu-switches" => Some(&mut self.action_menu_switches),
             "unbound" => Some(&mut self.unbound),
             "key-hint-hidden" => Some(&mut self.key_hint_hidden),
             _ => None,
@@ -430,8 +430,8 @@ mod tests {
             "settings-own-value",
             "settings-reset",
             "tooltip-keys",
-            "transient-commands",
-            "transient-switches",
+            "action-menu-commands",
+            "action-menu-switches",
             "unbound",
             "key-hint-hidden",
         ];
@@ -483,8 +483,8 @@ mod tests {
             settings_overridden: "x".into(),
             settings_own_value: "x".into(),
             tooltip_keys: "x".into(),
-            transient_commands: "x".into(),
-            transient_switches: "x".into(),
+            action_menu_commands: "x".into(),
+            action_menu_switches: "x".into(),
             unbound: "x".into(),
             key_hint_hidden: "x".into(),
         };

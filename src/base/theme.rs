@@ -146,7 +146,7 @@ pub struct Theme {
     pub background_alpha: u8,
     /// Window borders and the lines between panes.
     pub border: Rgb,
-    /// Whether a popup's header (a picker's, a transient's, a floating
+    /// Whether a popup's header (a picker's, an action menu's, a floating
     /// panel's) is filled a little toward the border color. Off in the
     /// built-in themes: the header sits on the box's own color, a line under
     /// it. See [`fill_popup_header`](crate::widgets::fill_popup_header).
@@ -357,7 +357,7 @@ pub struct Shape {
     /// across the whole row. See [`Shape::highlight_band`].
     pub highlight_inset: u16,
     /// The room above and below the text of each row of a menu, a picker,
-    /// a completion list, a transient menu, a list, a table, or a tree, on
+    /// a completion list, an action menu, a list, a table, or a tree, on
     /// top of the row's own height; 0 for rows set close as on a cell grid.
     pub row_padding: u16,
     /// The shadow a floating box casts; `None` for none.

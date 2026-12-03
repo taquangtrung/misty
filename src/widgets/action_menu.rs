@@ -1,5 +1,5 @@
-//! [`Transient`]: a card of commands that take switches, as magit's
-//! transients are: a title, the switches that change what the commands do
+//! [`ActionMenu`]: a card of actions to choose from, with the switches
+//! that change what they do: a title, the switches
 //! (each a key, a check box or radio dot, a label, and the flag it passes),
 //! and the commands, each a key and a label.
 //!
@@ -14,11 +14,11 @@
 //! grew to while it is open, so flipping a switch never jumps it. Its title
 //! line moves it: drag it and it stays where it is put. A click outside the
 //! card closes it. An app with keys of its own drives the selection with
-//! [`Transient::set_selected`] and offers the card only the pointer.
+//! [`ActionMenu::set_selected`] and offers the card only the pointer.
 //!
 //! Choosing a switch does not flip it: the app decides what a switch
 //! changes (radio switches turn the others in their group off), then says
-//! so with [`Transient::set_checked`]. Choosing a command is the app's to
+//! so with [`ActionMenu::set_checked`]. Choosing a command is the app's to
 //! run, with the switches that are on.
 
 use super::super::app::context::EventCx;
@@ -63,13 +63,13 @@ const PADDING_Y: f32 = 4.0;
 // Data Structures
 // ========================================================================
 
-/// A transient card: its switches, its commands, and the row selected.
+/// An action menu card: its switches, its commands, and the row selected.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Transient {
+pub struct ActionMenu {
     /// The commands, in order, under the switches.
-    commands: Vec<TransientCommand>,
+    commands: Vec<ActionMenuCommand>,
     /// Where each row was drawn last, for the pointer.
-    drawn: Vec<(Rect, TransientRow)>,
+    drawn: Vec<(Rect, ActionMenuRow)>,
     /// Where the title line was drawn last, which moves the card.
     drawn_title: Option<Rect>,
     /// Where the whole card was drawn last.
@@ -85,23 +85,23 @@ pub struct Transient {
     /// The size the card grew to while open, which it never shrinks below.
     size_floor: (f32, f32),
     /// The switches, in order.
-    switches: Vec<TransientSwitch>,
+    switches: Vec<ActionMenuSwitch>,
     /// What the card is for, at its top; empty for no title.
     title: String,
 }
 
-/// A command of a [`Transient`].
+/// A command of an [`ActionMenu`].
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct TransientCommand {
+pub struct ActionMenuCommand {
     /// The keys that choose it, as they are typed: `c`, `P`.
     pub key: String,
     /// What it does.
     pub label: String,
 }
 
-/// A switch of a [`Transient`], which changes what its commands do.
+/// A switch of an [`ActionMenu`], which changes what its commands do.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct TransientSwitch {
+pub struct ActionMenuSwitch {
     /// Whether it is on.
     pub checked: bool,
     /// What it passes to the commands when it is on, shown after its label:
@@ -116,7 +116,7 @@ pub struct TransientSwitch {
     pub label: String,
 }
 
-/// How a [`TransientSwitch`] is drawn.
+/// How an [`ActionMenuSwitch`] is drawn.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum SwitchKind {
     /// A check box: a switch on its own.
@@ -126,21 +126,21 @@ pub enum SwitchKind {
     Radio,
 }
 
-/// A row of a [`Transient`].
+/// A row of an [`ActionMenu`].
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum TransientRow {
+pub enum ActionMenuRow {
     /// The command at this index.
     Command(usize),
     /// The switch at this index.
     Switch(usize),
 }
 
-/// What became of an input offered to a [`Transient`].
+/// What became of an input offered to an [`ActionMenu`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
-pub enum TransientResponse {
+pub enum ActionMenuResponse {
     /// This row was chosen: by its key, by Enter or Space, or by a click.
-    Activated(TransientRow),
+    Activated(ActionMenuRow),
     /// Esc or `C-g` closed the card; the app drops it.
     Closed,
     /// The input was the card's.
@@ -149,7 +149,7 @@ pub enum TransientResponse {
     Ignored,
 }
 
-/// What a key does in any transient, whatever its rows.
+/// What a key does in any action menu, whatever its rows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CardKey {
     /// Choose the row selected.
@@ -168,7 +168,7 @@ enum Line<'a> {
     /// A heading over a group of rows.
     Heading(&'a str),
     /// A row.
-    Row(TransientRow),
+    Row(ActionMenuRow),
     /// A blank line between the groups.
     Space,
     /// The card's title.
@@ -176,16 +176,16 @@ enum Line<'a> {
 }
 
 // ========================================================================
-// Transient Implementations
+// ActionMenu Implementations
 // ========================================================================
 
-impl Transient {
+impl ActionMenu {
     /// A card titled `title` (empty for none) with `switches` over
     /// `commands`, its first row selected.
     pub fn new(
         title: impl Into<String>,
-        switches: Vec<TransientSwitch>,
-        commands: Vec<TransientCommand>,
+        switches: Vec<ActionMenuSwitch>,
+        commands: Vec<ActionMenuCommand>,
     ) -> Self {
         Self {
             commands,
@@ -204,10 +204,10 @@ impl Transient {
 
     /// Selects `row`, as an app with keys of its own moves the selection;
     /// ignored for a row the card has not.
-    pub fn set_selected(&mut self, row: TransientRow) {
+    pub fn set_selected(&mut self, row: ActionMenuRow) {
         let index = match row {
-            TransientRow::Command(at) => self.switches.len() + at,
-            TransientRow::Switch(at) => at,
+            ActionMenuRow::Command(at) => self.switches.len() + at,
+            ActionMenuRow::Switch(at) => at,
         };
         if self.row(index) == Some(row) {
             self.selected = index;
@@ -221,12 +221,12 @@ impl Transient {
     }
 
     /// The switches, in order, with whether each is on.
-    pub fn switches(&self) -> &[TransientSwitch] {
+    pub fn switches(&self) -> &[ActionMenuSwitch] {
         &self.switches
     }
 
     /// The row selected, if the card has any.
-    pub fn selected(&self) -> Option<TransientRow> {
+    pub fn selected(&self) -> Option<ActionMenuRow> {
         self.row(self.selected)
     }
 
@@ -236,74 +236,74 @@ impl Transient {
     }
 
     /// The row at `index`, counting the switches first.
-    fn row(&self, index: usize) -> Option<TransientRow> {
+    fn row(&self, index: usize) -> Option<ActionMenuRow> {
         match index.checked_sub(self.switches.len()) {
-            None => Some(TransientRow::Switch(index)),
-            Some(command) if command < self.commands.len() => Some(TransientRow::Command(command)),
+            None => Some(ActionMenuRow::Switch(index)),
+            Some(command) if command < self.commands.len() => Some(ActionMenuRow::Command(command)),
             Some(_) => None,
         }
     }
 
     /// The index of `row`, counting the switches first.
-    fn index_of(&self, row: TransientRow) -> usize {
+    fn index_of(&self, row: ActionMenuRow) -> usize {
         match row {
-            TransientRow::Command(index) => self.switches.len() + index,
-            TransientRow::Switch(index) => index,
+            ActionMenuRow::Command(index) => self.switches.len() + index,
+            ActionMenuRow::Switch(index) => index,
         }
     }
 
     /// The keys that choose `row`.
-    fn key_of(&self, row: TransientRow) -> &str {
+    fn key_of(&self, row: ActionMenuRow) -> &str {
         match row {
-            TransientRow::Command(index) => &self.commands[index].key,
-            TransientRow::Switch(index) => &self.switches[index].key,
+            ActionMenuRow::Command(index) => &self.commands[index].key,
+            ActionMenuRow::Switch(index) => &self.switches[index].key,
         }
     }
 
     /// Every row, top to bottom.
-    fn rows(&self) -> impl Iterator<Item = TransientRow> + '_ {
+    fn rows(&self) -> impl Iterator<Item = ActionMenuRow> + '_ {
         (0..self.switches.len() + self.commands.len()).filter_map(|index| self.row(index))
     }
 
     /// Chooses `row`, selecting it.
-    fn choose(&mut self, row: TransientRow) -> TransientResponse {
+    fn choose(&mut self, row: ActionMenuRow) -> ActionMenuResponse {
         self.selected = self.index_of(row);
         self.pending.clear();
-        TransientResponse::Activated(row)
+        ActionMenuResponse::Activated(row)
     }
 
     /// Answers `key`: one every card answers alike, or a step toward a
     /// row's own key.
-    fn press_key(&mut self, key: Key) -> TransientResponse {
+    fn press_key(&mut self, key: Key) -> ActionMenuResponse {
         match card_key(key) {
             Some(CardKey::Close) if !self.pending.is_empty() => {
                 self.pending.clear();
-                return TransientResponse::Handled;
+                return ActionMenuResponse::Handled;
             }
-            Some(CardKey::Close) => return TransientResponse::Closed,
+            Some(CardKey::Close) => return ActionMenuResponse::Closed,
             Some(CardKey::Choose) if self.pending.is_empty() => {
                 return match self.selected() {
                     Some(row) => self.choose(row),
-                    None => TransientResponse::Handled,
+                    None => ActionMenuResponse::Handled,
                 };
             }
             Some(CardKey::Next) => {
                 let last = (self.switches.len() + self.commands.len()).saturating_sub(1);
                 self.selected = (self.selected + 1).min(last);
-                return TransientResponse::Handled;
+                return ActionMenuResponse::Handled;
             }
             Some(CardKey::Previous) => {
                 self.selected = self.selected.saturating_sub(1);
-                return TransientResponse::Handled;
+                return ActionMenuResponse::Handled;
             }
             Some(CardKey::Choose) | None => {}
         }
         let typing = key.mods == Mods::NONE || key.mods == Mods::SHIFT;
         let KeyCode::Char(c) = key.code else {
-            return TransientResponse::Ignored;
+            return ActionMenuResponse::Ignored;
         };
         if !typing {
-            return TransientResponse::Ignored;
+            return ActionMenuResponse::Ignored;
         }
         self.pending.push(c);
         let whole = self.rows().find(|row| self.key_of(*row) == self.pending);
@@ -314,10 +314,10 @@ impl Transient {
             .rows()
             .any(|row| self.key_of(row).starts_with(&self.pending));
         match started {
-            true => TransientResponse::Handled,
+            true => ActionMenuResponse::Handled,
             false => {
                 self.pending.clear();
-                TransientResponse::Ignored
+                ActionMenuResponse::Ignored
             }
         }
     }
@@ -331,14 +331,15 @@ impl Transient {
         }
         let both = !self.switches.is_empty() && !self.commands.is_empty();
         if both {
-            lines.push(Line::Heading(&theme.strings.transient_switches));
+            lines.push(Line::Heading(&theme.strings.action_menu_switches));
         }
-        lines.extend((0..self.switches.len()).map(|index| Line::Row(TransientRow::Switch(index))));
+        lines.extend((0..self.switches.len()).map(|index| Line::Row(ActionMenuRow::Switch(index))));
         if both {
             lines.push(Line::Space);
-            lines.push(Line::Heading(&theme.strings.transient_commands));
+            lines.push(Line::Heading(&theme.strings.action_menu_commands));
         }
-        lines.extend((0..self.commands.len()).map(|index| Line::Row(TransientRow::Command(index))));
+        lines
+            .extend((0..self.commands.len()).map(|index| Line::Row(ActionMenuRow::Command(index))));
         lines
     }
 
@@ -349,12 +350,12 @@ impl Transient {
     }
 
     /// The cells `row` takes past its key and the gap after it.
-    fn row_cells(&self, row: TransientRow) -> usize {
+    fn row_cells(&self, row: ActionMenuRow) -> usize {
         match row {
-            TransientRow::Command(index) => {
+            ActionMenuRow::Command(index) => {
                 text::width(&self.commands[index].label).min(MAX_LABEL_CELLS)
             }
-            TransientRow::Switch(index) => {
+            ActionMenuRow::Switch(index) => {
                 let switch = &self.switches[index];
                 let flag = switch
                     .flag
@@ -369,7 +370,7 @@ impl Transient {
     fn draw_row(
         &self,
         frame: &mut Frame,
-        row: TransientRow,
+        row: ActionMenuRow,
         origin: Point,
         clip: Rect,
         theme: &Theme,
@@ -380,12 +381,12 @@ impl Transient {
         let after_key = origin.x + (self.key_cells() + KEY_GAP_CELLS) as f32 * metrics.width;
         let foreground = TextColor::Token(ThemeToken::Foreground);
         match row {
-            TransientRow::Command(index) => {
+            ActionMenuRow::Command(index) => {
                 let label = StyledText::plain(&self.commands[index].label, foreground);
                 let label = label.with_ellipsis().fit(MAX_LABEL_CELLS);
                 draw_styled_label(frame, theme, &label, Point::new(after_key, origin.y), clip);
             }
-            TransientRow::Switch(index) => {
+            ActionMenuRow::Switch(index) => {
                 let switch = &self.switches[index];
                 let size = (metrics.height * MARK_SHARE).round();
                 let y = (origin.y + (metrics.height - size) / 2.0).round();
@@ -423,12 +424,12 @@ impl Transient {
     }
 }
 
-impl Widget for Transient {
+impl Widget for ActionMenu {
     type Output = ();
-    type Response = TransientResponse;
+    type Response = ActionMenuResponse;
 
     /// Takes the card's keys and clicks on its rows.
-    fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> TransientResponse {
+    fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> ActionMenuResponse {
         let response = match input {
             Input::Key(key) => self.press_key(*key),
             Input::PointerMoved(point) if self.grab.is_some() => {
@@ -436,22 +437,22 @@ impl Widget for Transient {
                     self.offset =
                         Point::new(offset.x + point.x - origin.x, offset.y + point.y - origin.y);
                 }
-                TransientResponse::Handled
+                ActionMenuResponse::Handled
             }
             Input::PointerMoved(point) => {
                 let hovered = self.drawn.iter().find(|(rect, _)| rect.contains(*point));
                 match hovered.map(|(_, row)| *row) {
                     Some(row) if self.selected() != Some(row) => {
                         self.set_selected(row);
-                        TransientResponse::Handled
+                        ActionMenuResponse::Handled
                     }
-                    Some(_) => TransientResponse::Handled,
-                    None => TransientResponse::Ignored,
+                    Some(_) => ActionMenuResponse::Handled,
+                    None => ActionMenuResponse::Ignored,
                 }
             }
             Input::PointerButton(button) if !button.pressed && self.grab.is_some() => {
                 self.grab = None;
-                TransientResponse::Handled
+                ActionMenuResponse::Handled
             }
             Input::PointerButton(button)
                 if button.pressed && button.button == PointerButton::Left =>
@@ -462,13 +463,13 @@ impl Widget for Transient {
                     Some(row) => self.choose(row),
                     None if self.drawn_title.is_some_and(|title| title.contains(point)) => {
                         self.grab = Some((point, self.offset));
-                        TransientResponse::Handled
+                        ActionMenuResponse::Handled
                     }
                     None if self.drawn_card.is_some_and(|card| card.contains(point)) => {
-                        TransientResponse::Handled
+                        ActionMenuResponse::Handled
                     }
-                    None if self.drawn_card.is_some() => TransientResponse::Closed,
-                    None => TransientResponse::Ignored,
+                    None if self.drawn_card.is_some() => ActionMenuResponse::Closed,
+                    None => ActionMenuResponse::Ignored,
                 }
             }
             Input::PointerButton(_)
@@ -482,7 +483,7 @@ impl Widget for Transient {
             | Input::FileHoverCancelled
             | Input::FocusGained
             | Input::FocusLost
-            | Input::Ime(_) => TransientResponse::Ignored,
+            | Input::Ime(_) => ActionMenuResponse::Ignored,
         };
         if !response.is_ignored() {
             cx.request_redraw();
@@ -587,10 +588,10 @@ impl Widget for Transient {
 }
 
 // ========================================================================
-// TransientCommand Implementations
+// ActionMenuCommand Implementations
 // ========================================================================
 
-impl TransientCommand {
+impl ActionMenuCommand {
     /// A command chosen by typing `key`, doing what `label` says.
     pub fn new(key: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
@@ -601,10 +602,10 @@ impl TransientCommand {
 }
 
 // ========================================================================
-// TransientSwitch Implementations
+// ActionMenuSwitch Implementations
 // ========================================================================
 
-impl TransientSwitch {
+impl ActionMenuSwitch {
     /// A check box switch, off, chosen by typing `key`, changing what
     /// `label` says.
     pub fn new(key: impl Into<String>, label: impl Into<String>) -> Self {
@@ -640,10 +641,10 @@ impl TransientSwitch {
 }
 
 // ========================================================================
-// TransientResponse Implementations
+// ActionMenuResponse Implementations
 // ========================================================================
 
-impl Response for TransientResponse {
+impl Response for ActionMenuResponse {
     fn is_ignored(&self) -> bool {
         matches!(self, Self::Ignored)
     }
@@ -653,7 +654,7 @@ impl Response for TransientResponse {
 // Free Functions
 // ========================================================================
 
-/// What `key` does in any transient, if it is one of the keys every card
+/// What `key` does in any action menu, if it is one of the keys every card
 /// answers alike; `None` for a key toward a row's own.
 fn card_key(key: Key) -> Option<CardKey> {
     match (key.mods, key.code) {
@@ -682,23 +683,23 @@ mod tests {
     use crate::input::event::ButtonInput;
     use crate::testing::TestWindow;
 
-    fn commit() -> Transient {
-        Transient::new(
+    fn commit() -> ActionMenu {
+        ActionMenu::new(
             "Commit",
             vec![
-                TransientSwitch::new("-a", "Stage all modified files")
+                ActionMenuSwitch::new("-a", "Stage all modified files")
                     .with_flag("--all")
                     .with_checked(true),
-                TransientSwitch::new("-e", "Allow empty commit").with_flag("--allow-empty"),
+                ActionMenuSwitch::new("-e", "Allow empty commit").with_flag("--allow-empty"),
             ],
             vec![
-                TransientCommand::new("c", "Commit"),
-                TransientCommand::new("a", "Amend"),
+                ActionMenuCommand::new("c", "Commit"),
+                ActionMenuCommand::new("a", "Amend"),
             ],
         )
     }
 
-    fn send(window: &mut TestWindow, card: &mut Transient, input: Input) -> TransientResponse {
+    fn send(window: &mut TestWindow, card: &mut ActionMenu, input: Input) -> ActionMenuResponse {
         window.send(&input, |input, cx| card.handle(input, cx))
     }
 
@@ -716,27 +717,27 @@ mod tests {
         let mut card = commit();
         assert_eq!(
             send(&mut window, &mut card, char('-')),
-            TransientResponse::Handled
+            ActionMenuResponse::Handled
         );
         assert_eq!(card.pending(), "-");
         assert_eq!(
             send(&mut window, &mut card, char('e')),
-            TransientResponse::Activated(TransientRow::Switch(1))
+            ActionMenuResponse::Activated(ActionMenuRow::Switch(1))
         );
         assert_eq!(card.pending(), "");
         assert_eq!(
             card.selected(),
-            Some(TransientRow::Switch(1)),
+            Some(ActionMenuRow::Switch(1)),
             "chosen is selected"
         );
         assert_eq!(
             send(&mut window, &mut card, char('a')),
-            TransientResponse::Activated(TransientRow::Command(1)),
+            ActionMenuResponse::Activated(ActionMenuRow::Command(1)),
             "a alone is Amend, not the start of -a"
         );
         assert_eq!(
             send(&mut window, &mut card, char('z')),
-            TransientResponse::Ignored
+            ActionMenuResponse::Ignored
         );
         assert_eq!(card.pending(), "", "a key no row has is dropped");
     }
@@ -746,22 +747,22 @@ mod tests {
         let mut window = TestWindow::new(400, 300);
         let mut card = commit();
         send(&mut window, &mut card, key(KeyCode::Up, Mods::NONE));
-        assert_eq!(card.selected(), Some(TransientRow::Switch(0)));
+        assert_eq!(card.selected(), Some(ActionMenuRow::Switch(0)));
         for _ in 0..2 {
             send(&mut window, &mut card, key(KeyCode::Char('n'), Mods::CTRL));
         }
         assert_eq!(
             card.selected(),
-            Some(TransientRow::Command(0)),
+            Some(ActionMenuRow::Command(0)),
             "into the commands"
         );
         for _ in 0..5 {
             send(&mut window, &mut card, key(KeyCode::Down, Mods::NONE));
         }
-        assert_eq!(card.selected(), Some(TransientRow::Command(1)), "no wrap");
+        assert_eq!(card.selected(), Some(ActionMenuRow::Command(1)), "no wrap");
         assert_eq!(
             send(&mut window, &mut card, char(' ')),
-            TransientResponse::Activated(TransientRow::Command(1))
+            ActionMenuResponse::Activated(ActionMenuRow::Command(1))
         );
     }
 
@@ -773,12 +774,12 @@ mod tests {
         let escape = key(KeyCode::Esc, Mods::NONE);
         assert_eq!(
             send(&mut window, &mut card, escape),
-            TransientResponse::Handled
+            ActionMenuResponse::Handled
         );
         assert_eq!(card.pending(), "");
         assert_eq!(
             send(&mut window, &mut card, key(KeyCode::Char('g'), Mods::CTRL)),
-            TransientResponse::Closed
+            ActionMenuResponse::Closed
         );
     }
 
@@ -787,10 +788,10 @@ mod tests {
         let theme = Theme::dark();
         let lines = commit().lines(&theme);
         assert_eq!(lines.len(), 1 + 1 + 2 + 1 + 1 + 2);
-        let commands = Transient::new("", Vec::new(), vec![TransientCommand::new("c", "Commit")]);
+        let commands = ActionMenu::new("", Vec::new(), vec![ActionMenuCommand::new("c", "Commit")]);
         assert_eq!(
             commands.lines(&theme),
-            [Line::Row(TransientRow::Command(0))]
+            [Line::Row(ActionMenuRow::Command(0))]
         );
     }
 
@@ -813,30 +814,30 @@ mod tests {
             "the first row is lit",
         );
         let (amend, row) = card.drawn[3];
-        assert_eq!(row, TransientRow::Command(1));
+        assert_eq!(row, ActionMenuRow::Command(1));
         snapshot.assert_pixel(right, amend.y + 2.0, theme.raised, "the others are not");
         let mut window = TestWindow::new(400, 300);
         let at = Point::new(amend.x + 4.0, amend.y + 4.0);
         let click = Input::PointerButton(ButtonInput::press(PointerButton::Left, at));
         assert_eq!(
             send(&mut window, &mut card, click),
-            TransientResponse::Activated(TransientRow::Command(1))
+            ActionMenuResponse::Activated(ActionMenuRow::Command(1))
         );
     }
 
     #[test]
     fn test_the_app_moves_the_selection_and_the_title_moves_the_card() {
-        let mut card = Transient::new(
+        let mut card = ActionMenu::new(
             "Push",
-            vec![TransientSwitch::new("-f", "Force")],
-            vec![TransientCommand::new("p", "Push")],
+            vec![ActionMenuSwitch::new("-f", "Force")],
+            vec![ActionMenuCommand::new("p", "Push")],
         );
-        card.set_selected(TransientRow::Command(0));
-        assert_eq!(card.selected(), Some(TransientRow::Command(0)));
-        card.set_selected(TransientRow::Command(5));
+        card.set_selected(ActionMenuRow::Command(0));
+        assert_eq!(card.selected(), Some(ActionMenuRow::Command(0)));
+        card.set_selected(ActionMenuRow::Command(5));
         assert_eq!(
             card.selected(),
-            Some(TransientRow::Command(0)),
+            Some(ActionMenuRow::Command(0)),
             "no such row"
         );
         let mut window = crate::testing::TestWindow::new(800, 600);
@@ -870,21 +871,21 @@ mod tests {
         );
         assert_eq!(card.card_rect(), card.drawn_card);
         let outside = window.send(&press(2.0, 2.0, true), |input, cx| card.handle(input, cx));
-        assert_eq!(outside, TransientResponse::Closed);
+        assert_eq!(outside, ActionMenuResponse::Closed);
     }
 
     #[test]
     fn test_the_card_keeps_the_size_it_grew_to() {
-        let mut card = Transient::new(
+        let mut card = ActionMenu::new(
             "t",
             vec![],
-            vec![TransientCommand::new("p", "A long label to show")],
+            vec![ActionMenuCommand::new("p", "A long label to show")],
         );
         let mut frame = crate::app::offscreen::plain_frame(800, 600);
         let area = Rect::new(0.0, 0.0, 800.0, 600.0);
         card.draw(&mut frame, area, &Theme::dark());
         let wide = card.drawn_card.expect("drawn");
-        card.commands = vec![TransientCommand::new("p", "Short")];
+        card.commands = vec![ActionMenuCommand::new("p", "Short")];
         card.draw(&mut frame, area, &Theme::dark());
         assert_eq!(card.drawn_card.expect("drawn").width, wide.width);
     }

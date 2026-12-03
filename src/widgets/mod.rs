@@ -6,6 +6,7 @@
 //! An app described as a tree of elements builds the same widgets with
 //! the functions of [`view`](crate::view) instead.
 
+pub(crate) mod action_menu;
 pub(crate) mod band;
 pub(crate) mod breadcrumb;
 pub(crate) mod button;
@@ -64,7 +65,6 @@ pub(crate) mod title_bar;
 pub(crate) mod toast;
 pub(crate) mod toolbar;
 pub(crate) mod tooltip;
-pub(crate) mod transient;
 pub(crate) mod tree_view;
 pub(crate) mod viewport;
 
@@ -91,6 +91,9 @@ pub use self::tab_strip::{
 pub use self::title_bar::{
     TitleAlign, TitleBar, TitleBarButton, TitleBarHit, TitleBarResponse, WindowButton,
     WindowButtons,
+};
+pub use action_menu::{
+    ActionMenu, ActionMenuCommand, ActionMenuResponse, ActionMenuRow, ActionMenuSwitch, SwitchKind,
 };
 pub use breadcrumb::{Breadcrumb, BreadcrumbProps, BreadcrumbResponse, Crumb};
 pub use button::{Button, ButtonProps, ButtonResponse, ButtonVariant};
@@ -126,7 +129,7 @@ pub use icon_grid::{GridData, GridSource, IconGrid, IconGridResponse};
 pub use image_view::ImageView;
 pub use info_card::InfoCard;
 pub use key_capture::{KeyCapture, KeyCaptureProps, KeyCaptureResponse, KeyEdit};
-pub use key_hint::{KeyHint, KeyHintEntry, KeyHintPlacement, KeyHintResponse};
+pub use key_hint::{KeyHint, KeyHintEntry, KeyHintResponse};
 pub use label::{
     draw_keycap, draw_label, draw_styled_label, fit_label, label_width, styled_label_width,
 };
@@ -164,8 +167,5 @@ pub use tiles::{TileKey, TileSet};
 pub use toast::{SeverityMark, Toasts, ToastsResponse};
 pub use toolbar::{ToolButton, Toolbar, ToolbarItem, ToolbarResponse};
 pub use tooltip::{Tooltip, TooltipPlacement};
-pub use transient::{
-    SwitchKind, Transient, TransientCommand, TransientResponse, TransientRow, TransientSwitch,
-};
 pub use tree_view::{TreeDrop, TreeItem, TreeItems, TreeView, TreeViewResponse};
 pub use viewport::{Viewport, ViewportResponse};

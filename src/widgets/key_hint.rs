@@ -23,15 +23,14 @@
 //!
 //! The popup sits along the bottom of the area the app gives it, as wide as
 //! the area, with a header naming the prefix and the entries in columns,
-//! filled top to bottom then left to right; or, placed
-//! [`KeyHintPlacement::Centered`], as a box as big as its entries in the
-//! middle of the area, headed like a dialog. An entry for an option that is
-//! on or off shows a check box ([`KeyHintEntry::with_checked`]).
+//! filled top to bottom then left to right. An entry for an option that is
+//! on or off shows a check box ([`KeyHintEntry::with_checked`]). A menu
+//! opened on purpose, with switches and commands, is an
+//! [`ActionMenu`](super::ActionMenu) instead.
 
 use std::time::{Duration, Instant};
 
 use super::super::app::context::EventCx;
-use super::super::app::control::MeasureCx;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::clock;
@@ -45,9 +44,6 @@ use super::super::input::event::{Input, PointerButton};
 use super::super::render::icon::logical;
 use super::checkbox::{MARK_SHARE, draw_check_box};
 use super::popup::Popup;
-use super::popup_frame::{
-    FrameHeader, FrameParts, draw_frame_header, frame_header_height, frame_title,
-};
 
 // ========================================================================
 // Constants
@@ -85,10 +81,6 @@ const MAX_HEIGHT_SHARE: f32 = 0.5;
 /// The space above and below the popup's rows, in logical pixels.
 const PADDING_Y: f32 = 4.0;
 
-/// The most of its area's width and height a centered popup takes.
-const CENTERED_WIDTH_SHARE: f32 = 0.8;
-const CENTERED_HEIGHT_SHARE: f32 = 0.75;
-
 /// The cells a check box takes before an entry's title, the gap after it
 /// included.
 const CHECK_CELLS: usize = 2;
@@ -113,26 +105,12 @@ pub struct KeyHint {
     /// The header the app named, in place of the prefix's keys, while it
     /// shows the popup itself.
     header: Option<String>,
-    /// Where the popup sits in its area.
-    placement: KeyHintPlacement,
     /// The keys typed so far, empty when nothing is pending.
     prefix: Vec<Key>,
     /// Whether the popup is showing.
     shown: bool,
     /// When the prefix started waiting, or `None` when nothing is pending.
     since: Option<Instant>,
-}
-
-/// Where a [`KeyHint`] popup sits in the area the app gives it.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub enum KeyHintPlacement {
-    /// Along the bottom, as wide as the area, as an editor's key hints sit.
-    /// The default.
-    #[default]
-    Bottom,
-    /// In the middle, as big as its entries need within most of the area,
-    /// headed like a dialog.
-    Centered,
 }
 
 /// One key that may follow the prefix, and what it does.
@@ -207,7 +185,6 @@ impl KeyHint {
             entries: Vec::new(),
             hovered: None,
             header: None,
-            placement: KeyHintPlacement::default(),
             prefix: Vec::new(),
             shown: false,
             since: None,
@@ -217,11 +194,6 @@ impl KeyHint {
     /// This popup showing after `delay` of waiting.
     pub fn with_delay(self, delay: Duration) -> Self {
         Self { delay, ..self }
-    }
-
-    /// This popup placed in its area as `placement` says.
-    pub fn with_placement(self, placement: KeyHintPlacement) -> Self {
-        Self { placement, ..self }
     }
 
     /// Tells the popup the prefix the app's resolver waits on and what may
@@ -355,22 +327,13 @@ impl Widget for KeyHint {
         let scale_factor = frame.scale_factor();
         let inset = Popup::inset(&theme.shape, scale_factor);
         let padding_y = logical(PADDING_Y, scale_factor);
-        let centered = self.placement == KeyHintPlacement::Centered;
-        let (width_share, height_share) = match centered {
-            true => (CENTERED_WIDTH_SHARE, CENTERED_HEIGHT_SHARE),
-            false => (1.0, MAX_HEIGHT_SHARE),
-        };
-        // The header: a line on the strip at the bottom, a dialog's strip
-        // on a centered box.
-        let header_height = match centered {
-            true => frame_header_height(&MeasureCx::new(frame, theme)),
-            false => HEADER_ROWS as f32 * metrics.height,
-        };
+        // The header: a line on the strip.
+        let header_height = HEADER_ROWS as f32 * metrics.height;
         let room = metrics
-            .cols_in(area.width * width_share - 2.0 * inset)
+            .cols_in(area.width - 2.0 * inset)
             .saturating_sub(2 * EDGE_CELLS);
-        let max_rows =
-            metrics.rows_in(area.height * height_share - header_height - 2.0 * (inset + padding_y));
+        let max_rows = metrics
+            .rows_in(area.height * MAX_HEIGHT_SHARE - header_height - 2.0 * (inset + padding_y));
         let key_width = self
             .entries
             .iter()
@@ -392,29 +355,13 @@ impl Widget for KeyHint {
         );
         let height =
             (header_height + grid.rows as f32 * metrics.height + 2.0 * (inset + padding_y)).ceil();
-        let rect = match centered {
-            true => {
-                let cols = grid.columns * (grid.column_width + COLUMN_GAP_CELLS) - COLUMN_GAP_CELLS
-                    + 2 * EDGE_CELLS;
-                let width = (cols as f32 * metrics.width + 2.0 * inset).ceil();
-                Rect::new(
-                    (area.x + (area.width - width) / 2.0).round(),
-                    (area.y + (area.height - height) / 2.0).round(),
-                    width,
-                    height,
-                )
-            }
-            false => Rect::new(area.x, area.y + area.height - height, area.width, height),
-        };
+        let rect = Rect::new(area.x, area.y + area.height - height, area.width, height);
         let popup = Popup::with_rect(rect);
         popup.draw(frame, theme);
         let content = popup.content(&theme.shape, scale_factor);
         let left = content.x + EDGE_CELLS as f32 * metrics.width;
         // Where the entries start: under the header, past the padding.
-        let (header_top, top) = match centered {
-            true => (content.y, content.y + header_height + padding_y),
-            false => (content.y + padding_y, content.y + padding_y + header_height),
-        };
+        let (header_top, top) = (content.y + padding_y, content.y + padding_y + header_height);
         let named = match &self.header {
             Some(header) => header.clone(),
             None => key_label(&self.prefix, &theme.strings),
@@ -424,7 +371,6 @@ impl Widget for KeyHint {
         );
         let hidden = self.entries.len() - grid.shown;
         let note = strings::fill(&theme.strings.key_hint_hidden, &[&hidden.to_string()]);
-        let hidden_note = StyledText::from(Span::new(note.clone(), ThemeToken::Muted.into()));
         if hidden > 0 {
             header.push(Span::new(
                 format!("{HIDDEN_GAP}{note}"),
@@ -433,25 +379,7 @@ impl Widget for KeyHint {
         }
         let mut entry_rects = Vec::new();
         frame.overlay(|frame| {
-            match centered {
-                true => {
-                    // Every popup's header: the prefix as its title, the
-                    // keys not shown as its count.
-                    let strip = popup.header_strip(&theme.shape, scale_factor, header_height);
-                    let title = frame_title(&named, theme);
-                    let parts = FrameParts {
-                        popup: popup.rect(),
-                        strip,
-                        ..FrameParts::default()
-                    };
-                    let mut frame_header = FrameHeader::new(frame, theme, &title);
-                    frame_header.count = (hidden > 0).then(|| hidden_note.clone());
-                    draw_frame_header(frame, theme, &parts, &frame_header);
-                }
-                false => {
-                    frame.draw_text(&header, Point::new(left, header_top), content, theme);
-                }
-            }
+            frame.draw_text(&header, Point::new(left, header_top), content, theme);
             for (index, entry) in self.entries.iter().take(grid.shown).enumerate() {
                 let (column, row) = grid.position(index);
                 let x =
@@ -656,21 +584,24 @@ mod tests {
     }
 
     #[test]
-    fn test_a_centered_popup_is_as_big_as_its_entries_in_the_middle_of_its_area() {
-        let mut which = KeyHint::new().with_placement(KeyHintPlacement::Centered);
+    fn test_a_shown_popup_sits_along_the_bottom_headed_by_its_name() {
+        let mut hint = KeyHint::new();
         let entries = vec![
             KeyHintEntry::written("w", "Wrap lines", false).with_checked(true),
             KeyHintEntry::written("n", "Line numbers", false).with_checked(false),
         ];
-        which.show("Toggle", entries);
+        hint.show("Toggle", entries);
         let mut frame = crate::app::offscreen::plain_frame(800, 600);
         let area = frame.bounds();
-        which.draw(&mut frame, area, &Theme::dark());
-        let drawn = which.drawn.as_ref().expect("drawn");
+        hint.draw(&mut frame, area, &Theme::dark());
+        let drawn = hint.drawn.as_ref().expect("drawn");
         let rect = drawn.rect;
-        assert!(rect.width < area.width * CENTERED_WIDTH_SHARE, "{rect:?}");
-        let middle = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
-        assert!((middle.0 - 400.0).abs() <= 1.0 && (middle.1 - 300.0).abs() <= 1.0);
+        assert_eq!(rect.width, area.width, "as wide as its area");
+        assert_eq!(
+            rect.y + rect.height,
+            area.y + area.height,
+            "along the bottom"
+        );
         for entry in &drawn.entries {
             assert!(rect.contains(Point::new(entry.x + entry.width - 1.0, entry.y)));
         }
@@ -690,20 +621,20 @@ mod tests {
 
     #[test]
     fn test_an_app_shows_its_own_header_and_written_keys_at_once() {
-        let mut which = KeyHint::new();
+        let mut hint = KeyHint::new();
         let entries = vec![KeyHintEntry::written("SPC f", "Find file", false)];
-        assert!(which.show("Leader", entries.clone()));
-        assert!(which.is_shown(), "no delay");
+        assert!(hint.show("Leader", entries.clone()));
+        assert!(hint.is_shown(), "no delay");
         assert!(
-            !which.show("Leader", entries),
+            !hint.show("Leader", entries),
             "the same again changes nothing"
         );
         let mut frame = crate::app::offscreen::plain_frame(800, 600);
         let bounds = frame.bounds();
-        which.draw(&mut frame, bounds, &Theme::dark());
+        hint.draw(&mut frame, bounds, &Theme::dark());
         let text = crate::testing::drawn_text(&frame).join("|");
         assert!(text.contains("Leader") && text.contains("SPC f"), "{text}");
-        let entry = which.drawn.as_ref().expect("drawn").entries[0];
+        let entry = hint.drawn.as_ref().expect("drawn").entries[0];
         let mut window = crate::testing::TestWindow::new(800, 600);
         let press = |x: f32, y: f32| {
             Input::PointerButton(crate::input::event::ButtonInput::press(
@@ -711,21 +642,21 @@ mod tests {
                 Point::new(x, y),
             ))
         };
-        let click = |which: &mut KeyHint, window: &mut crate::testing::TestWindow, x, y| {
-            window.send(&press(x, y), |input, cx| which.handle(input, cx))
+        let click = |hint: &mut KeyHint, window: &mut crate::testing::TestWindow, x, y| {
+            window.send(&press(x, y), |input, cx| hint.handle(input, cx))
         };
         assert_eq!(
-            click(&mut which, &mut window, entry.x + 1.0, entry.y + 1.0),
+            click(&mut hint, &mut window, entry.x + 1.0, entry.y + 1.0),
             KeyHintResponse::Activated(0)
         );
         assert_eq!(
-            click(&mut which, &mut window, 5.0, 5.0),
+            click(&mut hint, &mut window, 5.0, 5.0),
             KeyHintResponse::Closed
         );
-        assert!(which.reset());
-        assert!(!which.is_shown());
+        assert!(hint.reset());
+        assert!(!hint.is_shown());
         assert_eq!(
-            click(&mut which, &mut window, 5.0, 5.0),
+            click(&mut hint, &mut window, 5.0, 5.0),
             KeyHintResponse::Ignored
         );
     }

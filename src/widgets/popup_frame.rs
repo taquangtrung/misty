@@ -62,7 +62,7 @@ pub enum PopupPlacement {
     /// the pane whose view it moves, which stays in sight above it.
     DockedBottom(Rect),
     /// Filling this rect: a list taking the place of the box it opened
-    /// from, such as a transient's.
+    /// from, such as an action menu's.
     Filling(Rect),
     /// Centered near the top of the window over a dimmed backdrop (the
     /// default).
