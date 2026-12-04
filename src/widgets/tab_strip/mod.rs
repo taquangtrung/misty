@@ -144,7 +144,7 @@ const SQUARE_CELLS: f32 = 2.0;
 
 /// The size of the counts after a spinner, as a share of the line's font:
 /// small, so the spinner leads.
-const ROW_COUNT_SHARE: f32 = 0.5;
+const ROW_COUNT_SHARE: f32 = 0.4;
 
 /// Where a spinner's lowest dots end, as a share of its line's height down
 /// from the line's top: the counts after it stand there, level with it. Its
@@ -2057,10 +2057,11 @@ fn draw_counted_spinner(
 /// `small`: standing level with the spinner's lowest dots, rather than on
 /// the line's baseline below them. A run in a smaller font is laid out in
 /// the whole line's height, centered, so its baseline falls half the
-/// difference lower than `small` alone says.
+/// difference lower than `small` alone says. Rounded up, so a count
+/// never hangs below the dots.
 fn count_top(line: CellMetrics, small: CellMetrics, top: f32) -> f32 {
     let centered = (line.height - small.height) / 2.0;
-    (top + line.height * SPINNER_BOTTOM_SHARE - small.baseline - centered).round()
+    (top + line.height * SPINNER_BOTTOM_SHARE - small.baseline - centered).floor()
 }
 
 /// `count` as a badge writes it, `9+` past nine.
@@ -2646,16 +2647,25 @@ mod tests {
         }) else {
             return;
         };
-        let lowest = |from: u32, to: u32| {
+        let inked = |from: u32, to: u32| -> Vec<u32> {
             (0..60u32)
-                .rev()
-                .find(|&y| (from..to).any(|x| drawn.pixel(x as f32, y as f32).r > 0x80))
-                .expect("inked")
+                .filter(|&y| (from..to).any(|x| drawn.pixel(x as f32, y as f32).r > 0x80))
+                .collect()
         };
-        let (spinner, count) = (lowest(10, 50), lowest(60, 100));
+        let (spinner, count) = (inked(10, 50), inked(60, 100));
+        let (Some(spinner_top), Some(spinner_end)) = (spinner.first(), spinner.last()) else {
+            panic!("no spinner drawn");
+        };
+        let (Some(count_top), Some(count_end)) = (count.first(), count.last()) else {
+            panic!("no count drawn");
+        };
         assert!(
-            spinner.abs_diff(count) <= 1,
-            "the spinner ends at {spinner}, the count at {count}"
+            count_end <= spinner_end && spinner_end - count_end <= 1,
+            "the spinner ends at {spinner_end}, the count at {count_end}"
+        );
+        assert!(
+            count_top >= &(spinner_top + 2),
+            "the count, from {count_top}, is plainly shorter than the spinner, from {spinner_top}"
         );
     }
 
