@@ -144,13 +144,17 @@ const SQUARE_CELLS: f32 = 2.0;
 
 /// The size of the counts after a spinner, as a share of the line's font:
 /// small, so the spinner leads.
-const ROW_COUNT_SHARE: f32 = 0.4;
+const ROW_COUNT_SHARE: f32 = 0.5;
 
 /// Where a spinner's lowest dots end, as a share of its line's height down
 /// from the line's top: the counts after it stand there, level with it. Its
 /// glyph spreads a braille cell's four rows of dots over the line, and its
 /// frames light only the top three.
 const SPINNER_BOTTOM_SHARE: f32 = 2.0 / 3.0;
+
+/// How far below a spinner's lowest dots its counts' bottom sits, as a
+/// share of the line's height: a little, so they read as set beside it.
+const COUNT_DROP_SHARE: f32 = 0.1;
 
 /// The child index of the new-tab button's accessibility node; each tab's
 /// is its id's number, which never reaches it.
@@ -2054,14 +2058,14 @@ fn draw_counted_spinner(
 }
 
 /// The top of the counts after a spinner on the line at `top`, set in
-/// `small`: standing level with the spinner's lowest dots, rather than on
-/// the line's baseline below them. A run in a smaller font is laid out in
+/// `small`: standing a little below the spinner's lowest dots
+/// ([`COUNT_DROP_SHARE`]), rather than on the line's baseline further down. A run in a smaller font is laid out in
 /// the whole line's height, centered, so its baseline falls half the
-/// difference lower than `small` alone says. Rounded up, so a count
-/// never hangs below the dots.
+/// difference lower than `small` alone says.
 fn count_top(line: CellMetrics, small: CellMetrics, top: f32) -> f32 {
     let centered = (line.height - small.height) / 2.0;
-    (top + line.height * SPINNER_BOTTOM_SHARE - small.baseline - centered).floor()
+    let bottom = line.height * (SPINNER_BOTTOM_SHARE + COUNT_DROP_SHARE);
+    (top + bottom - small.baseline - centered).round()
 }
 
 /// `count` as a badge writes it, `9+` past nine.
@@ -2631,11 +2635,13 @@ mod tests {
     }
 
     #[test]
-    fn test_a_spinner_s_counts_stand_level_with_its_lowest_dots() {
+    fn test_a_spinner_s_counts_stand_a_little_below_its_lowest_dots() {
         let white = Rgb::new(0xff, 0xff, 0xff);
         let top = 10.0;
+        let mut height = 0.0;
         let Some(drawn) = offscreen::render(120, 60, |frame| {
             let line = frame.cell_metrics();
+            height = line.height;
             let font = Font::new(line.height * ROW_COUNT_SHARE / frame.scale_factor() as f32);
             let small = frame.cell_metrics_of(&font);
             // Every dot a spinner's frames light, so its lowest show.
@@ -2653,6 +2659,7 @@ mod tests {
                 .collect()
         };
         let (spinner, count) = (inked(10, 50), inked(60, 100));
+        let drop = (height * COUNT_DROP_SHARE).round() as u32;
         let (Some(spinner_top), Some(spinner_end)) = (spinner.first(), spinner.last()) else {
             panic!("no spinner drawn");
         };
@@ -2660,7 +2667,7 @@ mod tests {
             panic!("no count drawn");
         };
         assert!(
-            count_end <= spinner_end && spinner_end - count_end <= 1,
+            (spinner_end + 1..=spinner_end + drop + 1).contains(count_end),
             "the spinner ends at {spinner_end}, the count at {count_end}"
         );
         assert!(
