@@ -143,8 +143,14 @@ const BADGE_ICON_SHARE: f32 = 0.75;
 const SQUARE_CELLS: f32 = 2.0;
 
 /// The size of the counts after a spinner, as a share of the line's font:
-/// small, set at the bottom of its line, so the spinner leads.
-const ROW_COUNT_SHARE: f32 = 0.6;
+/// small, so the spinner leads.
+const ROW_COUNT_SHARE: f32 = 0.5;
+
+/// Where a spinner's lowest dots end, as a share of its line's height down
+/// from the line's top: the counts after it stand there, level with it. Its
+/// glyph spreads a braille cell's four rows of dots over the line, and its
+/// frames light only the top three.
+const SPINNER_BOTTOM_SHARE: f32 = 2.0 / 3.0;
 
 /// The child index of the new-tab button's accessibility node; each tab's
 /// is its id's number, which never reaches it.
@@ -2032,19 +2038,29 @@ fn draw_counted_spinner(
         true => frame.draw_calm_spinner(epoch, spinner, top, theme.color(color)),
         false => frame.draw_spinner(epoch, spinner, top, theme.color(color)),
     }
-    // Small, standing on the line's baseline, as the title's letters do.
-    let y = (top + line.baseline - small.baseline).round();
+    let y = count_top(line, small, top);
     let mut x = left + line.width;
     frame.with_font(&font, |frame| {
         for (text, color) in counts {
             let cells = text.chars().count() as f32;
             let label =
                 StyledText::plain(text.as_str(), TextColor::Rgba(theme.color(*color).into()));
-            let clip = Rect::new(x, y, small.width * cells, small.height);
+            // As tall as the line, which the small run is centered in.
+            let clip = Rect::new(x, y, small.width * cells, line.height);
             frame.draw_text(&label, Point::new(x, y), clip, theme);
             x += small.width * (cells + 1.0);
         }
     });
+}
+
+/// The top of the counts after a spinner on the line at `top`, set in
+/// `small`: standing level with the spinner's lowest dots, rather than on
+/// the line's baseline below them. A run in a smaller font is laid out in
+/// the whole line's height, centered, so its baseline falls half the
+/// difference lower than `small` alone says.
+fn count_top(line: CellMetrics, small: CellMetrics, top: f32) -> f32 {
+    let centered = (line.height - small.height) / 2.0;
+    (top + line.height * SPINNER_BOTTOM_SHARE - small.baseline - centered).round()
 }
 
 /// `count` as a badge writes it, `9+` past nine.
@@ -2610,6 +2626,36 @@ mod tests {
         assert!(
             !tinted(&counted, right, theme.foreground, &[busy]),
             "no corner count"
+        );
+    }
+
+    #[test]
+    fn test_a_spinner_s_counts_stand_level_with_its_lowest_dots() {
+        let white = Rgb::new(0xff, 0xff, 0xff);
+        let top = 10.0;
+        let Some(drawn) = offscreen::render(120, 60, |frame| {
+            let line = frame.cell_metrics();
+            let font = Font::new(line.height * ROW_COUNT_SHARE / frame.scale_factor() as f32);
+            let small = frame.cell_metrics_of(&font);
+            // Every dot a spinner's frames light, so its lowest show.
+            frame.draw_plain_text("\u{283f}", Point::new(10.0, top), white);
+            frame.with_font(&font, |frame| {
+                let y = count_top(line, small, top);
+                frame.draw_plain_text("8", Point::new(60.0, y), white);
+            });
+        }) else {
+            return;
+        };
+        let lowest = |from: u32, to: u32| {
+            (0..60u32)
+                .rev()
+                .find(|&y| (from..to).any(|x| drawn.pixel(x as f32, y as f32).r > 0x80))
+                .expect("inked")
+        };
+        let (spinner, count) = (lowest(10, 50), lowest(60, 100));
+        assert!(
+            spinner.abs_diff(count) <= 1,
+            "the spinner ends at {spinner}, the count at {count}"
         );
     }
 
