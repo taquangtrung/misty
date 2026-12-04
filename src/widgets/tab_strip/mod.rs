@@ -116,10 +116,6 @@ const PILL_SHARE: f32 = 0.5;
 /// an inactive tab, whose body already carries the hover fill.
 const CLOSE_HOVER_SHARE: f32 = 0.14;
 
-/// How much of the foreground a hovered inactive tab's border mixes into the
-/// border color so the hover outline reads clearly on every theme.
-const HOVER_BORDER_SHARE: f32 = 0.45;
-
 /// How much of the text color the line between two filled tabs mixes into
 /// the strip's color.
 const SEPARATOR_SHARE: f32 = 0.18;
@@ -954,31 +950,21 @@ impl TabStrip {
                 }
             }
         } else {
-            let hover_border = || Border {
-                color: Rgba::from(theme.border.mix(theme.foreground, HOVER_BORDER_SHARE)),
-                width: theme.shape.border(scale_factor),
-            };
             match (self.options.style, is_hovered) {
                 (TabStyle::Flat, true) => {
-                    let style = BoxStyle {
-                        border: Some(hover_border()),
-                        corner_radius: 0.0,
-                        fill: Rgba::from(theme.hover),
-                        shadow: None,
-                    };
+                    let mut style = theme.tab_hover_box(scale_factor);
+                    style.corner_radius = 0.0;
                     frame.draw_box(slot.body, &style);
                 }
                 (TabStyle::Flat, false) => {}
-                (TabStyle::Filled, hovered) => {
-                    let fill = match hovered {
-                        true => theme.hover,
-                        false => theme.surface.mix(theme.background, PILL_SHARE),
-                    };
+                (TabStyle::Filled, true) => {
                     let pill = theme.shape.tab_pill(slot.body, scale_factor);
-                    let mut style = theme.shape.highlight(fill, scale_factor);
-                    if hovered {
-                        style.border = Some(hover_border());
-                    }
+                    frame.draw_box(pill, &theme.tab_hover_box(scale_factor));
+                }
+                (TabStyle::Filled, false) => {
+                    let fill = theme.surface.mix(theme.background, PILL_SHARE);
+                    let pill = theme.shape.tab_pill(slot.body, scale_factor);
+                    let style = theme.shape.highlight(fill, scale_factor);
                     frame.draw_box(pill, &style);
                 }
             }

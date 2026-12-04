@@ -88,6 +88,10 @@ const INACTIVE_SHARE: f32 = 0.5;
 /// the theme names no color for it.
 const BUSY_SHARE: f32 = 0.3;
 
+/// Share of the foreground mixed into the border color for a hovered tab's
+/// outline so it reads clearly on every theme.
+const TAB_HOVER_BORDER_SHARE: f32 = 0.45;
+
 const DARK_BACKGROUND: Rgb = Rgb::new(0x1e, 0x1e, 0x2e);
 
 /// The dark theme's foreground, shared by the theme and its palette.
@@ -613,6 +617,17 @@ impl Theme {
     /// is [`Theme::background`], an indexed color the palette's entry.
     pub fn background_of(&self, color: CellColor) -> Rgb {
         self.resolve(color, self.background)
+    }
+
+    /// Style of a hovered inactive tab: hover fill, theme control radius, and
+    /// a foreground-tinted outline so it reads clearly on every theme.
+    pub fn tab_hover_box(&self, scale_factor: f64) -> BoxStyle {
+        let mut style = self.shape.highlight(self.hover, scale_factor);
+        style.border = Some(Border {
+            color: Rgba::from(self.border.mix(self.foreground, TAB_HOVER_BORDER_SHARE)),
+            width: self.shape.border(scale_factor),
+        });
+        style
     }
 
     /// `color` with [`CellColor::Default`] meaning `default`.
