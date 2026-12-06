@@ -667,11 +667,10 @@ mod tests {
                 .find(|quad| quad.border.is_some())
                 .map(|quad| quad.rect)
                 .expect("the panel");
-            let crossing = frame
+            frame
                 .overlay
                 .quads()
-                .any(|quad| quad.color == border && quad.rect.width == panel.width - 2.0 * line);
-            crossing
+                .any(|quad| quad.color == border && quad.rect.width == panel.width - 2.0 * line)
         };
         assert!(header_line(&window(None)), "without a field, the line");
         assert!(

@@ -1261,7 +1261,7 @@ mod tests {
         let fonts = Arc::new(Mutex::new(Fonts::new()));
         let mut frame = Frame::new((800, 200), 1.0, metrics, fonts, 15.0, FaceWeights::DEFAULT);
         let letters = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
-        let caps: Element<'_, ()> = row(letters.map(keycap)).gap(Space::Px(7.3)).into();
+        let caps: Element<'_, ()> = row(letters.map(keycap)).gap(Space::Px(7.3));
         let area = frame.bounds();
         Store::default().render_view(caps, &Theme::dark(), &mut frame, area);
         let drawn = drawn_text(&frame);
