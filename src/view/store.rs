@@ -2091,7 +2091,11 @@ impl Store {
                 };
                 let drawn = control.draw(&mut *entry.widget, frame, rect, theme);
                 let hit = drawn.hit;
-                self.shapes.push(Shaped::new(hit, node.id));
+                self.shapes.push(Shaped {
+                    id: node.id,
+                    rect: hit,
+                    through: control.shape_through(),
+                });
                 if control.takes_drops() {
                     self.drops.push((hit, node.id));
                 }
@@ -3672,6 +3676,26 @@ mod tests {
             Some(CursorIcon::Default),
             "the menu is on top"
         );
+    }
+
+    /// A canvas filling an element whose shape is a hand, named for the
+    /// test to find.
+    fn painted(_probe: &Probe) -> Element<'_, Probe> {
+        let canvas = canvas(|_: &mut Frame, _: Rect, _: &Theme| {})
+            .name("Pages")
+            .focusable();
+        column([Element::from(canvas)
+            .width(Extent::Px(80.0))
+            .height(Extent::Px(40.0))
+            .cursor(CursorIcon::Pointer)])
+    }
+
+    #[test]
+    fn test_a_canvas_leaves_the_pointer_s_shape_to_the_element_it_fills() {
+        let mut window = window(200, painted);
+        let pages = window.center(Role::Canvas, "Pages");
+        window.send(&Input::PointerMoved(pages));
+        assert_eq!(window.cursor(), Some(CursorIcon::Pointer));
     }
 
     #[test]

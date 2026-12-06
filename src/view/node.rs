@@ -251,6 +251,13 @@ pub(crate) trait Spec<A> {
         true
     }
 
+    /// Whether the pointer's shape over the element, where its widget has
+    /// none of its own, is what is under it rather than the arrow: a canvas,
+    /// which only paints, leaves it to the element it fills.
+    fn shape_through(&self) -> bool {
+        false
+    }
+
     /// Whether an element that does not take the keyboard still takes the
     /// pointer, as the toasts' cards do.
     fn takes_pointer(&self) -> bool {
@@ -315,6 +322,10 @@ pub(crate) trait Node<A> {
 
     /// Whether the focus ring outlines the element.
     fn draws_focus_ring(&self) -> bool;
+
+    /// Whether the pointer's shape over it falls through to what is under
+    /// it where its widget has none.
+    fn shape_through(&self) -> bool;
 
     /// Whether an element that does not take the keyboard takes the
     /// pointer.
@@ -431,6 +442,10 @@ impl<A, S: Spec<A>> Node<A> for S {
 
     fn draws_focus_ring(&self) -> bool {
         Spec::draws_focus_ring(self)
+    }
+
+    fn shape_through(&self) -> bool {
+        Spec::shape_through(self)
     }
 
     fn takes_pointer(&self) -> bool {

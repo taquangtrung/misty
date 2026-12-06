@@ -500,6 +500,12 @@ impl<A: 'static> Spec<A> for Canvas<'_, A> {
         !self.ringless
     }
 
+    /// A canvas only paints: the pointer's shape over it is its element's,
+    /// or what is under it.
+    fn shape_through(&self) -> bool {
+        true
+    }
+
     fn measure_widget(&self, _widget: &CanvasBox<A>, width: f32, _cx: &MeasureCx) -> Option<f32> {
         let measure = self.measure.as_ref()?;
         Some(measure(width))
