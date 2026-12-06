@@ -56,7 +56,7 @@ impl Draft {
     pub(crate) fn new() -> Self {
         Self {
             edited: false,
-            field: TextField::new().with_frame(),
+            field: TextField::new().with_frame().with_proportional_font(),
         }
     }
 

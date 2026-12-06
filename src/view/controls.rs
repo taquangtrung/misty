@@ -153,8 +153,8 @@ pub struct TextField<'a, A> {
     on_submit: Option<Callback<A, ()>>,
     /// What it shows while empty.
     placeholder: &'a str,
-    /// Whether its text is in the proportional font rather than on the
-    /// cell grid.
+    /// Whether its text is in the proportional font, as it is unless
+    /// `monospace` puts it on the cell grid.
     proportional: bool,
     /// Its text.
     text: &'a str,
@@ -166,8 +166,8 @@ pub struct TextArea<'a, A> {
     on_change: Option<Callback<A, String>>,
     /// What it shows while empty.
     placeholder: &'a str,
-    /// Whether its text is in the proportional font rather than on the
-    /// cell grid.
+    /// Whether its text is in the proportional font, as it is unless
+    /// `monospace` puts it on the cell grid.
     proportional: bool,
     /// How many rows tall it is, or `None` to grow with its text.
     rows: Option<usize>,
@@ -786,9 +786,21 @@ impl<'a, A> TextField<'a, A> {
         }
     }
 
-    /// This input laying its text out in the proportional font, as a
-    /// desktop form's inputs are, rather than on the cell grid; fixed
-    /// when the element is first built.
+    /// This input on the monospace cell grid, each character a cell wide,
+    /// as code wants, rather than in the proportional font a field's text is set
+    /// in; fixed when the element is first built.
+    pub fn monospace(self) -> Self {
+        Self {
+            proportional: false,
+            ..self
+        }
+    }
+
+    /// This input in the proportional font, as every input is unless
+    /// [`TextField::monospace`] puts it on the cell grid.
+    #[deprecated(
+        note = "inputs are proportional by default; drop the call, or use `monospace` for the cell grid"
+    )]
     pub fn proportional(self) -> Self {
         Self {
             proportional: true,
@@ -917,9 +929,21 @@ impl<'a, A> TextArea<'a, A> {
         }
     }
 
-    /// This input laying its text out in the proportional font, as a
-    /// desktop form's inputs are, rather than on the cell grid; fixed
-    /// when the element is first built.
+    /// This input on the monospace cell grid, each character a cell wide,
+    /// as code wants, rather than in the proportional font an area's text is set
+    /// in; fixed when the element is first built.
+    pub fn monospace(self) -> Self {
+        Self {
+            proportional: false,
+            ..self
+        }
+    }
+
+    /// This input in the proportional font, as every input is unless
+    /// [`TextArea::monospace`] puts it on the cell grid.
+    #[deprecated(
+        note = "inputs are proportional by default; drop the call, or use `monospace` for the cell grid"
+    )]
     pub fn proportional(self) -> Self {
         Self {
             proportional: true,
@@ -1111,7 +1135,7 @@ pub fn progress(fraction: Option<f32>) -> Progress {
     Progress { fraction }
 }
 
-/// A framed one-line text input holding `text`.
+/// A framed one-line text input holding `text`, in the proportional font.
 pub fn text_field<'a, A>(text: &'a str) -> TextField<'a, A> {
     TextField {
         masked: false,
@@ -1119,19 +1143,20 @@ pub fn text_field<'a, A>(text: &'a str) -> TextField<'a, A> {
         on_change: None,
         on_submit: None,
         placeholder: "",
-        proportional: false,
+        proportional: true,
         text,
     }
 }
 
 /// A framed text input of several lines holding `text`, at `version`: a
 /// number the app changes whenever it changes the text, so a rebuild
-/// compares the number rather than the whole text.
+/// compares the number rather than the whole text. Its text is in the
+/// proportional font.
 pub fn text_area<'a, A>(text: &'a str, version: u64) -> TextArea<'a, A> {
     TextArea {
         on_change: None,
         placeholder: "",
-        proportional: false,
+        proportional: true,
         rows: None,
         text,
         version,
@@ -1180,8 +1205,8 @@ mod tests {
         clicks: usize,
         /// The keys no element took.
         keys: Vec<Key>,
-        /// Whether the field is in the proportional font.
-        proportional: bool,
+        /// Whether the field is on the monospace cell grid.
+        monospace: bool,
         /// The field's text.
         query: String,
         /// The queries submitted.
@@ -1199,8 +1224,8 @@ mod tests {
                 true => field.on_cancel(|app: &mut Self| app.cancelled += 1),
                 false => field,
             };
-            let field = match self.proportional {
-                true => field.proportional(),
+            let field = match self.monospace {
+                true => field.monospace(),
                 false => field,
             };
             column([
@@ -1227,14 +1252,14 @@ mod tests {
     }
 
     /// A window showing a finder whose field takes Esc when `cancels` and
-    /// is in the proportional font when `proportional`.
-    fn finder_window(cancels: bool, proportional: bool) -> TreeWindow<Finder> {
+    /// is on the monospace cell grid when `monospace`.
+    fn finder_window(cancels: bool, monospace: bool) -> TreeWindow<Finder> {
         let finder = Finder {
             cancels,
             cancelled: 0,
             clicks: 0,
             keys: Vec::new(),
-            proportional,
+            monospace,
             query: String::new(),
             submitted: Vec::new(),
             theme: Theme::dark(),
@@ -1266,12 +1291,12 @@ mod tests {
     }
 
     #[test]
-    fn test_a_proportional_field_sets_narrow_letters_closer_than_the_grid() {
-        let caret_after_narrow_letters = |proportional| {
-            let mut window = finder_window(false, proportional);
+    fn test_a_field_sets_narrow_letters_closer_than_a_monospace_one() {
+        let caret_after_narrow_letters = |monospace| {
+            let mut window = finder_window(false, monospace);
             window.type_text("iiiiiiii");
             window.ime_area().expect("the caret").x
         };
-        assert!(caret_after_narrow_letters(true) < caret_after_narrow_letters(false));
+        assert!(caret_after_narrow_letters(false) < caret_after_narrow_letters(true));
     }
 }

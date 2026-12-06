@@ -596,7 +596,7 @@ impl Control for DialogBox {
             return;
         }
         self.field = props.field.map(|(text, placeholder)| {
-            let mut field = text_field::TextField::new();
+            let mut field = text_field::TextField::new().with_proportional_font();
             field.sync(TextFieldProps {
                 label: Some(props.title),
                 placeholder,
