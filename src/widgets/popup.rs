@@ -7,6 +7,7 @@
 
 use super::super::app::frame::Frame;
 use super::super::base::box_style::BoxStyle;
+use super::super::base::color::Rgb;
 use super::super::base::geometry::Rect;
 use super::super::base::theme::{LabelFont, POPUP_TITLE_INSET_X, Shape, Theme};
 use super::super::render::font::CellMetrics;
@@ -259,22 +260,26 @@ pub fn fill_popup_header(frame: &mut Frame, theme: &Theme, strip: Rect) {
         return;
     }
     let fill = theme.raised.mix(theme.border, HEADER_BORDER_SHARE);
+    fill_header_strip(frame, theme, strip, fill);
+}
+
+/// Fills `strip` with `fill`, rounding its top corners to the box's inner
+/// corner radius while keeping its bottom edge square.
+pub(crate) fn fill_header_strip(frame: &mut Frame, theme: &Theme, strip: Rect, fill: Rgb) {
     let scale_factor = frame.scale_factor();
     // The box's corners inside its border, which the strip's top follows.
     let radius = (f32::from(theme.shape.corner_radius) * scale_factor as f32).round()
         - theme.shape.border(scale_factor);
     match radius > 0.0 {
         true => {
-            // Rounded at all four corners a radius taller, then the raised
-            // body painted back over its rounded bottom.
+            // Rounded at all four corners a radius taller, clipped to the strip
+            // so the bottom stays square without overpainting what lies under it.
             let rounded = Rect::new(strip.x, strip.y, strip.width, strip.height + radius);
             let style = BoxStyle {
                 corner_radius: radius,
                 ..theme.shape.highlight(fill, scale_factor)
             };
-            frame.draw_box(rounded, &style);
-            let under = Rect::new(strip.x, strip.y + strip.height, strip.width, radius);
-            frame.fill_rect(under, theme.raised);
+            frame.clipped(strip, |frame| frame.draw_box(rounded, &style));
         }
         false => frame.fill_rect(strip, fill),
     }
@@ -288,7 +293,7 @@ pub fn fill_popup_header(frame: &mut Frame, theme: &Theme, strip: Rect) {
 mod tests {
     use super::*;
     use crate::app::offscreen;
-    use crate::base::color::{Rgb, Rgba};
+    use crate::base::color::Rgba;
     use crate::base::geometry::Point;
 
     const WINDOW: Rect = Rect::new(0.0, 0.0, 800.0, 600.0);

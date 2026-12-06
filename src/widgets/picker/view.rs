@@ -1010,6 +1010,7 @@ impl<O, P> Picker<O, P> {
             close_lit: self.hovered_close,
             count: Some(StyledText::plain(view.count(&theme.strings), QUIET_COLOR)),
             count_line: units.label_line,
+            fill: None,
             // A boxed query under an unfilled heading sets it off with its
             // own border; a prompt line, or a filled heading, takes the line.
             line: self.query_style == QueryStyle::Prompt || theme.filled_headers,

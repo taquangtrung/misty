@@ -16,6 +16,7 @@ use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::Widget;
+use super::super::base::color::Rgb;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::look::{Interaction, Role};
 use super::super::base::styled::{Span, StyledText, TextColor, TextSize};
@@ -27,7 +28,9 @@ use super::super::render::icon::{Icon, logical};
 use super::super::render::paragraph::Paragraph;
 use super::close_button::{CloseButton, CloseButtonResponse};
 use super::label::draw_styled_label;
-use super::popup::{Popup, PopupSide, fill_popup_header, popup_close_rect, popup_title_inset};
+use super::popup::{
+    Popup, PopupSide, fill_header_strip, fill_popup_header, popup_close_rect, popup_title_inset,
+};
 
 // ========================================================================
 // Constants
@@ -136,6 +139,8 @@ pub struct FrameHeader<'a> {
     pub count: Option<StyledText>,
     /// How tall a line of the count is, in the label font.
     pub count_line: f32,
+    /// Optional fill for the header strip, overriding the theme's default.
+    pub fill: Option<Rgb>,
     /// Whether a line sets the header off from the content under it.
     pub line: bool,
     /// How far in from the strip's ends the title and count stand.
@@ -278,6 +283,7 @@ impl<'a> FrameHeader<'a> {
             close_lit: false,
             count: None,
             count_line: MeasureCx::new(frame, theme).label_line,
+            fill: None,
             line: true,
             pad: popup_title_inset(frame, theme),
             right: None,
@@ -342,6 +348,7 @@ impl Widget for FrameHeaderBar {
             close_lit: false,
             count: None,
             count_line: 0.0,
+            fill: None,
             line: self.line,
             pad: popup_title_inset(frame, theme),
             right: close.map(|close| close.x),
@@ -425,7 +432,10 @@ pub fn draw_frame_header(
     let strip = parts.strip;
     let scale_factor = frame.scale_factor();
     let line = logical(HEADER_LINE, scale_factor);
-    fill_popup_header(frame, theme, strip);
+    match header.fill {
+        Some(fill) => fill_header_strip(frame, theme, strip, fill),
+        None => fill_popup_header(frame, theme, strip),
+    }
     if header.line {
         frame.fill_rect(
             Rect::new(strip.x, strip.y + strip.height - line, strip.width, line),
@@ -488,6 +498,7 @@ pub fn draw_frame_header(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::offscreen;
 
     const AREA: Rect = Rect {
         height: 600.0,
@@ -626,5 +637,38 @@ mod tests {
         assert_eq!(menu.bound(AREA), None);
         let placed = PopupFrame::default().parts(parts.popup, &shape, 1.0, 32.0);
         assert!(placed.close.is_some() && placed.grip.is_some());
+    }
+
+    #[test]
+    fn test_a_custom_header_fill_paints_behind_close_without_overpainting_the_body() {
+        let theme = Theme {
+            filled_headers: false,
+            shape: Shape::MODERN,
+            ..Theme::dark()
+        };
+        let popup = Rect::new(20.0, 10.0, 200.0, 120.0);
+        let mut parts = FrameParts::default();
+        let Some(snapshot) = offscreen::render(240, 150, |frame| {
+            let style = theme
+                .shape
+                .floating_box(theme.background, theme.border, 1.0);
+            frame.draw_box(popup, &style);
+            let height = frame_header_height(&MeasureCx::new(frame, &theme));
+            parts = PopupFrame::default().parts(popup, &theme.shape, 1.0, height);
+            let title = Paragraph::new();
+            let mut header = FrameHeader::new(frame, &theme, &title);
+            header.fill = Some(theme.surface);
+            frame.overlay(|frame| draw_frame_header(frame, &theme, &parts, &header));
+        }) else {
+            return;
+        };
+        let close = parts.close.expect("placed popup closes");
+        snapshot.assert_pixel(close.x + 1.0, close.y + 1.0, theme.surface, "behind close");
+        snapshot.assert_pixel(
+            parts.strip.x + 10.0,
+            parts.strip.y + parts.strip.height + 2.0,
+            theme.background,
+            "body below header stays untouched",
+        );
     }
 }
