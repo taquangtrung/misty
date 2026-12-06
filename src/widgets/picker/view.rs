@@ -1141,8 +1141,10 @@ impl<O, P> Picker<O, P> {
                     false => logical(SECTION_TOP_GAP, scale_factor),
                 };
                 let label_y = top + gap + units.row_pad;
-                let heading =
-                    StyledText::from(Span::new(name, LABEL_COLOR).emphasized(theme.emphasis));
+                // In capitals, so it never reads as one of the rows under it.
+                let heading = StyledText::from(
+                    Span::new(name.to_uppercase(), LABEL_COLOR).emphasized(theme.emphasis),
+                );
                 let line = Rect::new(
                     rows.x + side,
                     label_y,
