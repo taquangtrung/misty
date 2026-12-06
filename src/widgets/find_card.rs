@@ -9,8 +9,11 @@
 //! font, scrolled so the caret stays in the well. It takes the pointer
 //! only to keep a click on it from reaching what is under it.
 
+use accesskit::{Node, Role};
+
 use super::super::app::context::EventCx;
 use super::super::app::control::MeasureCx;
+use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::box_style::BoxStyle;
@@ -113,6 +116,23 @@ impl FindCard {
     /// Where the card was drawn last, or `None` before it was.
     pub fn rect(&self) -> Option<Rect> {
         self.drawn
+    }
+
+    /// Describes the card as last drawn to screen readers as `id`: a search
+    /// box named by its label and the count, holding the query. Nothing
+    /// before the first frame.
+    pub fn access(&self, frame: &mut Frame, id: FocusId) {
+        let Some(rect) = self.drawn else {
+            return;
+        };
+        let mut node = Node::new(Role::SearchInput);
+        let label = match &self.count {
+            Some(count) => format!("{} {count}", self.label),
+            None => self.label.clone(),
+        };
+        node.set_label(label);
+        node.set_value(self.query.as_str());
+        frame.access(id, rect, node);
     }
 
     /// Whether `point` is on the card as last drawn.
@@ -302,5 +322,13 @@ mod tests {
             Point::new(5.0, 500.0),
         ));
         assert_eq!(window.feed(&mut card, &off), FindCardResponse::Ignored);
+    }
+
+    #[test]
+    fn test_screen_readers_hear_a_search_box_holding_the_query() {
+        let (card, mut frame) = drawn("needle");
+        card.access(&mut frame, FocusId::new("find"));
+        let text = crate::testing::ui_text(&frame, "t");
+        assert!(text.contains("needle"), "{text}");
     }
 }

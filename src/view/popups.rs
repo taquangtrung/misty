@@ -1156,16 +1156,21 @@ impl<A: 'static> Spec<A> for KeyHint<'_, A> {
         }
     }
 
-    /// Nothing: the hints describe nothing to screen readers yet.
-    fn describe(&self, _widget: &KeyHintBox, _frame: &mut Frame, _id: FocusId) {}
+    /// The hints, while they show, as a dialog of their keys.
+    fn describe(&self, widget: &KeyHintBox, frame: &mut Frame, id: FocusId) {
+        widget.popup.access(frame, id);
+    }
 
     fn act(
         &self,
-        _widget: &mut KeyHintBox,
-        _id: FocusId,
-        _action: AccessAction,
+        widget: &mut KeyHintBox,
+        id: FocusId,
+        action: AccessAction,
     ) -> Option<KeyHintResponse> {
-        None
+        match widget.popup.access_action(id, action) {
+            KeyHintResponse::Ignored => None,
+            response => Some(response),
+        }
     }
 
     fn is_focusable(&self) -> bool {

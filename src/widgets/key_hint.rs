@@ -32,7 +32,9 @@
 
 use std::time::{Duration, Instant};
 
+use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
+use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::clock;
@@ -165,6 +167,28 @@ impl KeyHint {
     /// Hides the popup and forgets the prefix; whether it was showing.
     pub fn reset(&mut self) -> bool {
         self.set_pending(&[], Vec::new())
+    }
+
+    /// Describes the popup to screen readers as `id`, while it shows, as
+    /// [`PagedPopup::access`] does.
+    pub fn access(&self, frame: &mut Frame, id: FocusId) {
+        if self.shown {
+            self.popup.access(frame, id);
+        }
+    }
+
+    /// Does what a screen reader's `action` on the popup described as `id`
+    /// asks: a click on an entry is [`KeyHintResponse::Activated`].
+    pub fn access_action(&mut self, id: FocusId, action: AccessAction) -> KeyHintResponse {
+        if !self.shown {
+            return KeyHintResponse::Ignored;
+        }
+        match self.popup.access_action(id, action) {
+            PagedPopupResponse::Activated(index) => KeyHintResponse::Activated(index),
+            PagedPopupResponse::Closed => KeyHintResponse::Closed,
+            PagedPopupResponse::Handled => KeyHintResponse::Handled,
+            _ => KeyHintResponse::Ignored,
+        }
     }
 
     /// Whether the popup is showing.

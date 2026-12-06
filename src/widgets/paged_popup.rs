@@ -16,14 +16,18 @@
 //! box answers [`PagedPopupResponse::Closed`]. Keys other than the page
 //! keys are left to the app, which decides what closes the popup.
 
+use accesskit::{Action, Node, Role as AccessRole};
+
+use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
 use super::super::app::control::MeasureCx;
+use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{KeyCode, Mods};
 use super::super::base::look::{Interaction, Role};
-use super::super::base::strings;
+use super::super::base::strings::{self, Strings};
 use super::super::base::styled::{StyledText, TextColor};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton, WheelDelta};
@@ -73,6 +77,12 @@ const CHEVRON_STROKE: f32 = 1.0;
 /// The thickness of the line over the footer, in logical pixels.
 const FOOTER_LINE: f32 = 1.0;
 
+/// The children screen readers know the close button and the page buttons
+/// as, past every entry's (an entry's is its index among all the entries).
+const CLOSE_NODE: u64 = 1 << 32;
+const NEXT_NODE: u64 = CLOSE_NODE + 1;
+const PREVIOUS_NODE: u64 = CLOSE_NODE + 2;
+
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -93,6 +103,9 @@ pub struct PagedPopup {
     page: usize,
     /// How many entries a page held when it was last drawn; 0 before.
     per_page: usize,
+    /// The theme's words, as the last frame was drawn in, for screen
+    /// readers.
+    strings: Strings,
     /// The header's title.
     title: String,
     /// Its shares of the window across and down, or `None` for a picker's
@@ -241,6 +254,72 @@ impl PagedPopup {
     pub(crate) fn drawn(&self) -> Option<(Rect, Vec<(usize, Rect)>)> {
         let drawn = self.drawn.as_ref()?;
         Some((drawn.rect, drawn.entries.clone()))
+    }
+
+    /// Describes the popup as last drawn to screen readers as `id`: a
+    /// dialog named by its title, holding the page's entries (each its
+    /// index among all the entries, a child of `id`), each read as its key
+    /// and title and clickable, then its close and page buttons. Nothing
+    /// before the first frame.
+    pub fn access(&self, frame: &mut Frame, id: FocusId) {
+        let Some(drawn) = &self.drawn else {
+            return;
+        };
+        let mut dialog = Node::new(AccessRole::Dialog);
+        dialog.set_label(self.title.as_str());
+        frame.enter_access(id, drawn.rect, dialog);
+        for (index, rect) in &drawn.entries {
+            let entry = &self.entries[*index];
+            let mut node = Node::new(AccessRole::ListItem);
+            node.set_label(format!("{} {}", entry.lead, entry.title));
+            if let Some(checked) = entry.checked {
+                node.set_toggled(checked.into());
+            }
+            node.add_action(Action::Click);
+            frame.access(id.child(*index as u64), *rect, node);
+        }
+        let buttons = [
+            (drawn.close, CLOSE_NODE, &self.strings.close),
+            (drawn.previous, PREVIOUS_NODE, &self.strings.previous_page),
+            (drawn.next, NEXT_NODE, &self.strings.next_page),
+        ];
+        for (rect, child, label) in buttons {
+            if let Some(rect) = rect {
+                let mut node = Node::new(AccessRole::Button);
+                node.set_label(label.as_ref());
+                node.add_action(Action::Click);
+                frame.access(id.child(child), rect, node);
+            }
+        }
+        frame.leave_access();
+    }
+
+    /// Does what a screen reader's `action` on the popup described as `id`
+    /// asks: a click on an entry, the close button, or a page button, as a
+    /// pointer's would. Ignored for other actions and nodes.
+    pub fn access_action(&mut self, id: FocusId, action: AccessAction) -> PagedPopupResponse {
+        let AccessAction::Click(target) = action else {
+            return PagedPopupResponse::Ignored;
+        };
+        if target == id.child(CLOSE_NODE) {
+            return PagedPopupResponse::Closed;
+        }
+        if target == id.child(NEXT_NODE) {
+            self.next_page();
+            return PagedPopupResponse::Handled;
+        }
+        if target == id.child(PREVIOUS_NODE) {
+            self.previous_page();
+            return PagedPopupResponse::Handled;
+        }
+        let shown = self.drawn.iter().flat_map(|drawn| &drawn.entries);
+        match shown
+            .map(|(index, _)| *index)
+            .find(|index| id.child(*index as u64) == target)
+        {
+            Some(index) => PagedPopupResponse::Activated(index),
+            None => PagedPopupResponse::Ignored,
+        }
     }
 
     /// The part of the popup at `point`, as last drawn.
@@ -444,6 +523,9 @@ impl Widget for PagedPopup {
     /// Draws the popup in `area`, the window, over a dimmed backdrop: the
     /// header, the page shown, and the footer.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
+        if self.strings != theme.strings {
+            self.strings = theme.strings.clone();
+        }
         let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
         let cx = MeasureCx::new(frame, theme);
@@ -719,5 +801,30 @@ mod tests {
         assert_eq!(popup.page(), 1, "the same entries keep the page");
         popup.set_entries("Keys", vec![PagedEntry::new("a", "A")]);
         assert_eq!(popup.page(), 0);
+    }
+
+    #[test]
+    fn test_screen_readers_hear_the_page_s_entries_and_click_through_them() {
+        let (mut popup, mut frame) = drawn(200);
+        let id = FocusId::new("keys");
+        popup.access(&mut frame, id);
+        let text = crate::testing::ui_text(&frame, "t");
+        assert!(
+            text.contains("Keys") && text.contains("k1 Command 1"),
+            "{text}"
+        );
+        assert!(text.contains("Next Page"), "{text}");
+        assert!(!text.contains("Command 199"), "a later page is not read");
+        let next = AccessAction::Click(id.child(NEXT_NODE));
+        assert_eq!(popup.access_action(id, next), PagedPopupResponse::Handled);
+        assert_eq!(popup.page(), 1);
+        let entry = popup.drawn.as_ref().expect("drawn").entries[0].0;
+        let click = AccessAction::Click(id.child(entry as u64));
+        assert_eq!(
+            popup.access_action(id, click),
+            PagedPopupResponse::Activated(entry)
+        );
+        let close = AccessAction::Click(id.child(CLOSE_NODE));
+        assert_eq!(popup.access_action(id, close), PagedPopupResponse::Closed);
     }
 }
