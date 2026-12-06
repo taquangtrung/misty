@@ -211,7 +211,7 @@ impl Strings {
             prev_tab: Cow::Borrowed("Previous Tab"),
             repeated: Cow::Borrowed("{0} ({1}x)"),
             restore: Cow::Borrowed("Restore"),
-            settings_filter_placeholder: Cow::Borrowed("/ to filter"),
+            settings_filter_placeholder: Cow::Borrowed("Filter settings"),
             settings_names_hint: Cow::Borrowed("Also takes: {0}"),
             settings_off: Cow::Borrowed("Off"),
             settings_on: Cow::Borrowed("On"),

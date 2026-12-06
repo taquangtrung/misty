@@ -45,6 +45,7 @@ pub(super) mod line;
 
 use std::iter;
 use std::ops::Range;
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use accesskit::{Node, Role, TextPosition, TextSelection};
@@ -71,9 +72,10 @@ use super::super::input::click::is_double_click;
 use super::super::input::event::{ImeInput, Input, PointerButton};
 use super::super::platform::clipboard::{ClipboardKind, HAS_PRIMARY_SELECTION, SystemClipboard};
 use super::super::render::font::CellMetrics;
-use super::super::render::icon::logical;
+use super::super::render::icon::{Icon, logical};
+use super::super::render::image::Svg;
 use super::super::render::paragraph::{Paragraph, ParagraphLayout};
-use super::label::{fit_proportional, styled_paragraph};
+use super::label::{draw_label, fit_proportional, label_width, styled_paragraph};
 use crate::base::cursor::CursorIcon;
 
 use line::{Edit, LineEdit};
@@ -110,6 +112,22 @@ pub(super) const PLACEHOLDER_COLOR: TextColor = TextColor::Token(ThemeToken::Mut
 /// a window shows, so it never wraps.
 pub(super) const UNWRAPPED_WIDTH: f32 = 1.0e6;
 
+/// The magnifying glass a search field shows at its left, drawn in the
+/// theme's muted color.
+const SEARCH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="4.5" fill="none" stroke="black" stroke-width="1.5"/><path d="M10 10l4 4" stroke="black" stroke-width="1.5" stroke-linecap="round"/></svg>"#;
+
+/// The search icon's and the clear button's share of a row's height.
+const ICON_SHARE: f32 = 0.8;
+
+/// The clear button's cross and the thickness of its strokes, in logical
+/// pixels.
+const CLEAR_CROSS: f32 = 8.0;
+const CLEAR_STROKE: f32 = 1.0;
+
+/// The blank cells between the search icon, the clear button, or the hint
+/// and the text.
+const ADORNMENT_GAP_CELLS: f32 = 0.5;
+
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -128,6 +146,9 @@ pub struct TextField {
     focused: bool,
     /// Whether the field draws its own background and border.
     framed: bool,
+    /// What it shows at its right end while empty and without the
+    /// keyboard, such as the key that reaches it.
+    hint: String,
     /// The name screen readers give it, if any.
     label: Option<String>,
     /// Where the field was drawn last, or `None` before the first frame.
@@ -154,6 +175,9 @@ pub struct TextField {
     /// How far the text is scrolled out of sight to the left, in pixels,
     /// in the proportional font.
     scroll_x: f32,
+    /// Whether it is a search field: a magnifying glass at its left, and a
+    /// button clearing the text at its right while there is any.
+    search: bool,
 }
 
 /// What became of a key or event offered to a [`TextField`].
@@ -197,6 +221,8 @@ struct FieldLayout {
     area: Rect,
     /// The caret's cell.
     caret: Rect,
+    /// The button clearing a search field's text, while it shows.
+    clear: Option<Rect>,
     /// Where each glyph of the text landed, in the proportional font;
     /// `None` on the cell grid or while the placeholder shows.
     glyphs: Option<ShownLine>,
@@ -266,6 +292,32 @@ impl TextField {
         Self {
             framed: true,
             ..self
+        }
+    }
+
+    /// This field as a search box: a magnifying glass at its left, and at
+    /// its right, while it holds text, a button that clears it, reported
+    /// as [`TextFieldResponse::Changed`].
+    pub fn with_search(self) -> Self {
+        Self {
+            search: true,
+            ..self
+        }
+    }
+
+    /// This field showing `hint` at its right end, muted, while it is
+    /// empty and without the keyboard: the key that reaches it, say.
+    pub fn with_hint(self, hint: impl Into<String>) -> Self {
+        Self {
+            hint: hint.into(),
+            ..self
+        }
+    }
+
+    /// Shows `hint` as [`TextField::with_hint`] does from the next draw on.
+    pub fn set_hint(&mut self, hint: &str) {
+        if self.hint != hint {
+            hint.clone_into(&mut self.hint);
         }
     }
 
@@ -461,6 +513,10 @@ impl TextField {
             Input::PointerButton(button) => {
                 self.pointer = Some(button.position);
                 match (button.button, button.pressed) {
+                    (PointerButton::Left, true) if self.over_clear(button.position) => {
+                        self.set_text("");
+                        TextFieldResponse::Changed
+                    }
                     (PointerButton::Left, true) => match self.pointer_point() {
                         Some(point) => {
                             let shift = button.mods.contains(Mods::SHIFT);
@@ -490,10 +546,18 @@ impl TextField {
                 }
             }
             Input::PointerLeft => {
+                if self.pointer.is_some_and(|point| self.over_clear(point)) {
+                    cx.request_redraw();
+                }
                 self.hover(None);
                 TextFieldResponse::Ignored
             }
             Input::PointerMoved(point) => {
+                // The clear button lights under the pointer.
+                let was = self.pointer.is_some_and(|point| self.over_clear(point));
+                if was != self.over_clear(*point) {
+                    cx.request_redraw();
+                }
                 self.hover(Some(*point));
                 self.drag_to(*point)
             }
@@ -545,6 +609,14 @@ impl TextField {
     /// Follows the pointer to `pointer` (`None` outside the window).
     fn hover(&mut self, pointer: Option<Point>) {
         self.pointer = pointer;
+    }
+
+    /// Whether `point` is on the clear button as last drawn.
+    fn over_clear(&self, point: Point) -> bool {
+        self.layout
+            .as_ref()
+            .and_then(|layout| layout.clear)
+            .is_some_and(|clear| clear.contains(point))
     }
 
     /// Where the pointer is over the field as last drawn, or `None` when
@@ -690,6 +762,57 @@ impl TextField {
             frame.draw_text(&line, Point::new(left, room.y), room, theme);
         }
         Rect::new(cell_x(shown_caret), room.y, metrics.width, metrics.height)
+    }
+
+    /// Draws a search field's magnifying glass at the left of `room` and
+    /// its clear button at the right while it holds text, or the hint at
+    /// the right while it is empty and unfocused, and returns the room left
+    /// for the text and where the clear button went.
+    fn draw_adornments(
+        &self,
+        frame: &mut Frame,
+        room: Rect,
+        theme: &Theme,
+    ) -> (Rect, Option<Rect>) {
+        let metrics = frame.cell_metrics();
+        let gap = (ADORNMENT_GAP_CELLS * metrics.width).round();
+        let side = (room.height * ICON_SHARE).round();
+        let top = (room.y + (room.height - side) / 2.0).round();
+        let mut room = room;
+        if self.search {
+            if let Some(icon) = search_icon() {
+                frame.draw_icon(icon, Rect::new(room.x, top, side, side), theme.muted);
+            }
+            room.x += side + gap;
+            room.width = (room.width - side - gap).max(0.0);
+        }
+        let empty = self.line.text().is_empty() && self.preedit.is_none();
+        if self.search && !empty {
+            let square = Rect::new(room.x + room.width - side, top, side, side);
+            let scale_factor = frame.scale_factor();
+            let lit = self.pointer.is_some_and(|point| square.contains(point));
+            if lit {
+                frame.draw_box(square, &theme.shape.highlight(theme.hover, scale_factor));
+            }
+            let color = match lit {
+                true => theme.foreground,
+                false => theme.muted,
+            };
+            for stroke in Icon::Close.strokes(square, CLEAR_CROSS, CLEAR_STROKE, scale_factor) {
+                frame.fill_rect_over_text(stroke, color);
+            }
+            room.width = (room.width - side - gap).max(0.0);
+            return (room, Some(square));
+        }
+        if empty && !self.focused && !self.hint.is_empty() {
+            let width = label_width(frame, theme, &self.hint).ceil();
+            if width + gap < room.width {
+                let at = Point::new(room.x + room.width - width, room.y);
+                draw_label(frame, theme, &self.hint, at, theme.muted);
+                room.width -= width + gap;
+            }
+        }
+        (room, None)
     }
 
     /// Draws the text (or the placeholder), a composition, and the
@@ -843,6 +966,9 @@ impl Widget for TextField {
     /// held, selecting.
     fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
         let area = self.layout.as_ref()?.area;
+        if !self.dragging && self.over_clear(point) {
+            return Some(CursorIcon::Default);
+        }
         (self.dragging || area.contains(point)).then_some(CursorIcon::Text)
     }
 
@@ -893,6 +1019,7 @@ impl Widget for TextField {
         };
         let y = (room.y + (room.height - metrics.height) / 2.0).round();
         let room = Rect::new(room.x, y, room.width, metrics.height);
+        let (room, clear) = self.draw_adornments(frame, room, theme);
         let (caret_area, glyphs) = match self.monospace {
             true => (self.draw_cells(frame, room, theme), None),
             false => self.draw_proportional(frame, room, theme),
@@ -900,6 +1027,7 @@ impl Widget for TextField {
         self.layout = Some(FieldLayout {
             area,
             caret: caret_area,
+            clear,
             glyphs,
             metrics,
             scale_factor,
@@ -1308,6 +1436,13 @@ pub(super) fn scroll_x_to_caret(
     scroll.max(0.0)
 }
 
+/// The search field's magnifying glass, parsed once.
+fn search_icon() -> Option<&'static Svg> {
+    static ICON: OnceLock<Option<Svg>> = OnceLock::new();
+    ICON.get_or_init(|| Svg::parse(SEARCH_ICON.as_bytes()).ok())
+        .as_ref()
+}
+
 // ========================================================================
 // Tests
 // ========================================================================
@@ -1333,6 +1468,7 @@ mod tests {
         field.layout = Some(FieldLayout {
             area: room,
             caret: room,
+            clear: None,
             glyphs: None,
             metrics: CellMetrics {
                 baseline: 15.0,
@@ -1965,5 +2101,44 @@ mod tests {
             shown.selection(),
             Some(MASK.len_utf8()..3 * MASK.len_utf8())
         );
+    }
+
+    #[test]
+    fn test_a_search_field_s_clear_button_empties_it_and_goes_once_it_is_empty() {
+        let mut window = TestWindow::keyboard_first(400, 60);
+        let mut field = TextField::with_text("agent").with_search();
+        draw_in(&mut field, &window, 400.0);
+        let clear = field.layout.as_ref().and_then(|layout| layout.clear);
+        let clear = clear.expect("a clear button while it holds text");
+        let center = Point::new(clear.x + clear.width / 2.0, clear.y + clear.height / 2.0);
+        let text_at = Point::new(clear.x - clear.width, center.y);
+        let press_at = |point| Input::PointerButton(ButtonInput::press(PointerButton::Left, point));
+        window.feed(&mut field, &press_at(text_at));
+        let release = ButtonInput::release(PointerButton::Left, text_at);
+        window.feed(&mut field, &Input::PointerButton(release));
+        assert_eq!(field.text(), "agent", "a press on the text keeps it");
+        window.feed(&mut field, &Input::PointerMoved(center));
+        assert_eq!(field.cursor_at(center), Some(CursorIcon::Default));
+        let response = window.feed(&mut field, &press_at(center));
+        assert_eq!((response, field.text()), (TextFieldResponse::Changed, ""));
+        draw_in(&mut field, &window, 400.0);
+        let clear = field.layout.as_ref().and_then(|layout| layout.clear);
+        assert_eq!(clear, None, "nothing to clear");
+    }
+
+    #[test]
+    fn test_a_hint_shows_only_while_the_field_is_empty_and_unfocused() {
+        let window = TestWindow::keyboard_first(400, 60);
+        let shows_hint = |field: &mut TextField| {
+            let frame = draw_in(field, &window, 400.0);
+            drawn_text(&frame).iter().any(|text| text == "/")
+        };
+        let mut field = TextField::new().with_placeholder("Filter").with_hint("/");
+        assert!(shows_hint(&mut field), "empty and unfocused");
+        field.set_focused(true);
+        assert!(!shows_hint(&mut field), "focused");
+        field.set_focused(false);
+        field.set_text("x");
+        assert!(!shows_hint(&mut field), "holding text");
     }
 }

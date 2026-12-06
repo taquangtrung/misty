@@ -358,6 +358,12 @@ impl FocusTree {
         true
     }
 
+    /// Takes the keyboard from whatever has it, so no widget does.
+    pub fn blur(&mut self) {
+        self.focused = None;
+        self.ring_visible = false;
+    }
+
     /// Moves the focus `delta` stops along the tab order of the innermost
     /// trap, or of the whole window when none is open, wrapping. The ring
     /// shows.

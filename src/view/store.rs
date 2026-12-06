@@ -1519,6 +1519,13 @@ impl Store {
         self.pending_focus = Some(name);
     }
 
+    /// Takes the keyboard from every element, dropping a focus asked for
+    /// and not yet given.
+    pub(crate) fn blur(&mut self) {
+        self.pending_focus = None;
+        self.focus.blur();
+    }
+
     /// Asks for hint labels over the controls the window next draws, as
     /// [`AppCx::show_hints`] describes.
     pub(crate) fn request_hints(&mut self) {

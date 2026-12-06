@@ -143,6 +143,9 @@ pub struct Progress {
 
 /// A one-line text input as an element. Made by [`text_field`].
 pub struct TextField<'a, A> {
+    /// What it shows at its right end while empty and without the
+    /// keyboard.
+    hint: &'a str,
     /// Whether its text is masked, as a password's.
     masked: bool,
     /// What Esc runs while it has the keyboard, if anything.
@@ -156,6 +159,9 @@ pub struct TextField<'a, A> {
     /// Whether its text is in the proportional font, as it is unless
     /// `monospace` puts it on the cell grid.
     proportional: bool,
+    /// Whether it is a search box: a magnifying glass at its left and a
+    /// button clearing it at its right.
+    search: bool,
     /// Its text.
     text: &'a str,
 }
@@ -786,6 +792,23 @@ impl<'a, A> TextField<'a, A> {
         }
     }
 
+    /// This field showing `hint` at its right end, muted, while it is
+    /// empty and without the keyboard: the key that reaches it, say.
+    pub fn hint(self, hint: &'a str) -> Self {
+        Self { hint, ..self }
+    }
+
+    /// This field as a search box: a magnifying glass at its left, and at
+    /// its right, while it holds text, a button that clears it, running
+    /// [`TextField::on_change`] with the empty text; fixed when the element
+    /// is first built.
+    pub fn search(self) -> Self {
+        Self {
+            search: true,
+            ..self
+        }
+    }
+
     /// This input on the monospace cell grid, each character a cell wide,
     /// as code wants, rather than in the proportional font a field's text is set
     /// in; fixed when the element is first built.
@@ -852,6 +875,9 @@ impl<A: 'static> Spec<A> for TextField<'_, A> {
         if !self.proportional {
             field = field.with_monospace_font();
         }
+        if self.search {
+            field = field.with_search();
+        }
         field.set_masked(self.masked);
         field
     }
@@ -878,6 +904,7 @@ impl<A: 'static> Spec<A> for TextField<'_, A> {
         // Copied in each frame rather than through the props, whose
         // fields apps build as literals.
         widget.set_masked(self.masked);
+        widget.set_hint(self.hint);
         widget.draw(frame, rect, theme);
         rect.into()
     }
@@ -897,6 +924,12 @@ impl<A: 'static> Spec<A> for TextField<'_, A> {
 
     fn caret(&self, widget: &text_field::TextField) -> Option<Rect> {
         widget.cursor_area()
+    }
+
+    /// Its border turns the accent color while it has the keyboard; a
+    /// ring around that would only thicken it.
+    fn draws_focus_ring(&self) -> bool {
+        false
     }
 
     /// Enter with `on_submit`, and Esc with `on_cancel`.
@@ -1028,6 +1061,12 @@ impl<A: 'static> Spec<A> for TextArea<'_, A> {
     fn caret(&self, widget: &text_area::TextArea) -> Option<Rect> {
         widget.cursor_area()
     }
+
+    /// Its border turns the accent color while it has the keyboard, as a
+    /// field's does.
+    fn draws_focus_ring(&self) -> bool {
+        false
+    }
 }
 
 impl<'a, A: 'static> From<TextArea<'a, A>> for Element<'a, A> {
@@ -1138,12 +1177,14 @@ pub fn progress(fraction: Option<f32>) -> Progress {
 /// A framed one-line text input holding `text`, in the proportional font.
 pub fn text_field<'a, A>(text: &'a str) -> TextField<'a, A> {
     TextField {
+        hint: "",
         masked: false,
         on_cancel: None,
         on_change: None,
         on_submit: None,
         placeholder: "",
         proportional: true,
+        search: false,
         text,
     }
 }

@@ -28,14 +28,23 @@ use super::super::base::strings::{self, Strings};
 use super::super::widgets::command::{CommandKeys, CommandRegistry, KeyConflict, KeyScope};
 use super::super::widgets::key_capture::KeyEdit;
 use super::controls::{Callback, button, checkbox, select_owned, stepper, text_field};
-use super::element::Element;
+use super::element::{Element, column};
 use super::fields::{color_field, key_capture, names_field};
-use super::page::{Item, Section, item, page, section, sidebar};
+use super::page::{Item, Section, item, page, section, sidebar, untitled_page};
+use super::props::Space;
 
 mod model;
 
 pub(crate) use model::SettingKind;
 pub use model::{Setting, SettingValue, SettingsSection};
+
+// ========================================================================
+// Constants
+// ========================================================================
+
+/// The room between an app's header and the filter field under it, in
+/// logical pixels.
+const HEADER_GAP_PX: f32 = 6.0;
 
 // ========================================================================
 // Data Structures
@@ -113,6 +122,12 @@ pub struct SettingsPage<'a, A> {
     on_keys: Option<Callback<A, KeyChange>>,
     /// What runs with the filter typed.
     on_filter: Option<Callback<A, String>>,
+    /// What the filter field shows at its right end while empty and
+    /// without the keyboard: the key that reaches it.
+    filter_hint: &'a str,
+    /// What the app puts across the page's top in place of its title, if
+    /// anything.
+    header: Option<Element<'a, A>>,
     /// What runs with each edit of a setting.
     on_change: Option<Callback<A, SettingChange>>,
     /// What runs with the index of the card chosen in the sidebar.
@@ -378,6 +393,46 @@ impl<'a, A: 'static> SettingsPage<'a, A> {
         }
     }
 
+    /// This page's filter field showing `hint` at its right end while it
+    /// is empty and without the keyboard: the key that reaches it.
+    pub fn filter_hint(self, hint: &'a str) -> Self {
+        Self {
+            filter_hint: hint,
+            ..self
+        }
+    }
+
+    /// This page with `header` across its top in place of its title, as
+    /// every page with a header has: where the page is and a summary of
+    /// what it shows. The filter field goes under it.
+    pub fn header(self, header: impl Into<Element<'a, A>>) -> Self {
+        Self {
+            header: Some(header.into()),
+            ..self
+        }
+    }
+
+    /// How many settings (and commands, with the keybindings) the filter
+    /// keeps, and how many there are, for a header's summary.
+    pub fn count(&self) -> (usize, usize) {
+        let settings: usize = self
+            .sections
+            .iter()
+            .map(|section| section.settings.len())
+            .sum();
+        let commands = self
+            .keybindings_card()
+            .map_or(0, |card| card.registry.bindings(KeyScope::All).len());
+        let total = settings + commands;
+        match self.filter.is_empty() {
+            true => (total, total),
+            false => (
+                self.matches().iter().map(|(_, _, found)| found).sum(),
+                total,
+            ),
+        }
+    }
+
     /// This page running `apply` with each edit of a setting.
     pub fn on_change(self, apply: impl Fn(&mut A, SettingChange) + 'static) -> Self {
         Self {
@@ -411,6 +466,17 @@ impl<'a, A: 'static> SettingsPage<'a, A> {
         Self {
             scope_of: Some(Rc::new(scope_of)),
             scopes: Some((names, shown, Rc::new(apply))),
+            ..self
+        }
+    }
+
+    /// This page saying where each setting, by id, stands against the
+    /// scopes its values are kept in, for an app choosing the scope shown
+    /// in its own header rather than in the page's scope tabs
+    /// ([`SettingsPage::scopes`]).
+    pub fn scope_of(self, scope_of: impl Fn(&str) -> SettingScope + 'a) -> Self {
+        Self {
+            scope_of: Some(Rc::new(scope_of)),
             ..self
         }
     }
@@ -500,7 +566,7 @@ impl<'a, A: 'static> SettingsPage<'a, A> {
 }
 
 impl<'a, A: 'static> From<SettingsPage<'a, A>> for Element<'a, A> {
-    fn from(settings: SettingsPage<'a, A>) -> Self {
+    fn from(mut settings: SettingsPage<'a, A>) -> Self {
         let (cards, entries): (Vec<usize>, Vec<Cow<'a, str>>) =
             settings.entries().into_iter().unzip();
         // While filtering, the card shown may be one the filter found
@@ -515,21 +581,36 @@ impl<'a, A: 'static> From<SettingsPage<'a, A>> for Element<'a, A> {
                 apply(app, *at);
             }
         };
-        let mut shown = page(settings.title).sidebar(sidebar(entries, lit, choose));
+        let header = settings.header.take();
+        let shown = match header {
+            Some(_) => untitled_page(),
+            None => page(settings.title),
+        };
+        let mut shown = shown.sidebar(sidebar(entries, lit, choose));
         if let Some((names, scope, apply)) = &settings.scopes {
             let apply = Rc::clone(apply);
             shown = shown.scopes(names.iter().map(String::as_str), *scope, move |app, at| {
                 apply(app, at);
             });
         }
-        if let Some(apply) = &settings.on_filter {
+        let field = settings.on_filter.as_ref().map(|apply| {
             let apply = Rc::clone(apply);
             let field = text_field(settings.filter)
+                .search()
                 .placeholder(&settings.strings.settings_filter_placeholder)
+                .hint(settings.filter_hint)
                 .on_change(move |app, filter| apply(app, filter));
-            // Across the page, as wide as the content it filters.
-            shown = shown.header(Element::from(field).id(SettingsPage::<A>::FILTER_ID));
-        }
+            Element::from(field).id(SettingsPage::<A>::FILTER_ID)
+        });
+        // Across the page, as wide as the content it filters, under the
+        // app's header.
+        shown = match (header, field) {
+            (Some(header), Some(field)) => {
+                shown.header(column([header, field]).gap(Space::Px(HEADER_GAP_PX)))
+            }
+            (Some(only), None) | (None, Some(only)) => shown.header(only),
+            (None, None) => shown,
+        };
         shown
             .scrolling(super::element::column(settings.cards()))
             .into()
@@ -627,6 +708,8 @@ pub fn settings_page<'a, A>(
 ) -> SettingsPage<'a, A> {
     SettingsPage {
         filter: "",
+        filter_hint: "",
+        header: None,
         keybindings: None,
         on_change: None,
         on_filter: None,
@@ -743,7 +826,7 @@ mod tests {
     use super::*;
     use crate::base::theme::Theme;
     use crate::testing::TreeWindow;
-    use crate::view::element::column;
+    use crate::view::element::{column, text};
     use crate::widgets::command::Command;
     use crate::{App, WindowId};
 
@@ -859,6 +942,62 @@ mod tests {
             "{shown}"
         );
         assert!(shown.contains("Workspace"), "the scopes as tabs: {shown}");
+    }
+
+    /// An app showing a page under a header of its own, its scope chosen
+    /// there.
+    struct Headed {
+        filter: String,
+        sections: Vec<SettingsSection>,
+        theme: Theme,
+    }
+
+    impl App for Headed {
+        fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            let page = settings_page("Settings", &self.sections, &self.theme.strings)
+                .filter(&self.filter, |app: &mut Self, filter| app.filter = filter)
+                .filter_hint("/")
+                .scope_of(|_| SettingScope::OwnValue);
+            let (found, total) = page.count();
+            page.header(text(format!("Preferences {found} of {total}")))
+                .into()
+        }
+
+        fn theme(&self) -> &Theme {
+            &self.theme
+        }
+    }
+
+    #[test]
+    fn test_a_page_under_the_app_s_header_drops_its_title_and_counts_what_the_filter_keeps() {
+        let app = Headed {
+            filter: String::new(),
+            sections: vec![
+                SettingsSection::new("Editor").with(Setting::toggle("wrap", "Wrap lines", true)),
+                SettingsSection::new("Window").with(Setting::toggle("dim", "Dim panes", false)),
+            ],
+            theme: Theme::dark(),
+        };
+        let mut window = TreeWindow::new(app, "t", 800, 400);
+        let shown = window.drawn_text();
+        assert!(
+            !shown.iter().any(|text| text == "Settings"),
+            "no title: {shown:?}"
+        );
+        assert!(
+            shown.iter().any(|text| text == "Preferences 2 of 2"),
+            "{shown:?}"
+        );
+        assert!(
+            shown.iter().any(|text| text == "/"),
+            "the filter's hint: {shown:?}"
+        );
+        window.update(|app| app.filter = "pan".to_owned());
+        let shown = window.drawn_text();
+        assert!(
+            shown.iter().any(|text| text == "Preferences 1 of 2"),
+            "{shown:?}"
+        );
     }
 
     #[test]

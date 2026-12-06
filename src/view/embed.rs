@@ -172,6 +172,12 @@ impl<S: HostedView> ViewHost<S> {
         self.store.request_focus(name.into());
     }
 
+    /// Takes the keyboard from every element, as a click on nothing does:
+    /// for the app's own keys leaving a field.
+    pub fn blur(&mut self) {
+        self.store.blur();
+    }
+
     /// Where the focused control's caret was drawn last, for an input
     /// method's candidates; `None` while no text is being typed.
     pub fn ime_area(&self) -> Option<Rect> {
