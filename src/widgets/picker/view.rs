@@ -1040,12 +1040,17 @@ impl<O, P> Picker<O, P> {
                     (top + height - (strip.y + strip.height)).max(0.0),
                 );
                 let well = Popup::field_rect(under, &theme.shape, scale_factor, query_line);
-                // Drawn as a misty text field is, as a gallery's filter is.
-                let room = draw_frame(frame, well, true, theme);
+                // Framed as a misty text field is, as a gallery's filter is,
+                // its text in from the border as far as the rows' text is in
+                // from theirs, so the query lines up with what it matches.
+                draw_frame(frame, well, true, theme);
+                let side = (2.0 * f32::from(theme.shape.highlight_inset) * scale_factor as f32)
+                    .round();
+                let left = parts.content.x + side;
                 Rect::new(
-                    room.x,
+                    left,
                     (well.y + (height - query_line) / 2.0).round(),
-                    room.width,
+                    (well.x + well.width - side - left).max(0.0),
                     query_line,
                 )
             }
@@ -2285,6 +2290,25 @@ mod tests {
             .expect("the query's box");
         let height = framed_height(frame.cell_metrics().height, frame.scale_factor());
         assert_eq!(field.rect.height, height, "a text field's height");
+    }
+
+    #[test]
+    fn test_a_boxed_query_starts_where_the_rows_text_starts() {
+        let mut pick = view(&["kiwi", "lime"]).with_query_style(QueryStyle::Field);
+        send(&mut pick, &keys("k i w i"));
+        pick.about_to_wait(&mut TestWindow::new(800, 600).cx());
+        let mut frame = offscreen::plain_frame(800, 600);
+        draw(&mut pick, &mut frame);
+        let starts: Vec<f32> = [&frame.draw, &frame.overlay]
+            .into_iter()
+            .flat_map(|layer| layer.text())
+            .filter(|segment| segment.runs.iter().map(|run| run.text.as_str()).collect::<String>() == "kiwi")
+            .map(|segment| segment.origin.x)
+            .collect();
+        let [query, row] = starts[..] else {
+            panic!("the query and its row: {starts:?}");
+        };
+        assert!((query - row).abs() <= 1.0, "query at {query}, row at {row}");
     }
 
     #[test]
