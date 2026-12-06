@@ -543,31 +543,48 @@ impl Widget for PagedPopup {
             share: self.window_share,
             ..PopupFrame::default()
         };
-        let placed = placing.placed(area, placing.sized(area, natural));
-        let rect = Rect::new(
-            placed.x,
-            placed.y,
-            placed.width.min(area.width),
-            placed.height.min(area.y + area.height - placed.y),
-        );
+        let fit = |size: (f32, f32)| {
+            let placed = placing.placed(area, size);
+            Rect::new(
+                placed.x,
+                placed.y,
+                placed.width.min(area.width),
+                placed.height.min(area.y + area.height - placed.y),
+            )
+        };
+        // The body under the header and over the footer of the box `rect`.
+        let body_of = |rect: Rect| {
+            let parts = placing.parts(rect, &theme.shape, scale_factor, header_height);
+            let content = parts.content;
+            let top = parts.strip.y + parts.strip.height;
+            let footer_top = content.y + content.height - row_height;
+            let body = Rect::new(
+                content.x + pad,
+                top,
+                (content.width - 2.0 * pad).max(0.0),
+                (footer_top - logical(FOOTER_LINE, scale_factor) - top).max(0.0),
+            );
+            (parts, footer_top, body)
+        };
+        let mut rect = fit(placing.sized(area, natural));
+        let mut grid = self.grid(frame, theme, body_of(rect).2, row_height);
+        // Entries that fit one page take only the rows they need, the box
+        // shorter by the rest, so a few keys are not lost in a big box.
+        let needed = self.entries.len().div_ceil(grid.columns).max(1);
+        if needed < grid.rows {
+            let shorter = rect.height - (grid.rows - needed) as f32 * row_height;
+            rect = fit((rect.width, shorter));
+            grid.rows = needed;
+        }
+        let (parts, footer_top, body) = body_of(rect);
         if placing.backdrop() {
             draw_backdrop(frame, area, theme);
         }
         Popup::with_rect(rect).draw(frame, theme);
-        let parts = placing.parts(rect, &theme.shape, scale_factor, header_height);
         let title = frame_title(&self.title, theme);
         let mut header = FrameHeader::new(frame, theme, &title);
         header.close_lit = self.hovered == Some(Part::Close);
         let content = parts.content;
-        let top = parts.strip.y + parts.strip.height;
-        let footer_top = content.y + content.height - row_height;
-        let body = Rect::new(
-            content.x + pad,
-            top,
-            (content.width - 2.0 * pad).max(0.0),
-            (footer_top - logical(FOOTER_LINE, scale_factor) - top).max(0.0),
-        );
-        let grid = self.grid(frame, theme, body, row_height);
         self.per_page = grid.rows * grid.columns;
         self.page = self.page.min(self.page_count() - 1);
         let lead_width = self.lead_width(frame, theme);
@@ -783,7 +800,10 @@ mod tests {
     #[test]
     fn test_a_window_share_sizes_it_as_a_picker_given_the_same() {
         let mut popup = PagedPopup::new().with_window_share(0.7, 0.6);
-        popup.set_entries("Keys", vec![PagedEntry::new("a", "A")]);
+        let many = (0..300)
+            .map(|at| PagedEntry::new(format!("k{at}"), "run"))
+            .collect();
+        popup.set_entries("Keys", many);
         let mut frame = offscreen::plain_frame(1000, 800);
         let bounds = frame.bounds();
         popup.draw(&mut frame, bounds, &Theme::dark());
@@ -826,5 +846,28 @@ mod tests {
         );
         let close = AccessAction::Click(id.child(CLOSE_NODE));
         assert_eq!(popup.access_action(id, close), PagedPopupResponse::Closed);
+    }
+
+    #[test]
+    fn test_a_few_entries_take_a_shorter_box_as_wide_as_a_full_one() {
+        let rect_of = |count: usize| {
+            let mut popup = PagedPopup::new().with_window_share(0.7, 0.6);
+            let entries = (0..count)
+                .map(|at| PagedEntry::new(format!("k{at}"), "run"))
+                .collect();
+            popup.set_entries("Keys", entries);
+            let mut frame = offscreen::plain_frame(1000, 800);
+            let bounds = frame.bounds();
+            popup.draw(&mut frame, bounds, &Theme::dark());
+            popup.drawn.as_ref().expect("drawn").rect
+        };
+        let (few, full) = (rect_of(3), rect_of(300));
+        assert_eq!(few.width, full.width);
+        assert!(few.height < full.height / 2.0, "{few:?} against {full:?}");
+        let middle = |rect: Rect| rect.y + rect.height / 2.0;
+        assert!(
+            (middle(few) - middle(full)).abs() <= 1.0,
+            "still in the middle"
+        );
     }
 }
