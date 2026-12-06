@@ -36,6 +36,7 @@ use super::super::app::widget::{Response, Widget};
 use super::super::base::clock;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, key_label};
+use super::super::base::look::{Interaction, Role};
 use super::super::base::strings::{self, Strings};
 use super::super::base::styled::{Span, StyledText};
 use super::super::base::text;
@@ -392,12 +393,14 @@ impl Widget for KeyHint {
                     metrics.height,
                 );
                 entry_rects.push(cell);
-                if self.hovered == Some(index) {
-                    frame.draw_box(
-                        theme.shape.highlight_band(cell, scale_factor),
-                        &theme.shape.highlight(theme.hover, scale_factor),
-                    );
-                }
+                let state = Interaction {
+                    hover: f32::from(u8::from(self.hovered == Some(index))),
+                    ..Interaction::default()
+                };
+                frame.draw_look(
+                    theme.shape.highlight_band(cell, scale_factor),
+                    &theme.look(Role::Item, state, scale_factor),
+                );
                 let key =
                     StyledText::plain(entry.key_label(&theme.strings), ThemeToken::Accent.into());
                 frame.draw_text(&key, Point::new(x, y), cell, theme);

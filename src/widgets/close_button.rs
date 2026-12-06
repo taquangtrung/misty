@@ -15,6 +15,7 @@ use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{KeyCode, Mods};
+use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::theme::{ControlSize, Theme};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::icon::Icon;
@@ -159,9 +160,11 @@ impl Widget for CloseButton {
             side,
             side,
         );
-        if self.hovered {
-            frame.draw_box(square, &theme.shape.highlight(theme.hover, scale_factor));
-        }
+        let state = Interaction {
+            hover: f32::from(u8::from(self.hovered)),
+            ..Interaction::default()
+        };
+        frame.draw_look(square, &theme.look(LookRole::Quiet, state, scale_factor));
         for stroke in Icon::Close.strokes(square, ICON_SIZE, STROKE, scale_factor) {
             frame.fill_rect_over_text(stroke, theme.foreground);
         }

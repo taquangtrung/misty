@@ -94,11 +94,6 @@ pub(crate) struct RegionCx<'c, 'w> {
 // ========================================================================
 
 impl RegionBox {
-    /// Whether the pointer is over it.
-    pub(crate) fn is_hovered(&self) -> bool {
-        self.hovered
-    }
-
     /// Notes that it was drawn at `rect`.
     pub(crate) fn place(&mut self, rect: Rect, cursor: Option<CursorIcon>) {
         self.rect = rect;
@@ -439,6 +434,7 @@ mod tests {
 
     use super::*;
     use crate::app::access::AccessAction;
+    use crate::base::look::{Interaction, Role as LookRole};
     use crate::base::theme::ThemeToken;
     use crate::input::event::{ButtonInput, FileInput, WheelDelta};
     use crate::render::layout::Justify;
@@ -548,7 +544,7 @@ mod tests {
             Element::from(text("Card").monospace())
                 .height(Extent::Cells(3.0))
                 .background(ThemeToken::Surface)
-                .hover_background(ThemeToken::Hover)
+                .role(LookRole::Item)
                 .border(ThemeToken::Border)
                 .on_press(|probe: &mut Probe, press| probe.presses.push(press))
                 .on_hover(|probe: &mut Probe, over| probe.hovers.push(over))
@@ -642,6 +638,22 @@ mod tests {
         assert_eq!(bounds(&window, Role::Button, "Min").width, 50.0);
     }
 
+    /// Whether the theme's hover layer was drawn over `rect`.
+    fn layered(window: &TreeWindow<Probe>, rect: Rect) -> bool {
+        let theme = Theme::dark();
+        let lit = Interaction {
+            hover: 1.0,
+            ..Interaction::default()
+        };
+        let layer = theme.look(LookRole::Quiet, lit, 1.0).layer.expect("lit");
+        window
+            .frame()
+            .draw
+            .fills()
+            .iter()
+            .any(|quad| quad.rect == rect && quad.color == layer)
+    }
+
     #[test]
     fn test_a_surface_is_filled_from_the_theme_and_lit_while_hovered() {
         let mut window = window(card);
@@ -659,12 +671,16 @@ mod tests {
         let radius = f32::from(theme.shape.corner_radius);
         let surface = theme.color(ThemeToken::Surface).into();
         assert_eq!(fill_of(&window), Some((surface, radius, true)));
+        assert!(!layered(&window, rect), "unlit at rest");
         window.send(&Input::PointerMoved(Point::new(rect.x + 5.0, rect.y + 5.0)));
-        let hover = theme.color(ThemeToken::Hover).into();
-        assert_eq!(fill_of(&window), Some((hover, radius, true)));
+        assert_eq!(
+            fill_of(&window),
+            Some((surface, radius, true)),
+            "its own fill stays"
+        );
+        assert!(layered(&window, rect), "the light over it");
         assert_eq!(window.app().hovers, [true]);
         window.send(&Input::PointerMoved(Point::new(390.0, 290.0)));
-        assert_eq!(fill_of(&window), Some((surface, radius, true)));
         assert_eq!(window.app().hovers, [true, false]);
     }
 
@@ -676,16 +692,10 @@ mod tests {
     #[test]
     fn test_anything_pressable_lights_under_the_pointer_unless_it_asked_not_to() {
         let mut window = window(pads);
-        let hover = Theme::dark().color(ThemeToken::Hover).into();
         let lit_at = |window: &mut TreeWindow<Probe>, name: &str| {
             let rect = bounds(window, Role::Button, name);
             window.send(&Input::PointerMoved(Point::new(rect.x + 5.0, rect.y + 5.0)));
-            window
-                .frame()
-                .draw
-                .fills()
-                .iter()
-                .any(|quad| quad.rect == rect && quad.color == hover)
+            layered(window, rect)
         };
         assert!(
             lit_at(&mut window, "Lit"),
@@ -695,15 +705,45 @@ mod tests {
         assert!(window.unlit_controls().is_empty(), "and that is no fault");
     }
 
-    /// A selected row outlined under the pointer, as a tree's rows are.
+    /// A selected row, lit under the pointer as any row.
     fn outlined(_probe: &Probe) -> Element<'_, Probe> {
         column([pad("Row")
             .background(ThemeToken::SelectedRow)
-            .hover_border(ThemeToken::Border)])
+            .role(LookRole::Item)])
+    }
+
+    /// A pressable row holding a pressable part, as a row holds its own
+    /// button.
+    fn nested(_probe: &Probe) -> Element<'_, Probe> {
+        column([row([
+            Element::from(text("Name").monospace()).width(Extent::Cells(20.0)),
+            pad("Part"),
+        ])
+        .role(LookRole::Item)
+        .on_press(|_: &mut Probe, _| {})
+        .access_name("Row")])
     }
 
     #[test]
-    fn test_an_outlined_row_keeps_its_own_fill_under_the_pointer() {
+    fn test_a_part_inside_a_row_lights_a_step_over_the_row_and_alone_takes_the_hover() {
+        let mut window = window(nested);
+        let row = bounds(&window, Role::Button, "Row");
+        let part = bounds(&window, Role::Button, "Part");
+        window.send(&Input::PointerMoved(Point::new(part.x + 2.0, part.y + 2.0)));
+        assert!(layered(&window, row), "the row holds the hover and lights");
+        assert!(layered(&window, part), "the part lights over it");
+        window.send(&Input::PointerMoved(Point::new(row.x + 2.0, row.y + 2.0)));
+        // The part's light fades out after the pointer leaves it.
+        window.advance(Theme::dark().motion.hover_fade * 2);
+        assert!(layered(&window, row), "the row under the pointer");
+        assert!(
+            !layered(&window, part),
+            "the part beside the pointer goes dark"
+        );
+    }
+
+    #[test]
+    fn test_a_selected_row_keeps_its_own_fill_under_the_light() {
         let mut window = window(outlined);
         let theme = Theme::dark();
         let rect = bounds(&window, Role::Button, "Row");
@@ -719,12 +759,8 @@ mod tests {
         let selected = theme.color(ThemeToken::SelectedRow).into();
         assert_eq!(look(&window), Some((selected, None)));
         window.send(&Input::PointerMoved(Point::new(rect.x + 5.0, rect.y + 5.0)));
-        let border = theme.color(ThemeToken::Border).into();
-        assert_eq!(
-            look(&window),
-            Some((selected, Some(border))),
-            "outlined, still selected"
-        );
+        assert_eq!(look(&window), Some((selected, None)), "still selected");
+        assert!(layered(&window, rect), "and lit over it");
         assert!(window.unlit_controls().is_empty());
     }
 

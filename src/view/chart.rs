@@ -46,7 +46,7 @@ pub fn meter<'a, A: 'static>(fraction: f32, tone: ThemeToken) -> Element<'a, A> 
             fill: theme.color(color).into(),
             shadow: None,
         };
-        frame.draw_box(track, &style(ThemeToken::Hover));
+        frame.draw_box(track, &style(ThemeToken::Control));
         if filled.width > 0.0 {
             frame.draw_box(filled, &style(tone));
         }

@@ -27,6 +27,7 @@ use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
+use super::super::base::look::{Interaction, Role};
 use super::super::base::styled::{Span, StyledText, TextColor};
 use super::super::base::text;
 use super::super::base::theme::{Theme, ThemeToken};
@@ -553,13 +554,15 @@ impl Widget for ActionMenu {
                     }
                     Line::Row(row) => {
                         let band = Rect::new(content.x, top, content.width, height);
-                        if selected == Some(row) {
-                            let scale_factor = frame.scale_factor();
-                            frame.draw_box(
-                                theme.shape.highlight_band(band, scale_factor),
-                                &theme.shape.highlight(theme.selected_row, scale_factor),
-                            );
-                        }
+                        let state = Interaction {
+                            selected: selected == Some(row),
+                            ..Interaction::default()
+                        };
+                        let scale_factor = frame.scale_factor();
+                        frame.draw_look(
+                            theme.shape.highlight_band(band, scale_factor),
+                            &theme.look(Role::Item, state, scale_factor),
+                        );
                         let text_at = Point::new(left, top + pad);
                         self.draw_row(frame, row, text_at, content, theme);
                         drawn.push((band, row));

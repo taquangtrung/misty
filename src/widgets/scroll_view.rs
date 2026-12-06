@@ -36,6 +36,7 @@ use super::super::base::clock;
 use super::super::base::color::Rgb;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods, vim_arrow};
+use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::scroll::SmoothScroll;
 use super::super::base::scrollbar::{ScrollbarFade, ScrollbarShow};
 use super::super::base::theme::Theme;
@@ -631,10 +632,13 @@ impl ScrollView {
         }
         let faded = |color: Rgb| color.mix(theme.background, 1.0 - opacity);
         let scale_factor = layout.scale_factor;
-        if lit {
-            let fill = faded(theme.hover);
-            frame.draw_box(track, &theme.shape.highlight(fill, scale_factor));
-        }
+        // The track lights as any quiet part under the pointer, fading
+        // with the bar.
+        let state = Interaction {
+            hover: f32::from(u8::from(lit)) * opacity,
+            ..Interaction::default()
+        };
+        frame.draw_look(track, &theme.look(LookRole::Quiet, state, scale_factor));
         let (width, color) = match lit {
             true => (THUMB_WIDTH_HOVER, faded(theme.scrollbar_hover)),
             false => (THUMB_WIDTH, faded(theme.scrollbar)),
@@ -1143,6 +1147,16 @@ mod tests {
             return;
         };
         lit.assert_pixel(right, thumb.y + 4.0, theme.muted, "lit thumb");
-        lit.assert_pixel(thumb.x, thumb.y + 4.0, theme.hover, "lit track");
+        let track = theme
+            .look(
+                crate::Role::Quiet,
+                crate::Interaction {
+                    hover: 1.0,
+                    ..Default::default()
+                },
+                1.0,
+            )
+            .over(theme.background);
+        lit.assert_pixel(thumb.x, thumb.y + 4.0, track, "lit track");
     }
 }

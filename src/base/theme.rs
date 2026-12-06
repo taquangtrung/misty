@@ -13,6 +13,7 @@ use super::box_style::{Border, BoxStyle, Shadow};
 use super::cell::CellColor;
 use super::color::{Rgb, Rgba};
 use super::geometry::{Point, Rect};
+use super::look::{Roles, StateLayers};
 use super::motion::Motion;
 use super::palette::{ANSI_COLORS, Palette};
 use super::scrollbar::ScrollbarShow;
@@ -92,10 +93,6 @@ const INACTIVE_SHARE: f32 = 0.5;
 /// How far toward the text color a spinner's accent is brightened, where
 /// the theme names no color for it.
 const BUSY_SHARE: f32 = 0.3;
-
-/// Share of the foreground mixed into the border color for a hovered tab's
-/// outline so it reads clearly on every theme.
-const TAB_HOVER_BORDER_SHARE: f32 = 0.45;
 
 const DARK_BACKGROUND: Rgb = Rgb::new(0x1e, 0x1e, 0x2e);
 
@@ -198,8 +195,6 @@ pub struct Theme {
     /// Primary text and icons: labels, content, the active item's title,
     /// and what a cell's [`CellColor::Default`] foreground means.
     pub foreground: Rgb,
-    /// The background of a control while the pointer is over it.
-    pub hover: Rgb,
     /// The characters of a list's rows that match what was typed, in a
     /// picker or a completion list. The built-in themes make it
     /// [`Theme::accent`]; an app whose accent is too dark to read as text
@@ -278,6 +273,12 @@ pub struct Theme {
     /// subagents), after [`Theme::running`]'s spinner and told apart from
     /// [`Theme::processes`]' count: teal by default.
     pub subtasks: Rgb,
+    /// How each kind of control looks in each state: see
+    /// [`Theme::look`](crate::Theme::look).
+    pub roles: Roles,
+    /// How strongly the pointer lights a control, laid over what is under
+    /// it.
+    pub states: StateLayers,
     /// The colors of highlighted source text, by highlight name.
     pub syntax: SyntaxColors,
     /// The mark of a warning, such as the bar on a warning toast.
@@ -307,8 +308,6 @@ pub enum ThemeToken {
     Data,
     /// [`Theme::foreground`].
     Foreground,
-    /// [`Theme::hover`].
-    Hover,
     /// [`Theme::match_text`].
     MatchText,
     /// [`Theme::muted`].
@@ -479,7 +478,6 @@ impl Theme {
             emphasis: Emphasis::Bold,
             filled_headers: false,
             foreground: DARK_FOREGROUND,
-            hover: Rgb::new(0x31, 0x32, 0x44),
             match_text: Rgb::new(0x89, 0xb4, 0xfa),
             motion: Motion::default(),
             muted: Rgb::new(0x6c, 0x70, 0x86),
@@ -504,6 +502,8 @@ impl Theme {
             processes: PROCESSES_DARK,
             section_heading: SECTION_HEADING_DARK,
             subtasks: SUBTASKS_DARK,
+            roles: Roles::STANDARD,
+            states: StateLayers::DARK,
             syntax: dark_syntax(),
             warning: Rgb::new(0xf9, 0xe2, 0xaf),
         }
@@ -526,7 +526,6 @@ impl Theme {
             emphasis: Emphasis::Bold,
             filled_headers: false,
             foreground: LIGHT_FOREGROUND,
-            hover: Rgb::new(0xcc, 0xd0, 0xda),
             match_text: Rgb::new(0x1e, 0x66, 0xf5),
             motion: Motion::default(),
             muted: Rgb::new(0x8c, 0x8f, 0xa1),
@@ -551,6 +550,8 @@ impl Theme {
             processes: PROCESSES_LIGHT,
             section_heading: SECTION_HEADING_LIGHT,
             subtasks: SUBTASKS_LIGHT,
+            roles: Roles::STANDARD,
+            states: StateLayers::LIGHT,
             syntax: light_syntax(),
             warning: Rgb::new(0xdf, 0x8e, 0x1d),
         }
@@ -597,7 +598,6 @@ impl Theme {
             ThemeToken::Danger => self.danger,
             ThemeToken::Data => self.data,
             ThemeToken::Foreground => self.foreground,
-            ThemeToken::Hover => self.hover,
             ThemeToken::MatchText => self.match_text,
             ThemeToken::Muted => self.muted,
             ThemeToken::OnDanger => self.on_danger,
@@ -630,17 +630,6 @@ impl Theme {
     /// is [`Theme::background`], an indexed color the palette's entry.
     pub fn background_of(&self, color: CellColor) -> Rgb {
         self.resolve(color, self.background)
-    }
-
-    /// Style of a hovered inactive tab: hover fill, theme control radius, and
-    /// a foreground-tinted outline so it reads clearly on every theme.
-    pub fn tab_hover_box(&self, scale_factor: f64) -> BoxStyle {
-        let mut style = self.shape.highlight(self.hover, scale_factor);
-        style.border = Some(Border {
-            color: Rgba::from(self.border.mix(self.foreground, TAB_HOVER_BORDER_SHARE)),
-            width: self.shape.border(scale_factor),
-        });
-        style
     }
 
     /// `color` with [`CellColor::Default`] meaning `default`.

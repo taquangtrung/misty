@@ -64,6 +64,7 @@ use super::super::base::color::Rgba;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::list::scroll_to_show;
+use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::motion::Blink;
 use super::super::base::styled::{Span, StyledText, TextColor};
 use super::super::base::text;
@@ -791,9 +792,11 @@ impl TextField {
             let square = Rect::new(room.x + room.width - side, top, side, side);
             let scale_factor = frame.scale_factor();
             let lit = self.pointer.is_some_and(|point| square.contains(point));
-            if lit {
-                frame.draw_box(square, &theme.shape.highlight(theme.hover, scale_factor));
-            }
+            let state = Interaction {
+                hover: f32::from(u8::from(lit)),
+                ..Interaction::default()
+            };
+            frame.draw_look(square, &theme.look(LookRole::Quiet, state, scale_factor));
             let color = match lit {
                 true => theme.foreground,
                 false => theme.muted,

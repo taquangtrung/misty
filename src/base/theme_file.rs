@@ -7,9 +7,10 @@ use kdl::{KdlDocument, KdlNode};
 use thiserror::Error;
 
 use super::color::{HexColorError, Rgb, Rgba};
+use super::look::{HoverShow, Role, RoleLook, StateLayers};
 use super::palette::ANSI_COLORS;
 use super::strings::Strings;
-use super::theme::{Emphasis, LabelFont, Shape, ShapeShadow, Theme};
+use super::theme::{Emphasis, LabelFont, Shape, ShapeShadow, Theme, ThemeToken};
 
 // ========================================================================
 // Constants
@@ -56,6 +57,12 @@ const FILLED_HEADERS: &str = "filled-headers";
 
 /// The node holding the words widgets show.
 const STRINGS: &str = "strings";
+
+/// The node holding how strongly the pointer lights a control.
+const STATES: &str = "states";
+
+/// The node holding how each kind of control shows its states.
+const ROLES: &str = "roles";
 
 /// The name of [`Shape::GRID`] in a `shape` node.
 const GRID: &str = "grid";
@@ -154,6 +161,10 @@ pub enum ThemeFileError {
     /// A node the format does not define; carries its path.
     #[error("{0}: not a theme setting")]
     UnknownNode(String),
+    /// A role's setting names no theme color; carries its path and the
+    /// name given.
+    #[error("{0}: {1:?} is not a theme color")]
+    UnknownColor(String, String),
 }
 
 /// A color value in a theme file that is not a hex color.
@@ -201,7 +212,7 @@ impl Theme {
     ///
     /// `base` is `"dark"` or `"light"`. The scalar colors are `accent`,
     /// `background`, `border`, `control`, `cursor`, `cursor-line`, `danger`,
-    /// `foreground`, `hover`, `match-text`, `muted`, `on-danger`, `raised`, `scrollbar`,
+    /// `foreground`, `match-text`, `muted`, `on-danger`, `raised`, `scrollbar`,
     /// `scrollbar-hover`, `search-current`, `search-match`, `selected-row`, `selection`,
     /// `surface`, and `warning`, and three worked out from others where left
     /// out: `busy` (the spinner of work under way: the accent brightened toward
@@ -266,6 +277,27 @@ impl Theme {
     /// first and changes that; `shadow-color` takes `#rrggbbaa`, so a shadow
     /// can be translucent. A shape with no shadow starts from `"grid"`.
     ///
+    /// A `states` block sets how strongly the pointer lights a control:
+    /// the foreground's alpha, out of 255, laid over what is under it
+    /// ([`StateLayers`]). A `roles` block changes how a kind of control
+    /// shows its states ([`RoleLook`]): its fill at rest and selected, as
+    /// theme color names, whether the pointer lays the layer over it, the
+    /// outline it draws under the pointer, and whether it lights while a
+    /// control inside it is under the pointer:
+    ///
+    /// ```kdl
+    /// states {
+    ///     hover 12
+    ///     press 22
+    /// }
+    /// roles {
+    ///     item {
+    ///         layer #false
+    ///         outline "border"
+    ///     }
+    /// }
+    /// ```
+    ///
     /// A `strings` block translates the words misty's widgets show
     /// ([`Strings`]), each named as its field with dashes for underscores; a
     /// template takes its value where it says `{}`:
@@ -304,6 +336,8 @@ impl Theme {
                 EMPHASIS => theme.emphasis = emphasis(node)?,
                 FILLED_HEADERS => theme.filled_headers = bool_value(node, FILLED_HEADERS)?,
                 STRINGS => apply_strings(&mut theme.strings, node)?,
+                STATES => apply_states(&mut theme.states, node)?,
+                ROLES => apply_roles(&mut theme, node)?,
                 other => return Err(ThemeFileError::UnknownNode(other.to_owned())),
             }
         }
@@ -398,6 +432,98 @@ fn apply_shape(shape: &mut Shape, node: &KdlNode) -> Result<(), ThemeFileError> 
         }
     }
     Ok(())
+}
+
+/// Sets the alphas the `states` node names in `states`.
+fn apply_states(states: &mut StateLayers, node: &KdlNode) -> Result<(), ThemeFileError> {
+    for child in child_nodes(node) {
+        let name = child.name().value();
+        let path = join_path(STATES, name);
+        match name {
+            "hover" => states.hover = alpha_value(child, path)?,
+            "press" => states.press = alpha_value(child, path)?,
+            _ => return Err(ThemeFileError::UnknownNode(path)),
+        }
+    }
+    Ok(())
+}
+
+/// Changes each role the `roles` node names in `theme`.
+fn apply_roles(theme: &mut Theme, node: &KdlNode) -> Result<(), ThemeFileError> {
+    for child in child_nodes(node) {
+        let name = child.name().value();
+        let role = match name {
+            "control" => Role::Control,
+            "danger" => Role::Danger,
+            "item" => Role::Item,
+            "quiet" => Role::Quiet,
+            _ => return Err(ThemeFileError::UnknownNode(join_path(ROLES, name))),
+        };
+        let path = join_path(ROLES, name);
+        apply_role(theme.roles.of_mut(role), child, &path)?;
+    }
+    Ok(())
+}
+
+/// Sets what the role's node names in `look`.
+fn apply_role(look: &mut RoleLook, node: &KdlNode, parent: &str) -> Result<(), ThemeFileError> {
+    let (mut layer, mut outline) = match look.hover {
+        HoverShow::Layer => (true, None),
+        HoverShow::LayerAndOutline(token) => (true, Some(token)),
+        HoverShow::Outline(token) => (false, Some(token)),
+        HoverShow::Fill { .. } => (false, None),
+    };
+    let mut changed = false;
+    for child in child_nodes(node) {
+        let name = child.name().value();
+        let path = join_path(parent, name);
+        match name {
+            "layer" => {
+                layer = bool_value(child, &path)?;
+                changed = true;
+            }
+            "outline" => {
+                outline = Some(token_value(child, &path)?);
+                changed = true;
+            }
+            "lit-while-holding" => look.lit_while_holding = bool_value(child, &path)?,
+            "rest" => look.rest = Some(token_value(child, &path)?),
+            "selected" => look.selected = Some(token_value(child, &path)?),
+            _ => return Err(ThemeFileError::UnknownNode(path)),
+        }
+    }
+    if changed {
+        look.hover = match (layer, outline) {
+            (true, None) => HoverShow::Layer,
+            (true, Some(token)) => HoverShow::LayerAndOutline(token),
+            (false, Some(token)) => HoverShow::Outline(token),
+            (false, None) => look.hover,
+        };
+    }
+    Ok(())
+}
+
+/// The theme color the node's first value names, as a color is named in a
+/// `colors` block.
+fn token_value(node: &KdlNode, path: &str) -> Result<ThemeToken, ThemeFileError> {
+    let name = string_value(node, path)?;
+    let token = match name.as_str() {
+        "accent" => ThemeToken::Accent,
+        "background" => ThemeToken::Background,
+        "border" => ThemeToken::Border,
+        "control" => ThemeToken::Control,
+        "danger" => ThemeToken::Danger,
+        "foreground" => ThemeToken::Foreground,
+        "muted" => ThemeToken::Muted,
+        "on-danger" => ThemeToken::OnDanger,
+        "raised" => ThemeToken::Raised,
+        "selected-border" => ThemeToken::SelectedBorder,
+        "selected-row" => ThemeToken::SelectedRow,
+        "selection" => ThemeToken::Selection,
+        "surface" => ThemeToken::Surface,
+        _ => return Err(ThemeFileError::UnknownColor(path.to_owned(), name)),
+    };
+    Ok(token)
 }
 
 /// Sets every string the `strings` node names in `strings`.
@@ -541,7 +667,6 @@ fn scalar_slot<'a>(theme: &'a mut Theme, name: &str) -> Option<&'a mut Rgb> {
         "danger" => Some(&mut theme.danger),
         "data" => Some(&mut theme.data),
         "foreground" => Some(&mut theme.foreground),
-        "hover" => Some(&mut theme.hover),
         "match-text" => Some(&mut theme.match_text),
         "muted" => Some(&mut theme.muted),
         "on-danger" => Some(&mut theme.on_danger),
@@ -623,6 +748,48 @@ fn join_path(parent: &str, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_states_and_roles_are_read() {
+        let theme = Theme::from_kdl(
+            r#"
+            states {
+                hover 30
+                press 50
+            }
+            roles {
+                item {
+                    layer #false
+                    outline "border"
+                    lit-while-holding #false
+                }
+                control { rest "raised" }
+            }
+            "#,
+        )
+        .expect("parses");
+        assert_eq!(
+            theme.states,
+            StateLayers {
+                hover: 30,
+                press: 50
+            }
+        );
+        assert_eq!(
+            theme.roles.item.hover,
+            HoverShow::Outline(ThemeToken::Border)
+        );
+        assert!(!theme.roles.item.lit_while_holding);
+        assert_eq!(theme.roles.control.rest, Some(ThemeToken::Raised));
+        assert_eq!(theme.roles.quiet, Theme::dark().roles.quiet, "untouched");
+    }
+
+    #[test]
+    fn test_a_role_naming_no_theme_color_is_an_error() {
+        let error = Theme::from_kdl(r#"roles { item { outline "chartreuse" } }"#)
+            .expect_err("no such color");
+        assert!(matches!(error, ThemeFileError::UnknownColor(..)), "{error}");
+    }
 
     #[test]
     fn test_a_file_overlays_only_the_colors_it_names() {

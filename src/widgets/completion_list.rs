@@ -17,9 +17,9 @@
 use super::super::app::context::EventCx;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
-use super::super::base::color::Rgb;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::list::scroll_to_show;
+use super::super::base::look::{Interaction, Role};
 use super::super::base::text;
 use super::super::base::theme::{Shape, Theme};
 use super::super::input::event::{Input, PointerButton};
@@ -54,10 +54,6 @@ const MAX_SOURCE_CELLS: usize = 12;
 
 /// Maximum corner radius of the completion popup, in logical pixels.
 const POPUP_CORNER_RADIUS: u16 = 2;
-
-/// Share of the foreground mixed into the popup background for a hovered
-/// row's subtle highlight.
-const HOVER_FILL_SHARE: f32 = 0.06;
 
 // ========================================================================
 // Data Structures
@@ -255,14 +251,16 @@ impl Widget for CompletionList {
             let top = row_top + pad_y;
             let text_left = content.x + pad_x;
             let is_selected = self.selected == Some(index);
-            let is_hovered = !is_selected && self.hovered == Some(index);
+            let state = Interaction {
+                hover: f32::from(u8::from(self.hovered == Some(index))),
+                selected: is_selected,
+                ..Interaction::default()
+            };
             frame.overlay(|frame| {
                 let row_rect = Rect::new(content.x, row_top, content.width, row_height);
-                if is_selected {
-                    frame.fill_rect(row_rect, theme.selected_row);
-                } else if is_hovered {
-                    frame.fill_rect(row_rect, hovered_row_fill(theme));
-                }
+                let mut look = theme.look(Role::Item, state, frame.scale_factor());
+                look.corner_radius = 0.0;
+                frame.draw_look(row_rect, &look);
                 let (kind_color, secondary_color) = match is_selected {
                     true => (theme.foreground, theme.foreground),
                     false => (theme.accent, theme.muted),
@@ -305,11 +303,6 @@ fn popup_shape(theme: &Theme) -> Shape {
         row_padding: theme.shape.code_row_padding(),
         ..theme.shape
     }
-}
-
-/// Subtle neutral fill for a hovered completion row.
-fn hovered_row_fill(theme: &Theme) -> Rgb {
-    theme.raised.mix(theme.foreground, HOVER_FILL_SHARE)
 }
 
 // ========================================================================

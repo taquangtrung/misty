@@ -52,6 +52,7 @@ use super::super::base::clock;
 use super::super::base::color::Rgb;
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
+use super::super::base::look::{Interaction, Look, Role as LookRole};
 use super::super::base::strings::Strings;
 use super::super::base::styled::{StyledText, TextColor};
 use super::super::base::theme::Theme;
@@ -458,19 +459,23 @@ impl TitleBar {
             .layout
             .as_ref()
             .map_or(1.0, |layout| layout.scale_factor);
-        let lit = self.hovered == Some(TitleBarHit::Button(button)) || self.pressed == Some(button);
-        let icon_color = match (lit, button) {
-            (true, WindowButton::Close) => {
-                frame.fill_rect(rect, theme.danger);
-                theme.on_danger
-            }
-            (true, WindowButton::Maximize | WindowButton::Minimize) => {
-                frame.fill_rect(rect, theme.hover);
-                icon_color
-            }
-            (false, WindowButton::Close | WindowButton::Maximize | WindowButton::Minimize) => {
-                icon_color
-            }
+        let state = Interaction {
+            hover: f32::from(u8::from(self.hovered == Some(TitleBarHit::Button(button)))),
+            pressed: self.pressed == Some(button),
+            ..Interaction::default()
+        };
+        let role = match button {
+            WindowButton::Close => LookRole::Danger,
+            WindowButton::Maximize | WindowButton::Minimize => LookRole::Quiet,
+        };
+        let mut look = theme.look(role, state, scale_factor);
+        // The window's buttons fill the bar edge to edge, square, as
+        // desktops draw them.
+        look.corner_radius = 0.0;
+        frame.draw_look(rect, &look);
+        let icon_color = match (role, state.hover > 0.0 || state.pressed) {
+            (LookRole::Danger, true) => look.ink,
+            _ => icon_color,
         };
         let icon = match button {
             WindowButton::Close => Icon::Close,
@@ -906,28 +911,23 @@ impl Widget for TitleBar {
         for (index, (rect, title)) in layout.menu_titles.iter().zip(&self.menus).enumerate() {
             let lit = self.open_menu == Some(index)
                 || self.hovered == Some(TitleBarHit::MenuTitle(index));
-            if lit {
-                frame.fill_rect(*rect, theme.hover);
-            }
+            frame.draw_look(*rect, &quiet(theme, lit, false, scale_factor));
             let x = rect.x + MENU_TITLE_PADDING_CELLS as f32 * metrics.width;
             draw_label(frame, theme, title, Point::new(x, bar.y + top), text_color);
         }
         self.layout = Some(layout.clone());
         if let Some(menu) = layout.menu {
-            if self.hovered == Some(TitleBarHit::MenuButton) {
-                frame.fill_rect(menu, theme.hover);
-            }
+            let lit = self.hovered == Some(TitleBarHit::MenuButton);
+            frame.draw_look(menu, &quiet(theme, lit, false, scale_factor));
             for stroke in Icon::Menu.strokes(menu, ICON_SIZE, STROKE, scale_factor) {
                 frame.fill_rect_over_text(stroke, text_color);
             }
         }
         for (index, (rect, button)) in layout.app_buttons.iter().zip(&self.app_buttons).enumerate()
         {
-            let lit = self.hovered == Some(TitleBarHit::AppButton(index))
-                || self.pressed_app == Some(index);
-            if lit {
-                frame.fill_rect(*rect, theme.hover);
-            }
+            let hovered = self.hovered == Some(TitleBarHit::AppButton(index));
+            let pressed = self.pressed_app == Some(index);
+            frame.draw_look(*rect, &quiet(theme, hovered, pressed, scale_factor));
             button.draw(frame, theme, *rect, text_color);
         }
         for button in [
@@ -1072,6 +1072,17 @@ fn centered_x(bar: Rect, start: f32, room: f32, width: f32) -> f32 {
     let centered = bar.x + (bar.width - width) / 2.0;
     let last = start + (room - width).max(0.0);
     centered.clamp(start, last).round()
+}
+
+/// The look of a quiet part of the bar (a menu title, an app's button),
+/// lit while `hovered` (or its menu is open) and pressed while `pressed`.
+fn quiet(theme: &Theme, hovered: bool, pressed: bool, scale_factor: f64) -> Look {
+    let state = Interaction {
+        hover: f32::from(u8::from(hovered)),
+        pressed,
+        ..Interaction::default()
+    };
+    theme.look(LookRole::Quiet, state, scale_factor)
 }
 
 // ========================================================================

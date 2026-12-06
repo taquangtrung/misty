@@ -2,7 +2,7 @@
 
 A record of how misty draws a control under the pointer, pressed, selected, focused, or disabled, kept for contributors; to use misty, read [getting-started.md](../getting-started.md) and the API docs.
 
-Status: proposed, waiting on the owner's decisions in section 8.
+Status: built. The owner took the recommendation on each decision in section 8; section 9 says where the build departed from the proposal and why.
 
 This document proposes one way for every misty widget and element to show its state: a small set of roles, each with a look per state, and hover and press drawn as translucent layers that stack when one control sits inside another. It replaces the colors each widget picks for itself today, in one pass.
 
@@ -193,7 +193,7 @@ pub struct StateLayers {
 }
 ```
 
-Suggested defaults, to be tuned on screen: hover 20 and press 36 on the dark theme, hover 16 and press 30 on the light one (the foreground there is dark, and a dark layer reads stronger). `Theme::hover` stops being a fill: it goes, and a theme file's `hover` key with it (see section 8).
+Defaults: hover 12 and press 22 on the dark theme, hover 72 and press 104 on the light one (section 9 says why the light theme's are stronger). `Theme::hover` goes, and a theme file's `hover` key with it.
 
 A theme file sets them, and a role's outline, alongside its colors:
 
@@ -258,3 +258,16 @@ The owner's choices are needed on:
 2. **Holding the hover:** whether an `Item` stays lit while a control inside it is hovered (recommended, as tabs do today) or goes dark so only the inner control lights.
 3. **Outline or layer for rows:** whether `Item`'s built-in hover is the layer (recommended, since selection now shows through it) or Winter's outline, kept as an option either way.
 4. **The press layer:** shown on every control (recommended), or only on `Control`, as `Button` does today.
+
+## 9. As Built
+
+The owner chose the recommendation on all four questions: the `hover` key is dropped, an `Item` stays lit while a part inside it is hovered, rows show the layer, and every control shows the press layer. Where the build departed from the proposal:
+
+- **The light theme's layers are stronger, not fainter.** Frames blend in linear light, where a dark layer over a light surface changes it far less than a light layer over a dark one. The proposed light alphas (16 and 30) fell under the contrast test on every surface; 72 and 104 keep the light theme's hover near the old fill's contrast. The test (`test_every_role_s_hover_and_press_read_on_every_surface_of_both_themes`) holds every role to a contrast of 1.15 on the background, surface, raised, selected row, and control colors of both themes.
+- **The light comes on at once and fades out.** `HoverFade` now lights the item under the pointer at once and fades only the ones it leaves, so the pointer is answered the moment it arrives; leaving the window puts every light out at once.
+- **A selected control with no selected fill keeps a light.** A toggle pressed in is selected; a role with no selected fill (`Control`, `Quiet`) keeps a hover's layer for it, and the pointer adds another, so a pressed-in toggle reads at rest and lights under the pointer.
+- **The keyboard's cursor row lights as the pointer would.** `ListView` and `FlowList` drew their cursor row in `hover`; it is now an `Item` at full hover. Menus, the action menu, and the picker keep treating the row under the pointer as their selection, now through `look`.
+- **Fills that only borrowed `hover`** took a color of their own: progress and chart tracks, the image checkerboard, and document table headers take `control`; the code view's current line takes `cursor_line`.
+- **The window's buttons and status bar segments stay square**, filling their bar edge to edge as desktops draw them; every other look takes the theme's control radius.
+- **Not built:** the frame check that every widget's hovered pixel matches its role's look. `unlit_controls` still catches a control that does not light; that a widget lights the shared way is held by each widget's own pixel test, now written against `Theme::look`.
+

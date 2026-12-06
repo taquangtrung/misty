@@ -24,6 +24,7 @@ pub(crate) mod fuzzy;
 pub(crate) mod geometry;
 pub(crate) mod key;
 pub(crate) mod list;
+pub(crate) mod look;
 pub(crate) mod motion;
 pub(crate) mod notice;
 pub(crate) mod paint;

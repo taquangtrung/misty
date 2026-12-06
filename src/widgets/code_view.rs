@@ -793,7 +793,7 @@ impl CodeView {
             |offset: usize| left + cells_of(&self.text[row.start..offset]) as f32 * metrics.width;
         let full = Rect::new(drawn.text.x, y, drawn.text.width, metrics.height);
         if self.line_of(self.cursor) == row.line {
-            frame.fill_rect(full, theme.hover);
+            frame.fill_rect(full, theme.cursor_line);
         }
         // A selection or match running past the row's end takes one more
         // cell, for its line feed.
@@ -1330,7 +1330,12 @@ mod tests {
         let metrics = drawn.metrics;
         let row_y = |row: f32| drawn.text.y + (row + 0.5) * metrics.height;
         let past_text = drawn.text.x + 8.0 * metrics.width;
-        snapshot.assert_pixel(past_text, row_y(1.0), theme.hover, "the cursor's line");
+        snapshot.assert_pixel(
+            past_text,
+            row_y(1.0),
+            theme.cursor_line,
+            "the cursor's line",
+        );
         snapshot.assert_pixel(past_text, row_y(2.0), theme.background, "another line");
         assert!(
             snapshot.contains_color(

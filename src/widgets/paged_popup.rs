@@ -22,6 +22,7 @@ use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{KeyCode, Mods};
+use super::super::base::look::{Interaction, Role};
 use super::super::base::strings;
 use super::super::base::styled::{StyledText, TextColor};
 use super::super::base::theme::{Theme, ThemeToken};
@@ -334,9 +335,12 @@ impl PagedPopup {
                 (previous, Icon::ChevronLeft, Part::Previous, self.page > 0),
                 (next, Icon::ChevronRight, Part::Next, self.page + 1 < pages),
             ] {
-                if on && self.hovered == Some(part) {
-                    frame.draw_box(rect, &theme.shape.highlight(theme.hover, scale_factor));
-                }
+                let state = Interaction {
+                    disabled: !on,
+                    hover: f32::from(u8::from(self.hovered == Some(part))),
+                    ..Interaction::default()
+                };
+                frame.draw_look(rect, &theme.look(Role::Quiet, state, scale_factor));
                 let color = match on {
                     true => theme.foreground,
                     false => theme.muted,
@@ -496,12 +500,14 @@ impl Widget for PagedPopup {
                 let y = body.y + row as f32 * row_height;
                 let cell = Rect::new(x, y, grid.column_width, row_height);
                 entries.push((at, cell));
-                if self.hovered == Some(Part::Entry(at)) {
-                    frame.draw_box(
-                        theme.shape.highlight_band(cell, scale_factor),
-                        &theme.shape.highlight(theme.hover, scale_factor),
-                    );
-                }
+                let state = Interaction {
+                    hover: f32::from(u8::from(self.hovered == Some(Part::Entry(at)))),
+                    ..Interaction::default()
+                };
+                frame.draw_look(
+                    theme.shape.highlight_band(cell, scale_factor),
+                    &theme.look(Role::Item, state, scale_factor),
+                );
                 let text_y = y + row_pad;
                 draw_styled_label(
                     frame,

@@ -18,7 +18,7 @@
 
 use std::time::Instant;
 
-use accesskit::{Action, Node, Role};
+use accesskit::{Action, Node, Role as AccessRole};
 
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
@@ -31,6 +31,7 @@ use super::super::base::clock;
 use super::super::base::color::{Rgb, Rgba};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
+use super::super::base::look::{Interaction, Look, Role};
 use super::super::base::motion::{DEFAULT_HOVER_FADE, HoverFade};
 use super::super::base::theme::{ControlSize, Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
@@ -53,13 +54,6 @@ const SHORTCUT_STROKE: f32 = 1.0;
 /// How thick the accent outline of a toggle pressed in is, in logical
 /// pixels.
 const ACTIVE_STROKE: f32 = 1.0;
-
-/// How opaque the foreground laid over a button under the pointer is, out
-/// of 255.
-const HOVER_TINT: u8 = 28;
-
-/// How opaque the foreground laid over a pressed button is, out of 255.
-const PRESS_TINT: u8 = 56;
 
 // ========================================================================
 // Data Structures
@@ -110,7 +104,7 @@ pub enum ButtonVariant {
     /// Filled with the danger color, for an action that destroys
     /// something.
     Danger,
-    /// Filled with the hover color: an ordinary button.
+    /// Filled with the control color: an ordinary button.
     #[default]
     Default,
     /// Flat: filled only under the pointer or while pressed in, as in a
@@ -360,7 +354,7 @@ impl Button {
         let Some(rect) = self.layout else {
             return;
         };
-        let mut node = Node::new(Role::Button);
+        let mut node = Node::new(AccessRole::Button);
         match (self.label.is_empty(), &self.tooltip) {
             (true, Some(tooltip)) => node.set_label(tooltip.as_str()),
             (false, Some(tooltip)) => {
@@ -633,29 +627,14 @@ impl ButtonFace<'_> {
         (self.content_width(frame, theme) + 2.0 * padding).ceil()
     }
 
-    /// Paints the button over `rect`: its fill for its look and state, the
-    /// tint of the pointer over it or of a press, the focus ring, and the
+    /// Paints the button over `rect`: its look for its role and state (the
+    /// fill, the pointer's or a press's layer), the focus ring, and the
     /// icon and label centered in it.
     pub(crate) fn draw(&self, frame: &mut Frame, rect: Rect, theme: &Theme) {
         let scale_factor = frame.scale_factor();
-        let (fill, ink) = self.colors(theme);
-        if let Some(fill) = fill {
-            let style = theme.shape.highlight(fill, scale_factor);
-            // A ghost button's hover is its fill, so the fill fades with it.
-            let opacity = match self.is_ghost_hover() {
-                true => self.hover,
-                false => 1.0,
-            };
-            frame.with_opacity(opacity, |frame| frame.draw_box(rect, &style));
-        }
-        if let Some(alpha) = self.tint() {
-            let tint = theme.foreground;
-            let style = BoxStyle {
-                fill: tint.with_alpha(alpha),
-                ..theme.shape.highlight(tint, scale_factor)
-            };
-            frame.draw_box(rect, &style);
-        }
+        let look = self.look(theme, scale_factor);
+        let ink = look.ink;
+        frame.draw_look(rect, &look);
         if self.is_outlined() {
             let style = BoxStyle {
                 border: Some(Border {
@@ -758,57 +737,45 @@ impl ButtonFace<'_> {
         }
     }
 
-    /// The button's fill (`None` for none) and the color of its label and
-    /// icon, from `theme`.
-    fn colors(&self, theme: &Theme) -> (Option<Rgb>, Rgb) {
+    /// The button's look in `theme`: a ghost button is a quiet control,
+    /// lit only under the pointer, every other look a filled control, a
+    /// primary or danger one in the accent or the danger color with its
+    /// ink; a toggle pressed in is selected.
+    pub(crate) fn look(&self, theme: &Theme, scale_factor: f64) -> Look {
+        let role = match self.variant {
+            ButtonVariant::Ghost => Role::Quiet,
+            ButtonVariant::Danger | ButtonVariant::Default | ButtonVariant::Primary => {
+                Role::Control
+            }
+        };
+        let state = Interaction {
+            disabled: !self.enabled,
+            holds_hover: false,
+            hover: self.hover,
+            pressed: self.pressed,
+            selected: self.active,
+        };
+        let mut look = theme.look(role, state, scale_factor);
         let lit = self.hover > 0.0 || self.pressed;
         match (self.enabled, self.variant) {
-            (false, ButtonVariant::Ghost) => (None, theme.muted),
-            (false, ButtonVariant::Danger | ButtonVariant::Default | ButtonVariant::Primary) => {
-                (Some(theme.control), theme.muted)
+            (true, ButtonVariant::Primary) => {
+                look.fill = Some(theme.accent);
+                look.ink = theme.background;
             }
-            (true, ButtonVariant::Default | ButtonVariant::Ghost) if self.active => {
-                (Some(theme.hover), theme.foreground)
+            (true, ButtonVariant::Danger) => {
+                look.fill = Some(theme.danger);
+                look.ink = theme.on_danger;
             }
-            (true, ButtonVariant::Default) => (Some(theme.control), theme.foreground),
             (true, ButtonVariant::Ghost) => {
-                let ink = match self.tone {
+                look.ink = match self.tone {
                     Some(ThemeToken::Muted) if lit => theme.foreground,
                     Some(token) => theme.color(token),
                     None => theme.foreground,
                 };
-                (lit.then_some(theme.hover), ink)
             }
-            (true, ButtonVariant::Primary) => (Some(theme.accent), theme.background),
-            (true, ButtonVariant::Danger) => (Some(theme.danger), theme.on_danger),
+            _ => {}
         }
-    }
-
-    /// How opaque the foreground laid over the fill is, or `None` for no
-    /// tint: a press (or a filled toggle pressed in) tints more than the
-    /// pointer resting over it. A ghost button's hover is its fill, unless
-    /// it is an active toggle, which tints over its own fill.
-    fn tint(&self) -> Option<u8> {
-        if !self.enabled {
-            return None;
-        }
-        let filled_toggle =
-            self.active && matches!(self.variant, ButtonVariant::Danger | ButtonVariant::Primary);
-        if self.pressed || filled_toggle {
-            return Some(PRESS_TINT);
-        }
-        if self.hover <= 0.0 {
-            return None;
-        }
-        match self.variant {
-            ButtonVariant::Danger | ButtonVariant::Default | ButtonVariant::Primary => {
-                Some((f32::from(HOVER_TINT) * self.hover).round() as u8)
-            }
-            ButtonVariant::Ghost if self.active => {
-                Some((f32::from(HOVER_TINT) * self.hover).round() as u8)
-            }
-            ButtonVariant::Ghost => None,
-        }
+        look
     }
 
     /// Whether it is outlined in the accent: a toggle pressed in, enabled,
@@ -817,12 +784,6 @@ impl ButtonFace<'_> {
         self.active
             && self.enabled
             && matches!(self.variant, ButtonVariant::Default | ButtonVariant::Ghost)
-    }
-
-    /// Whether its fill is only there for the pointer over it: a ghost
-    /// button, enabled, neither pressed nor pressed in.
-    fn is_ghost_hover(&self) -> bool {
-        self.variant == ButtonVariant::Ghost && self.enabled && !self.pressed && !self.active
     }
 }
 
@@ -1193,7 +1154,8 @@ mod tests {
         snapshot.assert_pixel(x, y, theme.background, "a ghost at rest");
         let rect = active.layout.expect("drawn");
         let (x, y) = (rect.x + 4.0, rect.y + rect.height / 2.0);
-        snapshot.assert_pixel(x, y, theme.hover, "a toggle pressed in: the hover fill");
+        let kept = active.face().look(&theme, 1.0).over(theme.background);
+        snapshot.assert_pixel(x, y, kept, "a toggle pressed in: lit over its fill");
         let (x, y) = (rect.x + rect.width / 2.0, rect.y);
         snapshot.assert_pixel(x, y, theme.accent, "a toggle pressed in: an accent outline");
         let (x, y) = corner(&lit);
@@ -1205,25 +1167,25 @@ mod tests {
     }
 
     #[test]
-    fn test_a_plain_button_rests_on_the_control_fill_and_a_toggle_pressed_in_on_the_hover() {
+    fn test_a_plain_button_rests_on_the_control_fill_and_a_toggle_pressed_in_stays_lit() {
         let theme = Theme::dark();
-        assert_ne!(theme.control, theme.hover, "the two fills differ");
-        let plain = Button::new("Save");
+        let look = |button: &Button| button.face().look(&theme, 1.0);
+        let plain = look(&Button::new("Save"));
         assert_eq!(
-            plain.face().colors(&theme),
+            (plain.fill, plain.ink),
             (Some(theme.control), theme.foreground)
         );
+        assert_eq!(plain.layer, None, "unlit at rest");
         let mut disabled = Button::new("Print").with_variant(ButtonVariant::Primary);
         disabled.set_enabled(false);
+        let disabled = look(&disabled);
         assert_eq!(
-            disabled.face().colors(&theme),
+            (disabled.fill, disabled.ink),
             (Some(theme.control), theme.muted)
         );
-        let pressed_in = Button::new("Aa").toggle(true);
-        assert_eq!(
-            pressed_in.face().colors(&theme),
-            (Some(theme.hover), theme.foreground)
-        );
+        let pressed_in = look(&Button::new("Aa").toggle(true));
+        assert_eq!(pressed_in.fill, Some(theme.control));
+        assert!(pressed_in.layer.is_some(), "lit while pressed in");
     }
 
     #[test]
@@ -1242,23 +1204,25 @@ mod tests {
     #[test]
     fn test_muted_ghost_lifts_to_foreground_on_hover_and_active_ghost_toggle_tints() {
         let theme = Theme::dark();
+        let look = |button: &Button| button.face().look(&theme, 1.0);
         let at_rest = Button::new("System")
             .with_variant(ButtonVariant::Ghost)
             .with_tone(ThemeToken::Muted);
-        assert_eq!(at_rest.face().colors(&theme), (None, theme.muted));
+        let rest = look(&at_rest);
+        assert_eq!((rest.fill, rest.layer, rest.ink), (None, None, theme.muted));
 
         let mut hovered = at_rest.clone();
         hovered.hovered = true;
-        assert_eq!(
-            hovered.face().colors(&theme),
-            (Some(theme.hover), theme.foreground)
-        );
+        let lit = look(&hovered);
+        assert!(lit.layer.is_some(), "lit under the pointer");
+        assert_eq!(lit.ink, theme.foreground, "its ink lifted");
 
         let mut active = Button::new("Flat")
             .with_variant(ButtonVariant::Ghost)
             .toggle(true);
-        assert_eq!(active.face().tint(), None);
+        let kept = look(&active).layer.expect("lit while pressed in");
         active.hovered = true;
-        assert!(active.face().tint().is_some());
+        let more = look(&active).layer.expect("lit");
+        assert!(more.a > kept.a, "the pointer adds to it");
     }
 }

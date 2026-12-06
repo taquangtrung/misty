@@ -964,9 +964,9 @@ mod tests {
                 dialog.draw(frame, bounds, &theme);
             })
         };
-        if draw(&mut dialog).is_none() {
+        let Some(rest) = draw(&mut dialog) else {
             return;
-        }
+        };
         let cancel = dialog.layout.as_ref().expect("drawn").buttons[1];
         let inside = (cancel.x + 4.0, cancel.y + 4.0);
         dialog.pointer = Some(Point::new(cancel.x + 2.0, cancel.y + 2.0));
@@ -975,8 +975,8 @@ mod tests {
         };
         assert_ne!(
             lit.pixel(inside.0, inside.1),
-            theme.hover,
-            "tinted under the pointer"
+            rest.pixel(inside.0, inside.1),
+            "lit under the pointer"
         );
     }
 

@@ -20,6 +20,7 @@ use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
+use super::super::base::look::{Interaction, Role};
 use super::super::base::styled::{Span, StyledText};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
@@ -410,17 +411,15 @@ impl Widget for DatePicker {
                     HEADER_ROWS + week,
                     DAY_CELLS as f32,
                 );
-                let fill = match (*day == self.cursor, Some(*day) == self.hovered) {
-                    (true, _) => Some(theme.selected_row),
-                    (false, true) => Some(theme.hover),
-                    _ => None,
+                let state = Interaction {
+                    hover: f32::from(u8::from(Some(*day) == self.hovered)),
+                    selected: *day == self.cursor,
+                    ..Interaction::default()
                 };
-                if let Some(fill) = fill {
-                    frame.draw_box(
-                        theme.shape.highlight_band(band, scale_factor),
-                        &theme.shape.highlight(fill, scale_factor),
-                    );
-                }
+                frame.draw_look(
+                    theme.shape.highlight_band(band, scale_factor),
+                    &theme.look(Role::Item, state, scale_factor),
+                );
                 let token = match (*day == self.today, day.month == self.cursor.month) {
                     (true, _) => ThemeToken::Accent,
                     (false, true) => ThemeToken::Foreground,

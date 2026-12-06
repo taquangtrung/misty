@@ -54,7 +54,7 @@ When a request or text uses a term loosely, work from what is meant and write th
 ## Interaction
 
 - Every widget works from the keyboard and is described to screen readers.
-- Light the part under the pointer (`hover` color or `ButtonFace` tint); redraw only when it changes.
+- Draw every state through `theme.look(role, interaction)` and `Frame::draw_look`: a control's fill, its hover and press light, its selection. Never a hover color or a mix of a widget's own; a part inside another gets its own `Interaction`, and its container `holds_hover` (see [`docs/design/interaction-states.md`](docs/design/interaction-states.md)). Redraw only when the state changes.
 - Pointer shapes as the desktop: I-beam over editable text, resize over handles, hand over links, arrow elsewhere.
 - Test each widget headlessly through `misty::testing`.
 

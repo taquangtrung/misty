@@ -33,6 +33,7 @@ use super::super::base::color::Rgba;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::list::scroll_to_show;
+use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::theme::{Shape, Theme};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::font::CellMetrics;
@@ -624,10 +625,14 @@ impl<T: Clone> Select<T> {
     fn draw_field(&self, frame: &mut Frame, area: Rect, theme: &Theme) {
         let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
-        let fill = match self.enabled && !self.open && self.is_hovered() {
-            true => theme.hover,
-            false => theme.background,
+        let state = Interaction {
+            disabled: !self.enabled,
+            hover: f32::from(u8::from(!self.open && self.is_hovered())),
+            ..Interaction::default()
         };
+        let fill = theme
+            .look(LookRole::Quiet, state, scale_factor)
+            .over(theme.background);
         let border = match self.focused {
             true => Border {
                 color: Rgba::from(theme.accent),

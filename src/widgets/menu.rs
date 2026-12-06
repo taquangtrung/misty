@@ -47,6 +47,7 @@ use super::super::app::widget::{Response, Widget};
 use super::super::base::clock;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
+use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::styled::{Span, StyledText, TextColor};
 use super::super::base::theme::{Shape, Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton, WheelDelta, WheelInput};
@@ -920,13 +921,17 @@ impl<I: Copy> Widget for Menu<I> {
                         continue;
                     }
                 };
-                if self.highlighted == Some(index) {
-                    let scale_factor = frame.scale_factor();
-                    frame.draw_box(
-                        theme.shape.highlight_band(row, scale_factor),
-                        &theme.shape.highlight(theme.selected_row, scale_factor),
-                    );
-                }
+                // The item under the pointer or the keys is the menu's
+                // selection.
+                let state = Interaction {
+                    selected: self.highlighted == Some(index),
+                    ..Interaction::default()
+                };
+                let scale_factor = frame.scale_factor();
+                frame.draw_look(
+                    theme.shape.highlight_band(row, scale_factor),
+                    &theme.look(LookRole::Item, state, scale_factor),
+                );
                 let color = match item.enabled {
                     true => theme.foreground,
                     false => theme.muted,

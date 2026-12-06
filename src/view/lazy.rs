@@ -277,7 +277,7 @@ mod tests {
         fn row(&self, index: usize) -> Element<'_, Pressed> {
             let row = Element::from(text(format!("row {index}")).monospace())
                 .on_pointer_press(|_: &mut Pressed, _| {})
-                .hover_border(super::super::super::base::theme::ThemeToken::Border);
+                .role(super::super::super::base::look::Role::Item);
             match index == 0 {
                 true => row.background(super::super::super::base::theme::ThemeToken::SelectedRow),
                 false => row,

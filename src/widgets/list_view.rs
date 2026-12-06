@@ -65,6 +65,7 @@ use super::super::base::color::Rgba;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyScheme, Mods};
 use super::super::base::list::ListState;
+use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::theme::Theme;
 use super::super::input::click::is_double_click;
 use super::super::input::event::{ButtonInput, Input, PointerButton, WheelDelta};
@@ -669,14 +670,13 @@ impl List {
             let band = theme.shape.highlight_band(rect, scale_factor);
             let is_header = self.headers.contains(&row);
             let is_cursor = row == self.state.cursor() && !is_header;
-            let fill = match (self.state.is_selected(row) && !is_header, is_cursor) {
-                (true, _) => Some(theme.selected_row),
-                (false, true) => Some(theme.hover),
-                (false, false) => None,
+            // The keyboard's cursor lights its row as the pointer would.
+            let state = Interaction {
+                hover: f32::from(u8::from(is_cursor)),
+                selected: self.state.is_selected(row) && !is_header,
+                ..Interaction::default()
             };
-            if let Some(fill) = fill {
-                frame.draw_box(band, &theme.shape.highlight(fill, scale_factor));
-            }
+            frame.draw_look(band, &theme.look(LookRole::Item, state, scale_factor));
             draw_row(frame, row, rect);
             if is_cursor {
                 draw_cursor_bar(frame, rect, band, bar, theme.accent.into());
@@ -1032,7 +1032,7 @@ impl<S: ListSource + ?Sized> Widget for Lent<'_, List, &S> {
     }
 
     /// Draws the rows that fit in `area`, in `theme`'s colors: selected
-    /// rows on the selection color, the cursor's row on the hover color
+    /// rows on the selection color, the cursor's row lit as the pointer lights it
     /// with an accent bar at its left.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
         self.widget
@@ -1163,6 +1163,18 @@ pub(crate) fn draw_cursor_bar(frame: &mut Frame, row: Rect, band: Rect, width: f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The cursor row's color on the window's background: lit as the
+    /// pointer would light it.
+    fn cursor_row(theme: &Theme) -> crate::Rgb {
+        let pointed = Interaction {
+            hover: 1.0,
+            ..Interaction::default()
+        };
+        theme
+            .look(LookRole::Item, pointed, 1.0)
+            .over(theme.background)
+    }
     use crate::app::access::{Focusable, find_node, node_id};
     use crate::app::offscreen;
     use crate::base::color::Rgba;
@@ -1318,7 +1330,7 @@ mod tests {
         let middle = |row: f32| (row + 0.5) * height;
         let right = area.width - 1.0;
         snapshot.assert_pixel(right, middle(0.0), theme.background, "a plain row");
-        snapshot.assert_pixel(right, middle(1.0), theme.hover, "the cursor row");
+        snapshot.assert_pixel(right, middle(1.0), cursor_row(&theme), "the cursor row");
         snapshot.assert_pixel(0.0, middle(1.0), theme.accent, "the cursor bar");
         snapshot.assert_pixel(right, middle(3.0), theme.selection, "a selected row");
         snapshot.assert_pixel(0.0, middle(3.0), theme.selection, "no bar off the cursor");
@@ -1349,12 +1361,17 @@ mod tests {
         let middle = |row: f32| top(row) + height / 2.0;
         let inset = f32::from(shape.highlight_inset);
         let right = area.width - inset - 2.0;
-        snapshot.assert_pixel(right, middle(1.0), theme.hover, "the cursor row");
+        snapshot.assert_pixel(right, middle(1.0), cursor_row(&theme), "the cursor row");
         let bar = inset / 2.0;
         snapshot.assert_pixel(bar, middle(1.0), theme.accent, "the bar in the inset");
         snapshot.assert_pixel(bar, top(1.0) + 3.0, theme.accent, "as tall as the band");
         snapshot.assert_pixel(bar, top(1.0), theme.background, "but no taller");
-        snapshot.assert_pixel(inset + 1.0, middle(1.0), theme.hover, "the band beside it");
+        snapshot.assert_pixel(
+            inset + 1.0,
+            middle(1.0),
+            cursor_row(&theme),
+            "the band beside it",
+        );
         snapshot.assert_pixel(right, middle(3.0), theme.selected_row, "a selected row");
         snapshot.assert_pixel(right, middle(2.0), theme.background, "rows padded apart");
     }

@@ -17,6 +17,7 @@ use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::Widget;
 use super::super::base::geometry::{Point, Rect};
+use super::super::base::look::{Interaction, Role};
 use super::super::base::styled::{Span, StyledText, TextColor, TextSize};
 use super::super::base::theme::{
     ControlSize, POPUP_TITLE_PAD_Y, POPUP_TITLE_SCALE, Shape, Theme, ThemeToken,
@@ -432,9 +433,11 @@ pub fn draw_frame_header(
         );
     }
     if let Some(close) = parts.close {
-        if header.close_lit {
-            frame.draw_box(close, &theme.shape.highlight(theme.hover, scale_factor));
-        }
+        let state = Interaction {
+            hover: f32::from(u8::from(header.close_lit)),
+            ..Interaction::default()
+        };
+        frame.draw_look(close, &theme.look(Role::Quiet, state, scale_factor));
         for stroke in Icon::Close.strokes(close, CLOSE_ICON_SIZE, CLOSE_STROKE, scale_factor) {
             frame.fill_rect_over_text(stroke, theme.foreground);
         }
@@ -541,7 +544,17 @@ mod tests {
     #[test]
     fn test_the_close_button_sits_at_the_strip_s_right_end_lit_only_when_hovered() {
         let theme = Theme::dark();
-        let hover = crate::Rgba::from(theme.hover);
+        let hover = theme
+            .look(
+                crate::Role::Quiet,
+                crate::Interaction {
+                    hover: 1.0,
+                    ..Default::default()
+                },
+                1.0,
+            )
+            .layer
+            .expect("lit");
         let (parts, rest) = drawn_header(&theme, false);
         assert!(
             !rest.iter().any(|(_, color)| *color == hover),

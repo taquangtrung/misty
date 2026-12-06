@@ -50,6 +50,7 @@ use super::super::app::widget::{Lent, Response, Widget};
 use super::super::base::clock;
 use super::super::base::color::Rgb;
 use super::super::base::geometry::{Point, Rect};
+use super::super::base::look::{Interaction, Role};
 use super::super::base::spinner;
 use super::super::base::strings;
 use super::super::base::styled::{Span, StyledText};
@@ -443,9 +444,16 @@ impl StatusBar {
                 let rect = Rect::new(origin.x - half, bar.y, width + 2.0 * half, bar.height);
                 match segment.pressable {
                     true => {
-                        if self.hovered == Some(id) || self.pressed == Some(id) {
-                            frame.fill_rect(rect, theme.hover);
-                        }
+                        // A segment fills the bar's height, square, as the
+                        // window's buttons do.
+                        let state = Interaction {
+                            hover: f32::from(u8::from(self.hovered == Some(id))),
+                            pressed: self.pressed == Some(id),
+                            ..Interaction::default()
+                        };
+                        let mut look = theme.look(Role::Quiet, state, frame.scale_factor());
+                        look.corner_radius = 0.0;
+                        frame.draw_look(rect, &look);
                         self.clickable.push((id, rect));
                     }
                     false => self.named.push((id, rect)),

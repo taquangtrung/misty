@@ -59,6 +59,7 @@ use super::super::base::clock;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, Mods};
 use super::super::base::list::ListState;
+use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::theme::Theme;
 use super::super::input::click::is_double_click;
 use super::super::input::event::{ButtonInput, Input, PointerButton, WheelDelta};
@@ -802,14 +803,13 @@ impl FlowList {
         frame.clipped(area, |frame| {
             for &(row, rect) in &drawn {
                 let is_cursor = row == self.state.cursor();
-                if self.state.is_selected(row) {
-                    frame.draw_box(
-                        rect,
-                        &theme.shape.highlight(theme.selected_row, scale_factor),
-                    );
-                } else if is_cursor {
-                    frame.draw_box(rect, &theme.shape.highlight(theme.hover, scale_factor));
-                }
+                // The keyboard's cursor lights its row as the pointer would.
+                let state = Interaction {
+                    hover: f32::from(u8::from(is_cursor)),
+                    selected: self.state.is_selected(row),
+                    ..Interaction::default()
+                };
+                frame.draw_look(rect, &theme.look(LookRole::Item, state, scale_factor));
                 source.draw_row(frame, row, rect, theme);
                 // After the row's content, which may fill all of the row.
                 if is_cursor {
@@ -876,7 +876,7 @@ impl<S: FlowSource + ?Sized> Widget for Lent<'_, FlowList, &S> {
 
     /// Draws the rows in sight in `area`, each by the source over its
     /// background: selected rows on the selection color, the cursor's row
-    /// on the hover color with an accent bar at its left.
+    /// lit as the pointer lights it, with an accent bar at its left.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
         self.widget.draw_at(frame, area, self.model, theme);
     }

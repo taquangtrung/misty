@@ -14,6 +14,7 @@ use super::super::base::box_style::{Border, BoxStyle};
 use super::super::base::cell::CellSource;
 use super::super::base::color::{Rgb, Rgba};
 use super::super::base::geometry::{Point, Rect};
+use super::super::base::look::Look;
 use super::super::base::paint::{LineCap, Paint, Stroke};
 use super::super::base::path::VectorPath;
 use super::super::base::spinner;
@@ -664,6 +665,27 @@ impl Frame {
         });
     }
 
+    /// Draws a control's `look` over `rect`: its fill, then its state
+    /// layer blended over the fill, then its outline, over what was drawn
+    /// before. A look at rest with no fill draws nothing.
+    pub fn draw_look(&mut self, rect: Rect, look: &Look) {
+        let shape = |fill: Rgba, border: Option<Border>| BoxStyle {
+            border,
+            corner_radius: look.corner_radius,
+            fill,
+            shadow: None,
+        };
+        if let Some(fill) = look.fill {
+            self.draw_box(rect, &shape(Rgba::from(fill), None));
+        }
+        if let Some(layer) = look.layer {
+            self.draw_box(rect, &shape(layer, None));
+        }
+        if look.border.is_some() {
+            self.draw_box(rect, &shape(Rgba::new(0, 0, 0, 0), look.border));
+        }
+    }
+
     /// Draws `image` stretched over `rect`; [`Image::fit`] gives the rect
     /// that keeps its shape. Like every draw, it paints over what was
     /// drawn before it and under what is drawn after: fill a highlight
@@ -1017,9 +1039,33 @@ mod tests {
     use crate::app::offscreen;
     use crate::base::cell::{Cell, CellBuffer, CellColor, CellStyle};
     use crate::base::color::Rgb;
+    use crate::base::look::{Interaction, Role};
     use crate::base::styled::{Span, TextColor};
     use crate::base::theme::ThemeToken;
     use crate::render::paragraph::Paragraph;
+
+    #[test]
+    fn test_a_drawn_look_lands_on_the_color_its_over_says() {
+        for theme in [Theme::dark(), Theme::light()] {
+            let hovered = Interaction {
+                hover: 1.0,
+                ..Interaction::default()
+            };
+            let looks = [
+                theme.look(Role::Quiet, hovered, 1.0),
+                theme.look(Role::Control, hovered, 1.0),
+            ];
+            for look in looks {
+                let Some(snapshot) = offscreen::render(40, 40, |frame| {
+                    frame.fill_rect(Rect::new(0.0, 0.0, 40.0, 40.0), theme.background);
+                    frame.draw_look(Rect::new(0.0, 0.0, 40.0, 40.0), &look);
+                }) else {
+                    return;
+                };
+                snapshot.assert_pixel(20.0, 20.0, look.over(theme.background), "lit");
+            }
+        }
+    }
 
     #[test]
     fn test_styled_text_on_cells_is_underlined_in_its_span_s_underline_color() {

@@ -19,6 +19,7 @@ use super::super::base::box_style::{Border, BoxStyle};
 use super::super::base::color::{Rgb, Rgba};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
+use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::theme::Theme;
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::icon::logical;
@@ -310,12 +311,15 @@ impl Checkbox {
         }
     }
 
-    /// The fill of an empty box: the hover color under the pointer.
+    /// The fill of an empty box: lit under the pointer as any quiet part.
     fn empty_fill(&self, theme: &Theme) -> Rgb {
-        match self.hovered {
-            true => theme.hover,
-            false => theme.background,
-        }
+        let state = Interaction {
+            hover: f32::from(u8::from(self.hovered)),
+            ..Interaction::default()
+        };
+        theme
+            .look(LookRole::Quiet, state, 1.0)
+            .over(theme.background)
     }
 }
 

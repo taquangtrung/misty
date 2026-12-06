@@ -300,7 +300,7 @@ pub struct TableBlock {
 pub struct TableRow {
     /// Its cells, left to right, each blocks.
     pub cells: Vec<Vec<Block>>,
-    /// Whether it is a header row: its cells on the hover color.
+    /// Whether it is a header row: its cells on the control color.
     pub header: bool,
 }
 
@@ -1012,7 +1012,7 @@ impl<'a> Placer<'a> {
                 rect.height = row_bottom - y;
                 if row.header {
                     boxes.push(Decor::Fill(DecorFill {
-                        color: ThemeToken::Hover,
+                        color: ThemeToken::Control,
                         rect,
                     }));
                 }

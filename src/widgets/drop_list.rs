@@ -22,6 +22,7 @@ use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::list::scroll_to_show;
+use super::super::base::look::{Interaction, Role};
 use super::super::base::styled::{StyledText, TextColor};
 use super::super::base::text;
 use super::super::base::theme::{Theme, ThemeToken};
@@ -153,18 +154,16 @@ impl DropList {
         let row = &self.rows[index];
         let lit = self.selected == Some(index);
         let line = Rect::new(rows.x, top, rows.width, metrics.height);
-        let band = match (lit, self.hovered == Some(index)) {
-            (true, _) => Some(theme.selected_row),
-            (false, true) => Some(theme.hover),
-            (false, false) => None,
+        let state = Interaction {
+            hover: f32::from(u8::from(self.hovered == Some(index))),
+            selected: lit,
+            ..Interaction::default()
         };
-        if let Some(band) = band {
-            let scale_factor = frame.scale_factor();
-            frame.draw_box(
-                theme.shape.highlight_band(line, scale_factor),
-                &theme.shape.highlight(band, scale_factor),
-            );
-        }
+        let scale_factor = frame.scale_factor();
+        frame.draw_look(
+            theme.shape.highlight_band(line, scale_factor),
+            &theme.look(Role::Item, state, scale_factor),
+        );
         // Muted text would fade into the selection color.
         let (quiet, chevron) = match lit {
             true => (TextColor::Token(ThemeToken::Foreground), theme.foreground),
@@ -410,7 +409,17 @@ mod tests {
         let Some(lit) = draw(&mut list) else {
             return;
         };
-        lit.assert_pixel(over.x, over.y, theme.hover, "the row under the pointer");
+        let row = theme
+            .look(
+                crate::Role::Item,
+                crate::Interaction {
+                    hover: 1.0,
+                    ..Default::default()
+                },
+                1.0,
+            )
+            .over(theme.raised);
+        lit.assert_pixel(over.x, over.y, row, "the row under the pointer");
         window.send(&Input::PointerLeft, |input, cx| list.handle(input, cx));
         assert_eq!(list.hovered, None, "unlit once the pointer leaves");
     }

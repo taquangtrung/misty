@@ -143,7 +143,7 @@ impl ProgressBar {
             width,
             height,
         );
-        frame.draw_box(track, &theme.shape.highlight(theme.hover, scale_factor));
+        frame.draw_box(track, &theme.shape.highlight(theme.control, scale_factor));
         let (start, length, next) = match self.fraction {
             Some(fraction) => (0.0, fraction, None),
             None if frame.reduced_motion() => ((1.0 - SEGMENT_SHARE) / 2.0, SEGMENT_SHARE, None),
@@ -327,7 +327,7 @@ mod tests {
         };
         let y = AREA.height / 2.0;
         snapshot.assert_pixel(10.0, y, theme.accent, "the done quarter");
-        snapshot.assert_pixel(150.0, y, theme.hover, "the track still to go");
+        snapshot.assert_pixel(150.0, y, theme.control, "the track still to go");
         snapshot.assert_pixel(150.0, 1.0, theme.background, "above the track");
     }
 }

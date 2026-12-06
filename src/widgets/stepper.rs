@@ -23,6 +23,7 @@ use super::super::base::box_style::Border;
 use super::super::base::color::{Rgb, Rgba};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
+use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::strings::Strings;
 use super::super::base::theme::Theme;
 use super::super::input::event::{Input, PointerButton};
@@ -346,14 +347,19 @@ impl Stepper {
         StepperResponse::Changed(value)
     }
 
-    /// Draws `button` in `rect`: its glyph centered, on the hover color
+    /// Draws `button` in `rect`: its glyph centered, lit as a quiet part
     /// while the pointer is over it, muted when it cannot step.
     fn draw_button(&self, frame: &mut Frame, button: StepButton, rect: Rect, theme: &Theme) {
         let usable = self.enabled && self.can_step(button);
-        if usable && self.hovered == Some(button) {
-            let style = theme.shape.highlight(theme.hover, frame.scale_factor());
-            frame.draw_box(rect, &style);
-        }
+        let state = Interaction {
+            disabled: !usable,
+            hover: f32::from(u8::from(self.hovered == Some(button))),
+            ..Interaction::default()
+        };
+        frame.draw_look(
+            rect,
+            &theme.look(LookRole::Quiet, state, frame.scale_factor()),
+        );
         let color = match usable {
             true => theme.foreground,
             false => theme.muted,
@@ -680,7 +686,17 @@ mod tests {
         let middle = layout.area.y + layout.area.height / 2.0;
         snapshot.assert_pixel(layout.area.x, middle, theme.accent, "the focus border");
         let plus = layout.increment;
-        snapshot.assert_pixel(plus.x + 1.0, plus.y + 1.0, theme.hover, "hovered");
+        let lit = theme
+            .look(
+                crate::Role::Quiet,
+                crate::Interaction {
+                    hover: 1.0,
+                    ..Default::default()
+                },
+                1.0,
+            )
+            .over(theme.background);
+        snapshot.assert_pixel(plus.x + 1.0, plus.y + 1.0, lit, "hovered");
         let minus = layout.decrement;
         snapshot.assert_pixel(
             minus.x + 1.0,

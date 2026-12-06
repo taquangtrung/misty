@@ -25,6 +25,7 @@ use super::super::app::widget::{Lent, Response, Widget};
 use super::super::base::clock;
 use super::super::base::color::Rgb;
 use super::super::base::geometry::{Point, Rect};
+use super::super::base::look::{Interaction, Role};
 use super::super::base::strings::{self, Strings};
 use super::super::base::styled::{Span, StyledText, TextColor, TextSize};
 use super::super::base::theme::{Theme, ThemeToken};
@@ -471,10 +472,11 @@ impl Toasts {
                     }
                     Shown::Task(task) => {
                         if let Some(cancel) = button {
-                            let fill = match hovered {
-                                true => theme.hover,
-                                false => theme.raised,
+                            let state = Interaction {
+                                hover: f32::from(u8::from(hovered)),
+                                ..Interaction::default()
                             };
+                            let fill = theme.look(Role::Quiet, state, 1.0).over(theme.raised);
                             frame.fill_rect(cancel, fill);
                             let label_x = cancel.x + CANCEL_PADDING_CELLS as f32 * metrics.width;
                             let label = theme.strings.cancel.as_ref();

@@ -55,6 +55,7 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
+use super::super::base::look::Role;
 use super::super::base::theme::{ControlSize, ThemeToken};
 use super::super::render::layout::{Align, Justify};
 use super::controls::Callback;
@@ -698,11 +699,11 @@ impl<'a, A: 'static> From<SectionHeader<'a, A>> for Element<'a, A> {
         }
         if let Some(apply) = header.on_press {
             bar = bar
-                .hover_border(ThemeToken::Border)
+                .role(Role::Item)
                 .on_press(move |app, press| apply(app, press));
         } else if let Some(apply) = header.on_pointer_press {
             bar = bar
-                .hover_border(ThemeToken::Border)
+                .role(Role::Item)
                 .on_pointer_press(move |app, press| apply(app, press));
         }
         if let Some(tooltip) = header.tooltip {
@@ -776,7 +777,7 @@ impl<'a, A: 'static> Item<'a, A> {
     }
 
     /// This item marked as the one the app's cursor is on, or not: on the
-    /// hover color, lined with the accent, and kept in view by
+    /// cursor line color, lined with the accent, and kept in view by
     /// the scrolling content around it.
     pub fn selected(self, selected: bool) -> Self {
         Self { selected, ..self }
@@ -816,22 +817,20 @@ impl<'a, A: 'static> From<Item<'a, A>> for Element<'a, A> {
         }
         if let Some(on_press) = item.on_press {
             element = element
-                .hover_background(ThemeToken::CursorLine)
+                .role(Role::Item)
                 .on_press(move |state: &mut A, press| on_press(state, press));
         }
         if let Some(on_pointer_press) = item.on_pointer_press {
             element = element
-                .hover_background(ThemeToken::CursorLine)
+                .role(Role::Item)
                 .on_pointer_press(move |state: &mut A, press| on_pointer_press(state, press));
         }
         match item.selected {
             // A quiet fill with a thin accent line, not a menu's bright band,
-            // so muted text (a description) stays readable on it.
-            // Its hover is the shared light, since the cursor line it rests
-            // on is what the others take under the pointer.
+            // so muted text (a description) stays readable on it; the
+            // pointer's light lies over it as over any row.
             true => element
                 .background(ThemeToken::CursorLine)
-                .hover_background(ThemeToken::Hover)
                 .border(ThemeToken::Accent)
                 .corners(Corners::Control)
                 .keep_in_view(),
@@ -929,14 +928,12 @@ pub fn sidebar<'a, A: 'static, N: Into<Cow<'a, str>>>(
         .align(Align::Stretch)
         .padding(ENTRY_PADDING.0, ENTRY_PADDING.1)
         .corners(Corners::Control)
-        .hover_background(ThemeToken::CursorLine)
+        .role(Role::Item)
         .on_press(move |state: &mut A, _| on_choose(state, index));
-        // The entry shown rests on the cursor line the others take under the
-        // pointer, so its own hover is the shared light.
+        // The entry shown rests on the cursor line, the pointer's light over
+        // it as over the others.
         match is_shown {
-            true => entry
-                .background(ThemeToken::CursorLine)
-                .hover_background(ThemeToken::Hover),
+            true => entry.background(ThemeToken::CursorLine),
             false => entry,
         }
     });

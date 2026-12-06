@@ -152,7 +152,7 @@ impl ImageView {
         }
     }
 
-    /// Draws a checkerboard of the theme's surface and hover colors over
+    /// Draws a checkerboard of the theme's surface and control colors over
     /// `rect`, squares counted from `origin`.
     fn draw_checkerboard(frame: &mut Frame, rect: Rect, origin: Point, theme: &Theme) {
         let side = logical(CHECKER, frame.scale_factor());
@@ -173,7 +173,7 @@ impl ImageView {
                         side,
                         side,
                     );
-                    frame.fill_rect(square, theme.hover);
+                    frame.fill_rect(square, theme.control);
                 }
             }
         });

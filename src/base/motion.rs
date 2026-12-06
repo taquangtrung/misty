@@ -5,7 +5,8 @@
 //! along an [`Easing`] curve, after an optional delay, once or repeating.
 //! An [`Animator`] keeps a number from 0 to 1 per key (a row, a button) and
 //! says when the next frame of any of them is due; a [`HoverFade`] is an
-//! animator that lights the item under the pointer and dims the rest. A
+//! animator that lights the item under the pointer at once and fades the
+//! rest out. A
 //! [`Blink`] times a text caret.
 //!
 //! Nothing here reads the clock: every call takes the `now` it is asked
@@ -135,9 +136,10 @@ pub struct Animator<K> {
     values: HashMap<K, Tween<f32>>,
 }
 
-/// The light of each item under the pointer: the one hovered fades in to
-/// 1, every other fades out to 0. A button keeps one for itself; a list or
-/// a toolbar keeps one keyed by item.
+/// The light of each item under the pointer: the one hovered lights to 1
+/// at once, so the pointer is answered the moment it arrives, and every
+/// other fades out to 0. A button keeps one for itself; a list or a
+/// toolbar keeps one keyed by item.
 #[derive(Clone, Debug)]
 pub struct HoverFade<K> {
     /// The level of each key.
@@ -392,6 +394,14 @@ impl<K: Eq + Hash> Animator<K> {
         }
     }
 
+    /// Sets `key` at `target` at once, held to 0 to 1, with no move.
+    pub fn jump_to(&mut self, key: K, target: f32) {
+        let target = target.clamp(0.0, 1.0);
+        let mut tween = Tween::new(target, target, self.duration).with_easing(self.easing);
+        tween.set_reduced_motion(self.reduced_motion);
+        self.values.insert(key, tween);
+    }
+
     /// The value of `key` at `now`: 0 for a key never given a target.
     pub fn value(&self, key: &K, now: Instant) -> f32 {
         self.values.get(key).map_or(0.0, |tween| tween.value(now))
@@ -441,8 +451,8 @@ impl<K: Clone + Eq + Hash> HoverFade<K> {
         self.levels.set_duration(duration);
     }
 
-    /// Fades `hovered` in and every other key out, from `now`; `None` when
-    /// the pointer is over none.
+    /// Lights `hovered` at once and fades every other key out, from `now`;
+    /// `None` when the pointer is over none.
     pub fn set_hovered(&mut self, hovered: Option<K>, now: Instant) {
         let lit: Vec<K> = self
             .levels
@@ -454,7 +464,7 @@ impl<K: Clone + Eq + Hash> HoverFade<K> {
             self.levels.animate_to(key, 0.0, now);
         }
         if let Some(key) = hovered {
-            self.levels.animate_to(key, 1.0, now);
+            self.levels.jump_to(key, 1.0);
         }
     }
 
@@ -467,6 +477,13 @@ impl<K: Clone + Eq + Hash> HoverFade<K> {
     /// rest.
     pub fn next_frame(&mut self, now: Instant) -> Option<Instant> {
         self.levels.next_frame(now)
+    }
+}
+
+impl<K: Clone + Eq + Hash> Default for HoverFade<K> {
+    /// A hover fade taking misty's default time.
+    fn default() -> Self {
+        Self::new(DEFAULT_HOVER_FADE)
     }
 }
 
@@ -741,9 +758,9 @@ mod tests {
         fade.set_hovered(Some(1), start);
         assert_eq!(fade.level(&1, at(start, 100)), 1.0);
         fade.set_hovered(Some(2), at(start, 100));
+        assert_eq!(fade.level(&2, at(start, 100)), 1.0, "lit at once");
         let later = at(start, 150);
         assert!(fade.level(&1, later) < 1.0 && fade.level(&1, later) > 0.0);
-        assert!(fade.level(&2, later) > 0.0);
         fade.set_hovered(None, at(start, 300));
         assert_eq!(fade.level(&1, at(start, 400)), 0.0);
         assert_eq!(fade.level(&2, at(start, 400)), 0.0);

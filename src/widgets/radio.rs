@@ -22,6 +22,7 @@ use super::super::base::box_style::{Border, BoxStyle};
 use super::super::base::color::{Rgb, Rgba};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
+use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::theme::Theme;
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::font::CellMetrics;
@@ -330,10 +331,13 @@ impl<T: Clone> RadioGroup<T> {
     /// accent when chosen, an empty ring otherwise.
     fn draw_dot(&self, frame: &mut Frame, index: usize, dot: Rect, theme: &Theme) {
         let chosen = self.selected == Some(index);
-        let fill = match self.hovered == Some(index) {
-            true => theme.hover,
-            false => theme.background,
+        let state = Interaction {
+            hover: f32::from(u8::from(self.hovered == Some(index))),
+            ..Interaction::default()
         };
+        let fill = theme
+            .look(LookRole::Quiet, state, frame.scale_factor())
+            .over(theme.background);
         let edge = match (chosen, self.enabled) {
             (true, true) => theme.accent,
             (true, false) => theme.muted,

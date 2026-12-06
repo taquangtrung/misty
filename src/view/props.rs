@@ -21,6 +21,7 @@ use std::rc::Rc;
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::Mods;
+use super::super::base::look::Role;
 use super::super::base::theme::{ControlSize, Spacing, ThemeToken};
 use super::super::input::event::{PointerButton, WheelInput};
 use super::super::render::font::CellMetrics;
@@ -242,14 +243,14 @@ pub(crate) struct Surface {
     pub(crate) border: Option<ThemeToken>,
     /// How round its corners are.
     pub(crate) corners: Corners,
-    /// The fill while the pointer is over it.
-    pub(crate) hover_background: Option<ThemeToken>,
-    /// The line around it while the pointer is over it, in place of a
-    /// hover fill: the pointer outlines it and its own fill stays.
-    pub(crate) hover_border: Option<ThemeToken>,
     /// Whether its children keep inside a border as thick as the theme's
     /// boxes, as a popup's content does inside the box's line.
     pub(crate) inside_border: bool,
+    /// What kind of control it is, for the look of its states; `None`
+    /// for [`Role::Quiet`] when it can be pressed, else none.
+    pub(crate) role: Option<Role>,
+    /// Whether it is the selected item of its list.
+    pub(crate) selected: bool,
     /// Whether it stays unlit under the pointer though it can be pressed:
     /// what shows its own answer to the pointer, as a field its caret.
     pub(crate) unlit: bool,
@@ -357,27 +358,25 @@ impl<A> Extras<'_, A> {
             || self.drag.is_some()
             || self.drop.is_some()
             || self.file_drop.is_some()
-            || self.surface.hover_background.is_some()
-            || self.surface.hover_border.is_some()
+            || self.surface.role.is_some()
             || self.cursor.is_some()
     }
 
-    /// The fill the element takes while the pointer is over it: the one it
-    /// asked for, else the theme's hover light for anything it can press,
-    /// so every control answers the pointer alike (see
-    /// [`crate::testing::unlit_controls`]).
-    pub(crate) fn hover_fill(&self) -> Option<ThemeToken> {
-        let pressable = (self.on_press.is_some() || self.on_pointer_press.is_some())
-            && !self.surface.unlit
-            && self.surface.hover_border.is_none();
-        self.surface
-            .hover_background
-            .or(pressable.then_some(ThemeToken::Hover))
+    /// The role the element's states are drawn in: the one it asked for,
+    /// else [`Role::Quiet`] for anything it can press, so every control
+    /// answers the pointer alike (see [`crate::testing::unlit_controls`]);
+    /// `None` for one that stays unlit.
+    pub(crate) fn role(&self) -> Option<Role> {
+        let pressable = self.on_press.is_some() || self.on_pointer_press.is_some();
+        match self.surface.unlit {
+            true => None,
+            false => self.surface.role.or(pressable.then_some(Role::Quiet)),
+        }
     }
 
     /// Whether anything about it changes under the pointer.
     pub(crate) fn lights_on_hover(&self) -> bool {
-        self.hover_fill().is_some() || self.surface.hover_border.is_some()
+        self.role().is_some()
     }
 }
 

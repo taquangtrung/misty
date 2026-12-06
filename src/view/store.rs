@@ -65,6 +65,8 @@ use super::super::base::clock;
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
+use super::super::base::look::{Interaction, Look, Role as ControlRole};
+use super::super::base::motion::HoverFade;
 use super::super::base::split::Axis;
 use super::super::base::styled::StyledText;
 use super::super::base::text;
@@ -257,6 +259,24 @@ pub(crate) struct Store {
     /// Whether an element changes the app's state as time passes, which
     /// [`Store::about_to_wait`] then rebuilds the tree for.
     ticking: bool,
+    /// Where each element that lights under the pointer was drawn last,
+    /// in the order drawn, the topmost last.
+    lights: Vec<(Rect, FocusId)>,
+    /// How many of `lights` lie under the topmost modal layer, out of the
+    /// pointer's reach.
+    lights_covered: usize,
+    /// The element under the pointer that lights: the innermost one.
+    hover: Option<FocusId>,
+    /// The elements that light around [`Store::hover`], under the pointer
+    /// too: each holds the hover, and its role says whether it lights.
+    holding: Vec<FocusId>,
+    /// The element the left button went down on, while it is held.
+    pressed: Option<FocusId>,
+    /// Where the pointer was last, to find what lights under it again
+    /// once the layout changes beneath a still pointer.
+    pointer: Option<Point>,
+    /// How lit each element is, fading in under the pointer and out after.
+    light: HoverFade<FocusId>,
     /// Where each element with a tooltip was drawn last, and its help.
     tips: Vec<(Rect, String)>,
     /// How many of `tips` lie under the topmost modal layer, out of the
@@ -578,6 +598,10 @@ impl Store {
         self.popups.clear();
         self.tips.clear();
         self.tips_covered = 0;
+        self.lights.clear();
+        self.lights_covered = 0;
+        self.light.set_duration(theme.motion.hover_fade);
+        self.light.set_reduced_motion(frame.reduced_motion());
         self.mark_control_drops(flat);
         self.kept = None;
         let mut reveal = None;
@@ -593,6 +617,7 @@ impl Store {
             let entered = backdrop && !scrolls;
             if layer.modal {
                 self.tips_covered = self.tips.len();
+                self.lights_covered = self.lights.len();
                 self.access_covered = frame.access_len();
                 self.contexts_covered = self.contexts.len();
                 self.drops_covered = self.drops.len();
@@ -664,6 +689,9 @@ impl Store {
             }
         }
         self.focus.draw(frame, theme);
+        // What lights under a still pointer changes when the layout moves
+        // beneath it, as a list scrolled by the wheel does.
+        self.relight();
     }
 
     /// Marks the drop target of `flat` the drag under way, or the files
@@ -810,6 +838,7 @@ impl Store {
             return (asks, true);
         }
         self.follow_tooltip(input);
+        self.follow_light(input);
         self.file_drop.handle_event(input);
         // Esc, and the window losing the keyboard, cancel a drag between
         // elements, whatever has the focus.
@@ -1148,11 +1177,13 @@ impl Store {
             cx.request_redraw();
         }
         let tooltip = Widget::about_to_wait(&mut self.tooltip, cx);
+        let fade = self.light.next_frame(clock::now());
         self.entries
             .values_mut()
             .filter_map(|entry| entry.widget.about_to_wait(cx))
             .chain(due)
             .chain(tooltip)
+            .chain(fade)
             .min()
     }
 
@@ -1214,6 +1245,56 @@ impl Store {
         }
         for call in calls {
             call(host.state());
+        }
+    }
+
+    /// Follows the pointer after `input` to the element that lights under
+    /// it, and the left button to the one it went down on.
+    fn follow_light(&mut self, input: &Input) {
+        match input {
+            Input::PointerMoved(point) => {
+                self.pointer = Some(*point);
+                self.relight();
+            }
+            // Leaving the window puts every light out at once: nothing is
+            // under the pointer to fade toward.
+            Input::PointerLeft => {
+                self.pointer = None;
+                self.pressed = None;
+                self.light = HoverFade::default();
+                self.relight();
+            }
+            Input::PointerButton(button) if button.button == PointerButton::Left => {
+                self.pressed = match button.pressed {
+                    true => self.hover,
+                    false => None,
+                };
+            }
+            _ => {}
+        }
+    }
+
+    /// Finds again what lights under the pointer, as the last frame drew
+    /// it: the innermost element that lights is the hover, and the others
+    /// under it hold it. Fades the hover in and the rest out when that
+    /// changed.
+    fn relight(&mut self) {
+        let under: Vec<FocusId> = match self.pointer {
+            Some(point) => self.lights[self.lights_covered..]
+                .iter()
+                .filter(|(rect, _)| rect.contains(point))
+                .map(|&(_, id)| id)
+                .collect(),
+            None => Vec::new(),
+        };
+        let (hover, holding) = match under.split_last() {
+            Some((&hover, holding)) => (Some(hover), holding.to_vec()),
+            None => (None, Vec::new()),
+        };
+        self.holding = holding;
+        if hover != self.hover {
+            self.hover = hover;
+            self.light.set_hovered(hover, clock::now());
         }
     }
 
@@ -2375,15 +2456,24 @@ impl Store {
             self.laid_out.insert(node.id, size);
         }
         let region = region_id(node.id);
-        let hovered = self
+        if let Some(kept) = self
             .entries
             .get_mut(&region)
             .and_then(|entry| downcast_region(&mut *entry.widget))
-            .is_some_and(|kept| {
-                kept.place(rect, extras.cursor);
-                kept.is_hovered()
-            });
-        draw_surface(frame, rect, extras, hovered, theme);
+        {
+            kept.place(rect, extras.cursor);
+        }
+        if extras.lights_on_hover() {
+            self.lights.push((rect, region));
+        }
+        let state = Interaction {
+            disabled: false,
+            holds_hover: self.holding.contains(&region),
+            hover: self.light.level(&region, clock::now()),
+            pressed: self.pressed == Some(region),
+            selected: extras.surface.selected,
+        };
+        draw_surface(frame, rect, extras, state, theme);
         if !extras.has_region() {
             return;
         }
@@ -3001,61 +3091,66 @@ fn rooted(style: Style, sizing: Option<&Sizing>, place: Place, room: Room) -> St
 }
 
 /// Draws the surface `extras` asks for under an element at `rect`: its
-/// background (the hover one while `hovered`) and border in `theme`'s
-/// colors, its corners from the theme's shape.
+/// own background and border in `theme`'s colors, its corners from the
+/// theme's shape, with its role's look for `state` laid over them (the
+/// pointer's light, a selection's fill when it has no background).
 fn draw_surface<A>(
     frame: &mut Frame,
     rect: Rect,
     extras: &Extras<'_, A>,
-    hovered: bool,
+    state: Interaction,
     theme: &Theme,
 ) {
     let surface = extras.surface;
-    let (fill, border) = match hovered {
-        true => (
-            extras.hover_fill().or(surface.background),
-            surface.hover_border.or(surface.border),
-        ),
-        false => (surface.background, surface.border),
-    };
-    if fill.is_none() && border.is_none() {
-        return;
-    }
+    let scale = frame.scale_factor();
+    let look = extras
+        .role()
+        .map(|role: ControlRole| theme.look(role, state, scale));
+    let own_fill = surface.background.map(|token| theme.color(token));
+    let fill = own_fill.or(look.and_then(|look| look.fill));
+    let border = surface.border.map(|token| theme.color(token));
+    let lit = look.is_some_and(|look| look.layer.is_some() || look.border.is_some());
     // A hairline is filled on whole pixels, one pixel thick wherever it
     // falls, rather than blurred across the two its edges cross.
     let sizing = &extras.sizing;
-    if let (Some(token), None, Corners::Square) = (fill, border, surface.corners)
+    if let (Some(color), None, Corners::Square, false) = (fill, border, surface.corners, lit)
         && [sizing.width, sizing.height].contains(&Some(Extent::Hairline))
     {
         let (left, top) = (rect.x.round(), rect.y.round());
         let right = (rect.x + rect.width).round().max(left + 1.0);
         let bottom = (rect.y + rect.height).round().max(top + 1.0);
-        frame.fill_rect(
-            Rect::new(left, top, right - left, bottom - top),
-            theme.color(token),
-        );
+        frame.fill_rect(Rect::new(left, top, right - left, bottom - top), color);
         return;
     }
-    let scale = frame.scale_factor();
     let radius = match surface.corners {
         Corners::Box => theme.shape.corner_radius,
         Corners::Control => theme.shape.control_radius,
         Corners::Square => 0,
     };
-    // A border asked for shows even in a theme whose boxes have none.
-    let width = theme.shape.border(scale).max((scale as f32).round());
-    let style = BoxStyle {
-        border: border.map(|token| Border {
-            color: theme.color(token).into(),
-            width,
-        }),
-        corner_radius: f32::from(radius) * scale as f32,
-        fill: fill.map_or(theme.background.with_alpha(0), |token| {
-            theme.color(token).into()
-        }),
-        shadow: None,
-    };
-    frame.draw_box(rect, &style);
+    let corner_radius = f32::from(radius) * scale as f32;
+    if fill.is_some() || border.is_some() {
+        // A border asked for shows even in a theme whose boxes have none.
+        let width = theme.shape.border(scale).max((scale as f32).round());
+        let style = BoxStyle {
+            border: border.map(|color| Border {
+                color: color.into(),
+                width,
+            }),
+            corner_radius,
+            fill: fill.map_or(theme.background.with_alpha(0), Into::into),
+            shadow: None,
+        };
+        frame.draw_box(rect, &style);
+    }
+    if let Some(look) = look.filter(|_| lit) {
+        // The light over the element's own fill, in the element's corners.
+        let light = Look {
+            corner_radius,
+            fill: None,
+            ..look
+        };
+        frame.draw_look(rect, &light);
+    }
 }
 
 /// The name screen readers call the pressable region of element `index`

@@ -54,7 +54,7 @@ mod layout;
 use std::borrow::Cow;
 use std::time::Instant;
 
-use accesskit::{Action, Node, Role};
+use accesskit::{Action, Node, Role as AccessRole};
 
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
@@ -64,6 +64,7 @@ use super::super::app::widget::{Response, Widget};
 use super::super::base::box_style::{Border, BoxStyle};
 use super::super::base::color::{Rgb, Rgba};
 use super::super::base::geometry::{Point, Rect};
+use super::super::base::look::{Interaction, Role};
 use super::super::base::spinner;
 use super::super::base::strings::Strings;
 use super::super::base::styled::{StyledText, TextColor};
@@ -111,10 +112,6 @@ const GAP_MARKER: f32 = 2.0;
 /// into the strip's color. Under the pointer the theme's hover light goes
 /// over it, as over anything that can be pressed.
 const PILL_SHARE: f32 = 0.5;
-
-/// How much of the foreground the close button mixes into the hover fill on
-/// an inactive tab, whose body already carries the hover fill.
-const CLOSE_HOVER_SHARE: f32 = 0.14;
 
 /// How much of the text color the line between two filled tabs mixes into
 /// the strip's color.
@@ -960,22 +957,23 @@ impl TabStrip {
                 }
             }
         } else {
-            match (self.options.style, is_hovered) {
-                (TabStyle::Flat, true) => {
-                    let mut style = theme.tab_hover_box(scale_factor);
-                    style.corner_radius = 0.0;
-                    frame.draw_box(slot.body, &style);
+            // An inactive tab is an item: lit under the pointer, and while
+            // its close button is.
+            let state = Interaction {
+                holds_hover: self.hovered == Some(TabStripHit::Close(tab.id)),
+                hover: f32::from(u8::from(self.hovered == Some(TabStripHit::Tab(tab.id)))),
+                ..Interaction::default()
+            };
+            let mut look = theme.look(Role::Item, state, scale_factor);
+            match self.options.style {
+                TabStyle::Flat => {
+                    look.corner_radius = 0.0;
+                    frame.draw_look(slot.body, &look);
                 }
-                (TabStyle::Flat, false) => {}
-                (TabStyle::Filled, true) => {
+                TabStyle::Filled => {
+                    look.fill = Some(theme.surface.mix(theme.background, PILL_SHARE));
                     let pill = theme.shape.tab_pill(slot.body, scale_factor);
-                    frame.draw_box(pill, &theme.tab_hover_box(scale_factor));
-                }
-                (TabStyle::Filled, false) => {
-                    let fill = theme.surface.mix(theme.background, PILL_SHARE);
-                    let pill = theme.shape.tab_pill(slot.body, scale_factor);
-                    let style = theme.shape.highlight(fill, scale_factor);
-                    frame.draw_box(pill, &style);
+                    frame.draw_look(pill, &look);
                 }
             }
         }
@@ -1072,15 +1070,13 @@ impl TabStrip {
         if !show_close {
             return;
         }
-        let close_lit = self.hovered == Some(TabStripHit::Close(tab.id))
-            || self.pressed == Some(Press::Close(tab.id));
-        if close_lit {
-            let fill = match is_active {
-                true => theme.hover,
-                false => theme.hover.mix(theme.foreground, CLOSE_HOVER_SHARE),
-            };
-            frame.draw_box(slot.close, &theme.shape.highlight(fill, scale_factor));
-        }
+        // The close button lights over its tab's own light.
+        let state = Interaction {
+            hover: f32::from(u8::from(self.hovered == Some(TabStripHit::Close(tab.id)))),
+            pressed: self.pressed == Some(Press::Close(tab.id)),
+            ..Interaction::default()
+        };
+        frame.draw_look(slot.close, &theme.look(Role::Quiet, state, scale_factor));
         for stroke in Icon::Close.strokes(slot.close, ICON_SIZE, STROKE, scale_factor) {
             frame.fill_rect_over_text(stroke, text_color);
         }
@@ -1223,12 +1219,14 @@ impl TabStrip {
         press: Press,
         scale_factor: f64,
     ) {
-        let lit = self.hovered == Some(hit) || self.pressed == Some(press);
-        let color = match lit {
-            true => {
-                frame.fill_rect(rect, theme.hover);
-                theme.foreground
-            }
+        let state = Interaction {
+            hover: f32::from(u8::from(self.hovered == Some(hit))),
+            pressed: self.pressed == Some(press),
+            ..Interaction::default()
+        };
+        frame.draw_look(rect, &theme.look(Role::Quiet, state, scale_factor));
+        let color = match state.hover > 0.0 || state.pressed {
+            true => theme.foreground,
             false => theme.muted,
         };
         let strokes = icon.strokes(rect, ICON_SIZE, STROKE, scale_factor);
@@ -1340,14 +1338,14 @@ impl TabStrip {
         let Some(layout) = &self.layout else {
             return;
         };
-        frame.enter_access(id, layout.bar, Node::new(Role::TabList));
+        frame.enter_access(id, layout.bar, Node::new(AccessRole::TabList));
         for (index, tab) in self.tabs.iter().enumerate() {
             let rect = layout
                 .slots
                 .iter()
                 .find(|slot| slot.index == index)
                 .map_or_else(Rect::default, |slot| slot.body);
-            let mut node = Node::new(Role::Tab);
+            let mut node = Node::new(AccessRole::Tab);
             node.set_label(tab.title.as_str());
             if let Some(badge) = &tab.badge {
                 node.set_description(badge.name.as_str());
@@ -1366,26 +1364,26 @@ impl TabStrip {
                 continue;
             };
             frame.enter_access(tab_id, rect, node);
-            let mut button = Node::new(Role::Button);
+            let mut button = Node::new(AccessRole::Button);
             button.set_label(format!("{} {}", self.strings.close, tab.title));
             button.add_action(Action::Click);
             frame.access(tab_id.child(CLOSE_NODE), close, button);
             frame.leave_access();
         }
         if let Some(prev) = layout.prev_tab {
-            let mut button = Node::new(Role::Button);
+            let mut button = Node::new(AccessRole::Button);
             button.set_label(self.strings.prev_tab.as_ref());
             button.add_action(Action::Click);
             frame.access(id.child(PREV_TAB_NODE), prev, button);
         }
         if let Some(next) = layout.next_tab {
-            let mut button = Node::new(Role::Button);
+            let mut button = Node::new(AccessRole::Button);
             button.set_label(self.strings.next_tab.as_ref());
             button.add_action(Action::Click);
             frame.access(id.child(NEXT_TAB_NODE), next, button);
         }
         if let Some(rect) = layout.new_tab {
-            let mut new_tab = Node::new(Role::Button);
+            let mut new_tab = Node::new(AccessRole::Button);
             let label = self.new_tab_label.as_ref().unwrap_or(&self.strings.new_tab);
             new_tab.set_label(label.as_ref());
             new_tab.add_action(Action::Click);
@@ -2088,6 +2086,14 @@ fn title_label(tab: &Tab, color: Rgb) -> StyledText {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The state of a part under the pointer.
+    fn pointed() -> Interaction {
+        Interaction {
+            hover: 1.0,
+            ..Interaction::default()
+        }
+    }
     use crate::app::access::find_node;
     use crate::app::offscreen;
     use crate::base::theme::{LabelFont, Theme};
@@ -2277,10 +2283,12 @@ mod tests {
         }) else {
             return;
         };
+        let mut look = theme.look(Role::Item, pointed(), 1.0);
+        look.fill = Some(theme.surface.mix(theme.background, PILL_SHARE));
         snapshot.assert_pixel(
             a.x + a.width / 2.0,
             a.y + 3.0,
-            theme.hover,
+            look.over(theme.surface),
             "the hovered pill",
         );
     }
@@ -2525,7 +2533,13 @@ mod tests {
         let Some(hovered) = render(&mut strip) else {
             return;
         };
-        hovered.assert_pixel(x, y, theme.hover, "the close button in the dot's place");
+        let tab = theme.look(Role::Item, pointed(), 1.0).over(theme.surface);
+        hovered.assert_pixel(
+            x,
+            y,
+            tab,
+            "the close button in the dot's place, on the lit tab",
+        );
         assert!(strip.set_modified(b, false));
         assert!(!strip.set_modified(TabId(99), true), "no such tab");
     }
@@ -2887,11 +2901,11 @@ mod tests {
         strip.access(&mut frame, id);
         let update = frame.access.tree_update("t");
         let node = |id| find_node(&update, id).expect("described");
-        assert_eq!(node(id).role(), Role::TabList);
+        assert_eq!(node(id).role(), AccessRole::TabList);
         let tab_b = node(id.child(b.0));
         assert_eq!(
             (tab_b.role(), tab_b.label(), tab_b.is_selected()),
-            (Role::Tab, Some("b"), Some(false))
+            (AccessRole::Tab, Some("b"), Some(false))
         );
         assert_eq!(node(id.child(c.0)).is_selected(), Some(true));
         assert_eq!(
@@ -3084,14 +3098,14 @@ mod tests {
         let Some(lit) = render(&mut strip) else {
             return;
         };
-        let expected = theme.hover.mix(theme.foreground, CLOSE_HOVER_SHARE);
-        assert_ne!(expected, theme.hover);
-        lit.assert_pixel(
-            x,
-            y,
-            expected,
-            "close hover distinct from inactive tab hover",
-        );
+        let held = Interaction {
+            holds_hover: true,
+            ..Interaction::default()
+        };
+        let tab = theme.look(Role::Item, held, 1.0).over(theme.surface);
+        let close = theme.look(Role::Quiet, pointed(), 1.0).over(tab);
+        assert_ne!(close, tab);
+        lit.assert_pixel(x, y, close, "the close button lit a step over its tab");
     }
 
     #[test]

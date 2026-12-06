@@ -46,6 +46,7 @@ use super::super::base::key::Key;
 #[cfg(test)]
 use super::super::base::key::KeyScheme;
 use super::super::base::list::{ListState, scroll_to_show};
+use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::spinner;
 use super::super::base::styled::{Span, StyledText, TextColor};
 use super::super::base::theme::{LabelFont, Theme, ThemeToken};
@@ -89,10 +90,6 @@ const SECTION_LABEL_GAP: f32 = 4.0;
 /// The thickness of the cursor's outline, in logical pixels: thin, as
 /// every active border is.
 const STROKE: f32 = 1.0;
-
-/// How far the tile under the pointer is tinted toward the foreground
-/// color, as a button is.
-const HOVER_MIX: f32 = 0.11;
 
 /// The rows one notch of a mouse wheel scrolls.
 const WHEEL_ROWS: f32 = 1.0;
@@ -1252,10 +1249,13 @@ fn draw_tile(
 /// toward the foreground under the pointer, lined in the border color, or
 /// in the accent color, thin, when the cursor is on it.
 fn tile_style(theme: &Theme, look: TileLook, scale_factor: f64) -> BoxStyle {
-    let fill = match look.hovered {
-        true => theme.control.mix(theme.foreground, HOVER_MIX),
-        false => theme.control,
+    let state = Interaction {
+        hover: f32::from(u8::from(look.hovered)),
+        ..Interaction::default()
     };
+    let fill = theme
+        .look(LookRole::Control, state, scale_factor)
+        .over(theme.control);
     let style = theme.shape.flat_box(fill, theme.border, scale_factor);
     match look.cursor {
         true => BoxStyle {

@@ -41,6 +41,7 @@ use super::super::super::app::widget::{Response, Widget};
 use super::super::super::base::color::{Rgb, Rgba};
 use super::super::super::base::geometry::{Point, Rect};
 use super::super::super::base::key::{Key, parse_key};
+use super::super::super::base::look::{Interaction, Role as LookRole};
 use super::super::super::base::spinner;
 use super::super::super::base::styled::{Span, StyledText, TextColor, TextSize};
 use super::super::super::base::text;
@@ -1162,10 +1163,14 @@ impl<O, P> Picker<O, P> {
             }
             let band = Rect::new(rows.x, top, rows.width, height);
             let lit = view.selected == Some(at);
-            if lit {
-                let style = theme.shape.highlight(theme.selected_row, scale_factor);
-                frame.draw_box(theme.shape.highlight_band(band, scale_factor), &style);
-            }
+            let state = Interaction {
+                selected: lit,
+                ..Interaction::default()
+            };
+            frame.draw_look(
+                theme.shape.highlight_band(band, scale_factor),
+                &theme.look(LookRole::Item, state, scale_factor),
+            );
             let look = RowLook {
                 has_icons,
                 with_buttons: lit || self.hovered == Some(at),

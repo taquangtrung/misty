@@ -24,7 +24,7 @@ use misty::view::{
 };
 use misty::widgets::{CodeView, CodeViewResponse, FileDropped};
 use misty::{
-    App, AppCx, Element, Frame, Key, KeyCode, Mods, Point, Rect, Theme, ThemeToken, WindowId,
+    App, AppCx, Element, Frame, Key, KeyCode, Mods, Point, Rect, Role, Theme, ThemeToken, WindowId,
     WindowOptions,
 };
 
@@ -221,7 +221,7 @@ impl Workbench {
             .height(Extent::Cells(CARD_ROWS))
             .padding_px(8.0, 0.0)
             .background(fill)
-            .hover_background(ThemeToken::Hover)
+            .role(Role::Item)
             .border(ThemeToken::Border)
             .corners(Corners::Control)
             .access_name(title)

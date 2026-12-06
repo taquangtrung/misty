@@ -212,6 +212,7 @@ pub use base::key::{
     parse_key_sequence,
 };
 pub use base::list::ListState;
+pub use base::look::{HoverShow, Interaction, Look, Role, RoleLook, Roles, StateLayers};
 pub use base::motion::{Animator, Blink, Easing, HoverFade, Lerp, Motion, Repeat, Tween};
 pub use base::notice::{
     LoggedNotice, Notice, NoticeAction, NoticeLog, Notifier, Progress, ProgressId, Routing,

@@ -12,6 +12,7 @@ use std::rc::Rc;
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, Mods};
+use super::super::base::look::Role;
 use super::super::base::split::Axis;
 use super::super::base::styled::{Span, StyledText, TextColor, TextSize};
 use super::super::base::theme::{ControlSize, Emphasis, ThemeToken};
@@ -539,24 +540,30 @@ impl<'a, A> Element<'a, A> {
         self
     }
 
-    /// This element's background the theme's `token` color while the
-    /// pointer is over it: the flat hover of a card or a row.
-    pub fn hover_background(mut self, token: ThemeToken) -> Self {
-        self.extras().surface.hover_background = Some(token);
+    /// This element drawn as a control of `role` in each state: lit under
+    /// the pointer and pressed as the theme's [`Theme::look`] says, and
+    /// lit while a control inside it is under the pointer when the role
+    /// does (an [`Role::Item`]). An element that can be pressed and names
+    /// no role is [`Role::Quiet`]. Its own background, if any, stays under
+    /// the light.
+    ///
+    /// [`Theme::look`]: crate::Theme::look
+    pub fn role(mut self, role: Role) -> Self {
+        self.extras().surface.role = Some(role);
         self
     }
 
-    /// A line around this element in the theme's `token` color while the
-    /// pointer is over it, in place of a hover fill, so its own fill (a
-    /// selected row's) still shows: the hover of a tree's rows.
-    pub fn hover_border(mut self, token: ThemeToken) -> Self {
-        self.extras().surface.hover_border = Some(token);
+    /// This element the selected item of its list when `selected`: filled
+    /// as its role's selection ([`Role::Item`]'s selected row), under the
+    /// pointer's light, unless it has a background of its own.
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.extras().surface.selected = selected;
         self
     }
 
     /// Keep this element unlit under the pointer, though it can be pressed:
     /// for one that shows its own answer to the pointer, as a field its
-    /// caret. Anything else pressable takes the theme's hover light.
+    /// caret. Anything else pressable takes its role's light.
     pub fn unlit(mut self) -> Self {
         self.extras().surface.unlit = true;
         self

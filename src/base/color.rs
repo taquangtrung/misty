@@ -49,6 +49,9 @@ const CONTRAST_FLARE: f32 = 0.05;
 /// sRGB decoding: the exponent of the power segment.
 const SRGB_GAMMA: f32 = 2.4;
 
+/// sRGB encoding: linear values at or below this are on the linear segment.
+const LINEAR_SRGB_THRESHOLD: f32 = 0.003_130_8;
+
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -197,6 +200,20 @@ impl Rgba {
         let [r, g, b, a] = self.to_normalized();
         [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), a]
     }
+
+    /// The opaque color this one makes laid over `base`, blended by its
+    /// alpha in linear light, as frames blend on an sRGB surface: what a
+    /// translucent state layer looks like on whatever is under it, for a
+    /// cell grid that paints whole cells and for a test's expected pixel.
+    pub fn over(self, base: Rgb) -> Rgb {
+        let [r, g, b, a] = self.to_linear();
+        let [br, bg, bb, _] = Rgba::from(base).to_linear();
+        let blend = |top: f32, under: f32| {
+            let linear = top * a + under * (1.0 - a);
+            (linear_to_srgb(linear) * CHANNEL_MAX).round() as u8
+        };
+        Rgb::new(blend(r, br), blend(g, bg), blend(b, bb))
+    }
 }
 
 impl From<Rgb> for Rgba {
@@ -223,6 +240,17 @@ fn srgb_to_linear(encoded: f32) -> f32 {
         encoded / SRGB_LINEAR_SLOPE
     } else {
         ((encoded + SRGB_OFFSET) / (1.0 + SRGB_OFFSET)).powf(SRGB_GAMMA)
+    }
+}
+
+/// One channel in the unit range with the sRGB transfer applied: the
+/// inverse of [`srgb_to_linear`].
+fn linear_to_srgb(linear: f32) -> f32 {
+    let linear = linear.clamp(0.0, 1.0);
+    if linear <= LINEAR_SRGB_THRESHOLD {
+        linear * SRGB_LINEAR_SLOPE
+    } else {
+        (1.0 + SRGB_OFFSET) * linear.powf(1.0 / SRGB_GAMMA) - SRGB_OFFSET
     }
 }
 
