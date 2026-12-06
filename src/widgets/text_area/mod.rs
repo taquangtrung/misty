@@ -31,13 +31,13 @@
 //! logical order cell by cell, so editing it is only fit for short runs
 //! inside left-to-right text for now.
 //!
-//! An area lays its text out on the cell grid, every character a cell or
-//! two wide, unless built [`TextArea::with_proportional_font`]: then its
-//! text, its placeholder, and a composition are set in the proportional
-//! font, wrapped where a paragraph wraps them, and the caret, Up and Down,
-//! Home and End, the selection, pointer presses, and horizontal scrolling
-//! follow the glyphs through the paragraph's layout; rows stay a line
-//! tall. The choice is the area's, not the theme's
+//! An area sets its text, its placeholder, and a composition in the
+//! proportional font, wrapped where a paragraph wraps them, and the caret,
+//! Up and Down, Home and End, the selection, pointer presses, and
+//! horizontal scrolling follow the glyphs through the paragraph's layout;
+//! rows stay a line tall. Built [`TextArea::with_monospace_font`], it lays
+//! its text out on the cell grid instead, every character a cell or two
+//! wide, as code wants. The choice is the area's, not the theme's
 //! [`LabelFont`](crate::LabelFont).
 
 mod wrap;
@@ -259,7 +259,7 @@ impl TextArea {
             no_wrap: false,
             placeholder: String::new(),
             pointer: None,
-            proportional: false,
+            proportional: true,
             preedit: None,
             primary_range: None,
             scroll_col: 0,
@@ -307,11 +307,23 @@ impl TextArea {
         }
     }
 
-    /// This area laying its text, placeholder, and composition out in the
-    /// proportional font, as prose wants, rather than on the cell grid:
-    /// lines wrap where a paragraph of that width wraps them, and the
-    /// caret, vertical moves, the selection, and pointer presses follow
-    /// the glyphs. Rows stay a line tall.
+    /// This area laying its text, placeholder, and composition out on the
+    /// monospace cell grid, each character a cell wide (two for a wide
+    /// one), as code wants, rather than in the proportional font an area's
+    /// text is set in: lines wrap at a cell, and vertical moves keep the
+    /// cell column.
+    pub fn with_monospace_font(self) -> Self {
+        Self {
+            proportional: false,
+            ..self
+        }
+    }
+
+    /// This area in the proportional font, as it is unless
+    /// [`TextArea::with_monospace_font`] puts it on the cell grid.
+    #[deprecated(
+        note = "the proportional font is the default; drop the call, or use `with_monospace_font` for the cell grid"
+    )]
     pub fn with_proportional_font(self) -> Self {
         Self {
             proportional: true,
@@ -1438,7 +1450,7 @@ mod tests {
     fn test_the_area_scrolls_to_the_caret_and_the_wheel_scrolls_without_snapping_back() {
         let mut window = TestWindow::keyboard_first(800, 600);
         let lines: Vec<String> = (0..10).map(|line| format!("line {line}")).collect();
-        let mut area = TextArea::with_text(&lines.join("\n"));
+        let mut area = TextArea::with_text(&lines.join("\n")).with_monospace_font();
         draw(&mut area, 20.0, 3.0);
         assert_eq!(area.scroll_row, 7, "the caret's row at the bottom");
         keys(&mut area, &mut window, &["C-<home>"]);
@@ -1572,7 +1584,7 @@ mod tests {
     #[test]
     fn test_proportional_up_and_down_keep_the_pixel_column_not_the_cell_column() {
         let mut window = TestWindow::keyboard_first(400, 200);
-        let mut area = TextArea::with_text("iiiiiiii\nWWWWWWWW").with_proportional_font();
+        let mut area = TextArea::with_text("iiiiiiii\nWWWWWWWW");
         draw(&mut area, 40.0, 5.0);
         area.select(4..4);
         keys(&mut area, &mut window, &["<down>"]);
@@ -1590,7 +1602,7 @@ mod tests {
     #[test]
     fn test_a_proportional_press_lands_between_the_glyphs_under_it() {
         let mut window = TestWindow::keyboard_first(400, 200);
-        let mut area = TextArea::with_text("iiiiWWWW\nmore").with_proportional_font();
+        let mut area = TextArea::with_text("iiiiWWWW\nmore");
         draw(&mut area, 40.0, 5.0);
         let point = glyph_point(&area, 6);
         let press = Input::PointerButton(ButtonInput::press(PointerButton::Left, point));
@@ -1606,7 +1618,7 @@ mod tests {
     fn test_proportional_text_wraps_where_its_paragraph_wraps_and_measures_so() {
         let mut window = TestWindow::keyboard_first(400, 200);
         let text = "the quick brown fox jumps over the lazy dog again and again";
-        let mut area = TextArea::with_text(text).with_proportional_font();
+        let mut area = TextArea::with_text(text);
         let (frame, metrics) = draw(&mut area, 12.0, 8.0);
         let width = 12.0 * metrics.width;
         let lines = frame
@@ -1636,7 +1648,7 @@ mod tests {
     #[test]
     fn test_proportional_keys_between_frames_follow_the_text_as_typed() {
         let mut window = TestWindow::keyboard_first(400, 200);
-        let mut area = TextArea::new().with_proportional_font();
+        let mut area = TextArea::new();
         draw(&mut area, 40.0, 5.0);
         area.edit.insert("WWWW\niiiiiiii");
         keys(&mut area, &mut window, &["<up>"]);
@@ -1650,7 +1662,7 @@ mod tests {
     #[test]
     fn test_a_proportional_selection_fills_behind_its_glyphs() {
         let theme = Theme::dark();
-        let mut area = TextArea::with_text("WWWW iiii\nnext").with_proportional_font();
+        let mut area = TextArea::with_text("WWWW iiii\nnext");
         area.select(0..4);
         let Some(snapshot) = offscreen::render(300, 120, |frame| {
             frame.clear(Rgba::from(theme.background));

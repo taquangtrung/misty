@@ -26,15 +26,13 @@
 //! its placeholder. The field draws its caret only while the app says it
 //! is focused, and with a frame its border turns the accent color then.
 //!
-//! A field sets its text on the cell grid, each character in its cells,
-//! unless built [`TextField::with_proportional_font`]: then its text, its
-//! placeholder, and a composition are laid out in the proportional font,
-//! and the caret, the selection, and the pointer follow each glyph's
-//! shape. The choice is the field's, not the theme's: the theme's
+//! A field lays its text, its placeholder, and a composition out in the
+//! proportional font, and the caret, the selection, and the pointer follow
+//! each glyph's shape, unless built [`TextField::with_monospace_font`]:
+//! then its text sits on the cell grid, each character in its cells, as
+//! code wants. The choice is the field's, not the theme's: the theme's
 //! [`LabelFont`](crate::LabelFont) sets labels, while typed text is
-//! content, which keeps its font either way, so a query lined up with the
-//! cell-grid rows it filters stays on cells under any theme. A form's
-//! inputs (a search box, an entry form, a reader's settings) opt in.
+//! content, which keeps its font either way.
 //!
 //! Right-to-left text (Hebrew, Arabic) shows in its visual order, but the
 //! arrow keys still follow the text's logical order. On the cell grid the
@@ -141,9 +139,9 @@ pub struct TextField {
     /// Whether the text is never shown, each character drawn as a mask,
     /// and never copied out, as a password's.
     masked: bool,
-    /// Whether the text is laid out in the proportional font rather than
-    /// on the cell grid.
-    proportional: bool,
+    /// Whether the text is laid out on the cell grid rather than in the
+    /// proportional font.
+    monospace: bool,
     /// Where the pointer is, or `None` when it is outside the window.
     pointer: Option<Point>,
     /// Text an input method is composing at the caret.
@@ -271,15 +269,27 @@ impl TextField {
         }
     }
 
-    /// This field laying its text, placeholder, and any composition out in
-    /// the proportional font, each character as wide as its shape, as a
-    /// desktop form's inputs are; without it, they sit on the cell grid. The
-    /// caret, the selection, and pointer presses follow the glyphs either
-    /// way. Typed text is content, so the theme's
+    /// This field laying its text, placeholder, and any composition out on
+    /// the monospace cell grid, each character a cell wide (two for a wide
+    /// one), as code wants, rather than in the proportional font a field's
+    /// text is set in. The caret, the selection, and pointer presses
+    /// follow the glyphs either way. Typed text is content, so the theme's
     /// [`LabelFont`](crate::LabelFont) does not choose this for the field.
+    pub fn with_monospace_font(self) -> Self {
+        Self {
+            monospace: true,
+            ..self
+        }
+    }
+
+    /// This field in the proportional font, as it is unless
+    /// [`TextField::with_monospace_font`] puts it on the cell grid.
+    #[deprecated(
+        note = "the proportional font is the default; drop the call, or use `with_monospace_font` for the cell grid"
+    )]
     pub fn with_proportional_font(self) -> Self {
         Self {
-            proportional: true,
+            monospace: false,
             ..self
         }
     }
@@ -309,7 +319,7 @@ impl TextField {
     /// (`true`), or on the cell grid, for a widget whose field follows a
     /// style it draws in, such as a picker's boxed query.
     pub(crate) fn set_proportional_font(&mut self, proportional: bool) {
-        self.proportional = proportional;
+        self.monospace = !proportional;
     }
 
     // --------------------------------------------------------------------
@@ -883,9 +893,9 @@ impl Widget for TextField {
         };
         let y = (room.y + (room.height - metrics.height) / 2.0).round();
         let room = Rect::new(room.x, y, room.width, metrics.height);
-        let (caret_area, glyphs) = match self.proportional {
-            true => self.draw_proportional(frame, room, theme),
-            false => (self.draw_cells(frame, room, theme), None),
+        let (caret_area, glyphs) = match self.monospace {
+            true => (self.draw_cells(frame, room, theme), None),
+            false => self.draw_proportional(frame, room, theme),
         };
         self.layout = Some(FieldLayout {
             area,
@@ -1565,7 +1575,7 @@ mod tests {
     fn test_a_long_text_scrolls_to_the_caret_and_a_press_lands_on_what_is_drawn() {
         let mut frame = offscreen::plain_frame(400, 300);
         let width = frame.cell_metrics().width;
-        let mut field = TextField::with_text(&"x".repeat(30));
+        let mut field = TextField::with_text(&"x".repeat(30)).with_monospace_font();
         field.draw(
             &mut frame,
             Rect::new(0.0, 0.0, 10.0 * width, 40.0),
@@ -1621,7 +1631,9 @@ mod tests {
     #[test]
     fn test_a_focused_framed_field_draws_its_selection_caret_and_accent_border() {
         let theme = Theme::dark();
-        let mut field = TextField::with_text("hello world").with_frame();
+        let mut field = TextField::with_text("hello world")
+            .with_frame()
+            .with_monospace_font();
         field.set_focused(true);
         field.select(0..5);
         let area = Rect::new(0.0, 0.0, 300.0, 40.0);
@@ -1754,7 +1766,7 @@ mod tests {
     #[test]
     fn test_a_proportional_press_lands_between_the_glyphs_under_it_not_on_cells() {
         let mut window = TestWindow::keyboard_first(400, 60);
-        let mut field = TextField::with_text("iiiiWWWW").with_proportional_font();
+        let mut field = TextField::with_text("iiiiWWWW");
         let frame = draw_in(&mut field, &window, 400.0);
         let cell = frame.cell_metrics().width;
         let x = glyphs(&field).caret_rect(6).x;
@@ -1764,7 +1776,7 @@ mod tests {
         );
         window.feed(&mut field, &press(x + 1.0));
         assert_eq!((field.line.caret(), field.selection()), (6, None));
-        let mut field = TextField::with_text("foo bar baz").with_proportional_font();
+        let mut field = TextField::with_text("foo bar baz");
         draw_in(&mut field, &window, 400.0);
         let middle = glyphs(&field).caret_rect(5).x;
         window.feed(&mut field, &press(middle));
@@ -1775,7 +1787,7 @@ mod tests {
     #[test]
     fn test_typing_past_a_proportional_field_s_width_keeps_the_caret_in_sight() {
         let mut window = TestWindow::keyboard_first(400, 60);
-        let mut field = TextField::new().with_proportional_font();
+        let mut field = TextField::new();
         let width = 80.0;
         let key = |spec| Input::Key(parse_key(spec).expect("a valid key"));
         for _ in 0..30 {
@@ -1798,7 +1810,7 @@ mod tests {
     fn test_a_proportional_selection_fills_behind_its_glyphs_inside_the_field() {
         let window = TestWindow::keyboard_first(400, 60);
         let theme = Theme::dark();
-        let mut field = TextField::with_text("hello world").with_proportional_font();
+        let mut field = TextField::with_text("hello world");
         field.select(2..5);
         let frame = draw_in(&mut field, &window, 400.0);
         let selection: Vec<Rect> = frame
@@ -1826,7 +1838,7 @@ mod tests {
     #[test]
     fn test_a_proportional_composition_shows_inline_with_the_input_method_at_its_caret() {
         let mut window = TestWindow::keyboard_first(400, 60);
-        let mut field = TextField::with_text("abcd").with_proportional_font();
+        let mut field = TextField::with_text("abcd");
         field.select(2..2);
         field.handle_ime(&ImeInput::Preedit(Composition {
             cursor: Some((1, 1)),
@@ -1864,7 +1876,7 @@ mod tests {
     #[test]
     fn test_proportional_right_to_left_text_and_a_placeholder_show_inside_the_field() {
         let window = TestWindow::keyboard_first(400, 60);
-        let mut field = TextField::with_text("שלום עולם").with_proportional_font();
+        let mut field = TextField::with_text("שלום עולם");
         draw_in(&mut field, &window, 200.0);
         let caret = field.cursor_area().expect("drawn").x;
         assert!((0.0..200.0).contains(&caret), "{caret}");
@@ -1873,9 +1885,7 @@ mod tests {
             first > caret,
             "the first letter on the right: {first} {caret}"
         );
-        let mut field = TextField::new()
-            .with_placeholder("Search the library")
-            .with_proportional_font();
+        let mut field = TextField::new().with_placeholder("Search the library");
         let frame = draw_in(&mut field, &window, 200.0);
         assert_eq!(drawn_text(&frame), ["Search the library"]);
         assert!(

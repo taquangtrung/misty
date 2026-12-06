@@ -849,8 +849,8 @@ impl<A: 'static> Spec<A> for TextField<'_, A> {
 
     fn create(&self) -> text_field::TextField {
         let mut field = text_field::TextField::new().with_frame();
-        if self.proportional {
-            field = field.with_proportional_font();
+        if !self.proportional {
+            field = field.with_monospace_font();
         }
         field.set_masked(self.masked);
         field
@@ -979,8 +979,8 @@ impl<A: 'static> Spec<A> for TextArea<'_, A> {
     fn create(&self) -> text_area::TextArea {
         let area = text_area::TextArea::new().with_frame();
         match self.proportional {
-            true => area.with_proportional_font(),
-            false => area,
+            true => area,
+            false => area.with_monospace_font(),
         }
     }
 

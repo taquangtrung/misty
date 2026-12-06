@@ -176,7 +176,7 @@ impl Breadcrumb {
     /// address.
     pub fn new(segments: Vec<Crumb>) -> Self {
         Self {
-            address: TextField::new().with_frame().with_proportional_font(),
+            address: TextField::new().with_frame(),
             editing: false,
             focus: None,
             focused: false,

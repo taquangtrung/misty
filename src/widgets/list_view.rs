@@ -2,9 +2,10 @@
 //! through [`ListSource`], asked only for the rows on screen, so a list of
 //! a million rows costs no more to draw than one of twenty. A row is plain
 //! text unless the source gives a [`RowContent`] with an icon, styled
-//! text, and badges ([`ListSource::row_content`]). Rows are set on the
-//! cell grid, so columns in them line up, unless the list is built
-//! [`List::with_proportional_font`] for rows of prose.
+//! text, and badges ([`ListSource::row_content`]). Rows are set in the
+//! proportional font, unless the list is built
+//! [`List::with_monospace_font`] for rows of code or columns lined up by
+//! character.
 //!
 //! Keys, through the lent [`Widget::handle`](crate::Widget::handle), are the ones every list-like
 //! widget shares, as Vim moves over lines: Up and Down (or `j` and `k`,
@@ -279,12 +280,22 @@ impl List {
         Self::default()
     }
 
-    /// This list with its rows' text, icons' gaps, and badges laid out in
-    /// the proportional font, each character as wide as its shape, for
-    /// rows of prose (a dictionary's headwords, search results with
-    /// snippets) rather than columns to line up. Rows are a line of the
-    /// UI font tall ([`Frame::ui_line_height`]), a cell while the
-    /// interface font is the window font's size.
+    /// This list with its rows' text, icons' gaps, and badges on the
+    /// monospace cell grid, each character in its cells, for rows of code
+    /// or columns lined up by character, rather than in the proportional
+    /// font rows are set in. Rows are then a cell tall.
+    pub fn with_monospace_font(self) -> Self {
+        Self {
+            font: RowFont::Cells,
+            ..self
+        }
+    }
+
+    /// This list in the proportional font, as it is unless
+    /// [`List::with_monospace_font`] puts it on the cell grid.
+    #[deprecated(
+        note = "the proportional font is the default; drop the call, or use `with_monospace_font` for the cell grid"
+    )]
     pub fn with_proportional_font(self) -> Self {
         Self {
             font: RowFont::Proportional,
@@ -1398,7 +1409,6 @@ mod tests {
         let mut frame = offscreen::plain_frame(300, 200);
         List::new()
             .with_vim_and_emacs()
-            .with_proportional_font()
             .lend(&Prose)
             .draw(&mut frame, area, &Theme::dark());
         let rows = frame.draw.text();
@@ -1413,6 +1423,7 @@ mod tests {
         let mut cells = offscreen::plain_frame(300, 200);
         List::new()
             .with_vim_and_emacs()
+            .with_monospace_font()
             .lend(&Prose)
             .draw(&mut cells, area, &Theme::dark());
         assert!(cells.draw.text().iter().all(|row| row.wrap.is_none()));
@@ -1752,7 +1763,7 @@ mod tests {
 
     #[test]
     fn test_badges_keep_their_place_at_the_end_and_the_text_is_cut_before_them() {
-        let mut list = List::new().with_vim_and_emacs();
+        let mut list = List::new().with_vim_and_emacs().with_monospace_font();
         let mut frame = offscreen::plain_frame(400, 400);
         let width = frame.cell_metrics().width;
         let area = Rect::new(0.0, 0.0, (width * 20.0).round(), 100.0);

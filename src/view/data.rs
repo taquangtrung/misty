@@ -476,8 +476,8 @@ impl<A: 'static, S: ListSource + ?Sized> Spec<A> for List<'_, A, S> {
 
     fn create(&self) -> ListBox {
         let mut list = list_view::List::new();
-        if self.proportional {
-            list = list.with_proportional_font();
+        if !self.proportional {
+            list = list.with_monospace_font();
         }
         if self.on_drop.is_none() {
             list.turn_drag_off();
@@ -795,8 +795,8 @@ impl<A: 'static, S: TableSource + ?Sized> Spec<A> for Table<'_, A, S> {
 
     fn create(&self) -> TableBox {
         let mut table = table::Table::new(self.columns.to_vec());
-        if self.proportional {
-            table = table.with_proportional_font();
+        if !self.proportional {
+            table = table.with_monospace_font();
         }
         TableBox {
             columns: self.columns.to_vec(),
@@ -1112,8 +1112,8 @@ impl<A: 'static, K: Clone + Eq + Hash + 'static> Spec<A> for Tree<'_, A, K> {
 
     fn create(&self) -> TreeBox<K> {
         let mut tree = TreeView::new();
-        if self.proportional {
-            tree = tree.with_proportional_font();
+        if !self.proportional {
+            tree = tree.with_monospace_font();
         }
         if self.on_drop.is_some() {
             tree = tree.with_drops_onto();

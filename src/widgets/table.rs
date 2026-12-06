@@ -717,9 +717,22 @@ impl Table {
         }
     }
 
-    /// This table with its cells' text laid out in the proportional font,
-    /// each character as wide as its shape, as a desktop file manager sets
-    /// its rows; the header follows the theme's label font either way.
+    /// This table with its cells' text on the monospace cell grid, each
+    /// character in its cells, for columns of code or of numbers lined up
+    /// by character, rather than in the proportional font cells are set
+    /// in; the header follows the theme's label font either way.
+    pub fn with_monospace_font(self) -> Self {
+        Self {
+            font: RowFont::Cells,
+            ..self
+        }
+    }
+
+    /// This table in the proportional font, as it is unless
+    /// [`Table::with_monospace_font`] puts it on the cell grid.
+    #[deprecated(
+        note = "the proportional font is the default; drop the call, or use `with_monospace_font` for the cell grid"
+    )]
     pub fn with_proportional_font(self) -> Self {
         Self {
             font: RowFont::Proportional,
@@ -2387,8 +2400,8 @@ mod tests {
     #[test]
     fn test_a_proportional_table_shapes_its_cells_and_a_plain_one_keeps_them_on_the_grid() {
         let theme = Theme::dark();
-        let plain = shaped_segments(&mut table(), &theme);
-        let proportional = shaped_segments(&mut table().with_proportional_font(), &theme);
+        let plain = shaped_segments(&mut table().with_monospace_font(), &theme);
+        let proportional = shaped_segments(&mut table(), &theme);
         let rows = table().columns().len() * 3;
         assert!(
             proportional >= plain + rows,

@@ -79,9 +79,9 @@ pub struct RowIcon {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum RowFont {
     /// On the cell grid, each character in its cells, so columns line up.
-    #[default]
     Cells,
     /// In the proportional font, each character as wide as its shape.
+    #[default]
     Proportional,
 }
 

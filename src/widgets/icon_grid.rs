@@ -273,7 +273,7 @@ impl IconGrid {
             band: None,
             count: 0,
             cursor: 0,
-            font: RowFont::Cells,
+            font: RowFont::Proportional,
             glide: RowGlide::default(),
             keys: ListKeys::default(),
             last_press: None,
@@ -310,8 +310,21 @@ impl IconGrid {
         }
     }
 
-    /// This grid with its labels laid out in the proportional font, each
-    /// character as wide as its shape, as a desktop file manager sets them.
+    /// This grid with its labels on the monospace cell grid, each
+    /// character in its cells, rather than in the proportional font labels
+    /// are set in.
+    pub fn with_monospace_font(self) -> Self {
+        Self {
+            font: RowFont::Cells,
+            ..self
+        }
+    }
+
+    /// This grid in the proportional font, as it is unless
+    /// [`IconGrid::with_monospace_font`] puts it on the cell grid.
+    #[deprecated(
+        note = "the proportional font is the default; drop the call, or use `with_monospace_font` for the cell grid"
+    )]
     pub fn with_proportional_font(self) -> Self {
         Self {
             font: RowFont::Proportional,
@@ -1392,16 +1405,12 @@ mod tests {
                 .count()
         };
         assert_eq!(
-            shaped(IconGrid::new().with_vim_and_emacs()),
+            shaped(IconGrid::new().with_vim_and_emacs().with_monospace_font()),
             0,
             "on the cell grid"
         );
         assert_eq!(
-            shaped(
-                IconGrid::new()
-                    .with_vim_and_emacs()
-                    .with_proportional_font()
-            ),
+            shaped(IconGrid::new().with_vim_and_emacs()),
             2,
             "a label an item"
         );

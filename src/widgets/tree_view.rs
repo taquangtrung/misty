@@ -400,7 +400,7 @@ impl<K: Clone + Eq + Hash> TreeView<K> {
             cell_width: 0.0,
             children: HashMap::new(),
             expanded: HashSet::new(),
-            font: RowFont::Cells,
+            font: RowFont::Proportional,
             list,
             lost_cursor: None,
             pointer: None,
@@ -410,9 +410,22 @@ impl<K: Clone + Eq + Hash> TreeView<K> {
         }
     }
 
-    /// This tree with its labels laid out in the proportional font, each
-    /// character as wide as its shape, as a desktop sidebar sets them. The
-    /// arrows and indents stay on the cell grid, so they line up by depth.
+    /// This tree with its labels on the monospace cell grid, each
+    /// character in its cells, as code wants, rather than in the
+    /// proportional font labels are set in. The arrows and indents stay on
+    /// the cell grid either way, so they line up by depth.
+    pub fn with_monospace_font(self) -> Self {
+        Self {
+            font: RowFont::Cells,
+            ..self
+        }
+    }
+
+    /// This tree in the proportional font, as it is unless
+    /// [`TreeView::with_monospace_font`] puts it on the cell grid.
+    #[deprecated(
+        note = "the proportional font is the default; drop the call, or use `with_monospace_font` for the cell grid"
+    )]
     pub fn with_proportional_font(self) -> Self {
         Self {
             font: RowFont::Proportional,
@@ -1415,8 +1428,8 @@ mod tests {
                 .filter(|segment| segment.wrap.is_some())
                 .count()
         };
-        assert_eq!(shaped(tree()), 0, "on the cell grid");
-        assert_eq!(shaped(tree().with_proportional_font()), 3, "a label a root");
+        assert_eq!(shaped(tree().with_monospace_font()), 0, "on the cell grid");
+        assert_eq!(shaped(tree()), 3, "a label a root");
     }
 
     #[test]
