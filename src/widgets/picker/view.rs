@@ -1047,8 +1047,8 @@ impl<O, P> Picker<O, P> {
                 // its text in from the border as far as the rows' text is in
                 // from theirs, so the query lines up with what it matches.
                 draw_frame(frame, well, true, theme);
-                let side = (2.0 * f32::from(theme.shape.highlight_inset) * scale_factor as f32)
-                    .round();
+                let side =
+                    (2.0 * f32::from(theme.shape.highlight_inset) * scale_factor as f32).round();
                 let left = parts.content.x + side;
                 Rect::new(
                     left,
@@ -2308,7 +2308,14 @@ mod tests {
         let starts: Vec<f32> = [&frame.draw, &frame.overlay]
             .into_iter()
             .flat_map(|layer| layer.text())
-            .filter(|segment| segment.runs.iter().map(|run| run.text.as_str()).collect::<String>() == "kiwi")
+            .filter(|segment| {
+                segment
+                    .runs
+                    .iter()
+                    .map(|run| run.text.as_str())
+                    .collect::<String>()
+                    == "kiwi"
+            })
             .map(|segment| segment.origin.x)
             .collect();
         let [query, row] = starts[..] else {
