@@ -149,6 +149,9 @@ const PROMPT_COLOR: TextColor = TextColor::Token(ThemeToken::Accent);
 /// The color labels are drawn in.
 const LABEL_COLOR: TextColor = TextColor::Token(ThemeToken::Foreground);
 
+/// The color of a section's heading among the rows.
+const SECTION_COLOR: TextColor = TextColor::Token(ThemeToken::SectionHeading);
+
 /// The color the heading, the count, descriptions, details, and hints are
 /// drawn in.
 const QUIET_COLOR: TextColor = TextColor::Token(ThemeToken::Muted);
@@ -1146,10 +1149,7 @@ impl<O, P> Picker<O, P> {
                     false => logical(SECTION_TOP_GAP, scale_factor),
                 };
                 let label_y = top + gap + units.row_pad;
-                // In capitals, so it never reads as one of the rows under it.
-                let heading = StyledText::from(
-                    Span::new(name.to_uppercase(), LABEL_COLOR).emphasized(theme.emphasis),
-                );
+                let heading = section_heading(name, theme);
                 let line = Rect::new(
                     rows.x + side,
                     label_y,
@@ -1940,6 +1940,12 @@ fn detail_height(line: f32) -> f32 {
 fn icon_rect(x: f32, top: f32, line_height: f32) -> Rect {
     let size = (line_height * ICON_SHARE).round();
     Rect::new(x, (top + (line_height - size) / 2.0).round(), size, size)
+}
+
+/// A section's heading among the rows, as its source names it, in its own
+/// color so it never reads as one of the rows under it.
+fn section_heading(name: &str, theme: &Theme) -> StyledText {
+    StyledText::from(Span::new(name, SECTION_COLOR).emphasized(theme.emphasis))
 }
 
 /// `text` with the chars at `positions` (char indices, in order) in the
@@ -2734,6 +2740,15 @@ mod tests {
                 ("x", MATCH_COLOR, false),
             ]
         );
+    }
+
+    #[test]
+    fn test_a_section_heading_keeps_its_case_in_the_section_color() {
+        let heading = section_heading("Files", &Theme::dark());
+        let span = &heading.spans()[0];
+        assert_eq!(span.text, "Files");
+        assert_eq!(span.color, SECTION_COLOR);
+        assert_ne!(SECTION_COLOR, LABEL_COLOR, "apart from the rows' labels");
     }
 
     #[test]

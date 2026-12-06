@@ -553,6 +553,7 @@ fn scalar_slot<'a>(theme: &'a mut Theme, name: &str) -> Option<&'a mut Rgb> {
         "scrollbar-hover" => Some(&mut theme.scrollbar_hover),
         "search-current" => Some(&mut theme.search_current),
         "search-match" => Some(&mut theme.search_match),
+        "section-heading" => Some(&mut theme.section_heading),
         "selected-row" => Some(&mut theme.selected_row),
         "selection" => Some(&mut theme.selection),
         "surface" => Some(&mut theme.surface),

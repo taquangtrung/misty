@@ -38,6 +38,11 @@ const PROCESSES_LIGHT: Rgb = Rgb::new(0x88, 0x39, 0xef);
 const SUBTASKS_DARK: Rgb = Rgb::new(0x94, 0xe2, 0xd5);
 const SUBTASKS_LIGHT: Rgb = Rgb::new(0x17, 0x92, 0x99);
 
+/// The purple of the heading over a section of a list's rows, in the dark
+/// and the light theme.
+const SECTION_HEADING_DARK: Rgb = Rgb::new(0xc6, 0x78, 0xdd);
+const SECTION_HEADING_LIGHT: Rgb = Rgb::new(0xa6, 0x26, 0xa4);
+
 /// The dark theme's ANSI colors, normal then bright: black, red, green,
 /// yellow, blue, magenta, cyan, white.
 const DARK_ANSI: [Rgb; ANSI_COLORS] = [
@@ -225,6 +230,9 @@ pub struct Theme {
     pub search_current: Rgb,
     /// The background of the other search matches.
     pub search_match: Rgb,
+    /// The heading over a section of a list's rows (a picker's Tabs and
+    /// Files), told apart from the rows by its color: purple by default.
+    pub section_heading: Rgb,
     /// The background of the selected row of a list: a menu, a picker, a
     /// completion list, a list view. The built-in themes make it
     /// [`Theme::selection`]; an app whose lists light their row apart from
@@ -315,6 +323,8 @@ pub enum ThemeToken {
     SearchCurrent,
     /// [`Theme::search_match`].
     SearchMatch,
+    /// [`Theme::section_heading`].
+    SectionHeading,
     /// [`Theme::busy`], else the accent brightened.
     Busy,
     /// [`Theme::running`].
@@ -492,6 +502,7 @@ impl Theme {
             busy: None,
             running: RUNNING_DARK,
             processes: PROCESSES_DARK,
+            section_heading: SECTION_HEADING_DARK,
             subtasks: SUBTASKS_DARK,
             syntax: dark_syntax(),
             warning: Rgb::new(0xf9, 0xe2, 0xaf),
@@ -538,6 +549,7 @@ impl Theme {
             busy: None,
             running: RUNNING_LIGHT,
             processes: PROCESSES_LIGHT,
+            section_heading: SECTION_HEADING_LIGHT,
             subtasks: SUBTASKS_LIGHT,
             syntax: light_syntax(),
             warning: Rgb::new(0xdf, 0x8e, 0x1d),
@@ -593,6 +605,7 @@ impl Theme {
             ThemeToken::Scrollbar => self.scrollbar,
             ThemeToken::SearchCurrent => self.search_current,
             ThemeToken::SearchMatch => self.search_match,
+            ThemeToken::SectionHeading => self.section_heading,
             ThemeToken::Running => self.running,
             ThemeToken::Processes => self.processes,
             ThemeToken::Subtasks => self.subtasks,
