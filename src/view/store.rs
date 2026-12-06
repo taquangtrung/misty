@@ -89,7 +89,7 @@ use super::embed::ScrollStep;
 use super::host::{Host, WindowHost};
 use super::node::{Call, ControlDrag, MovingDrag, Node, Stored, layer_id, over_id};
 use super::props::{Corners, ElementSize, Extent, Extras, Payload, Sizing, ThemePadding};
-use super::region::{RegionBox, RegionCx, describe_button, region_id};
+use super::region::{RegionBox, RegionCx, describe_button, describe_image, region_id};
 
 // ========================================================================
 // Constants
@@ -2497,6 +2497,9 @@ impl Store {
             }
             false => self.focus.register_hit(region, rect),
         }
+        if let Some(name) = extras.image_name {
+            describe_image(frame, region, rect, name);
+        }
         let shown = match scroll {
             Some(scroll) => rect.intersection(&scroll.viewport),
             None => Some(rect),
@@ -4340,6 +4343,21 @@ mod tests {
         assert!(!window.ui_text().contains("Menu"), "{}", window.ui_text());
         assert_eq!(window.app().chosen, None);
         assert!(window.store().traps.is_empty());
+    }
+
+    /// A symbol, a square drawn as nothing, read as an image called
+    /// `Waiting`.
+    fn named_symbol(_probe: &Probe) -> Element<'_, Probe> {
+        column([column(Vec::new())
+            .width(Extent::Px(12.0))
+            .height(Extent::Px(12.0))
+            .image_name("Waiting")])
+    }
+
+    #[test]
+    fn test_an_image_name_reads_a_symbol_to_screen_readers() {
+        let window = window(200, named_symbol);
+        window.find(Role::Image, "Waiting");
     }
 
     /// A flat menu button saying a name built at run time.

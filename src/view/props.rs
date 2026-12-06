@@ -166,6 +166,9 @@ pub(crate) struct Extras<'a, A> {
     pub(crate) drop: Option<DropTarget<'a, A>>,
     /// What dropping a file from another app on it runs.
     pub(crate) file_drop: Option<Callback<A, FileDropped>>,
+    /// What screen readers call it as an image: a symbol whose meaning
+    /// shows only as a picture.
+    pub(crate) image_name: Option<&'a str>,
     /// Whether the scrolling container around it keeps it in view.
     pub(crate) keep_in_view: bool,
     /// What the pointer coming over it (`true`) and leaving runs.
@@ -358,6 +361,7 @@ impl<A> Extras<'_, A> {
             || self.drag.is_some()
             || self.drop.is_some()
             || self.file_drop.is_some()
+            || self.image_name.is_some()
             || self.surface.role.is_some()
             || self.cursor.is_some()
     }
@@ -388,6 +392,7 @@ impl<A> Default for Extras<'_, A> {
             drag: None,
             drop: None,
             file_drop: None,
+            image_name: None,
             keep_in_view: false,
             on_hover: None,
             on_pointer_drag: None,

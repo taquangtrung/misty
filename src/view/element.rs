@@ -666,6 +666,15 @@ impl<'a, A> Element<'a, A> {
         self
     }
 
+    /// This element read to screen readers as an image called `name`: a
+    /// symbol whose meaning shows only as a picture, such as a state's
+    /// badge, says it in words this way (and in a tooltip, for the
+    /// pointer).
+    pub fn image_name(mut self, name: &'a str) -> Self {
+        self.extras().image_name = Some(name);
+        self
+    }
+
     /// The name screen readers call this element by when it takes presses
     /// ([`Element::on_press`]), as a button.
     pub fn access_name(mut self, name: &'a str) -> Self {

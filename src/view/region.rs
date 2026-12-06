@@ -416,6 +416,13 @@ pub(crate) fn describe_button(frame: &mut Frame, id: FocusId, rect: Rect, name: 
     frame.access(id, rect, node);
 }
 
+/// Describes the image `name` at `rect`, as `id`, to screen readers.
+pub(crate) fn describe_image(frame: &mut Frame, id: FocusId, rect: Rect, name: &str) {
+    let mut node = AccessNode::new(Role::Image);
+    node.set_label(name);
+    frame.access(id, rect, node);
+}
+
 /// `point` in the window as a point from `origin`.
 fn local(point: Point, origin: Point) -> Point {
     Point::new(point.x - origin.x, point.y - origin.y)
