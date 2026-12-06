@@ -80,6 +80,8 @@ pub struct Checkbox<'a, A> {
     enabled: bool,
     /// What it says beside its box.
     label: &'a str,
+    /// Whether its label is only read to screen readers, not drawn.
+    label_hidden: bool,
     /// What turning it on or off runs.
     on_change: Option<Callback<A, bool>>,
     /// Whether it is drawn as a switch rather than a box.
@@ -355,6 +357,16 @@ impl<'a, A> Checkbox<'a, A> {
         }
     }
 
+    /// This checkbox with its label read to screen readers but not drawn,
+    /// for a row whose own label says what it turns on; fixed when the
+    /// element is first built.
+    pub fn label_hidden(self) -> Self {
+        Self {
+            label_hidden: true,
+            ..self
+        }
+    }
+
     /// This checkbox taking input (`true`, the default), or disabled.
     pub fn enabled(self, enabled: bool) -> Self {
         Self { enabled, ..self }
@@ -376,11 +388,14 @@ impl<A: 'static> Spec<A> for Checkbox<'_, A> {
     const KIND: &'static str = "checkbox";
 
     fn create(&self) -> checkbox::Checkbox {
-        let widget = checkbox::Checkbox::new(self.label);
-        match self.switch {
-            true => widget.switch(),
-            false => widget,
+        let mut widget = checkbox::Checkbox::new(self.label);
+        if self.switch {
+            widget = widget.switch();
         }
+        if self.label_hidden {
+            widget = widget.with_label_hidden();
+        }
+        widget
     }
 
     fn props<'b>(&'b self, _name: Option<&'b str>) -> CheckboxProps<'b> {
@@ -1117,6 +1132,7 @@ pub fn checkbox<'a, A>(label: &'a str, checked: bool) -> Checkbox<'a, A> {
         checked,
         enabled: true,
         label,
+        label_hidden: false,
         on_change: None,
         switch: false,
     }

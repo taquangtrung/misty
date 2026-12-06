@@ -198,8 +198,10 @@ impl<'a, A: 'static> SettingRow<'a, A> {
         let setting = self.setting;
         let apply = || self.on_change.clone();
         let control: Element<'a, A> = match (setting.kind(), setting.value()) {
+            // The row's label says what the switch turns on.
             (SettingKind::Toggle, SettingValue::Toggle(on)) => checkbox(setting.label(), *on)
                 .switch()
+                .label_hidden()
                 .on_change(report(apply(), setting.id(), |on| {
                     SettingEdit::Changed(SettingValue::Toggle(on))
                 }))

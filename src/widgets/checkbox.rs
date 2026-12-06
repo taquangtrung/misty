@@ -80,6 +80,9 @@ pub struct Checkbox {
     hovered: bool,
     /// What it says.
     label: String,
+    /// Whether its label is drawn beside it, or only read to screen
+    /// readers, for a row that says it already.
+    label_hidden: bool,
     /// Where it was drawn last, for the pointer.
     layout: Option<CheckboxLayout>,
     /// How it looks: a box or a switch.
@@ -141,8 +144,19 @@ impl Checkbox {
             focused: false,
             hovered: false,
             label: label.into(),
+            label_hidden: false,
             layout: None,
             look: Look::Box,
+        }
+    }
+
+    /// This checkbox with its label read to screen readers but not drawn,
+    /// for a row whose own label says what it turns on: the mark alone
+    /// takes a click.
+    pub fn with_label_hidden(self) -> Self {
+        Self {
+            label_hidden: true,
+            ..self
         }
     }
 
@@ -381,20 +395,20 @@ impl Widget for Checkbox {
         let y = (area.y + (metrics.height - size) / 2.0).round();
         let mark = Rect::new(area.x, y, width, size);
         let label_x = (mark.x + mark.width + LABEL_GAP_CELLS * metrics.width).round();
-        let label_color = label_color(self.enabled, theme);
-        draw_label(
-            frame,
-            theme,
-            &self.label,
-            Point::new(label_x, area.y),
-            label_color,
-        );
         match self.look {
             Look::Box => self.draw_box(frame, mark, theme),
             Look::Switch => self.draw_switch(frame, mark, theme),
         }
-        let label = label_width(frame, theme, &self.label);
-        let row = Rect::new(area.x, area.y, label_x + label - area.x, metrics.height);
+        let right = match self.label_hidden {
+            true => mark.x + mark.width,
+            false => {
+                let label_color = label_color(self.enabled, theme);
+                let at = Point::new(label_x, area.y);
+                draw_label(frame, theme, &self.label, at, label_color);
+                label_x + label_width(frame, theme, &self.label)
+            }
+        };
+        let row = Rect::new(area.x, area.y, right - area.x, metrics.height);
         self.layout = Some(CheckboxLayout { mark, row });
         row
     }
@@ -552,6 +566,23 @@ mod tests {
         let mut frame = window.frame();
         let bounds = frame.bounds();
         checkbox.draw(&mut frame, bounds, &Theme::dark())
+    }
+
+    #[test]
+    fn test_a_hidden_label_is_read_to_screen_readers_but_not_drawn() {
+        let window = TestWindow::new(300, 60);
+        let mut checkbox = Checkbox::new("Wrap lines").switch().with_label_hidden();
+        let mut frame = window.frame();
+        let bounds = frame.bounds();
+        let row = checkbox.draw(&mut frame, bounds, &Theme::dark());
+        assert!(
+            crate::testing::drawn_text(&frame).is_empty(),
+            "no label drawn"
+        );
+        let mark = checkbox.layout.as_ref().expect("drawn").mark;
+        assert_eq!(row.width, mark.width, "the switch alone takes a click");
+        checkbox.access(&mut frame, FocusId::new("box"));
+        assert!(ui_text(&frame, "t").contains("Wrap lines"), "its name");
     }
 
     #[test]
