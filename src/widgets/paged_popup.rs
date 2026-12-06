@@ -235,6 +235,14 @@ impl PagedPopup {
         previous
     }
 
+    /// The whole box and each entry of the page shown, by its index among
+    /// all the entries, as last drawn: for tests of widgets drawn as one.
+    #[cfg(test)]
+    pub(crate) fn drawn(&self) -> Option<(Rect, Vec<(usize, Rect)>)> {
+        let drawn = self.drawn.as_ref()?;
+        Some((drawn.rect, drawn.entries.clone()))
+    }
+
     /// The part of the popup at `point`, as last drawn.
     fn part_at(&self, point: Point) -> Option<Part> {
         let drawn = self.drawn.as_ref()?;

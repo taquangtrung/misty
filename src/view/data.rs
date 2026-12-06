@@ -460,7 +460,7 @@ impl<'a, A, S: ?Sized> List<'a, A, S> {
     }
 
     /// This list showing a popup of the keys that may follow a prefix left
-    /// waiting (`g`, `z`), along its bottom, after a moment.
+    /// waiting (`g`, `z`), over the list, a page at a time, after a moment.
     pub fn key_hint(self) -> Self {
         Self {
             key_hint: true,

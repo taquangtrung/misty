@@ -21,10 +21,12 @@
 //! to act as if its key were typed; a click elsewhere while the popup shows
 //! answers [`KeyHintResponse::Closed`].
 //!
-//! The popup sits along the bottom of the area the app gives it, as wide as
-//! the area, with a header naming the prefix and the entries in columns,
-//! filled top to bottom then left to right. An entry for an option that is
-//! on or off shows a check box ([`KeyHintEntry::with_checked`]). A menu
+//! The popup is a [`PagedPopup`]: the size of a picker, over the area the
+//! app gives it, headed by the prefix (or the app's header), the entries in
+//! columns, filled top to bottom then left to right, a page at a time when
+//! they take more than one. An entry for an option that is on or off shows a
+//! check box ([`KeyHintEntry::with_checked`]); one that leads to more keys
+//! is marked `+`. A menu
 //! opened on purpose, with switches and commands, is an
 //! [`ActionMenu`](super::ActionMenu) instead.
 
@@ -34,17 +36,12 @@ use super::super::app::context::EventCx;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::clock;
-use super::super::base::geometry::{Point, Rect};
+use super::super::base::geometry::Rect;
 use super::super::base::key::{Key, key_label};
-use super::super::base::look::{Interaction, Role};
-use super::super::base::strings::{self, Strings};
-use super::super::base::styled::{Span, StyledText};
-use super::super::base::text;
-use super::super::base::theme::{Theme, ThemeToken};
-use super::super::input::event::{Input, PointerButton};
-use super::super::render::icon::logical;
-use super::checkbox::{MARK_SHARE, draw_check_box};
-use super::popup::Popup;
+use super::super::base::strings::Strings;
+use super::super::base::theme::Theme;
+use super::super::input::event::Input;
+use super::paged_popup::{PagedEntry, PagedPopup, PagedPopupResponse};
 
 // ========================================================================
 // Constants
@@ -57,35 +54,6 @@ const DEFAULT_DELAY: Duration = Duration::from_millis(500);
 /// What stands before the title of an entry that leads to more keys.
 const MORE_KEYS_MARK: &str = "+";
 
-/// The blank cells inside the popup's left and right borders.
-const EDGE_CELLS: usize = 1;
-
-/// The blank cells between an entry's key and its title.
-const KEY_GAP_CELLS: usize = 1;
-
-/// The blank cells between two columns.
-const COLUMN_GAP_CELLS: usize = 3;
-
-/// The most cells an entry's title takes; a longer one ends in an
-/// ellipsis.
-const MAX_TITLE_CELLS: usize = 32;
-
-/// What separates the header's name from its note on keys not shown.
-const HIDDEN_GAP: &str = "  ";
-
-/// The rows the header takes.
-const HEADER_ROWS: usize = 1;
-
-/// The most of its area's height the popup takes.
-const MAX_HEIGHT_SHARE: f32 = 0.5;
-
-/// The space above and below the popup's rows, in logical pixels.
-const PADDING_Y: f32 = 4.0;
-
-/// The cells a check box takes before an entry's title, the gap after it
-/// included.
-const CHECK_CELLS: usize = 2;
-
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -96,13 +64,8 @@ const CHECK_CELLS: usize = 2;
 pub struct KeyHint {
     /// How long a prefix waits before the popup shows.
     delay: Duration,
-    /// Where each entry shown was drawn last, by index, and the whole box.
-    drawn: Option<DrawnPopup>,
     /// What may follow the prefix.
     entries: Vec<KeyHintEntry>,
-    /// The entry under the pointer, lit as a menu's rows are; `None` while
-    /// the pointer is off the entries.
-    hovered: Option<usize>,
     /// The header the app named, in place of the prefix's keys, while it
     /// shows the popup itself.
     header: Option<String>,
@@ -112,6 +75,8 @@ pub struct KeyHint {
     shown: bool,
     /// When the prefix started waiting, or `None` when nothing is pending.
     since: Option<Instant>,
+    /// The popup it is drawn as, which keeps its page and where it went.
+    popup: PagedPopup,
 }
 
 /// One key that may follow the prefix, and what it does.
@@ -126,15 +91,6 @@ pub struct KeyHintEntry {
     key: EntryKey,
     /// What typing the key runs, or what it leads to.
     title: String,
-}
-
-/// Where the popup was drawn, for the pointer.
-#[derive(Clone, Debug, PartialEq)]
-struct DrawnPopup {
-    /// Each entry shown, by index.
-    entries: Vec<Rect>,
-    /// The whole box.
-    rect: Rect,
 }
 
 /// What became of an input offered to a [`KeyHint`].
@@ -160,19 +116,6 @@ enum EntryKey {
     Written(String),
 }
 
-/// How the entries are spread over the popup, in cells.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct EntryGrid {
-    /// The width of one column, gap excluded.
-    column_width: usize,
-    /// How many columns there are.
-    columns: usize,
-    /// How many rows each column has.
-    rows: usize,
-    /// How many entries fit; the rest are left out.
-    shown: usize,
-}
-
 // ========================================================================
 // KeyHint Implementations
 // ========================================================================
@@ -182,10 +125,9 @@ impl KeyHint {
     pub fn new() -> Self {
         Self {
             delay: DEFAULT_DELAY,
-            drawn: None,
             entries: Vec::new(),
-            hovered: None,
             header: None,
+            popup: PagedPopup::new(),
             prefix: Vec::new(),
             shown: false,
             since: None,
@@ -214,7 +156,6 @@ impl KeyHint {
         let changed = !self.shown || self.header != header || self.entries != entries;
         self.header = header;
         self.entries = entries;
-        self.hovered = None;
         self.prefix.clear();
         self.shown = true;
         self.since = None;
@@ -248,7 +189,6 @@ impl KeyHint {
         self.prefix = prefix.to_vec();
         self.header = None;
         self.entries = entries;
-        self.hovered = None;
         if !self.shown {
             self.since = Some(now);
         }
@@ -279,146 +219,37 @@ impl Widget for KeyHint {
     type Output = ();
     type Response = KeyHintResponse;
 
-    /// Answers a left press while the popup shows: on an entry, which one;
-    /// elsewhere in the popup, nothing more; outside it, that it should go.
-    /// The entry under the pointer is lit.
+    /// Answers the pointer while the popup shows, as its [`PagedPopup`]
+    /// does: a click on an entry, which one; outside the box, that it should
+    /// go; the wheel and Page Down and Page Up turn its pages.
     fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> KeyHintResponse {
-        let (true, Some(drawn)) = (self.shown, &self.drawn) else {
-            return KeyHintResponse::Ignored;
-        };
-        let hovered = match input {
-            Input::PointerMoved(point) => {
-                Some(drawn.entries.iter().position(|rect| rect.contains(*point)))
-            }
-            Input::PointerLeft => Some(None),
-            _ => None,
-        };
-        if let Some(hovered) = hovered {
-            if hovered != self.hovered {
-                self.hovered = hovered;
-                cx.request_redraw();
-            }
-            return match hovered {
-                Some(_) => KeyHintResponse::Handled,
-                None => KeyHintResponse::Ignored,
-            };
-        }
-        let Input::PointerButton(button) = input else {
-            return KeyHintResponse::Ignored;
-        };
-        if !button.pressed || button.button != PointerButton::Left {
+        if !self.shown {
             return KeyHintResponse::Ignored;
         }
-        let point = button.position;
-        match drawn.entries.iter().position(|rect| rect.contains(point)) {
-            Some(index) => KeyHintResponse::Activated(index),
-            None if drawn.rect.contains(point) => KeyHintResponse::Handled,
-            None => KeyHintResponse::Closed,
+        match self.popup.handle(input, cx) {
+            PagedPopupResponse::Activated(index) => KeyHintResponse::Activated(index),
+            PagedPopupResponse::Closed => KeyHintResponse::Closed,
+            PagedPopupResponse::Handled => KeyHintResponse::Handled,
+            _ => KeyHintResponse::Ignored,
         }
     }
 
-    /// Draws the popup along the bottom of `area`, in the overlay, when it
-    /// is showing.
+    /// Draws the popup over `area`, when it is showing.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
         if !self.shown {
-            self.drawn = None;
             return;
         }
-        let metrics = frame.cell_metrics();
-        let scale_factor = frame.scale_factor();
-        let inset = Popup::inset(&theme.shape, scale_factor);
-        let padding_y = logical(PADDING_Y, scale_factor);
-        // The header: a line on the strip.
-        let header_height = HEADER_ROWS as f32 * metrics.height;
-        let room = metrics
-            .cols_in(area.width - 2.0 * inset)
-            .saturating_sub(2 * EDGE_CELLS);
-        let max_rows = metrics
-            .rows_in(area.height * MAX_HEIGHT_SHARE - header_height - 2.0 * (inset + padding_y));
-        let key_width = self
-            .entries
-            .iter()
-            .map(|entry| text::width(&entry.key_label(&theme.strings)))
-            .max()
-            .unwrap_or(0);
-        let title_width = self
-            .entries
-            .iter()
-            .map(|entry| entry.title_width())
-            .max()
-            .unwrap_or(0)
-            .min(MAX_TITLE_CELLS);
-        let grid = EntryGrid::new(
-            self.entries.len(),
-            key_width + KEY_GAP_CELLS + title_width,
-            room,
-            max_rows,
-        );
-        let height =
-            (header_height + grid.rows as f32 * metrics.height + 2.0 * (inset + padding_y)).ceil();
-        let rect = Rect::new(area.x, area.y + area.height - height, area.width, height);
-        let popup = Popup::with_rect(rect);
-        popup.draw(frame, theme);
-        let content = popup.content(&theme.shape, scale_factor);
-        let left = content.x + EDGE_CELLS as f32 * metrics.width;
-        // Where the entries start: under the header, past the padding.
-        let (header_top, top) = (content.y + padding_y, content.y + padding_y + header_height);
-        let named = match &self.header {
+        let header = match &self.header {
             Some(header) => header.clone(),
             None => key_label(&self.prefix, &theme.strings),
         };
-        let mut header = StyledText::from(
-            Span::new(named.clone(), ThemeToken::Accent.into()).emphasized(theme.emphasis),
-        );
-        let hidden = self.entries.len() - grid.shown;
-        let note = strings::fill(&theme.strings.key_hint_hidden, &[&hidden.to_string()]);
-        if hidden > 0 {
-            header.push(Span::new(
-                format!("{HIDDEN_GAP}{note}"),
-                ThemeToken::Muted.into(),
-            ));
-        }
-        let mut entry_rects = Vec::new();
-        frame.overlay(|frame| {
-            frame.draw_text(&header, Point::new(left, header_top), content, theme);
-            for (index, entry) in self.entries.iter().take(grid.shown).enumerate() {
-                let (column, row) = grid.position(index);
-                let x =
-                    left + (column * (grid.column_width + COLUMN_GAP_CELLS)) as f32 * metrics.width;
-                let y = top + row as f32 * metrics.height;
-                let cell = Rect::new(
-                    x,
-                    y,
-                    grid.column_width as f32 * metrics.width,
-                    metrics.height,
-                );
-                entry_rects.push(cell);
-                let state = Interaction {
-                    hover: f32::from(u8::from(self.hovered == Some(index))),
-                    ..Interaction::default()
-                };
-                frame.draw_look(
-                    theme.shape.highlight_band(cell, scale_factor),
-                    &theme.look(Role::Item, state, scale_factor),
-                );
-                let key =
-                    StyledText::plain(entry.key_label(&theme.strings), ThemeToken::Accent.into());
-                frame.draw_text(&key, Point::new(x, y), cell, theme);
-                let mut title_x = x + (key_width + KEY_GAP_CELLS) as f32 * metrics.width;
-                if let Some(checked) = entry.checked {
-                    let size = (metrics.height * MARK_SHARE).round();
-                    let mark_y = (y + (metrics.height - size) / 2.0).round();
-                    let mark = Rect::new(title_x.round(), mark_y, size, size);
-                    draw_check_box(frame, mark, checked, theme.accent, theme.raised, theme);
-                    title_x += CHECK_CELLS as f32 * metrics.width;
-                }
-                frame.draw_text(&entry.title_text(), Point::new(title_x, y), cell, theme);
-            }
-        });
-        self.drawn = Some(DrawnPopup {
-            entries: entry_rects,
-            rect,
-        });
+        let entries = self
+            .entries
+            .iter()
+            .map(|entry| entry.paged(&theme.strings))
+            .collect();
+        self.popup.set_entries(header, entries);
+        self.popup.draw(frame, area, theme);
     }
 
     /// Shows the popup when its delay is up, asking `cx` for a redraw of
@@ -489,57 +320,18 @@ impl KeyHintEntry {
         }
     }
 
-    /// The title as the popup draws it: marked when more keys follow, cut
-    /// to [`MAX_TITLE_CELLS`].
-    fn title_text(&self) -> StyledText {
-        let text = match self.continues {
-            true => StyledText::new()
-                .with(Span::new(MORE_KEYS_MARK, ThemeToken::Accent.into()))
-                .with(Span::new(self.title.as_str(), ThemeToken::Muted.into())),
-            false => StyledText::plain(self.title.as_str(), ThemeToken::Foreground.into()),
+    /// The entry as the popup lists it: its key, then its title, marked
+    /// when more keys follow, after a check box for an option.
+    fn paged(&self, strings: &Strings) -> PagedEntry {
+        let title = match self.continues {
+            true => format!("{MORE_KEYS_MARK}{}", self.title),
+            false => self.title.clone(),
         };
-        text.with_ellipsis().fit(MAX_TITLE_CELLS)
-    }
-
-    /// The cells the title takes, its mark included.
-    fn title_width(&self) -> usize {
-        let mark = match self.continues {
-            true => text::width(MORE_KEYS_MARK),
-            false => 0,
-        };
-        let check = match self.checked {
-            Some(_) => CHECK_CELLS,
-            None => 0,
-        };
-        check + mark + text::width(&self.title)
-    }
-}
-
-// ========================================================================
-// EntryGrid Implementations
-// ========================================================================
-
-impl EntryGrid {
-    /// The grid of `count` entries `width` cells wide in `room` cells
-    /// across and at most `max_rows` rows: as many columns as fit (at least
-    /// one, at most one per entry), the fewest rows that hold every entry,
-    /// and the entries past `max_rows` full rows left out.
-    fn new(count: usize, width: usize, room: usize, max_rows: usize) -> Self {
-        let fitting = (room + COLUMN_GAP_CELLS) / (width + COLUMN_GAP_CELLS);
-        let columns = fitting.clamp(1, count.max(1));
-        let rows = count.div_ceil(columns).min(max_rows.max(1));
-        Self {
-            column_width: width,
-            columns,
-            rows,
-            shown: count.min(rows * columns),
+        let entry = PagedEntry::new(self.key_label(strings), title);
+        match self.checked {
+            Some(checked) => entry.with_checked(checked),
+            None => entry,
         }
-    }
-
-    /// The column and row of entry `index`, filling each column top to
-    /// bottom before the next.
-    fn position(&self, index: usize) -> (usize, usize) {
-        (index / self.rows, index % self.rows)
     }
 }
 
@@ -550,10 +342,10 @@ impl EntryGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::offscreen;
-    use crate::base::color::Rgba;
+    use crate::base::geometry::Point;
     use crate::base::key::{KeyCode, Mods};
-    use crate::base::theme::Shape;
+    use crate::input::event::{ButtonInput, PointerButton};
+    use crate::testing::{TestWindow, drawn_text};
 
     fn key(c: char) -> Key {
         Key::new(KeyCode::Char(c), Mods::NONE)
@@ -567,59 +359,47 @@ mod tests {
     }
 
     #[test]
-    fn test_entries_fill_as_many_columns_as_fit_top_to_bottom() {
-        // 10 wide plus a 3-cell gap: 3 columns fit in 36 cells.
-        let grid = EntryGrid::new(7, 10, 36, 20);
-        assert_eq!((grid.columns, grid.rows, grid.shown), (3, 3, 7));
-        assert_eq!(grid.position(2), (0, 2));
-        assert_eq!(grid.position(3), (1, 0));
-        assert_eq!(grid.position(6), (2, 0));
-    }
-
-    #[test]
-    fn test_a_short_area_leaves_out_what_does_not_fit_and_a_narrow_one_keeps_a_column() {
-        let grid = EntryGrid::new(10, 10, 23, 2);
-        assert_eq!((grid.columns, grid.rows, grid.shown), (2, 2, 4));
-        let narrow = EntryGrid::new(3, 10, 4, 0);
-        assert_eq!((narrow.columns, narrow.rows, narrow.shown), (1, 1, 1));
-        let few = EntryGrid::new(2, 10, 200, 20);
-        assert_eq!(few.columns, 2, "no empty columns");
-    }
-
-    #[test]
-    fn test_a_shown_popup_sits_along_the_bottom_headed_by_its_name() {
+    fn test_a_shown_popup_is_a_paged_popup_headed_by_its_name() {
         let mut hint = KeyHint::new();
         let entries = vec![
             KeyHintEntry::written("w", "Wrap lines", false).with_checked(true),
-            KeyHintEntry::written("n", "Line numbers", false).with_checked(false),
+            KeyHintEntry::written("z", "Fold", true),
         ];
         hint.show("Toggle", entries);
         let mut frame = crate::app::offscreen::plain_frame(800, 600);
         let area = frame.bounds();
         hint.draw(&mut frame, area, &Theme::dark());
-        let drawn = hint.drawn.as_ref().expect("drawn");
-        let rect = drawn.rect;
-        assert_eq!(rect.width, area.width, "as wide as its area");
-        assert_eq!(
-            rect.y + rect.height,
-            area.y + area.height,
-            "along the bottom"
-        );
-        for entry in &drawn.entries {
-            assert!(rect.contains(Point::new(entry.x + entry.width - 1.0, entry.y)));
-        }
-        let text = crate::testing::drawn_text(&frame).join("|");
+        let (rect, drawn) = hint.popup.drawn().expect("drawn");
         assert!(
-            text.contains("Toggle") && text.contains("Wrap lines"),
-            "{text}"
+            rect.width < area.width,
+            "a picker's size, not a strip: {rect:?}"
         );
+        assert_eq!(drawn.len(), 2);
+        let text = drawn_text(&frame);
+        for words in ["Toggle", "Wrap lines", "+Fold", "w", "z"] {
+            assert!(
+                text.iter().any(|shown| shown == words),
+                "{words:?} in {text:?}"
+            );
+        }
     }
 
     #[test]
-    fn test_a_checked_entry_makes_room_for_its_box() {
-        let plain = KeyHintEntry::written("w", "Wrap", false);
-        let toggle = plain.clone().with_checked(false);
-        assert_eq!(toggle.title_width(), plain.title_width() + CHECK_CELLS);
+    fn test_more_keys_than_a_page_holds_take_more_pages_and_none_is_left_out() {
+        let mut hint = KeyHint::new();
+        let many = (0..300)
+            .map(|at| KeyHintEntry::written(format!("k{at}"), "run", false))
+            .collect();
+        hint.show("Many", many);
+        let mut frame = crate::app::offscreen::plain_frame(800, 600);
+        let area = frame.bounds();
+        hint.draw(&mut frame, area, &Theme::dark());
+        assert!(hint.popup.page_count() > 1);
+        let mut window = TestWindow::new(800, 600);
+        let page_down = Input::Key(Key::new(KeyCode::PageDown, Mods::NONE));
+        let turned = window.send(&page_down, |input, cx| hint.handle(input, cx));
+        assert_eq!(turned, KeyHintResponse::Handled);
+        assert_eq!(hint.popup.page(), 1);
     }
 
     #[test]
@@ -635,31 +415,30 @@ mod tests {
         let mut frame = crate::app::offscreen::plain_frame(800, 600);
         let bounds = frame.bounds();
         hint.draw(&mut frame, bounds, &Theme::dark());
-        let text = crate::testing::drawn_text(&frame).join("|");
+        let text = drawn_text(&frame).join("|");
         assert!(text.contains("Leader") && text.contains("SPC f"), "{text}");
-        let entry = hint.drawn.as_ref().expect("drawn").entries[0];
-        let mut window = crate::testing::TestWindow::new(800, 600);
+        let (rect, drawn) = hint.popup.drawn().expect("drawn");
+        let (_, entry) = drawn[0];
+        let mut window = TestWindow::new(800, 600);
         let press = |x: f32, y: f32| {
-            Input::PointerButton(crate::input::event::ButtonInput::press(
-                PointerButton::Left,
-                Point::new(x, y),
-            ))
+            Input::PointerButton(ButtonInput::press(PointerButton::Left, Point::new(x, y)))
         };
-        let click = |hint: &mut KeyHint, window: &mut crate::testing::TestWindow, x, y| {
+        let click = |hint: &mut KeyHint, window: &mut TestWindow, x, y| {
             window.send(&press(x, y), |input, cx| hint.handle(input, cx))
         };
         assert_eq!(
             click(&mut hint, &mut window, entry.x + 1.0, entry.y + 1.0),
             KeyHintResponse::Activated(0)
         );
+        let outside = (rect.x - 5.0, rect.y + rect.height + 5.0);
         assert_eq!(
-            click(&mut hint, &mut window, 5.0, 5.0),
+            click(&mut hint, &mut window, outside.0, outside.1),
             KeyHintResponse::Closed
         );
         assert!(hint.reset());
         assert!(!hint.is_shown());
         assert_eq!(
-            click(&mut hint, &mut window, 5.0, 5.0),
+            click(&mut hint, &mut window, outside.0, outside.1),
             KeyHintResponse::Ignored
         );
     }
@@ -695,45 +474,5 @@ mod tests {
         key_hint.set_pending_at(&[key('z')], entries(1), later);
         assert!(!key_hint.is_shown());
         assert_eq!(key_hint.next_deadline(), Some(later + DEFAULT_DELAY));
-    }
-
-    #[test]
-    fn test_a_long_title_is_cut_to_its_cells_ending_in_an_ellipsis() {
-        let long = "x".repeat(MAX_TITLE_CELLS + 8);
-        let title = KeyHintEntry::new(key('a'), long, false).title_text();
-        assert_eq!(title.width(), MAX_TITLE_CELLS);
-        let last = title.spans().last().expect("a span");
-        assert!(last.text.ends_with(text::ELLIPSIS), "{last:?}");
-    }
-
-    #[test]
-    fn test_a_shown_popup_paints_a_bordered_box_along_the_bottom_with_accent_keys() {
-        let theme = Theme::dark();
-        let mut key_hint = KeyHint::new();
-        let now = Instant::now();
-        let mut entries = entries(3);
-        entries.push(KeyHintEntry::new(key('W'), "MMMMMMMM", false));
-        key_hint.set_pending_at(&[key('g')], entries, now);
-        key_hint.reveal(now + DEFAULT_DELAY);
-        let area = Rect::new(0.0, 0.0, 400.0, 300.0);
-        let Some(snapshot) = offscreen::render(400, 300, |frame| {
-            frame.clear(Rgba::from(theme.background));
-            key_hint.draw(frame, area, &theme);
-        }) else {
-            return;
-        };
-        let metrics = snapshot.metrics();
-        snapshot.assert_pixel(200.0, 1.0, theme.background, "above the popup");
-        snapshot.assert_pixel(200.0, 299.0, theme.border, "the bottom border");
-        snapshot.assert_pixel(0.0, 290.0, theme.border, "the left border");
-        snapshot.assert_pixel(399.0, 290.0, theme.border, "the right border");
-        // The header row, then one row of four entries in four columns.
-        let inset = Popup::inset(&Shape::GRID, 1.0) + logical(PADDING_Y, 1.0);
-        let entry_row = Rect::new(0.0, 300.0 - inset - metrics.height, 400.0, metrics.height);
-        assert!(snapshot.contains_color(entry_row, theme.accent), "the keys");
-        assert!(
-            snapshot.contains_color(entry_row, theme.foreground),
-            "the titles"
-        );
     }
 }
