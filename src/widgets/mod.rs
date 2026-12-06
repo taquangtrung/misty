@@ -42,6 +42,7 @@ pub(crate) mod list_view;
 pub(crate) mod menu;
 pub(crate) mod names_field;
 pub(crate) mod number_range;
+pub(crate) mod paged_popup;
 pub mod picker;
 pub(crate) mod popup;
 pub(crate) mod popup_frame;
@@ -140,6 +141,7 @@ pub use list_view::{List, ListResponse, ListSource, RowDrop};
 pub use menu::{Menu, MenuEntry, MenuItem, MenuResponse};
 pub use names_field::{NamesField, NamesFieldProps, NamesFieldResponse};
 pub use number_range::NumberRange;
+pub use paged_popup::{PagedEntry, PagedPopup, PagedPopupResponse};
 pub use picker::{Picker, PickerPlacement, PickerTick, QueryStyle, command_palette};
 pub use popup::{Popup, PopupSide, draw_backdrop, fill_popup_header};
 pub use popup_frame::{

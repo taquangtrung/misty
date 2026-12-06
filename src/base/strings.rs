@@ -166,6 +166,13 @@ pub struct Strings {
     /// What a key-hint popup's heading adds when some keys did not fit: a
     /// template, `{}` taking how many.
     pub key_hint_hidden: Cow<'static, str>,
+    /// What a paged popup's footer says of the page shown: a template,
+    /// `{0}` taking the page and `{1}` how many there are.
+    pub page_of: Cow<'static, str>,
+    /// What screen readers call a paged popup's button to the next page.
+    pub next_page: Cow<'static, str>,
+    /// What screen readers call a paged popup's button to the page before.
+    pub previous_page: Cow<'static, str>,
 }
 
 // ========================================================================
@@ -227,6 +234,9 @@ impl Strings {
             action_menu_switches: Cow::Borrowed("Switches"),
             unbound: Cow::Borrowed("unbound"),
             key_hint_hidden: Cow::Borrowed("{} more not shown"),
+            page_of: Cow::Borrowed("Page {0} of {1}"),
+            next_page: Cow::Borrowed("Next Page"),
+            previous_page: Cow::Borrowed("Previous Page"),
         }
     }
 
@@ -282,6 +292,9 @@ impl Strings {
             "action-menu-switches" => Some(&mut self.action_menu_switches),
             "unbound" => Some(&mut self.unbound),
             "key-hint-hidden" => Some(&mut self.key_hint_hidden),
+            "page-of" => Some(&mut self.page_of),
+            "next-page" => Some(&mut self.next_page),
+            "previous-page" => Some(&mut self.previous_page),
             _ => None,
         }
     }
@@ -434,6 +447,9 @@ mod tests {
             "action-menu-switches",
             "unbound",
             "key-hint-hidden",
+            "page-of",
+            "next-page",
+            "previous-page",
         ];
         for name in names {
             *strings.named_mut(name).expect(name) = Cow::Borrowed("x");
@@ -487,6 +503,9 @@ mod tests {
             action_menu_switches: "x".into(),
             unbound: "x".into(),
             key_hint_hidden: "x".into(),
+            page_of: "x".into(),
+            next_page: "x".into(),
+            previous_page: "x".into(),
         };
         assert_eq!(strings, all_set, "each name sets its own field");
     }
