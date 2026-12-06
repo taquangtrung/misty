@@ -1,6 +1,6 @@
 //! [`Highlighter`], behind the `highlight` feature: [`Highlight`] spans
 //! for a [`CodeView`](crate::widgets::CodeView) from the TextMate grammars VS Code
-//! ships, through iris (Rust, Python, C, JavaScript, Markdown, HTML, JSON,
+//! ships, through syntactic (Rust, Python, C, JavaScript, Markdown, HTML, JSON,
 //! and some eighty more, embedded languages included), named with the
 //! highlight names misty's themes color (`keyword`, `string`, `function`,
 //! `type`, ...).
@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use iris::{Grammar, HIGHLIGHT_NAMES, Languages, Registry, Tokenizer};
+use syntactic::{Grammar, HIGHLIGHT_NAMES, Languages, Registry, Tokenizer};
 
 use super::code_view::Highlight;
 
@@ -25,7 +25,7 @@ use super::code_view::Highlight;
 // Constants
 // ========================================================================
 
-/// iris's highlight names misty's themes call otherwise; every other name
+/// syntactic's highlight names misty's themes call otherwise; every other name
 /// is misty's too, a theme lacking a dotted name falling back to its first
 /// parts (`keyword.control` to `keyword`).
 const RENAMED: &[(&str, &str)] = &[
@@ -47,10 +47,10 @@ pub struct Highlighter {
     grammars: Mutex<HashMap<String, Option<Arc<Grammar>>>>,
     /// The languages, to find one by name or extension.
     languages: Languages,
-    /// The highlight name of each of iris's, by index.
+    /// The highlight name of each of syntactic's, by index.
     names: Vec<Arc<str>>,
-    /// Resolves scopes to iris's highlight names.
-    resolver: iris::Highlighter,
+    /// Resolves scopes to syntactic's highlight names.
+    resolver: syntactic::Highlighter,
     /// The grammars.
     registry: Registry,
 }
@@ -73,7 +73,7 @@ impl Highlighter {
             grammars: Mutex::new(HashMap::new()),
             languages: Languages::builtin(),
             names,
-            resolver: iris::Highlighter::new(HIGHLIGHT_NAMES),
+            resolver: syntactic::Highlighter::new(HIGHLIGHT_NAMES),
             registry: Registry::bundled(),
         }
     }
@@ -119,7 +119,7 @@ impl Highlighter {
             .clone()
     }
 
-    /// Adds `range`, highlighted as iris's name `name`, to `spans`: joined
+    /// Adds `range`, highlighted as syntactic's name `name`, to `spans`: joined
     /// to the last span when it has the same name and touches it, left out
     /// when it is plain.
     fn push(&self, spans: &mut Vec<Highlight>, name: Option<usize>, range: Range<usize>) {

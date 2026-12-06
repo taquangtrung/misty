@@ -68,7 +68,7 @@ No feature is on by default.
 | `dialogs` | `FileDialog`, the system's dialogs to open and save files. |
 | `files` | `misty::picker::files`, picker sources over the file system: a folder browser and a scan for kinds of file. |
 | `global-hotkey` | `GlobalHotkeys`, keys that reach the app while another app has the focus. |
-| `highlight` | `Highlighter`, syntax highlighting for a `CodeView`, through iris. |
+| `highlight` | `Highlighter`, syntax highlighting for a `CodeView`, through syntactic. |
 | `html` | `Document::from_html`, a safe subset of HTML for `RichText`. |
 | `icon-theme` | `IconTheme`, file-type and named icons from the freedesktop icon theme. |
 | `kdl` | Theme files in KDL. |
