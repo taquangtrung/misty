@@ -1365,7 +1365,11 @@ impl<O, P> Widget for Picker<O, P> {
         }
         let response = match input {
             Input::Ime(ime) => self.picker.ime(ime, now),
-            Input::Key(key) => match PickerAct::for_default_key(*key).filter(|_| self.default_keys)
+            // A section's keys mean nothing in a picker without sections,
+            // and go on to its source, as a file browser's Ctrl+O does.
+            Input::Key(key) => match PickerAct::for_default_key(*key)
+                .filter(|_| self.default_keys)
+                .filter(|act| !act.steps_sections() || self.picker.has_sections())
             {
                 Some(act) => self.act(act),
                 None => self.picker.key(*key, cx, now),

@@ -73,6 +73,12 @@ impl PickerAct {
         &ALL
     }
 
+    /// Whether this act steps between the picker's sections, meaningful
+    /// only where its rows fall in more than one.
+    pub fn steps_sections(self) -> bool {
+        matches!(self, Self::NextSection | Self::PreviousSection)
+    }
+
     /// The keys that do the act by default, in misty's key notation, the
     /// first the one a hint names.
     pub fn default_keys(self) -> &'static [&'static str] {

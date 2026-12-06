@@ -954,6 +954,12 @@ impl<O, P> PickerSession<O, P> {
 
     /// Jump to the first row of the next (or previous) section, wrapping
     /// around at the ends.
+    /// Whether the rows shown fall in more than one section, for the keys
+    /// that step between them.
+    pub fn has_sections(&self) -> bool {
+        self.section_starts.len() > 1
+    }
+
     fn move_section(&mut self, forward: bool) -> Reply<O> {
         let count = self.section_starts.len();
         if count <= 1 || self.matched == 0 {

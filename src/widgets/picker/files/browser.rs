@@ -543,6 +543,27 @@ mod tests {
     }
 
     #[test]
+    fn test_a_chooser_in_a_picker_takes_its_use_key_though_the_picker_has_section_keys() {
+        use crate::app::widget::Widget;
+        use crate::input::event::Input;
+        use crate::testing::TestWindow;
+        use crate::widgets::picker::{Picker, PickerMemory, PickerSession, Reply};
+        let dir = tree("chooser-picker");
+        let use_key = Key::new(KeyCode::Char('o'), Mods::CTRL);
+        let chooser = FileBrowser::folders("test", words(), dir.as_path().to_path_buf(), Some)
+            .with_keys(move |key| (*key == use_key).then_some(BrowserKey::UseFolder));
+        let session = PickerSession::synchronous(Box::new(chooser), PickerMemory::default());
+        let mut pick = Picker::new(session);
+        let mut window = TestWindow::new(800, 600);
+        pick.about_to_wait(&mut window.cx());
+        let reply = window.send(&Input::Key(use_key), |input, cx| pick.handle(input, cx));
+        assert_eq!(
+            reply,
+            Reply::Run(Chosen::Folder(dir.as_path().to_path_buf()))
+        );
+    }
+
+    #[test]
     fn test_a_ranker_ranks_and_lights_the_rows_its_way() {
         struct Prefix;
         impl Ranker for Prefix {
