@@ -154,6 +154,8 @@ pub struct TextField<'a, A> {
     on_cancel: Option<Callback<A, ()>>,
     /// What typing runs.
     on_change: Option<Callback<A, String>>,
+    /// The keys it leaves that the app takes, and what runs with each.
+    on_key: Option<FieldKeys<'a, A>>,
     /// What Enter runs while it has the keyboard, if anything.
     on_submit: Option<Callback<A, ()>>,
     /// What it shows while empty.
@@ -166,6 +168,15 @@ pub struct TextField<'a, A> {
     search: bool,
     /// Its text.
     text: &'a str,
+}
+
+/// The keys a text field leaves that the app takes: whether it takes one,
+/// and what runs with it.
+struct FieldKeys<'a, A> {
+    /// Whether a key the field left unused is the app's.
+    accepts: Box<dyn Fn(Key) -> bool + 'a>,
+    /// What runs with the key.
+    apply: Callback<A, Key>,
 }
 
 /// A text input of several lines as an element. Made by [`text_area`].
@@ -807,6 +818,24 @@ impl<'a, A> TextField<'a, A> {
         }
     }
 
+    /// This field handing the app the keys it leaves that `accepts` takes,
+    /// running `apply` with each while it has the keyboard: a search box's
+    /// Up and Down through earlier searches, say. Such a key goes no
+    /// further, so an arrow taken this way does not move the focus.
+    pub fn on_key(
+        self,
+        accepts: impl Fn(Key) -> bool + 'a,
+        apply: impl Fn(&mut A, Key) + 'static,
+    ) -> Self {
+        Self {
+            on_key: Some(FieldKeys {
+                accepts: Box::new(accepts),
+                apply: Rc::new(apply),
+            }),
+            ..self
+        }
+    }
+
     /// This field showing `hint` at its right end, muted, while it is
     /// empty and without the keyboard: the key that reaches it, say.
     pub fn hint(self, hint: &'a str) -> Self {
@@ -947,9 +976,16 @@ impl<A: 'static> Spec<A> for TextField<'_, A> {
         false
     }
 
-    /// Enter with `on_submit`, and Esc with `on_cancel`.
+    /// Enter with `on_submit`, Esc with `on_cancel`, and a key the app
+    /// takes with `on_key`.
     fn unused(&self, _widget: &text_field::TextField, input: &Input) -> Option<Call<A>> {
-        let apply = match input.key()? {
+        let key = input.key()?;
+        if let Some(keys) = &self.on_key
+            && (keys.accepts)(key)
+        {
+            return call(Some(&keys.apply), key);
+        }
+        let apply = match key {
             key if key == Key::new(KeyCode::Enter, Mods::NONE) => self.on_submit.as_ref(),
             key if key == Key::new(KeyCode::Esc, Mods::NONE) => self.on_cancel.as_ref(),
             _ => None,
@@ -1197,6 +1233,7 @@ pub fn text_field<'a, A>(text: &'a str) -> TextField<'a, A> {
         masked: false,
         on_cancel: None,
         on_change: None,
+        on_key: None,
         on_submit: None,
         placeholder: "",
         proportional: true,
@@ -1262,6 +1299,8 @@ mod tests {
         clicks: usize,
         /// The keys no element took.
         keys: Vec<Key>,
+        /// The keys the field handed over through `on_key`.
+        taken: Vec<Key>,
         /// Whether the field is on the monospace cell grid.
         monospace: bool,
         /// The field's text.
@@ -1274,8 +1313,13 @@ mod tests {
 
     impl App for Finder {
         fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            let down = Key::new(KeyCode::Down, Mods::NONE);
             let field = text_field(&self.query)
                 .on_change(|app: &mut Self, query| app.query = query)
+                .on_key(
+                    move |key| key == down,
+                    |app: &mut Self, key| app.taken.push(key),
+                )
                 .on_submit(|app: &mut Self| app.submitted.push(app.query.clone()));
             let field = match self.cancels {
                 true => field.on_cancel(|app: &mut Self| app.cancelled += 1),
@@ -1317,11 +1361,27 @@ mod tests {
             clicks: 0,
             keys: Vec::new(),
             monospace,
+            taken: Vec::new(),
             query: String::new(),
             submitted: Vec::new(),
             theme: Theme::dark(),
         };
         TreeWindow::new(finder, "t", 400, 200)
+    }
+
+    #[test]
+    fn test_a_key_the_field_hands_the_app_goes_no_further_and_moves_no_focus() {
+        let mut window = window(false);
+        window.type_text("a");
+        window.press("<down>");
+        assert_eq!(window.app().taken, [Key::new(KeyCode::Down, Mods::NONE)]);
+        window.type_text("b");
+        assert_eq!(window.app().query, "ab", "the field kept the keyboard");
+        window.press("<up>");
+        assert!(
+            window.app().taken.len() == 1,
+            "a key it does not take passes on"
+        );
     }
 
     #[test]
