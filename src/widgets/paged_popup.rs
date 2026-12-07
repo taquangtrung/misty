@@ -190,7 +190,9 @@ impl PagedPopup {
 
     /// This popup taking `width` and `height` (0.1 to 1) of the window,
     /// in its middle, as a picker given the same shares does
-    /// ([`Picker::with_window_share`](super::Picker::with_window_share)).
+    /// ([`Picker::with_window_share`](super::Picker::with_window_share)),
+    /// whatever it lists. Without one, a page of a few entries takes only
+    /// the rows they need.
     pub fn with_window_share(self, width: f32, height: f32) -> Self {
         Self {
             window_share: Some((width.clamp(0.1, 1.0), height.clamp(0.1, 1.0))),
@@ -569,9 +571,10 @@ impl Widget for PagedPopup {
         let mut rect = fit(placing.sized(area, natural));
         let mut grid = self.grid(frame, theme, body_of(rect).2, row_height);
         // Entries that fit one page take only the rows they need, the box
-        // shorter by the rest, so a few keys are not lost in a big box.
+        // shorter by the rest, so a few keys are not lost in a big box; a
+        // window share keeps its size, as a picker does.
         let needed = self.entries.len().div_ceil(grid.columns).max(1);
-        if needed < grid.rows {
+        if needed < grid.rows && self.window_share.is_none() {
             let shorter = rect.height - (grid.rows - needed) as f32 * row_height;
             rect = fit((rect.width, shorter));
             grid.rows = needed;
@@ -851,7 +854,7 @@ mod tests {
     #[test]
     fn test_a_few_entries_take_a_shorter_box_as_wide_as_a_full_one() {
         let rect_of = |count: usize| {
-            let mut popup = PagedPopup::new().with_window_share(0.7, 0.6);
+            let mut popup = PagedPopup::new();
             let entries = (0..count)
                 .map(|at| PagedEntry::new(format!("k{at}"), "run"))
                 .collect();
@@ -864,10 +867,21 @@ mod tests {
         let (few, full) = (rect_of(3), rect_of(300));
         assert_eq!(few.width, full.width);
         assert!(few.height < full.height / 2.0, "{few:?} against {full:?}");
-        let middle = |rect: Rect| rect.y + rect.height / 2.0;
-        assert!(
-            (middle(few) - middle(full)).abs() <= 1.0,
-            "still in the middle"
-        );
+    }
+
+    #[test]
+    fn test_a_window_share_keeps_its_size_whatever_it_lists() {
+        let rect_of = |count: usize| {
+            let mut popup = PagedPopup::new().with_window_share(0.7, 0.6);
+            let entries = (0..count)
+                .map(|at| PagedEntry::new(format!("k{at}"), "run"))
+                .collect();
+            popup.set_entries("Keys", entries);
+            let mut frame = offscreen::plain_frame(1000, 800);
+            let bounds = frame.bounds();
+            popup.draw(&mut frame, bounds, &Theme::dark());
+            popup.drawn.as_ref().expect("drawn").rect
+        };
+        assert_eq!(rect_of(3), rect_of(300));
     }
 }
