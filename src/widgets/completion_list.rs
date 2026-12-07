@@ -2,7 +2,9 @@
 //! types, under the cell the completed text starts at (above it when there
 //! is no room below), each row a match's kind letter, its label, its
 //! detail, and the source it came from, dimmed at the right, the selected
-//! match lit.
+//! match lit. Its words are in the frame's label font
+//! ([`Frame::label_font`]); an editor offering code draws it inside
+//! [`Frame::with_label_font`] for the cell grid.
 //!
 //! The list shows what the app gives it and the match the app selects (an
 //! editor's own completion keys move the selection), scrolling to keep the
@@ -20,9 +22,11 @@ use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::list::scroll_to_show;
 use super::super::base::look::{Interaction, Role};
+use super::super::base::styled::StyledText;
 use super::super::base::text;
-use super::super::base::theme::{Shape, Theme};
+use super::super::base::theme::{Shape, Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
+use super::label::{draw_label, label_width, styled_label_cells};
 use super::popup::{Popup, PopupSide};
 
 // ========================================================================
@@ -139,28 +143,31 @@ impl CompletionList {
         self.selected
     }
 
-    /// The cells the widest row takes, floored at the minimum popup width.
-    fn width_cells(&self) -> usize {
-        let label = self.items.iter().map(|item| text::width(&item.label)).max();
+    /// The cells the widest row takes, each text taking the cells `cells`
+    /// says, floored at the minimum popup width.
+    fn width_cells(&self, cells: &impl Fn(&str) -> usize) -> usize {
+        let label = self.items.iter().map(|item| cells(&item.label)).max();
         let detail = self
             .items
             .iter()
             .filter_map(|item| item.detail.as_deref())
-            .map(text::width)
+            .map(cells)
             .max();
         let detail = detail.map_or(0, |cells| DETAIL_GAP + cells.min(MAX_DETAIL_CELLS));
-        let content =
-            KIND_CELLS + label.unwrap_or(0).min(MAX_LABEL_CELLS) + detail + self.source_cells();
+        let content = KIND_CELLS
+            + label.unwrap_or(0).min(MAX_LABEL_CELLS)
+            + detail
+            + self.source_cells(cells);
         content.max(MIN_WIDTH_CELLS)
     }
 
-    /// The cells the sources' column takes at the right, its gap included;
-    /// 0 when no match names one.
-    fn source_cells(&self) -> usize {
+    /// The cells the sources' column takes at the right, its gap included,
+    /// each source taking the cells `cells` says; 0 when no match names one.
+    fn source_cells(&self, cells: &impl Fn(&str) -> usize) -> usize {
         self.items
             .iter()
             .filter_map(|item| item.source.as_deref())
-            .map(text::width)
+            .map(cells)
             .max()
             .map_or(0, |cells| DETAIL_GAP + cells.min(MAX_SOURCE_CELLS))
     }
@@ -236,15 +243,24 @@ impl Widget for CompletionList {
         let pad_x = metrics.width.round();
         let pad_y = (f32::from(shape.row_padding) * scale_factor as f32).round();
         let row_height = metrics.height + 2.0 * pad_y;
-        let width = self.width_cells() as f32 * metrics.width + 2.0 * (pad_x + inset);
+        // Every text measured in the cells it takes in the label font.
+        let cells = |text: &str| {
+            styled_label_cells(
+                frame,
+                theme,
+                &StyledText::plain(text, ThemeToken::Foreground.into()),
+            )
+        };
+        let width_cells = self.width_cells(&cells);
+        let source_cells = self.source_cells(&cells);
+        let width = width_cells as f32 * metrics.width + 2.0 * (pad_x + inset);
         let height = visible.len() as f32 * row_height + 2.0 * inset;
         let popup = Popup::new(self.anchor, width, height, PopupSide::Below, area);
         let style = shape.floating_box(theme.raised, theme.border, scale_factor);
         frame.overlay(|frame| frame.draw_box(popup.rect(), &style));
         let content = popup.content(&shape, scale_factor);
         self.drawn = Some((content, visible.start));
-        let source_cells = self.source_cells();
-        let label_cells = self.width_cells() - KIND_CELLS - source_cells;
+        let label_cells = width_cells - KIND_CELLS - source_cells;
         for (row, index) in visible.enumerate() {
             let item = &self.items[index];
             let row_top = content.y + row as f32 * row_height;
@@ -267,23 +283,22 @@ impl Widget for CompletionList {
                 };
                 if let Some(kind) = item.kind {
                     let at = Point::new(text_left, top);
-                    frame.draw_plain_text(&kind.to_string(), at, kind_color);
+                    draw_label(frame, theme, &kind.to_string(), at, kind_color);
                 }
                 let label = text::fit(&item.label, MAX_LABEL_CELLS);
                 let at = Point::new(text_left + KIND_CELLS as f32 * metrics.width, top);
-                frame.draw_plain_text(&label, at, theme.foreground);
+                draw_label(frame, theme, &label, at, theme.foreground);
                 if let Some(detail) = &item.detail {
                     let detail = text::fit(detail, MAX_DETAIL_CELLS);
-                    let cells = text::width(&detail);
-                    let right = KIND_CELLS + label_cells;
-                    let at = Point::new(text_left + (right - cells) as f32 * metrics.width, top);
-                    frame.draw_plain_text(&detail, at, secondary_color);
+                    let right = text_left + (KIND_CELLS + label_cells) as f32 * metrics.width;
+                    let at = Point::new(right - label_width(frame, theme, &detail), top);
+                    draw_label(frame, theme, &detail, at, secondary_color);
                 }
                 if let Some(source) = &item.source {
                     let source = text::fit(source, MAX_SOURCE_CELLS);
                     let left = KIND_CELLS + label_cells + DETAIL_GAP;
                     let at = Point::new(text_left + left as f32 * metrics.width, top);
-                    frame.draw_plain_text(&source, at, secondary_color);
+                    draw_label(frame, theme, &source, at, secondary_color);
                 }
             });
         }
@@ -380,16 +395,16 @@ mod tests {
             row("calculate_completion_width", Some("usize")),
             row("beta", None),
         ];
-        let without = CompletionList::new(items.clone(), Rect::default()).width_cells();
+        let without = CompletionList::new(items.clone(), Rect::default()).width_cells(&text::width);
         items[1] = items[1].clone().with_source("words");
-        let with = CompletionList::new(items, Rect::default()).width_cells();
+        let with = CompletionList::new(items, Rect::default()).width_cells(&text::width);
         assert_eq!(with, without + DETAIL_GAP + 5, "a gap and `words`");
     }
 
     #[test]
     fn test_short_matches_respect_the_minimum_width() {
         let list = CompletionList::new(vec![row("if", None), row("in", None)], Rect::default());
-        assert_eq!(list.width_cells(), MIN_WIDTH_CELLS);
+        assert_eq!(list.width_cells(&text::width), MIN_WIDTH_CELLS);
     }
 
     #[test]
@@ -448,7 +463,7 @@ mod tests {
             Rect::default(),
         );
         assert_eq!(
-            list.width_cells(),
+            list.width_cells(&text::width),
             KIND_CELLS + label.len() + DETAIL_GAP + detail.len()
         );
     }

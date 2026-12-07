@@ -235,7 +235,7 @@ pub(crate) fn popup_close_rect(strip: Rect, divider: f32, scale_factor: f64) -> 
 /// `theme`'s label font: a cell on the cell grid, a few pixels in the
 /// proportional font, which no grid lines up with.
 pub(crate) fn popup_title_inset(frame: &Frame, theme: &Theme) -> f32 {
-    match theme.label_font {
+    match frame.label_font(theme) {
         LabelFont::Cells => frame.cell_metrics().width.round(),
         LabelFont::Proportional => logical(POPUP_TITLE_INSET_X, frame.scale_factor()),
     }

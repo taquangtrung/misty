@@ -8,8 +8,8 @@
 //! is cut, with an ellipsis, when room runs out, and the segments that follow
 //! it ([`StatusLine::with_after_primary`]), never cut. A prompt being typed into
 //! the bar ([`StatusLine::with_prompt`]) takes the primary text's place,
-//! its caret drawn where it is. The right segments (counts, a position) sit at the right
-//! edge and are never cut: when they do not all fit, the leftmost go first.
+//! its caret drawn where it is, in the frame's label font as the rest.
+//! The right segments (counts, a position) sit at the right edge and are never cut: when they do not all fit, the leftmost go first.
 //! A right segment ([`StatusSegment`]) may show an icon before its text,
 //! one from the bar's [`IconSet`] or SVG data of its own
 //! ([`StatusSegment::with_svg_icon`]), parsed once and kept while segments
@@ -60,7 +60,7 @@ use super::super::input::event::{Input, PointerButton};
 use super::super::render::font::CellMetrics;
 use super::super::render::icon::logical;
 use super::super::render::image::{IconSet, Svg};
-use super::super::widgets::label::{draw_styled_label, styled_label_cells};
+use super::super::widgets::label::{draw_styled_label, styled_label_cells, styled_label_width};
 use crate::base::notice::{Notifier, Severity, Task};
 
 // ========================================================================
@@ -403,20 +403,20 @@ impl StatusBar {
         }
         let (cell, room) = layout.primary;
         let clip = Rect::new(at(cell).x, bar.y, room as f32 * metrics.width, bar.height);
-        match line.prompt {
-            // A prompt's caret is placed by cells, so its line stays on them.
-            Some(_) => {
-                frame.draw_text(&primary, at(cell), clip, theme);
-            }
-            None => {
-                draw_styled_label(frame, theme, &primary, at(cell), clip);
-            }
-        }
+        draw_styled_label(frame, theme, &primary, at(cell), clip);
         if let Some(prompt) = &line.prompt {
+            // The caret after what the line holds before it, measured in
+            // the font the line is set in.
             let typed: String = prompt.text.chars().take(prompt.caret).collect();
-            let caret_cell = cell + text::width(&prompt.label) + 1 + text::width(&typed);
-            if caret_cell < cell + room {
-                let x = at(caret_cell).x;
+            // Cut without the ellipsis the line ends in when it is cut.
+            let whole = primary
+                .spans()
+                .iter()
+                .cloned()
+                .fold(StyledText::new(), StyledText::with);
+            let before = whole.fit(text::width(&prompt.label) + 1 + text::width(&typed));
+            let x = at(cell).x + styled_label_width(frame, theme, &before);
+            if x < clip.x + clip.width {
                 let caret = Rect::new(x, top, logical(CARET, scale_factor), metrics.height);
                 frame.fill_rect_over_text(caret, theme.foreground);
             }
@@ -1227,7 +1227,6 @@ mod tests {
     use crate::input::event::ButtonInput;
     use crate::render::draw::PictureSource;
     use crate::testing::TestWindow;
-    use crate::widgets::label::styled_label_width;
 
     /// A press, or a release when not `pressed`, of the left button at `x`, `y`.
     fn left(pressed: bool, x: f32, y: f32) -> Input {
@@ -1512,15 +1511,20 @@ mod tests {
         let line = StatusLine::new(plain("hidden")).with_prompt("Rename:", "abcd", 2);
         let area = Rect::new(0.0, 0.0, 400.0, 100.0);
         let mut above = Rect::default();
+        let mut caret_x = 0.0;
         let Some(snapshot) = offscreen::render(400, 100, |frame| {
             frame.clear(Rgba::from(theme.background));
             above = bar.lend(&line, &notifier).draw(frame, area, &theme);
+            // The edge, then `Rename:`, a space, and two characters, measured
+            // in the proportional font the line is set in.
+            let before = StyledText::new()
+                .with(Span::new("Rename: ", ThemeToken::Accent.into()))
+                .with(Span::new("ab", ThemeToken::Foreground.into()));
+            caret_x = frame.cell_metrics().width + styled_label_width(frame, &theme, &before);
         }) else {
             return;
         };
         let metrics = snapshot.metrics();
-        // The edge, `Rename:` and a space, then two characters: cell 11.
-        let caret_x = 11.0 * metrics.width;
         let middle = above.height + (100.0 - above.height) / 2.0;
         snapshot.assert_pixel(caret_x + 0.5, middle, theme.foreground, "the caret");
         let primary = Rect::new(metrics.width, above.height, 300.0, 100.0 - above.height);
@@ -1752,6 +1756,7 @@ mod tests {
     #[test]
     fn test_status_bar_text_is_vertically_centered_below_the_border() {
         let theme = Theme::dark();
+        let grid = Theme::dark().with_grid_look();
         let mut bar = StatusBar::new();
         let notifier = Notifier::new();
         let line = StatusLine::new(plain("")).with_prompt("Rename:", "abcd", 2);
@@ -1759,7 +1764,7 @@ mod tests {
         let mut above = Rect::default();
         let Some(snapshot) = offscreen::render(400, 100, |frame| {
             frame.clear(Rgba::from(theme.background));
-            above = bar.lend(&line, &notifier).draw(frame, area, &theme);
+            above = bar.lend(&line, &notifier).draw(frame, area, &grid);
         }) else {
             return;
         };

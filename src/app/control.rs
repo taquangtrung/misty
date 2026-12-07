@@ -48,7 +48,7 @@ impl MeasureCx {
     /// What controls drawn in `frame` with `theme` are measured in.
     pub fn new(frame: &Frame, theme: &Theme) -> Self {
         let cell = frame.cell_metrics();
-        let label_line = match theme.label_font {
+        let label_line = match frame.label_font(theme) {
             LabelFont::Cells => cell.height,
             LabelFont::Proportional => frame.ui_line_height(),
         };

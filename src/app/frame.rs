@@ -19,7 +19,7 @@ use super::super::base::paint::{LineCap, Paint, Stroke};
 use super::super::base::path::VectorPath;
 use super::super::base::spinner;
 use super::super::base::styled::{FontFamily, StyledText};
-use super::super::base::theme::Theme;
+use super::super::base::theme::{LabelFont, Theme};
 use super::super::base::transform::Transform;
 use super::super::render::Fonts;
 use super::super::render::draw::{
@@ -89,6 +89,9 @@ pub struct Frame {
     frameless: bool,
     /// Whether drawing goes to the overlay rather than the base layer.
     in_overlay: bool,
+    /// The font words are set in while [`Frame::with_label_font`] runs,
+    /// over the theme's; `None` for the theme's.
+    label_font: Option<LabelFont>,
     /// Whether the window is maximized, as the window system last said.
     maximized: bool,
     /// The size of a cell in the window's font.
@@ -152,6 +155,7 @@ impl Frame {
             frameless: false,
             in_overlay: false,
             maximized: false,
+            label_font: None,
             metrics,
             overlay: DrawList::default(),
             #[cfg(any(test, feature = "testing"))]
@@ -842,6 +846,23 @@ impl Frame {
         let stroke = stroke.clone().with_cap(LineCap::Butt);
         self.stroke_path(&shaft, &stroke, paint.clone());
         self.fill_path(&arrowhead, paint);
+    }
+
+    /// The font words are set in here: what [`Frame::with_label_font`]
+    /// asked for while it runs, else `theme`'s (proportional unless the
+    /// theme says otherwise). Every widget asks this before setting a word.
+    pub fn label_font(&self, theme: &Theme) -> LabelFont {
+        self.label_font.unwrap_or(theme.label_font)
+    }
+
+    /// Runs `draw` with every word its widgets set in `font`, whatever the
+    /// theme says: [`LabelFont::Cells`] for a part that must line up on
+    /// the cell grid, such as code or a key, and [`LabelFont::Proportional`]
+    /// to keep a part in the proportional font under the grid look.
+    pub fn with_label_font(&mut self, font: LabelFont, draw: impl FnOnce(&mut Frame)) {
+        let outer = self.label_font.replace(font);
+        draw(self);
+        self.label_font = outer;
     }
 
     /// Runs `draw` as if the window's font were `font`: its cells are

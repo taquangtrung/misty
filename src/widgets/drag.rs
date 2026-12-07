@@ -22,6 +22,7 @@ use super::super::base::styled::{StyledText, TextColor};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::icon::{logical, outline};
+use super::label::{draw_styled_label, styled_label_width};
 use super::popup::{Popup, PopupSide};
 
 // ========================================================================
@@ -373,7 +374,7 @@ pub(crate) fn draw_drag_label(frame: &mut Frame, pointer: Point, label: &str, th
         .fit(LABEL_MAX_CELLS);
     let inset = Popup::inset(&theme.shape, scale_factor);
     let padding = metrics.width.round();
-    let width = text.width() as f32 * metrics.width + 2.0 * (padding + inset);
+    let width = styled_label_width(frame, theme, &text) + 2.0 * (padding + inset);
     let height = metrics.height + 2.0 * inset;
     let offset = LABEL_OFFSET_CELLS * metrics.width;
     let anchor = Rect::new(pointer.x + offset, pointer.y + offset, 0.0, 0.0);
@@ -387,12 +388,8 @@ pub(crate) fn draw_drag_label(frame: &mut Frame, pointer: Point, label: &str, th
     popup.draw(frame, theme);
     let content = popup.content(&theme.shape, scale_factor);
     frame.overlay(|frame| {
-        frame.draw_text(
-            &text,
-            Point::new(content.x + padding, content.y),
-            content,
-            theme,
-        );
+        let origin = Point::new(content.x + padding, content.y);
+        draw_styled_label(frame, theme, &text, origin, content);
     });
 }
 

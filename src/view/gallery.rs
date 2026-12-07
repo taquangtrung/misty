@@ -265,7 +265,7 @@ impl<A: 'static, S: TileSource + ?Sized> Spec<A> for GalleryBody<'_, A, S> {
         if let Some(field) = &mut widget.field {
             // Where every popup's search field goes (see
             // [`Popup::field_rect`]), in the line its text is set in.
-            let proportional = theme.label_font == LabelFont::Proportional;
+            let proportional = frame.label_font(theme) == LabelFont::Proportional;
             field.set_proportional_font(proportional);
             let line = match proportional {
                 true => frame.ui_line_height(),

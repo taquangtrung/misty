@@ -15,7 +15,7 @@ use super::super::base::key::{Key, Mods};
 use super::super::base::look::Role;
 use super::super::base::split::Axis;
 use super::super::base::styled::{Span, StyledText, TextColor, TextSize};
-use super::super::base::theme::{ControlSize, Emphasis, ThemeToken};
+use super::super::base::theme::{ControlSize, Emphasis, LabelFont, ThemeToken};
 use super::super::input::event::WheelInput;
 use super::super::render::layout::{Align, Justify};
 use super::super::widgets::drag::FileDropped;
@@ -58,6 +58,9 @@ pub struct Element<'a, A> {
     pub(crate) extras: Option<Box<Extras<'a, A>>>,
     /// The name the app gave the element's id, if it gave one.
     pub(crate) id: Option<Cow<'a, str>>,
+    /// The font its words, and those of every element inside it, are set
+    /// in, over the theme's; `None` for its parent's.
+    pub(crate) label_font: Option<LabelFont>,
     /// What the element is.
     pub(crate) kind: Kind<'a, A>,
     /// Its tab order among its siblings, if the app gave one.
@@ -154,8 +157,6 @@ pub(crate) struct Container<'a, A> {
     /// Whether a scrollbar along its content's right edge runs in its
     /// right padding, at its own right edge.
     pub(crate) bars_in_padding: bool,
-    /// Whether a form sets its labels in the theme's label font.
-    pub(crate) label_font: bool,
     /// The elements inside, in order.
     pub(crate) children: Vec<Element<'a, A>>,
     /// How they are laid out.
@@ -221,6 +222,7 @@ impl<'a, A> Element<'a, A> {
             extras: None,
             id: None,
             kind,
+            label_font: None,
             order: None,
             overlays: Vec::new(),
             padding: (0.0, 0.0),
@@ -355,18 +357,13 @@ impl<'a, A> Element<'a, A> {
         self
     }
 
-    /// This form setting its labels in the theme's
-    /// [`LabelFont`](crate::LabelFont) font as buttons and headers are
-    /// (the proportional font in the built-in themes, the cell grid in the
-    /// grid look), the label column as wide as the widest label so set.
-    /// Without it a form's labels sit on the cell grid, as they always
-    /// have. Nothing for other elements.
-    pub fn label_font(mut self) -> Self {
-        if let Kind::Container(container) = &mut self.kind
-            && container.direction == Direction::Form
-        {
-            container.label_font = true;
-        }
+    /// This element, and every element inside it, setting its words in
+    /// `font` rather than the theme's (proportional unless the theme says
+    /// otherwise): [`LabelFont::Cells`] for a part that must line up on the
+    /// cell grid, such as a table of code. Text made
+    /// [`monospace`](Text::monospace) stays on the cell grid either way.
+    pub fn label_font(mut self, font: LabelFont) -> Self {
+        self.label_font = Some(font);
         self
     }
 
@@ -784,7 +781,6 @@ impl<'a, A> Element<'a, A> {
     ) -> Self {
         Self::new(Kind::Container(Container {
             bars_in_padding: false,
-            label_font: false,
             children,
             direction,
             headings: Vec::new(),

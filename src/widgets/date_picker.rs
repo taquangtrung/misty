@@ -24,6 +24,7 @@ use super::super::base::look::{Interaction, Role};
 use super::super::base::styled::{Span, StyledText};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
+use super::label::{draw_styled_label, styled_label_width};
 use super::popup::Popup;
 
 // ========================================================================
@@ -367,7 +368,6 @@ impl Widget for DatePicker {
             MONTHS[usize::from(self.cursor.month) - 1],
             self.cursor.year
         );
-        let month_column = (7 * DAY_CELLS - month.chars().count()) as f32 / 2.0;
         let previous = cell(0.0, 1, 2.0);
         let next = cell((7 * DAY_CELLS - 2) as f32, 1, 2.0);
         let grid = self.grid();
@@ -376,32 +376,21 @@ impl Widget for DatePicker {
             let text = |text: &str, token: ThemeToken| {
                 StyledText::from(Span::new(text.to_string(), token.into()))
             };
+            // Each word in the middle of its slot, in the label font.
             let write = |frame: &mut Frame, styled: StyledText, at: Rect| {
-                frame.draw_text(&styled, Point::new(at.x, at.y), at, theme);
+                let width = styled_label_width(frame, theme, &styled);
+                let x = (at.x + (at.width - width) / 2.0).round().max(at.x);
+                draw_styled_label(frame, theme, &styled, Point::new(x, at.y), at);
             };
-            write(
-                frame,
-                text(&self.title, ThemeToken::Muted),
-                cell(0.0, 0, (7 * DAY_CELLS) as f32),
-            );
-            write(
-                frame,
-                text(&month, ThemeToken::Foreground),
-                cell(month_column, 1, month.chars().count() as f32),
-            );
+            let title = text(&self.title, ThemeToken::Muted);
+            let header = cell(0.0, 0, (7 * DAY_CELLS) as f32);
+            draw_styled_label(frame, theme, &title, Point::new(header.x, header.y), header);
+            let whole = cell(0.0, 1, (7 * DAY_CELLS) as f32);
+            write(frame, text(&month, ThemeToken::Foreground), whole);
             write(frame, text(PREVIOUS_MONTH, ThemeToken::Accent), previous);
-            write(
-                frame,
-                text(NEXT_MONTH, ThemeToken::Accent),
-                Rect::new(
-                    next.x + metrics.width,
-                    next.y,
-                    metrics.width,
-                    metrics.height,
-                ),
-            );
+            write(frame, text(NEXT_MONTH, ThemeToken::Accent), next);
             for (column, name) in WEEKDAYS.iter().enumerate() {
-                let at = cell((column * DAY_CELLS + 1) as f32, 2, 2.0);
+                let at = cell((column * DAY_CELLS) as f32, 2, DAY_CELLS as f32);
                 write(frame, text(name, ThemeToken::Muted), at);
             }
             for (index, day) in grid.iter().enumerate() {
@@ -425,9 +414,7 @@ impl Widget for DatePicker {
                     (false, true) => ThemeToken::Foreground,
                     (false, false) => ThemeToken::Muted,
                 };
-                let number = format!("{:>2}", day.day);
-                let at = cell((column * DAY_CELLS + 1) as f32, HEADER_ROWS + week, 2.0);
-                write(frame, text(&number, token), at);
+                write(frame, text(&day.day.to_string(), token), band);
                 days.push((band, *day));
             }
         });

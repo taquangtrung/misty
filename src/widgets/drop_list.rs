@@ -1,5 +1,6 @@
 //! [`DropList`]: a list dropped over a view, lying on its cells one row to
-//! a cell row, as a document viewer's outline drops under its toolbar. Each
+//! a cell row, as a document viewer's outline drops under its toolbar, its
+//! words in the frame's label font ([`Frame::label_font`]). Each
 //! row is indented to its depth behind an arrow where it folds, its label
 //! dimmed when it leads nowhere, and a note at its right (the page an
 //! outline entry is on); the selected row is lit.
@@ -24,9 +25,9 @@ use super::super::base::geometry::{Point, Rect};
 use super::super::base::list::scroll_to_show;
 use super::super::base::look::{Interaction, Role};
 use super::super::base::styled::{StyledText, TextColor};
-use super::super::base::text;
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
+use super::label::{draw_styled_label, styled_label_width};
 use super::popup::Popup;
 use super::tree_view::{ARROW_CELLS, INDENT_CELLS, PADDING_CELLS, draw_chevron};
 
@@ -178,13 +179,9 @@ impl DropList {
         let right = rows.x + rows.width - PADDING_CELLS as f32 * metrics.width;
         let mut label_right = right;
         if let Some(note) = &row.note {
-            let note_x = right - text::width(note) as f32 * metrics.width;
-            frame.draw_text(
-                &StyledText::plain(note.as_str(), quiet),
-                Point::new(note_x, top),
-                line,
-                theme,
-            );
+            let note = StyledText::plain(note.as_str(), quiet);
+            let note_x = right - styled_label_width(frame, theme, &note);
+            draw_styled_label(frame, theme, &note, Point::new(note_x, top), line);
             label_right = note_x - NOTE_GAP_CELLS as f32 * metrics.width;
         }
         let color = TextColor::Token(match row.dim {
@@ -198,7 +195,7 @@ impl DropList {
             (label_right - label_x).max(0.0),
             metrics.height,
         );
-        frame.draw_text(&label, Point::new(label_x, top), clip, theme);
+        draw_styled_label(frame, theme, &label, Point::new(label_x, top), clip);
     }
 }
 

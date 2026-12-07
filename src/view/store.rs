@@ -68,9 +68,8 @@ use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::look::{Interaction, Look, Role as ControlRole};
 use super::super::base::motion::HoverFade;
 use super::super::base::split::Axis;
-use super::super::base::styled::StyledText;
 use super::super::base::text;
-use super::super::base::theme::{Theme, ThemeToken};
+use super::super::base::theme::{LabelFont, Theme};
 use super::super::input::event::{Input, PointerButton};
 use super::super::platform::window_id::WindowId;
 use super::super::render::font::CellMetrics;
@@ -377,6 +376,9 @@ struct Flat<'a, A> {
     index: usize,
     /// What it is.
     kind: FlatKind<'a, A>,
+    /// The font its words are set in, its own or its nearest ancestor's;
+    /// `None` for the theme's.
+    label_font: Option<LabelFont>,
     /// The form label naming it, if any.
     name: Option<&'a str>,
     /// Its tab order among its siblings, if the app gave one.
@@ -415,8 +417,6 @@ struct SplitShape<A> {
 struct Shape<'a> {
     /// Whether a scrollbar inside it may run in its right padding.
     bars_in_padding: bool,
-    /// Whether a form sets its labels in the theme's label font.
-    label_font: bool,
     /// The direction.
     direction: Direction,
     /// Which children open a group under a heading, for a form.
@@ -486,6 +486,24 @@ struct Room {
     /// How tall a line of proportional text is
     /// ([`Frame::ui_line_height`]).
     ui_line: f32,
+}
+
+impl Room {
+    /// This room with controls measured for words set in `font`: a line a
+    /// cell tall on the grid, a line of the UI font in the proportional one.
+    fn in_font(self, font: LabelFont) -> Self {
+        let label_line = match font {
+            LabelFont::Cells => self.metrics.height,
+            LabelFont::Proportional => self.ui_line,
+        };
+        Self {
+            measure: MeasureCx {
+                label_line,
+                ..self.measure
+            },
+            ..self
+        }
+    }
 }
 
 /// The right padding of a container that lets scrollbars run in it
@@ -1746,38 +1764,32 @@ impl Store {
 
     /// Measures in `frame` with `theme` how wide each proportional text
     /// and each control with a natural width of `flat` is, for its layout.
-    fn measure_widths<A>(&mut self, flat: &[Flat<'_, A>], frame: &Frame, theme: &Theme) {
+    fn measure_widths<A>(&mut self, flat: &[Flat<'_, A>], frame: &mut Frame, theme: &Theme) {
         self.widths.clear();
         for (index, node) in flat.iter().enumerate() {
-            let width = match &node.kind {
-                FlatKind::Text(text) if text.proportional => {
+            let width = in_font(frame, node.label_font, |frame| match &node.kind {
+                FlatKind::Text(text) if is_proportional(node, text) => {
                     Some(frame.paragraph_width(&styled_paragraph(&text.styled(theme.emphasis))))
                 }
                 FlatKind::Control(control) => control.natural_width(frame, theme),
-                FlatKind::Container(shape) if shape.label_font => shape
+                FlatKind::Container(shape) => shape
                     .field_labels()
                     .map(|label| label::label_width(frame, theme, label))
                     .reduce(f32::max),
-                FlatKind::Container(_) | FlatKind::Split(_) | FlatKind::Text(_) => None,
-            };
+                FlatKind::Split(_) | FlatKind::Text(_) => None,
+            });
             if let Some(width) = width {
                 self.widths.insert(index, width);
             }
         }
     }
 
-    /// How wide the label column of the form `shape`, element `index`, is
-    /// with `metrics`: its widest label and the gap after it, the labels
-    /// measured as labels in [`Store::measure_widths`] when it sets them
-    /// so, else on the cell grid.
-    fn label_width(&self, index: usize, shape: &Shape<'_>, metrics: CellMetrics) -> f32 {
-        match shape.label_font {
-            true => {
-                let widest = self.widths.get(&index).copied().unwrap_or(0.0);
-                (widest + LABEL_GAP * metrics.width).ceil()
-            }
-            false => cell_label_width(shape, metrics),
-        }
+    /// How wide the label column of the form element `index` is with
+    /// `metrics`: its widest label, as [`Store::measure_widths`] measured
+    /// it in the form's font, and the gap after it.
+    fn label_width(&self, index: usize, metrics: CellMetrics) -> f32 {
+        let widest = self.widths.get(&index).copied().unwrap_or(0.0);
+        (widest + LABEL_GAP * metrics.width).ceil()
     }
 
     /// The layout of element `index` of `flat` and the elements inside it,
@@ -1792,6 +1804,10 @@ impl Store {
         room: Room,
     ) -> layout::Element<'t, usize> {
         let node = &flat[index];
+        let room = match node.label_font {
+            Some(font) => room.in_font(font),
+            None => room,
+        };
         let metrics = room.metrics;
         let sizing = node.extras.as_ref().map(|extras| &extras.sizing);
         let padded = node.padding != (0.0, 0.0) || sizing.is_some_and(|s| s.padding_px.is_some());
@@ -1849,7 +1865,7 @@ impl Store {
                     }
                 };
                 // Proportional text is a line of the UI font tall, scaled with its font.
-                let height = match text.proportional {
+                let height = match is_proportional(node, text) {
                     true => match text.scale {
                         Some(factor) if factor.is_finite() && factor > 0.0 => {
                             (room.ui_line * factor).ceil().max(1.0)
@@ -1968,7 +1984,7 @@ impl Store {
                 layout::Element::row(arranged(style, true), children)
             }
             Direction::Form => {
-                let width = self.label_width(index, shape, metrics);
+                let width = self.label_width(index, metrics);
                 let label = Style::new().with_width(Length::Fixed(width));
                 let rows = children
                     .iter()
@@ -2008,6 +2024,14 @@ impl Store {
         reveal: &mut Option<(FocusId, Rect)>,
     ) {
         let node = &flat[index];
+        if let Some(font) = node.label_font
+            && frame.label_font(theme) != font
+        {
+            frame.with_label_font(font, |frame| {
+                self.paint(flat, index, rects, frame, theme, room, scroll, reveal);
+            });
+            return;
+        }
         if !is_tab_block(flat, index) {
             self.paint_element(flat, index, rects, frame, theme, room, scroll, reveal);
             return;
@@ -2063,7 +2087,7 @@ impl Store {
             FlatKind::Text(text) => {
                 let origin = Point::new(rect.x, rect.y);
                 let styled = text.styled(theme.emphasis);
-                let needed = match text.proportional {
+                let needed = match is_proportional(node, text) {
                     true => {
                         draw_proportional_label(frame, theme, &styled, origin, rect);
                         frame.paragraph_width(&styled_paragraph(&styled))
@@ -2177,7 +2201,7 @@ impl Store {
             }
             FlatKind::Container(shape) => {
                 self.note_regions(flat, index, rect, scroll);
-                let width = self.label_width(index, shape, room.metrics);
+                let width = self.label_width(index, room.metrics);
                 let room = match shape.bars_in_padding {
                     true => {
                         let sizing = node.extras.as_ref().map(|extras| &extras.sizing);
@@ -2194,10 +2218,8 @@ impl Store {
                     if let Some(label) = shape.labels.get(place) {
                         let row = rects.get(flat.len() + child);
                         match shape.headings.get(place).copied().unwrap_or(false) {
-                            true => draw_heading(frame, label, row, shape.label_font, theme),
-                            false => {
-                                draw_label(frame, label, row, (width, shape.label_font), theme)
-                            }
+                            true => draw_heading(frame, label, row, theme),
+                            false => draw_label(frame, label, row, width, theme),
                         }
                     }
                     self.paint(flat, *child, rects, frame, theme, room, scroll, reveal);
@@ -2255,7 +2277,7 @@ impl Store {
             viewport,
         };
         let width = match &node.kind {
-            FlatKind::Container(shape) => self.label_width(index, shape, room.metrics),
+            FlatKind::Container(_) => self.label_width(index, room.metrics),
             FlatKind::Control(_) | FlatKind::Split(_) | FlatKind::Text(_) => 0.0,
         };
         // What it holds scrolls inside it, so no bar there runs past it.
@@ -2271,8 +2293,8 @@ impl Store {
                 if let Some(label) = shape.labels.get(place) {
                     let row = rects.get(flat.len() + child);
                     match shape.headings.get(place).copied().unwrap_or(false) {
-                        true => draw_heading(frame, label, row, shape.label_font, theme),
-                        false => draw_label(frame, label, row, (width, shape.label_font), theme),
+                        true => draw_heading(frame, label, row, theme),
+                        false => draw_label(frame, label, row, width, theme),
                     }
                 }
                 self.paint(
@@ -2716,7 +2738,6 @@ fn push_flat<'a, A>(
         Kind::Container(container) => {
             let shape = Shape {
                 bars_in_padding: container.bars_in_padding,
-                label_font: container.label_font,
                 direction: container.direction,
                 headings: container.headings,
                 labels: container.labels,
@@ -2738,6 +2759,9 @@ fn push_flat<'a, A>(
         Kind::Text(text) => (FlatKind::Text(text), Vec::new()),
     };
     let me = flat.len();
+    let label_font = element
+        .label_font
+        .or_else(|| parent.and_then(|parent| flat[parent].label_font));
     flat.push(Flat {
         children: Vec::new(),
         context: element.context,
@@ -2746,6 +2770,7 @@ fn push_flat<'a, A>(
         id,
         index,
         kind,
+        label_font,
         name,
         order: element.order,
         padding: element.padding,
@@ -2810,7 +2835,6 @@ fn lazy_rows<'a, A>(
     };
     let shape = Shape {
         bars_in_padding: false,
-        label_font: false,
         direction: Direction::Column,
         headings: Vec::new(),
         labels: Vec::new(),
@@ -2949,54 +2973,52 @@ fn kind_name<A>(kind: &FlatKind<'_, A>) -> &'static str {
     }
 }
 
-/// How wide the label column of the cell-grid form `shape` is with
-/// `metrics`: its widest label and the gap after it.
-fn cell_label_width(shape: &Shape<'_>, metrics: CellMetrics) -> f32 {
-    let widest = shape.field_labels().map(text::width).max().unwrap_or(0);
-    (widest as f32 + LABEL_GAP) * metrics.width
-}
-
 /// Draws a form's `label`, muted, at the left of its `row`, `width` wide,
-/// centered on the row's height: in the label font when `in_label_font`, else
-/// on the cell grid.
-fn draw_label(
-    frame: &mut Frame,
-    label: &str,
-    row: Rect,
-    (width, in_label_font): (f32, bool),
-    theme: &Theme,
-) {
+/// centered on the row's height, in the frame's label font.
+fn draw_label(frame: &mut Frame, label: &str, row: Rect, width: f32, theme: &Theme) {
     if label.is_empty() {
         return;
     }
     let metrics = frame.cell_metrics();
     let y = (row.y + (row.height - metrics.height) / 2.0).round();
     let clip = Rect::new(row.x, y, width, metrics.height);
-    if in_label_font {
-        frame.clipped(clip, |frame| {
-            label::draw_label(frame, theme, label, Point::new(row.x, y), theme.muted);
-        });
-        return;
-    }
-    let text = StyledText::plain(label, ThemeToken::Muted.into());
-    frame.draw_text(&text, Point::new(row.x, y), clip, theme);
+    frame.clipped(clip, |frame| {
+        label::draw_label(frame, theme, label, Point::new(row.x, y), theme.muted);
+    });
 }
 
 /// Draws a form's heading `title` in the text color at the foot of its
-/// `row`, as wide as the row: in the label font when `in_label_font`, else
-/// on the cell grid.
-fn draw_heading(frame: &mut Frame, title: &str, row: Rect, in_label_font: bool, theme: &Theme) {
+/// `row`, as wide as the row, in the frame's label font.
+fn draw_heading(frame: &mut Frame, title: &str, row: Rect, theme: &Theme) {
     let metrics = frame.cell_metrics();
     let y = (row.y + row.height - metrics.height).round();
     let clip = Rect::new(row.x, y, row.width, metrics.height);
-    if in_label_font {
-        frame.clipped(clip, |frame| {
-            label::draw_label(frame, theme, title, Point::new(row.x, y), theme.foreground);
-        });
-        return;
+    frame.clipped(clip, |frame| {
+        label::draw_label(frame, theme, title, Point::new(row.x, y), theme.foreground);
+    });
+}
+
+/// Whether the text element `text` of `node` is set in the proportional
+/// font: unless it was made monospace, or its element or an ancestor set
+/// its words on the cell grid.
+fn is_proportional<A>(node: &Flat<'_, A>, text: &Text<'_>) -> bool {
+    text.proportional && node.label_font != Some(LabelFont::Cells)
+}
+
+/// `measure` run in `frame` with its words set in `font`, when given.
+fn in_font<T>(
+    frame: &mut Frame,
+    font: Option<LabelFont>,
+    measure: impl FnOnce(&mut Frame) -> T,
+) -> T {
+    match font {
+        Some(font) => {
+            let mut out = None;
+            frame.with_label_font(font, |frame| out = Some(measure(frame)));
+            out.expect("measured")
+        }
+        None => measure(frame),
     }
-    let text = StyledText::plain(title, ThemeToken::Foreground.into());
-    frame.draw_text(&text, Point::new(row.x, y), clip, theme);
 }
 
 /// How far past its right edge the scrollbar of a scroller at `rect` may
@@ -3278,6 +3300,7 @@ mod tests {
     use crate::base::confirmation::Confirmation;
     use crate::base::key::{Key, KeyCode, Mods};
     use crate::base::notice::{Notice, Notifier, Severity};
+    use crate::base::theme::ThemeToken;
     use crate::input::event::{ButtonInput, PointerButton};
     use crate::render::paragraph::Paragraph;
     use crate::testing::{TreeWindow, access_tree};
@@ -4270,13 +4293,12 @@ mod tests {
     }
 
     #[test]
-    fn test_a_form_sets_its_labels_in_the_label_font_only_when_asked_and_sizes_the_column_to_them()
-    {
-        let plain = window(200, |probe| {
+    fn test_a_form_sets_its_labels_in_the_label_font_unless_asked_for_the_grid() {
+        let in_label_font = window(200, |probe| {
             column([form([field("Name", name_field(probe))])])
         });
-        let in_label_font = window(200, |probe| {
-            column([form([field("Name", name_field(probe))]).label_font()])
+        let plain = window(200, |probe| {
+            column([form([field("Name", name_field(probe))]).label_font(LabelFont::Cells)])
         });
         assert!(
             !shaped(&plain).iter().any(|text| text == "Name"),
@@ -4309,36 +4331,62 @@ mod tests {
     }
 
     #[test]
+    fn test_an_element_set_to_the_grid_sets_the_words_inside_it_there() {
+        let plain = window(200, |_| column([text("Words").into()]));
+        let on_grid = window(200, |_| {
+            column([text("Words").into()]).label_font(LabelFont::Cells)
+        });
+        assert!(
+            shaped(&plain).iter().any(|text| text == "Words"),
+            "proportional"
+        );
+        assert!(
+            !shaped(&on_grid).iter().any(|text| text == "Words"),
+            "on the grid"
+        );
+        assert!(
+            on_grid.drawn_text().iter().any(|text| text == "Words"),
+            "still drawn"
+        );
+    }
+
+    #[test]
     fn test_a_form_heading_is_shown_without_widening_the_label_column_and_sets_its_group_apart() {
-        let window = window(200, |probe| {
+        let headed = window(200, |probe| {
             column([form([
                 heading("A heading far wider than any label"),
                 field("Name", name_field(probe)),
             ])])
         });
-        let tree = access_tree(window.frame(), "t");
-        let (_, input) = tree
-            .nodes
-            .iter()
-            .find(|(_, node)| node.role() == Role::TextInput)
-            .expect("the field is described");
-        let bounds = input.bounds().expect("bounds");
-        let metrics = window.frame().cell_metrics();
+        let alone = window(200, |probe| {
+            column([form([field("Name", name_field(probe))])])
+        });
+        let field = |window: &TreeWindow<Probe>| {
+            let tree = access_tree(window.frame(), "t");
+            let (_, input) = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| node.role() == Role::TextInput)
+                .expect("the field is described");
+            input.bounds().expect("bounds")
+        };
+        let bounds = field(&headed);
+        let metrics = headed.frame().cell_metrics();
         assert_eq!(
             bounds.x0,
-            f64::from((4.0 + LABEL_GAP) * metrics.width),
+            field(&alone).x0,
             "the column as wide as \"Name\" alone"
         );
         assert!(
             bounds.y0 >= f64::from(2.0 * metrics.height),
             "the field under the heading's two rows"
         );
-        let drawn = window.drawn_text();
+        let shown = shaped(&headed);
         assert!(
-            drawn
+            shown
                 .iter()
                 .any(|text| text.contains("A heading far wider")),
-            "{drawn:?}"
+            "{shown:?}"
         );
     }
 

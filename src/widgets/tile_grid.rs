@@ -790,7 +790,7 @@ impl TileGrid {
         layout.offset = self.glide.follow(self.scroll, layout.visible_rows(), now);
         self.layout = Some(layout);
         let hovered = self.hovered();
-        let font = match theme.label_font {
+        let font = match frame.label_font(theme) {
             LabelFont::Cells => RowFont::Cells,
             LabelFont::Proportional => RowFont::Proportional,
         };

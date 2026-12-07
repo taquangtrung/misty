@@ -238,12 +238,13 @@ pub struct Picker<O, P = ()> {
 /// How a [`Picker`] draws its query line.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum QueryStyle {
-    /// After a `> ` prompt on a plain line, as a terminal's picker reads.
-    /// The default.
-    #[default]
+    /// After a `> ` prompt on a plain line on the cell grid, as a
+    /// terminal's picker reads.
     Prompt,
     /// In a box a line and a half tall, lined with the accent and set a
-    /// little in from the picker, as a desktop app's search field is.
+    /// little in from the picker, as a desktop app's search field is, in
+    /// the frame's label font. The default.
+    #[default]
     Field,
 }
 
@@ -973,13 +974,13 @@ impl<O, P> Picker<O, P> {
     /// Whether the query is set in the proportional font: a boxed query is
     /// a desktop search field, in the proportional font where the theme's
     /// labels are; a prompt line is on the cell grid.
-    fn proportional_query(&self, theme: &Theme) -> bool {
-        self.query_style == QueryStyle::Field && theme.label_font == LabelFont::Proportional
+    fn proportional_query(&self, frame: &Frame, theme: &Theme) -> bool {
+        self.query_style == QueryStyle::Field && frame.label_font(theme) == LabelFont::Proportional
     }
 
     /// How tall a line of the query's text is.
     fn query_line(&self, frame: &Frame, theme: &Theme) -> f32 {
-        match self.proportional_query(theme) {
+        match self.proportional_query(frame, theme) {
             true => frame.ui_line_height(),
             false => frame.cell_metrics().height,
         }
@@ -988,7 +989,7 @@ impl<O, P> Picker<O, P> {
     /// What the picker is measured in, drawn in `frame` with `theme`: its
     /// rows in the font its source sets them in.
     fn units(&self, frame: &Frame, theme: &Theme) -> Units {
-        let rows = self.picker.row_font().unwrap_or(theme.label_font);
+        let rows = self.picker.row_font().unwrap_or(frame.label_font(theme));
         Units::new(frame, theme, rows)
     }
 
@@ -1064,7 +1065,7 @@ impl<O, P> Picker<O, P> {
         };
         let top = field.y;
         // The placeholder in the query's font.
-        let proportional = self.proportional_query(theme);
+        let proportional = self.proportional_query(frame, theme);
         if view.query.is_empty() && !view.placeholder.is_empty() {
             let placeholder = StyledText::plain(view.placeholder.as_str(), QUIET_COLOR);
             // Clear of the caret at the field's start, as a text field's is.
@@ -1639,7 +1640,7 @@ impl Units {
             col: cell.width,
             gap,
             icon_gap,
-            label_line: line_in(theme.label_font),
+            label_line: line_in(frame.label_font(theme)),
             line,
             pad: popup_title_inset(frame, theme),
             row_pad: (f32::from(row_padding) * scale_factor as f32).round(),
@@ -1843,7 +1844,7 @@ fn anchored_width(
         let line = icon + row_text(&row.label) + description + hint;
         line.max(icon + row_text(&row.detail))
     });
-    let label = |text: &str| measure(theme.label_font, text);
+    let label = |text: &str| measure(frame.label_font(theme), text);
     // The widest count it can show: every match, the last of them at.
     let count = label(&format!("{0}/{0}", view.total));
     let header = label(&view.title) + units.pad + count;
@@ -2734,7 +2735,8 @@ mod tests {
 
     #[test]
     fn test_the_heading_moves_the_picker_and_the_grip_resizes_it() {
-        let mut frame = offscreen::plain_frame(800, 600);
+        // Room under the box for the row it grows to.
+        let mut frame = offscreen::plain_frame(800, 800);
         let mut pick = view(&["a", "b"]);
         draw(&mut pick, &mut frame);
         let before = popup(&pick);

@@ -46,7 +46,7 @@ const NARROWEST_CHAR_EM: f32 = 0.15;
 
 /// How wide `text` is as a label in `theme`'s label font, in pixels.
 pub fn label_width(frame: &Frame, theme: &Theme, text: &str) -> f32 {
-    match theme.label_font {
+    match frame.label_font(theme) {
         LabelFont::Cells => text::width(text) as f32 * frame.cell_metrics().width,
         LabelFont::Proportional => frame.paragraph_width(&paragraph(text, theme.foreground)),
     }
@@ -55,7 +55,7 @@ pub fn label_width(frame: &Frame, theme: &Theme, text: &str) -> f32 {
 /// Draws `text` as a label in `color` (a theme color) on the line a cell
 /// tall whose top left corner is `origin`, in `theme`'s label font.
 pub fn draw_label(frame: &mut Frame, theme: &Theme, text: &str, origin: Point, color: Rgb) {
-    match theme.label_font {
+    match frame.label_font(theme) {
         LabelFont::Cells => frame.draw_plain_text(text, origin, color),
         LabelFont::Proportional => {
             let label = paragraph(text, color);
@@ -70,7 +70,7 @@ pub fn draw_label(frame: &mut Frame, theme: &Theme, text: &str, origin: Point, c
 /// How wide `text` is as a label in `theme`'s label font, in pixels, its
 /// spans' weights and slants counted in the proportional font.
 pub fn styled_label_width(frame: &Frame, theme: &Theme, text: &StyledText) -> f32 {
-    styled_label_width_in(frame, theme.label_font, text)
+    styled_label_width_in(frame, frame.label_font(theme), text)
 }
 
 /// How wide `text` is as a label in `font`, whatever the theme's label
@@ -87,7 +87,7 @@ pub(crate) fn styled_label_width_in(frame: &Frame, font: LabelFont, text: &Style
 /// for a widget laid out on the cell grid: its cells there, or as many as
 /// hold it in the proportional font.
 pub(crate) fn styled_label_cells(frame: &Frame, theme: &Theme, text: &StyledText) -> usize {
-    match theme.label_font {
+    match frame.label_font(theme) {
         LabelFont::Cells => text.width(),
         LabelFont::Proportional => {
             let cells = styled_label_width(frame, theme, text) / frame.cell_metrics().width;
@@ -103,7 +103,7 @@ pub(crate) fn styled_label_cells(frame: &Frame, theme: &Theme, text: &StyledText
 /// the cut label with [`styled_label_width`] to place it, as an aligned
 /// label is.
 pub fn fit_label(frame: &Frame, theme: &Theme, text: &StyledText, room: f32) -> StyledText {
-    match theme.label_font {
+    match frame.label_font(theme) {
         LabelFont::Cells => text.fit(frame.cell_metrics().cols_in(room)),
         LabelFont::Proportional => fit_proportional(frame, text, room),
     }
@@ -157,7 +157,7 @@ pub fn draw_styled_label(
     origin: Point,
     clip: Rect,
 ) -> f32 {
-    draw_styled_label_in(frame, theme, theme.label_font, text, origin, clip)
+    draw_styled_label_in(frame, theme, frame.label_font(theme), text, origin, clip)
 }
 
 /// Draws `text` as [`draw_styled_label`] does, in `font` whatever the
@@ -323,6 +323,32 @@ mod tests {
             line(&mixed),
             full,
             "a size of its own in part: the font's line"
+        );
+    }
+
+    #[test]
+    fn test_a_frame_set_to_a_label_font_overrides_the_theme_s_while_it_runs() {
+        let theme = theme(LabelFont::Proportional);
+        let mut frame = offscreen::plain_frame(400, 100);
+        let text = StyledText::plain("iiii", TextColor::Token(ThemeToken::Muted));
+        let cells = 4.0 * frame.cell_metrics().width;
+        assert_ne!(
+            styled_label_width(&frame, &theme, &text),
+            cells,
+            "the theme's"
+        );
+        frame.with_label_font(LabelFont::Cells, |frame| {
+            assert_eq!(frame.label_font(&theme), LabelFont::Cells);
+            assert_eq!(
+                styled_label_width(frame, &theme, &text),
+                cells,
+                "on the grid"
+            );
+        });
+        assert_eq!(
+            frame.label_font(&theme),
+            LabelFont::Proportional,
+            "and back"
         );
     }
 
