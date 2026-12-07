@@ -11,8 +11,9 @@
 //! app to make in its registry ([`CommandRegistry::edit_keys`]). On top,
 //! [`settings_page`] puts them together on a [`page`]: a sidebar of the
 //! sections and the keybindings choosing the card shown, a filter field
-//! at the heading's right showing what it matches from every card, and
-//! the scopes as tabs; it draws nothing of its own. A row whose value a later scope sets says so,
+//! at the heading's right (on the app's header line, under a header)
+//! showing what it matches from every card, and the scopes as tabs; it
+//! draws nothing of its own. A row whose value a later scope sets says so,
 //! and in that later scope offers a Reset button dropping the value.
 //!
 //! The built-in words (the names hint, the scope notes, Reset) are the
@@ -25,13 +26,14 @@ use std::rc::Rc;
 use super::super::base::fuzzy;
 use super::super::base::key::key_label;
 use super::super::base::strings::{self, Strings};
+use super::super::render::layout::Align;
 use super::super::widgets::command::{CommandKeys, CommandRegistry, KeyConflict, KeyScope};
 use super::super::widgets::key_capture::KeyEdit;
 use super::controls::{Callback, button, checkbox, select_owned, stepper, text_field};
-use super::element::{Element, column};
+use super::element::{Element, row};
 use super::fields::{color_field, key_capture, names_field};
 use super::page::{Item, Section, item, page, section, sidebar, untitled_page};
-use super::props::Space;
+use super::props::{Extent, Space};
 
 mod model;
 
@@ -42,9 +44,12 @@ pub use model::{Setting, SettingValue, SettingsSection};
 // Constants
 // ========================================================================
 
-/// The room between an app's header and the filter field under it, in
+/// The room between an app's header and the filter field at its right, in
 /// logical pixels.
-const HEADER_GAP_PX: f32 = 6.0;
+const HEADER_GAP_PX: f32 = 12.0;
+
+/// How wide the filter field at the right of an app's header is, in cells.
+const FILTER_COLS: f32 = 36.0;
 
 // ========================================================================
 // Data Structures
@@ -604,12 +609,17 @@ impl<'a, A: 'static> From<SettingsPage<'a, A>> for Element<'a, A> {
                 .on_change(move |app, filter| apply(app, filter));
             Element::from(field).id(SettingsPage::<A>::FILTER_ID)
         });
-        // Across the page, as wide as the content it filters, under the
-        // app's header.
+        // On the app's header line, at its right end; alone, across the
+        // page, as wide as the content it filters.
         shown = match (header, field) {
-            (Some(header), Some(field)) => {
-                shown.header(column([header, field]).gap(Space::Px(HEADER_GAP_PX)))
-            }
+            (Some(header), Some(field)) => shown.header(
+                row([
+                    header.grow(1.0),
+                    field.width(Extent::Cells(FILTER_COLS)).shrink(0.0),
+                ])
+                .gap(Space::Px(HEADER_GAP_PX))
+                .align(Align::Center),
+            ),
             (Some(only), None) | (None, Some(only)) => shown.header(only),
             (None, None) => shown,
         };
@@ -1000,6 +1010,19 @@ mod tests {
             shown.iter().any(|text| text == "Preferences 1 of 2"),
             "{shown:?}"
         );
+        // The filter on the header's line, at its right end.
+        let tree = crate::testing::access_tree(window.frame(), "t");
+        let bounds = |role| {
+            tree.nodes
+                .iter()
+                .find(|(_, node)| node.role() == role)
+                .and_then(|(_, node)| node.bounds())
+                .expect("described")
+        };
+        let field = bounds(accesskit::Role::TextInput);
+        let line = window.frame().cell_metrics().height;
+        assert!(field.x0 > 400.0, "at the right: {field:?}");
+        assert!(field.y0 < f64::from(2.0 * line), "on the header's line: {field:?}");
     }
 
     #[test]
