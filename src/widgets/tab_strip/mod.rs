@@ -136,6 +136,10 @@ const BADGE_COUNT_MAX: u32 = 9;
 /// its corner, at the top left, out of the count's way.
 const BADGE_ICON_SHARE: f32 = 0.75;
 
+/// The share of its square a small badge's symbol keeps, centered in it
+/// ([`TabBadge::small`]).
+const BADGE_SMALL_SHARE: f32 = 0.6;
+
 /// The cells a badge's square holds: a spinner and a little more.
 const SQUARE_CELLS: f32 = 2.0;
 
@@ -322,6 +326,9 @@ pub struct TabBadge {
     mark: BadgeMark,
     /// What it means, in words.
     name: String,
+    /// Whether its symbol is drawn smaller, centered in its square
+    /// ([`TabBadge::small`]).
+    small: bool,
 }
 
 /// What a [`TabBadge`] draws.
@@ -1828,6 +1835,7 @@ impl TabBadge {
             counts: Vec::new(),
             mark: BadgeMark::Icon(icon),
             name: name.into(),
+            small: false,
         }
     }
 
@@ -1840,12 +1848,23 @@ impl TabBadge {
             counts: Vec::new(),
             mark: BadgeMark::Spinner(color),
             name: name.into(),
+            small: false,
         }
     }
 
     /// Whether it turns.
     fn spins(&self) -> bool {
         matches!(self.mark, BadgeMark::Spinner(_))
+    }
+
+    /// This badge's symbol drawn smaller, centered in its square: for a
+    /// state worth a glance rather than a look, such as a file gone from
+    /// disk.
+    pub fn small(self) -> Self {
+        Self {
+            small: true,
+            ..self
+        }
     }
 
     /// This badge counting `count`, shown from two up: in a symbol's
@@ -1982,6 +2001,15 @@ fn draw_badge(
     spinning: Option<(Instant, f32)>,
 ) {
     let mark = match badge.count {
+        0 | 1 if badge.small => {
+            let side = (square.width.min(square.height) * BADGE_SMALL_SHARE).round();
+            Rect::new(
+                (square.x + (square.width - side) / 2.0).round(),
+                (square.y + (square.height - side) / 2.0).round(),
+                side,
+                side,
+            )
+        }
         0 | 1 => square,
         _ => {
             let side = (square.width.min(square.height) * BADGE_ICON_SHARE).round();
@@ -2598,6 +2626,25 @@ mod tests {
         };
         waiting.assert_pixel(x, y, theme.accent, "the accent dot over it");
         assert!(!strip.set_badge(TabId(99), None), "no such tab");
+    }
+
+    #[test]
+    fn test_a_small_badge_keeps_its_symbol_off_its_square_s_edges() {
+        let theme = Theme::dark();
+        let (mut strip, [a, _, _]) = strip();
+        strip.set_badge(a, Some(square_badge(ThemeToken::Busy, 1).small()));
+        let area = Rect::new(0.0, 0.0, 480.0, 80.0);
+        let Some(small) = offscreen::render(480, 80, |frame| {
+            strip.draw(frame, area, &theme);
+        }) else {
+            return;
+        };
+        let mark = strip.layout.as_ref().expect("drawn").slots[0].mark;
+        let (x, y) = (mark.x + mark.width / 2.0, mark.y + mark.height / 2.0);
+        let symbol = theme.color(ThemeToken::Busy);
+        small.assert_pixel(x, y, symbol, "its middle");
+        let edge = small.pixel(mark.x + 1.0, y);
+        assert_ne!(edge, symbol, "its square's edge left clear");
     }
 
     #[test]
