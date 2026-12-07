@@ -148,6 +148,8 @@ pub struct TextField<'a, A> {
     /// What it shows at its right end while empty and without the
     /// keyboard.
     hint: &'a str,
+    /// What it shows at its right end while it holds text.
+    status: Cow<'a, str>,
     /// Whether its text is masked, as a password's.
     masked: bool,
     /// What Esc runs while it has the keyboard, if anything.
@@ -842,6 +844,15 @@ impl<'a, A> TextField<'a, A> {
         Self { hint, ..self }
     }
 
+    /// This field showing `status` at its right end, muted, while it holds
+    /// text: how many rows a filter's text matched, say.
+    pub fn status(self, status: impl Into<Cow<'a, str>>) -> Self {
+        Self {
+            status: status.into(),
+            ..self
+        }
+    }
+
     /// This field as a search box: a magnifying glass at its left, and at
     /// its right, while it holds text, a button that clears it, running
     /// [`TextField::on_change`] with the empty text; fixed when the element
@@ -949,6 +960,7 @@ impl<A: 'static> Spec<A> for TextField<'_, A> {
         // fields apps build as literals.
         widget.set_masked(self.masked);
         widget.set_hint(self.hint);
+        widget.set_status(&self.status);
         widget.draw(frame, rect, theme);
         rect.into()
     }
@@ -1230,6 +1242,7 @@ pub fn progress(fraction: Option<f32>) -> Progress {
 pub fn text_field<'a, A>(text: &'a str) -> TextField<'a, A> {
     TextField {
         hint: "",
+        status: Cow::Borrowed(""),
         masked: false,
         on_cancel: None,
         on_change: None,

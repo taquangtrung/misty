@@ -461,10 +461,7 @@ mod tests {
     #[test]
     fn test_a_long_line_wraps_in_the_proportional_font_and_a_long_card_is_cut() {
         let frame = offscreen::plain_frame(300, 200);
-        let words = StyledText::plain(
-            "word ".repeat(60),
-            TextColor::Token(ThemeToken::Foreground),
-        );
+        let words = StyledText::plain("word ".repeat(60), TextColor::Token(ThemeToken::Foreground));
         let laid = lay_out_paragraphs(&frame, &[words], &[], 300.0);
         let line = frame.ui_line_height();
         assert!(laid.width <= 300.0, "no wider than the room");

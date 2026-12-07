@@ -49,7 +49,7 @@ pub use model::{Setting, SettingValue, SettingsSection};
 const HEADER_GAP_PX: f32 = 12.0;
 
 /// How wide the filter field at the right of an app's header is, in cells.
-const FILTER_COLS: f32 = 36.0;
+const FILTER_COLS: f32 = 56.0;
 
 // ========================================================================
 // Data Structures
@@ -130,6 +130,9 @@ pub struct SettingsPage<'a, A> {
     /// What the filter field shows at its right end while empty and
     /// without the keyboard: the key that reaches it.
     filter_hint: &'a str,
+    /// What the filter field shows at its right end while it holds text:
+    /// how many rows it kept.
+    filter_status: Cow<'a, str>,
     /// What the app puts across the page's top in place of its title, if
     /// anything.
     header: Option<Element<'a, A>>,
@@ -400,6 +403,15 @@ impl<'a, A: 'static> SettingsPage<'a, A> {
         }
     }
 
+    /// This page's filter field showing `status` at its right end while it
+    /// holds text: how many rows it kept, as [`SettingsPage::count`] says.
+    pub fn filter_status(self, status: impl Into<Cow<'a, str>>) -> Self {
+        Self {
+            filter_status: status.into(),
+            ..self
+        }
+    }
+
     /// This page's filter field showing `hint` at its right end while it
     /// is empty and without the keyboard: the key that reaches it.
     pub fn filter_hint(self, hint: &'a str) -> Self {
@@ -606,6 +618,7 @@ impl<'a, A: 'static> From<SettingsPage<'a, A>> for Element<'a, A> {
                 .search()
                 .placeholder(&settings.strings.settings_filter_placeholder)
                 .hint(settings.filter_hint)
+                .status(settings.filter_status.clone())
                 .on_change(move |app, filter| apply(app, filter));
             Element::from(field).id(SettingsPage::<A>::FILTER_ID)
         });
@@ -721,6 +734,7 @@ pub fn settings_page<'a, A>(
     SettingsPage {
         filter: "",
         filter_hint: "",
+        filter_status: Cow::Borrowed(""),
         header: None,
         keybindings: None,
         on_change: None,
@@ -1021,8 +1035,17 @@ mod tests {
         };
         let field = bounds(accesskit::Role::TextInput);
         let line = window.frame().cell_metrics().height;
-        assert!(field.x0 > 400.0, "at the right: {field:?}");
-        assert!(field.y0 < f64::from(2.0 * line), "on the header's line: {field:?}");
+        let cell = f64::from(window.frame().cell_metrics().width);
+        assert_eq!(
+            field.x1 - field.x0,
+            f64::from(FILTER_COLS) * cell,
+            "its own width"
+        );
+        assert!(field.x1 > 700.0, "at the right: {field:?}");
+        assert!(
+            field.y0 < f64::from(2.0 * line),
+            "on the header's line: {field:?}"
+        );
     }
 
     #[test]

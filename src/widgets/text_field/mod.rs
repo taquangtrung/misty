@@ -156,6 +156,9 @@ pub struct TextField {
     hint: String,
     /// The name screen readers give it, if any.
     label: Option<String>,
+    /// What it shows at its right end while it holds text, such as how
+    /// many rows the text matched.
+    status: String,
     /// Where the field was drawn last, or `None` before the first frame.
     layout: Option<FieldLayout>,
     /// The text, caret, and selection.
@@ -323,6 +326,24 @@ impl TextField {
     pub fn set_hint(&mut self, hint: &str) {
         if self.hint != hint {
             hint.clone_into(&mut self.hint);
+        }
+    }
+
+    /// This field showing `status` at its right end, muted, while it holds
+    /// text: how many rows a filter's text matched, say. Screen readers
+    /// read it as the field's description.
+    pub fn with_status(self, status: impl Into<String>) -> Self {
+        Self {
+            status: status.into(),
+            ..self
+        }
+    }
+
+    /// Shows `status` as [`TextField::with_status`] does from the next draw
+    /// on.
+    pub fn set_status(&mut self, status: &str) {
+        if self.status != status {
+            status.clone_into(&mut self.status);
         }
     }
 
@@ -771,9 +792,10 @@ impl TextField {
     }
 
     /// Draws a search field's magnifying glass at the left of `room` and
-    /// its clear button at the right while it holds text, or the hint at
-    /// the right while it is empty and unfocused, and returns the room left
-    /// for the text and where the clear button went.
+    /// its clear button at the right while it holds text, the status left
+    /// of it while it holds text, or the hint at the right while it is
+    /// empty and unfocused, and returns the room left for the text and
+    /// where the clear button went.
     fn draw_adornments(
         &self,
         frame: &mut Frame,
@@ -793,6 +815,7 @@ impl TextField {
             room.width = (room.width - side - gap).max(0.0);
         }
         let empty = self.line.text().is_empty() && self.preedit.is_none();
+        let mut clear = None;
         if self.search && !empty {
             let square = Rect::new(room.x + room.width - side, top, side, side);
             let scale_factor = frame.scale_factor();
@@ -810,17 +833,22 @@ impl TextField {
                 frame.fill_rect_over_text(stroke, color);
             }
             room.width = (room.width - side - gap).max(0.0);
-            return (room, Some(square));
+            clear = Some(square);
         }
-        if empty && !self.focused && !self.hint.is_empty() {
-            let width = label_width(frame, theme, &self.hint).ceil();
+        let end = match empty {
+            true if !self.focused => self.hint.as_str(),
+            true => "",
+            false => self.status.as_str(),
+        };
+        if !end.is_empty() {
+            let width = label_width(frame, theme, end).ceil();
             if width + gap < room.width {
                 let at = Point::new(room.x + room.width - width, room.y);
-                draw_label(frame, theme, &self.hint, at, theme.muted);
+                draw_label(frame, theme, end, at, theme.muted);
                 room.width -= width + gap;
             }
         }
-        (room, None)
+        (room, clear)
     }
 
     /// Draws the text (or the placeholder), a composition, and the
@@ -948,6 +976,9 @@ impl TextField {
         }
         if !self.placeholder.is_empty() {
             input.set_placeholder(self.placeholder.as_str());
+        }
+        if !self.status.is_empty() && !self.line.text().is_empty() {
+            input.set_description(self.status.as_str());
         }
         let caret = self.line.caret();
         input.set_text_selection(TextSelection {
@@ -2171,5 +2202,20 @@ mod tests {
         field.set_focused(false);
         field.set_text("x");
         assert!(!shows_hint(&mut field), "holding text");
+    }
+
+    #[test]
+    fn test_a_status_shows_only_while_the_field_holds_text_focused_or_not() {
+        let window = TestWindow::keyboard_first(400, 60);
+        let shows_status = |field: &mut TextField| {
+            let frame = draw_in(field, &window, 400.0);
+            drawn_text(&frame).iter().any(|text| text == "3 of 9")
+        };
+        let mut field = TextField::new().with_search().with_status("3 of 9");
+        assert!(!shows_status(&mut field), "empty");
+        field.set_text("x");
+        assert!(shows_status(&mut field), "holding text");
+        field.set_focused(true);
+        assert!(shows_status(&mut field), "and focused");
     }
 }
