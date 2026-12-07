@@ -73,6 +73,9 @@ pub struct ActionMenu {
     drawn: Vec<(Rect, ActionMenuRow)>,
     /// Where the title line was drawn last, which moves the card.
     drawn_title: Option<Rect>,
+    /// The share of its area the card takes across and down, when it is
+    /// one size whatever it lists.
+    area_share: Option<(f32, f32)>,
     /// Where the whole card was drawn last.
     drawn_card: Option<Rect>,
     /// Where a drag of the title began and the offset then, while it runs.
@@ -193,6 +196,17 @@ impl ActionMenu {
             switches,
             title: title.into(),
             ..Self::default()
+        }
+    }
+
+    /// This card taking `width` and `height` (0.1 to 1) of the area it is
+    /// drawn in, whatever it lists, as a picker given the same shares
+    /// does; it grows past them only for rows that would not fit. Without
+    /// one, it is as large as its rows.
+    pub fn with_area_share(self, width: f32, height: f32) -> Self {
+        Self {
+            area_share: Some((width.clamp(0.1, 1.0), height.clamp(0.1, 1.0))),
+            ..self
         }
     }
 
@@ -509,8 +523,10 @@ impl Widget for ActionMenu {
         });
         let title = text::width(&self.title);
         let cells = rows.chain(headings).chain([title]).max().unwrap_or(0) + 2 * EDGE_CELLS;
+        let (share_x, share_y) = self.area_share.unwrap_or((0.0, 0.0));
         let width = (cells as f32 * metrics.width + 2.0 * inset)
             .ceil()
+            .max((area.width * share_x).round())
             .max(self.size_floor.0)
             .min(area.width);
         // A row has the shape's room above and below its text; the title is
@@ -524,6 +540,7 @@ impl Widget for ActionMenu {
         };
         let lines_height: f32 = lines.iter().map(line_height).sum();
         let height = (lines_height + 2.0 * (padding_y + inset))
+            .max((area.height * share_y).round())
             .max(self.size_floor.1)
             .min(area.height);
         self.size_floor = (width, height);
@@ -891,5 +908,30 @@ mod tests {
         card.commands = vec![ActionMenuCommand::new("p", "Short")];
         card.draw(&mut frame, area, &Theme::dark());
         assert_eq!(card.drawn_card.expect("drawn").width, wide.width);
+    }
+
+    #[test]
+    fn test_an_area_share_makes_every_menu_one_size() {
+        let area = Rect::new(0.0, 0.0, 800.0, 600.0);
+        let drawn = |commands: Vec<ActionMenuCommand>| {
+            let mut card = ActionMenu::new("t", vec![], commands).with_area_share(0.7, 0.6);
+            let mut frame = crate::app::offscreen::plain_frame(800, 600);
+            card.draw(&mut frame, area, &Theme::dark());
+            card.drawn_card.expect("drawn")
+        };
+        let few = drawn(vec![ActionMenuCommand::new("p", "Push")]);
+        let many = drawn(
+            (0..8)
+                .map(|at| ActionMenuCommand::new(format!("{at}"), "A command with a label"))
+                .collect(),
+        );
+        assert_eq!(few, many);
+        assert_eq!((few.width, few.height), (560.0, 360.0));
+        let tall = drawn(
+            (0..60)
+                .map(|at| ActionMenuCommand::new(format!("{at}"), "Row"))
+                .collect(),
+        );
+        assert!(tall.height > few.height, "rows that would not fit grow it");
     }
 }
