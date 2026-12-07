@@ -129,6 +129,10 @@ const CLEAR_STROKE: f32 = 1.0;
 /// and the text.
 const ADORNMENT_GAP_CELLS: f32 = 0.5;
 
+/// The blank cells before an empty field's placeholder, so the caret at the
+/// field's start stands clear of it rather than against its first letter.
+pub(crate) const PLACEHOLDER_INDENT_CELLS: f32 = 0.5;
+
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -733,11 +737,12 @@ impl TextField {
         let left = room.x - self.scroll as f32 * metrics.width;
         let cell_x = |cells: usize| left + cells as f32 * metrics.width;
         if line_edit.text().is_empty() && self.preedit.is_none() {
+            let indent = (PLACEHOLDER_INDENT_CELLS * metrics.width).round();
             let placeholder =
                 StyledText::plain(self.placeholder.as_str(), PLACEHOLDER_COLOR).with_ellipsis();
             frame.draw_text(
-                &placeholder.fit(cols),
-                Point::new(room.x, room.y),
+                &placeholder.fit(metrics.cols_in((room.width - indent).max(0.0))),
+                Point::new(room.x + indent, room.y),
                 room,
                 theme,
             );
@@ -834,15 +839,17 @@ impl TextField {
         let text = line_edit.text();
         if text.is_empty() && self.preedit.is_none() {
             self.scroll_x = 0.0;
+            let indent = (PLACEHOLDER_INDENT_CELLS * metrics.width).round();
             let placeholder =
                 StyledText::plain(self.placeholder.as_str(), PLACEHOLDER_COLOR).with_ellipsis();
-            let placeholder = styled_paragraph(&fit_proportional(frame, &placeholder, room.width));
+            let room_left = (room.width - indent).max(0.0);
+            let placeholder = styled_paragraph(&fit_proportional(frame, &placeholder, room_left));
             // A pixel to spare, so rounding never wraps its last word.
             let width = frame.paragraph_width(&placeholder).ceil() + 1.0;
             frame.clipped(room, |frame| {
                 frame.draw_paragraph(
                     &placeholder,
-                    Rect::new(room.x, room.y, width, room.height),
+                    Rect::new(room.x + indent, room.y, width, room.height),
                     theme,
                 );
             });
@@ -2031,6 +2038,27 @@ mod tests {
             frame.draw.text()[0].wrap.is_some(),
             "in the proportional font"
         );
+    }
+
+    #[test]
+    fn test_a_placeholder_starts_clear_of_the_caret_at_the_field_s_start() {
+        let window = TestWindow::keyboard_first(400, 60);
+        for on_cells in [false, true] {
+            let field = TextField::new().with_placeholder("Type to filter");
+            let mut field = match on_cells {
+                true => field.with_monospace_font(),
+                false => field,
+            };
+            field.set_focused(true);
+            let frame = draw_in(&mut field, &window, 200.0);
+            let caret = field.cursor_area().expect("drawn");
+            let hint = frame.draw.text()[0].origin.x;
+            assert!(
+                hint >= caret.x + CARET_WIDTH + 2.0,
+                "the hint at {hint}, the caret at {}",
+                caret.x
+            );
+        }
     }
 
     #[test]

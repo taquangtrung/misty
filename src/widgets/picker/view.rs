@@ -62,7 +62,9 @@ use super::super::popup_frame::{
     FrameHeader, FrameParts, PopupFrame, PopupPlacement, draw_frame_header, frame_header_height,
     frame_title,
 };
-use super::super::text_field::{TextFieldResponse, draw_frame, framed_height};
+use super::super::text_field::{
+    PLACEHOLDER_INDENT_CELLS, TextFieldResponse, draw_frame, framed_height,
+};
 use super::super::tooltip::Tooltip;
 use super::{
     ActionId, Field, FixedSource, MenuView, PickerAct, PickerMemory, PickerSession, PreviewKind,
@@ -1065,7 +1067,9 @@ impl<O, P> Picker<O, P> {
         let proportional = self.proportional_query(theme);
         if view.query.is_empty() && !view.placeholder.is_empty() {
             let placeholder = StyledText::plain(view.placeholder.as_str(), QUIET_COLOR);
-            let at = Point::new(field.x, top);
+            // Clear of the caret at the field's start, as a text field's is.
+            let indent = (PLACEHOLDER_INDENT_CELLS * frame.cell_metrics().width).round();
+            let at = Point::new(field.x + indent, top);
             match proportional {
                 true => {
                     draw_styled_label(frame, theme, &placeholder, at, field);
@@ -2567,6 +2571,69 @@ mod tests {
         let on_banana = press(banana.x + 4.0, banana.y + 4.0);
         assert_eq!(send(&mut pick, &[on_banana]), [Reply::Run(10)]);
         assert_eq!(send(&mut pick, &[press(2.0, 590.0)]), [Reply::Close]);
+    }
+
+    /// [`Rows`] whose query line says what to type.
+    struct HintedRows(Rows);
+
+    impl Source<u64> for HintedRows {
+        fn id(&self) -> &'static str {
+            self.0.id()
+        }
+
+        fn title(&self) -> String {
+            self.0.title()
+        }
+
+        fn placeholder(&self) -> String {
+            "Type to filter".to_string()
+        }
+
+        fn matching(&self) -> Matching {
+            self.0.matching()
+        }
+
+        fn resume(&self) -> Resume {
+            self.0.resume()
+        }
+
+        fn feed(&mut self, query: &str) -> Feed {
+            self.0.feed(query)
+        }
+
+        fn actions(&self, row: RowKey) -> Vec<Action> {
+            self.0.actions(row)
+        }
+
+        fn run(&mut self, action: ActionId, row: RowKey, query: &str) -> Option<u64> {
+            self.0.run(action, row, query)
+        }
+    }
+
+    #[test]
+    fn test_the_placeholder_starts_clear_of_the_query_s_caret() {
+        let mut frame = offscreen::plain_frame(800, 600);
+        let rows = HintedRows(Rows(vec![Row::new(RowKey(0), "apple")]));
+        let picker = PickerSession::synchronous(Box::new(rows), PickerMemory::default());
+        let mut pick = Picker::new(picker);
+        pick.about_to_wait(&mut TestWindow::new(800, 600).cx());
+        draw(&mut pick, &mut frame);
+        let texts = drawn_text(&frame);
+        let at = texts
+            .iter()
+            .position(|text| text == "Type to filter")
+            .expect("the placeholder is drawn");
+        let segments: Vec<_> = [&frame.draw, &frame.overlay]
+            .into_iter()
+            .flat_map(|layer| layer.text())
+            .collect();
+        let hint = segments[at].origin.x;
+        let caret = pick.picker.field_mut().cursor_area().expect("drawn").x;
+        let width = crate::widgets::text_field::CARET_WIDTH;
+        assert!(
+            hint >= caret + width + 2.0,
+            "the hint at {hint}, the caret at {caret}"
+        );
     }
 
     #[test]
