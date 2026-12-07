@@ -1051,7 +1051,7 @@ impl<O, P> Picker<O, P> {
                 // Framed as a misty text field is, as a gallery's filter is,
                 // its text in from the border as far as the rows' text is in
                 // from theirs, so the query lines up with what it matches.
-                draw_frame(frame, well, true, theme);
+                draw_frame(frame, well, (true, true), theme);
                 let side =
                     (2.0 * f32::from(theme.shape.highlight_inset) * scale_factor as f32).round();
                 let left = parts.content.x + side;

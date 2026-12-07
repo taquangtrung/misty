@@ -150,6 +150,8 @@ pub struct TextField<'a, A> {
     hint: &'a str,
     /// What it shows at its right end while it holds text.
     status: Cow<'a, str>,
+    /// Whether it leaves its border out.
+    borderless: bool,
     /// Whether its text is masked, as a password's.
     masked: bool,
     /// What Esc runs while it has the keyboard, if anything.
@@ -853,6 +855,15 @@ impl<'a, A> TextField<'a, A> {
         }
     }
 
+    /// This field with no border, its background alone: for a field in a
+    /// header line. Fixed when the element is first built.
+    pub fn borderless(self) -> Self {
+        Self {
+            borderless: true,
+            ..self
+        }
+    }
+
     /// This field as a search box: a magnifying glass at its left, and at
     /// its right, while it holds text, a button that clears it, running
     /// [`TextField::on_change`] with the empty text; fixed when the element
@@ -932,6 +943,9 @@ impl<A: 'static> Spec<A> for TextField<'_, A> {
         }
         if self.search {
             field = field.with_search();
+        }
+        if self.borderless {
+            field = field.without_border();
         }
         field.set_masked(self.masked);
         field
@@ -1243,6 +1257,7 @@ pub fn text_field<'a, A>(text: &'a str) -> TextField<'a, A> {
     TextField {
         hint: "",
         status: Cow::Borrowed(""),
+        borderless: false,
         masked: false,
         on_cancel: None,
         on_change: None,

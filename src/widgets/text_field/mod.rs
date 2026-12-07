@@ -151,6 +151,9 @@ pub struct TextField {
     focused: bool,
     /// Whether the field draws its own background and border.
     framed: bool,
+    /// Whether a framed field leaves its border out, drawing only its
+    /// background.
+    borderless: bool,
     /// What it shows at its right end while empty and without the
     /// keyboard, such as the key that reaches it.
     hint: String,
@@ -299,6 +302,16 @@ impl TextField {
     pub fn with_frame(self) -> Self {
         Self {
             framed: true,
+            ..self
+        }
+    }
+
+    /// This framed field drawing its background but no border, focused or
+    /// not: for a field in a header line, whose caret shows it has the
+    /// keyboard.
+    pub fn without_border(self) -> Self {
+        Self {
+            borderless: true,
             ..self
         }
     }
@@ -1055,7 +1068,7 @@ impl Widget for TextField {
         let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
         let room = match self.framed {
-            true => draw_frame(frame, area, self.focused, theme),
+            true => draw_frame(frame, area, (self.focused, !self.borderless), theme),
             false => area,
         };
         let y = (room.y + (room.height - metrics.height) / 2.0).round();
@@ -1394,10 +1407,16 @@ pub(crate) fn framed_height(line: f32, scale_factor: f64) -> f32 {
     (line + 2.0 * frame).round()
 }
 
-/// Draws a field's frame filling `area`: the background and a border,
-/// accent while `focused`. Returns the room inside it for the text, the
-/// border and a blank cell in from each side, the whole height.
-pub(crate) fn draw_frame(frame: &mut Frame, area: Rect, focused: bool, theme: &Theme) -> Rect {
+/// Draws a field's frame filling `area`: the background and, when
+/// `bordered`, a border, accent while `focused`. Returns the room inside it
+/// for the text, the border's room and a blank cell in from each side, the
+/// whole height, bordered or not.
+pub(crate) fn draw_frame(
+    frame: &mut Frame,
+    area: Rect,
+    (focused, bordered): (bool, bool),
+    theme: &Theme,
+) -> Rect {
     let scale_factor = frame.scale_factor();
     let border = logical(BORDER, scale_factor);
     let color = match focused {
@@ -1405,7 +1424,7 @@ pub(crate) fn draw_frame(frame: &mut Frame, area: Rect, focused: bool, theme: &T
         false => theme.border,
     };
     let style = BoxStyle {
-        border: Some(Border {
+        border: bordered.then(|| Border {
             color: Rgba::from(color),
             width: border,
         }),
@@ -1803,6 +1822,27 @@ mod tests {
         );
         let run = find_node(&update, id.child(0)).expect("a text run");
         assert_eq!(run.character_lengths(), [1, 2, 1, 1, 1, 1]);
+    }
+
+    #[test]
+    fn test_a_borderless_field_draws_its_fill_and_no_border_even_focused() {
+        let theme = Theme::dark();
+        let mut field = TextField::with_text("hello").with_frame().without_border();
+        field.set_focused(true);
+        let area = Rect::new(0.0, 0.0, 300.0, 40.0);
+        let Some(snapshot) = offscreen::render(300, 40, |frame| {
+            frame.clear(Rgba::from(theme.surface));
+            field.draw(frame, area, &theme);
+        }) else {
+            return;
+        };
+        snapshot.assert_pixel(
+            150.0,
+            20.0,
+            theme.background,
+            "the field's fill to its edge",
+        );
+        snapshot.assert_pixel(0.5, 20.0, theme.background, "no border at its edge");
     }
 
     #[test]

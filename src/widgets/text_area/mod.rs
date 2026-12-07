@@ -1154,7 +1154,7 @@ impl Widget for TextArea {
         let room = match self.framed {
             true => {
                 let inset = logical(BORDER, scale_factor) + logical(PADDING_Y, scale_factor);
-                let sides = draw_frame(frame, area, self.focused, theme);
+                let sides = draw_frame(frame, area, (self.focused, true), theme);
                 Rect::new(
                     sides.x,
                     sides.y + inset,

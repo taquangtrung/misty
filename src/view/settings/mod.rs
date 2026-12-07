@@ -620,6 +620,11 @@ impl<'a, A: 'static> From<SettingsPage<'a, A>> for Element<'a, A> {
                 .hint(settings.filter_hint)
                 .status(settings.filter_status.clone())
                 .on_change(move |app, filter| apply(app, filter));
+            // On a header's line, no border boxes it in.
+            let field = match header.is_some() {
+                true => field.borderless(),
+                false => field,
+            };
             Element::from(field).id(SettingsPage::<A>::FILTER_ID)
         });
         // On the app's header line, at its right end; alone, across the
