@@ -1885,13 +1885,18 @@ fn section_heading_height(units: Units, scale_factor: f64, first: bool) -> f32 {
 }
 
 /// How many data rows in `view` fit inside `room` pixels when section
-/// headings are drawn above each section's first visible row.
+/// headings are drawn above each section's first visible row. Past the
+/// rows `view` holds, the room left counts in rows as tall as its last:
+/// counted by the rows held alone, a list opening with a few would ask
+/// for only those and grow a few rows each answer, filling slowly.
 fn visible_rows_in_height(view: &SessionView, room: f32, units: Units, scale_factor: f64) -> usize {
     let mut used = 0.0;
     let mut last_section: Option<&str> = None;
     let mut count = 0;
+    let mut last_height = row_slot(units);
     for shown in &view.rows {
         let height = row_height(&shown.row, units);
+        last_height = height;
         let section = shown
             .row
             .section
@@ -1902,7 +1907,7 @@ fn visible_rows_in_height(view: &SessionView, room: f32, units: Units, scale_fac
             None => 0.0,
         };
         if used + heading_h + height > room {
-            break;
+            return count;
         }
         if let Some(name) = section {
             used += heading_h;
@@ -1911,7 +1916,7 @@ fn visible_rows_in_height(view: &SessionView, room: f32, units: Units, scale_fac
         used += height;
         count += 1;
     }
-    count
+    count + ((room - used) / last_height).floor().max(0.0) as usize
 }
 
 /// How wide the label and each column of the rows on screen in `view`
@@ -2030,7 +2035,9 @@ mod tests {
     use crate::base::theme::POPUP_TITLE_INSET_X;
     use crate::input::event::ButtonInput;
     use crate::testing::{TestWindow, drawn_text};
-    use crate::widgets::picker::{Action, Feed, MatchOn, Matching, Resume, Source};
+    use crate::widgets::picker::{
+        Action, Feed, FixedSource, MatchOn, Matching, PickerMemory, Resume, Source,
+    };
 
     /// A source of fixed rows, each running `open` and `kill`, and handing
     /// back ten times its key, plus one for `kill`.
@@ -2825,6 +2832,31 @@ mod tests {
                 (" ", TextColor::Rgba(Rgba::from(blue)), false),
                 ("x", MATCH_COLOR, false),
             ]
+        );
+    }
+
+    #[test]
+    fn test_room_past_the_rows_held_counts_in_rows_so_a_list_opens_full() {
+        let rows = (0..3)
+            .map(|i| Row::new(RowKey(i), format!("row {i}")).with_section("Files"))
+            .collect();
+        let source = FixedSource::<u64>::new("t", "T", rows, "Open", |key| Some(key.0));
+        let mut session =
+            PickerSession::<u64, ()>::synchronous(Box::new(source), PickerMemory::default());
+        session.settle(std::time::Duration::ZERO);
+        let view = session.view();
+        assert_eq!(view.rows.len(), 3);
+        let window = TestWindow::new(800, 600);
+        let frame = window.frame();
+        let theme = Theme::dark();
+        let units = Units::new(&frame, &theme, LabelFont::Proportional);
+        let slot = row_slot(units);
+        let heading = section_heading_height(units, frame.scale_factor(), true);
+        let room = heading + 20.0 * slot;
+        assert_eq!(
+            visible_rows_in_height(&view, room, units, frame.scale_factor()),
+            20,
+            "the three held and seventeen more, not three"
         );
     }
 
