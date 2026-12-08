@@ -367,6 +367,20 @@ pub fn batch(labels: &[&str], first: u64) -> Batch {
     }
 }
 
+/// A batch of `labels` under the section heading `section`, keyed from
+/// `first`, the stream's last when `done`: rows a sectioned picker (Quick
+/// Open's Tabs and Files) gets in more than one answer.
+pub fn sectioned_batch(section: &str, labels: &[&str], first: u64, done: bool) -> Batch {
+    Batch {
+        done,
+        rows: keyed(labels, first)
+            .into_iter()
+            .map(|row| row.with_section(section))
+            .collect(),
+        ..Batch::default()
+    }
+}
+
 /// Rows of `labels`, keyed from `first`.
 fn keyed(labels: &[&str], first: u64) -> Vec<Row> {
     labels

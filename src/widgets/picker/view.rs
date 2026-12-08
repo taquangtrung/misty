@@ -2861,6 +2861,45 @@ mod tests {
     }
 
     #[test]
+    fn test_rows_arriving_in_stages_fill_the_list_in_one_frame() {
+        use crate::widgets::picker::harness::{self, FakeSource};
+        let labels: Vec<String> = (0..60).map(|i| format!("file {i}")).collect();
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let theme = Theme::dark();
+        let window = TestWindow::new(800, 600);
+        let shown = |pick: &mut Picker<harness::FakeOutcome, String>| {
+            pick.draw(
+                &mut window.frame(),
+                Rect::new(0.0, 0.0, 800.0, 600.0),
+                &theme,
+            );
+            pick.picker().view().rows.len()
+        };
+        // All at once: how many rows fill the list.
+        let (source, feed) = FakeSource::stream();
+        feed.send_batch(harness::sectioned_batch("Files", &labels, 0, true));
+        let mut whole = harness::open(source);
+        whole.settle(std::time::Duration::ZERO);
+        let mut whole = Picker::new(whole);
+        let fits = shown(&mut whole);
+        assert!(fits > 4 && fits < 60, "a list's worth: {fits}");
+        // The first answer holds three; the rest come in the next.
+        let (source, feed) = FakeSource::stream();
+        feed.send_batch(harness::sectioned_batch("Files", &labels[..3], 0, false));
+        let mut staged = harness::open(source);
+        staged.settle(std::time::Duration::ZERO);
+        let mut staged = Picker::new(staged);
+        assert_eq!(shown(&mut staged), 3, "the first answer, drawn");
+        feed.send_batch(harness::sectioned_batch("Files", &labels[3..], 3, true));
+        let _ = staged.picker_mut().tick(Instant::now());
+        assert_eq!(
+            shown(&mut staged),
+            fits,
+            "full after one answer, not a few rows a frame"
+        );
+    }
+
+    #[test]
     fn test_a_section_heading_keeps_its_case_in_the_section_color() {
         let heading = section_heading("Files", &Theme::dark());
         let span = &heading.spans()[0];

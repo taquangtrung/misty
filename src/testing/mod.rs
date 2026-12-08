@@ -80,6 +80,7 @@ mod tree;
 pub mod picker {
     pub use super::super::widgets::picker::harness::{
         Clock, FakeFeed, FakeLog, FakeOutcome, FakeSource, PICK, Picked, Script, batch, open, rows,
+        sectioned_batch,
     };
 }
 
