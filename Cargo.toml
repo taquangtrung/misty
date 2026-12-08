@@ -48,7 +48,7 @@ global-hotkey = { version = "0.10", optional = true }
 glyphon = "0.12"
 html5gum = { version = "0.8", optional = true }
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
-syntactic = { path = "../syntactic/crates/syntactic", version = "0.0.1", features = ["grammars"], optional = true }
+syntactic = { version = "0.1.0", features = ["grammars"], optional = true }
 mime_guess = { version = "2", default-features = false, optional = true }
 kdl = { version = "6", default-features = false, optional = true }
 log = "0.4"
