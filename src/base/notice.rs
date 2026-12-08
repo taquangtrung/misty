@@ -70,6 +70,21 @@ pub enum Severity {
     Error,
 }
 
+/// How long a notice stays on screen, apart from how much it matters: its
+/// [`Severity`] colors it and says how long a timed one lasts.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum Lifetime {
+    /// Goes when its severity's time is up: `pushed`, `nothing to undo`.
+    #[default]
+    Timed,
+    /// Stays until the next key or click, or until a newer notice on the
+    /// status bar: an answer the user asked for, such as what a key runs.
+    UntilInput,
+    /// Stays through keys and clicks until a newer notice on the status bar:
+    /// a prompt, such as one waiting for a key.
+    UntilReplaced,
+}
+
 /// Something to tell the user, as the app or an editor posts it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Notice {
@@ -79,6 +94,8 @@ pub struct Notice {
     /// The whole of what went wrong, under the one-line [`Self::text`]: what
     /// a failed command printed, say. Shown in the dialog and kept in the log.
     pub detail: Option<String>,
+    /// How long it stays on screen.
+    pub lifetime: Lifetime,
     /// Whether it is kept in the log once its toast is gone. Off for what the
     /// log says about itself, which would only fill it.
     pub logged: bool,
@@ -136,6 +153,8 @@ pub struct Toast {
     /// Names it for the whole time it is shown, so a click on a card dismisses
     /// that card even if others came or went since it was drawn.
     pub(crate) id: ToastId,
+    /// How long it stays: until `expires` only when timed.
+    pub(crate) lifetime: Lifetime,
     /// How many times in a row it came.
     pub(crate) repeats: usize,
     /// How much it matters, which colors the card.
@@ -299,6 +318,7 @@ impl Notice {
         Self {
             actions: Vec::new(),
             detail: None,
+            lifetime: Lifetime::Timed,
             logged: true,
             severity,
             source: None,
@@ -352,6 +372,20 @@ impl Notice {
     /// The same notice, shown but not kept in the log.
     pub fn unlogged(mut self) -> Self {
         self.logged = false;
+        self
+    }
+
+    /// The same notice, staying until the next key or click (see
+    /// [`Lifetime::UntilInput`]).
+    pub fn until_input(mut self) -> Self {
+        self.lifetime = Lifetime::UntilInput;
+        self
+    }
+
+    /// The same notice, staying until a newer one replaces it (see
+    /// [`Lifetime::UntilReplaced`]).
+    pub fn until_replaced(mut self) -> Self {
+        self.lifetime = Lifetime::UntilReplaced;
         self
     }
 
@@ -479,9 +513,14 @@ impl NoticeLog {
 // ========================================================================
 
 impl Toast {
-    /// When it goes away on its own.
+    /// When it goes away on its own, if it is [`Lifetime::Timed`].
     pub fn expires(&self) -> Instant {
         self.expires
+    }
+
+    /// How long it stays on screen.
+    pub fn lifetime(&self) -> Lifetime {
+        self.lifetime
     }
 
     /// Names it for the whole time it is shown, so a click on a card
@@ -555,6 +594,7 @@ impl ToastStack {
             && notice.repeats(newest.severity, &newest.source, &newest.text)
         {
             newest.expires = expires;
+            newest.lifetime = notice.lifetime;
             newest.repeats += 1;
             return;
         }
@@ -564,6 +604,7 @@ impl ToastStack {
             Toast {
                 expires,
                 id: ToastId(self.next_id),
+                lifetime: notice.lifetime,
                 repeats: 1,
                 severity: notice.severity,
                 source: notice.source.clone(),
@@ -627,23 +668,36 @@ impl ToastStack {
         self.toasts.clear();
     }
 
-    /// Drop the toasts whose time is up at `now`, all but the held one.
-    /// Whether any went.
+    /// Drop the timed toasts whose time is up at `now`, all but the held
+    /// one. Whether any went.
     pub fn expire(&mut self, now: Instant) -> bool {
-        let before = self.toasts.len();
         let held = self.held;
-        self.toasts
-            .retain(|toast| Some(toast.id) == held || toast.expires > now);
-        self.toasts.len() != before
+        self.retain(|toast| {
+            toast.lifetime != Lifetime::Timed || Some(toast.id) == held || toast.expires > now
+        })
     }
 
-    /// When the next toast is due to go, for the event loop to wake at.
+    /// Drop the toasts that stay only until the next key or click, as one
+    /// came. Whether any went.
+    pub fn dismiss_on_input(&mut self) -> bool {
+        self.retain(|toast| toast.lifetime != Lifetime::UntilInput)
+    }
+
+    /// When the next timed toast is due to go, for the event loop to wake
+    /// at.
     pub fn next_expiry(&self) -> Option<Instant> {
         self.toasts
             .iter()
-            .filter(|toast| Some(toast.id) != self.held)
+            .filter(|toast| toast.lifetime == Lifetime::Timed && Some(toast.id) != self.held)
             .map(|toast| toast.expires)
             .min()
+    }
+
+    /// Keep only the toasts `keep` says to. Whether any went.
+    fn retain(&mut self, keep: impl FnMut(&Toast) -> bool) -> bool {
+        let before = self.toasts.len();
+        self.toasts.retain(keep);
+        self.toasts.len() != before
     }
 
     /// The toast `id`, to change it.
@@ -682,8 +736,16 @@ impl Notifier {
     }
 
     /// Show `notice` from `now` and, unless it is unlogged, keep it in the
-    /// log as having come at `at` (seconds since the Unix epoch).
+    /// log as having come at `at` (seconds since the Unix epoch). One for
+    /// the status bar replaces the untimed ones there, which would otherwise
+    /// show again once it goes.
     pub fn post(&mut self, notice: &Notice, now: Instant, at: i64) {
+        let routing = self.routing;
+        if !routing.is_card(notice.severity) {
+            self.toasts.retain(|toast| {
+                toast.lifetime == Lifetime::Timed || routing.is_card(toast.severity)
+            });
+        }
         self.toasts.show(notice, now);
         if notice.logged {
             self.log.record(notice, at);
@@ -1086,6 +1148,66 @@ mod tests {
             Some(released + ERROR_DURATION),
             "let go, it gets its full time again"
         );
+    }
+
+    #[test]
+    fn test_an_untimed_toast_never_expires_and_one_until_input_goes_on_input() {
+        let mut notifier = Notifier::new();
+        let now = Instant::now();
+        post(
+            &mut notifier,
+            Notice::info("C-S-t runs New Tab").until_input(),
+            now,
+        );
+        assert_eq!(notifier.toasts.next_expiry(), None, "no clock to wake for");
+        assert!(!notifier.toasts.expire(now + ERROR_DURATION * 10));
+        assert!(notifier.toasts.dismiss_on_input());
+        assert!(notifier.toasts.is_empty());
+
+        post(
+            &mut notifier,
+            Notice::info("press a key").until_replaced(),
+            now,
+        );
+        assert!(
+            !notifier.toasts.dismiss_on_input(),
+            "a prompt waits through keys"
+        );
+        assert!(!notifier.toasts.expire(now + ERROR_DURATION * 10));
+        assert_eq!(
+            notifier.status_message().map(Toast::lifetime),
+            Some(Lifetime::UntilReplaced)
+        );
+    }
+
+    #[test]
+    fn test_a_newer_status_message_replaces_the_untimed_ones_but_no_card() {
+        let mut notifier = Notifier::new();
+        let now = Instant::now();
+        post(
+            &mut notifier,
+            Notice::warning("disk low").until_input(),
+            now,
+        );
+        post(
+            &mut notifier,
+            Notice::info("press a key").until_replaced(),
+            now,
+        );
+        post(
+            &mut notifier,
+            Notice::info("C-S-t runs New Tab").until_input(),
+            now,
+        );
+        post(&mut notifier, Notice::info("copied"), now);
+        let left: Vec<&str> = notifier.toasts.iter().map(Toast::text).collect();
+        assert_eq!(
+            left,
+            ["copied", "disk low"],
+            "the prompt and the answer give way, never to show again; the card stays"
+        );
+        assert!(notifier.toasts.expire(now + INFO_DURATION));
+        assert_eq!(notifier.status_message(), None, "nothing comes back");
     }
 
     #[test]
