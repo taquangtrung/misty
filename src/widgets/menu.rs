@@ -20,12 +20,15 @@
 //! highlights, and resting on an item with a submenu for a moment opens it
 //! (resting on another item closes it again); a click chooses an item or
 //! opens its submenu at once; a click outside or Escape closes (Escape
-//! closes only the innermost submenu). Up and Down move the highlight,
-//! Enter chooses it, Right or `l` opens the highlighted item's submenu and
-//! Left or `h` closes the submenu the highlight is in. Any other key is the
-//! app's to bind to [`Menu::move_highlight`], [`Menu::choose`],
-//! [`Menu::open_submenu`], and [`Menu::close_submenu`], so the menu carries
-//! no keymap of its own beyond those.
+//! closes only the innermost submenu). Up and Down, or `j` and `k`, move
+//! the highlight, Home and End to the first and last item, and Page Up and
+//! Page Down by the rows that show; Enter chooses it, Right or `l` opens
+//! the highlighted item's submenu and Left or `h` closes the submenu the
+//! highlight is in. Any other letter highlights the next item whose label
+//! starts with it, so pressing it again steps through them, as a desktop
+//! menu does. Any other key is the app's to bind to
+//! [`Menu::move_highlight`], [`Menu::choose`], [`Menu::open_submenu`], and
+//! [`Menu::close_submenu`].
 //!
 //! A menu stays inside the window it is drawn in: one taller than the room
 //! below its anchor flips above it, or moves up, as every popup does, and
@@ -41,6 +44,7 @@ use accesskit::{Action, HasPopup, Node, Role};
 
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
+use super::super::app::control::MeasureCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
@@ -60,10 +64,7 @@ use super::popup::{Popup, PopupSide};
 // Constants
 // ========================================================================
 
-/// An item's height as a multiple of the cell height.
-const ITEM_HEIGHT_RATIO: f32 = 1.5;
-
-/// A separator's height as a multiple of the cell height.
+/// A separator's height as a multiple of a label's line.
 const SEPARATOR_HEIGHT_RATIO: f32 = 0.5;
 
 /// The space above the first and below the last entry, in logical pixels.
@@ -316,13 +317,7 @@ impl<I: Copy> Menu<I> {
 
     /// [`Menu::move_highlight`] in this menu, ignoring its submenus.
     fn move_own_highlight(&mut self, delta: isize) {
-        let enabled: Vec<usize> = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| is_enabled(entry))
-            .map(|(index, _)| index)
-            .collect();
+        let enabled = self.enabled_entries();
         if enabled.is_empty() || delta == 0 {
             return;
         }
@@ -337,6 +332,76 @@ impl<I: Copy> Menu<I> {
         };
         self.highlighted = Some(enabled[position as usize]);
         self.reveal = true;
+    }
+
+    /// Moves the highlight `delta` enabled items down (up when negative)
+    /// in this menu, stopping at the first and last rather than wrapping:
+    /// what Home, End, Page Up, and Page Down do.
+    fn move_own_highlight_clamped(&mut self, delta: isize) {
+        let enabled = self.enabled_entries();
+        let Some(last) = (enabled.len() as isize).checked_sub(1) else {
+            return;
+        };
+        let current = self
+            .highlighted
+            .and_then(|index| enabled.iter().position(|&entry| entry == index));
+        // With nothing highlighted, a step down starts before the first
+        // item and a step up after the last, as `move_highlight` does.
+        let position = match current {
+            Some(position) => (position as isize).saturating_add(delta),
+            None if delta > 0 => delta - 1,
+            None => (last + 1).saturating_add(delta),
+        };
+        self.highlighted = Some(enabled[position.clamp(0, last) as usize]);
+        self.reveal = true;
+    }
+
+    /// Highlights the next enabled item in this menu after the highlighted
+    /// one whose label starts with `letter`, ignoring case, wrapping past
+    /// the end. Returns whether one did.
+    fn highlight_starting_with(&mut self, letter: char) -> bool {
+        let enabled = self.enabled_entries();
+        let after = self
+            .highlighted
+            .and_then(|index| enabled.iter().position(|&entry| entry == index))
+            .map_or(0, |position| position + 1);
+        let starts = |index: usize| match &self.entries[index] {
+            MenuEntry::Item(item) => item
+                .label
+                .trim_start()
+                .chars()
+                .next()
+                .is_some_and(|first| first.to_lowercase().eq(letter.to_lowercase())),
+            MenuEntry::Heading(_) | MenuEntry::Separator => false,
+        };
+        let count = enabled.len();
+        let found = (0..count)
+            .map(|step| enabled[(after + step) % count])
+            .find(|&index| starts(index));
+        if let Some(index) = found {
+            self.highlighted = Some(index);
+            self.reveal = true;
+        }
+        found.is_some()
+    }
+
+    /// How many items Page Up and Page Down move by: as many as the rows
+    /// that showed in the last frame drawn, or the whole menu before one.
+    fn page_items(&self) -> isize {
+        let page = self.layout.as_ref().map_or(self.entries.len(), |layout| {
+            (layout.viewport.height / layout.item_height).floor() as usize
+        });
+        page.max(1) as isize
+    }
+
+    /// The indices of the entries the highlight may rest on, in order.
+    fn enabled_entries(&self) -> Vec<usize> {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| is_enabled(entry))
+            .map(|(index, _)| index)
+            .collect()
     }
 
     /// The id of the item highlighted in the innermost open submenu (the
@@ -542,9 +607,11 @@ impl<I: Copy> Menu<I> {
     }
 
     /// A press of `key` while the menu is open: Escape closes, Up and Down
-    /// move the highlight, Enter chooses it, Right or `l` opens a submenu
-    /// and Left or `h` closes one; any other key is the app's. An open
-    /// submenu takes the key first, and Escape there closes only it.
+    /// (`k` and `j`), Home and End, and Page Up and Page Down move the
+    /// highlight, a letter highlights the next item it starts, Enter
+    /// chooses, Right or `l` opens a submenu and Left or `h` closes one;
+    /// any other key is the app's. An open submenu takes the key first, and
+    /// Escape there closes only it.
     fn press_key(&mut self, cx: &mut EventCx<'_>, key: Key) -> MenuResponse<I> {
         if key.mods != Mods::NONE {
             return MenuResponse::Ignored;
@@ -572,8 +639,24 @@ impl<I: Copy> Menu<I> {
             return response;
         }
         let response = match key.code {
-            KeyCode::Down => {
+            KeyCode::Down | KeyCode::Char('j') => {
                 self.move_own_highlight(1);
+                MenuResponse::Handled
+            }
+            KeyCode::End => {
+                self.move_own_highlight_clamped(isize::MAX);
+                MenuResponse::Handled
+            }
+            KeyCode::Home => {
+                self.move_own_highlight_clamped(isize::MIN);
+                MenuResponse::Handled
+            }
+            KeyCode::PageDown => {
+                self.move_own_highlight_clamped(self.page_items());
+                MenuResponse::Handled
+            }
+            KeyCode::PageUp => {
+                self.move_own_highlight_clamped(-self.page_items());
                 MenuResponse::Handled
             }
             KeyCode::Enter => match self.choose() {
@@ -588,20 +671,21 @@ impl<I: Copy> Menu<I> {
                 true => MenuResponse::Handled,
                 false => return MenuResponse::Ignored,
             },
-            KeyCode::Up => {
+            KeyCode::Up | KeyCode::Char('k') => {
                 self.move_own_highlight(-1);
+                MenuResponse::Handled
+            }
+            KeyCode::Char(letter)
+                if letter.is_alphanumeric() && self.highlight_starting_with(letter) =>
+            {
                 MenuResponse::Handled
             }
             KeyCode::Backspace
             | KeyCode::Char(_)
             | KeyCode::Delete
-            | KeyCode::End
             | KeyCode::F(_)
-            | KeyCode::Home
             | KeyCode::Insert
             | KeyCode::Left
-            | KeyCode::PageDown
-            | KeyCode::PageUp
             | KeyCode::Tab => return MenuResponse::Ignored,
         };
         cx.request_redraw();
@@ -873,11 +957,13 @@ impl<I: Copy> Widget for Menu<I> {
         self.settle_hover(clock::now());
         let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
+        let line = MeasureCx::new(frame, theme).label_line;
         let mut layout = MenuLayout::new(
             &self.entries,
             anchor,
             area,
             metrics,
+            line,
             &theme.shape,
             scale_factor,
             |text| label_width(frame, theme, text),
@@ -901,7 +987,7 @@ impl<I: Copy> Widget for Menu<I> {
         layout.popup.draw(frame, theme);
         let padding = metrics.width.round();
         let stroke = logical(SEPARATOR_STROKE, scale_factor);
-        let text_top = |row: Rect| row.y + ((row.height - metrics.height) / 2.0).round();
+        let text_top = |row: Rect| row.y + ((row.height - line) / 2.0).round();
         let muted = TextColor::Token(ThemeToken::Muted);
         let draw_rows = |frame: &mut Frame| {
             for (index, (entry, &row)) in self.entries.iter().zip(&layout.rows).enumerate() {
@@ -1065,21 +1151,24 @@ impl<I> From<MenuItem<I>> for MenuEntry<I> {
 impl MenuLayout {
     /// The layout of `entries` opened at `anchor` inside `window`, in cells
     /// of `metrics` and a box of `shape` on a display scaled by
-    /// `scale_factor`, each label as wide as `measure` says in pixels.
+    /// `scale_factor`, each label `line` tall and as wide as `measure`
+    /// says, in pixels. An item is a label's line and the shape's row
+    /// padding above and below it, as tall as a desktop menu's.
+    #[allow(clippy::too_many_arguments)]
     fn new<I>(
         entries: &[MenuEntry<I>],
         anchor: MenuAnchor,
         window: Rect,
         metrics: CellMetrics,
+        line: f32,
         shape: &Shape,
         scale_factor: f64,
         measure: impl Fn(&str) -> f32,
     ) -> Self {
         // Scaled straight, not by `logical`, which keeps a pixel even of none.
         let row_padding = (f32::from(shape.row_padding) * scale_factor as f32).round();
-        let item_height = (metrics.height * ITEM_HEIGHT_RATIO).round() + 2.0 * row_padding;
-        let separator_height =
-            (metrics.height * SEPARATOR_HEIGHT_RATIO).round() + 2.0 * row_padding;
+        let item_height = line.round() + 2.0 * row_padding;
+        let separator_height = (line * SEPARATOR_HEIGHT_RATIO).round() + 2.0 * row_padding;
         let padding_y = logical(PADDING_Y, scale_factor);
         let inset = Popup::inset(shape, scale_factor);
         let items = entries.iter().filter_map(|entry| match entry {
@@ -1256,6 +1345,7 @@ mod tests {
             anchor,
             WINDOW,
             METRICS,
+            METRICS.height,
             &Shape::GRID,
             1.0,
             |text| text::width(text) as f32 * METRICS.width,
@@ -1273,6 +1363,71 @@ mod tests {
         assert_eq!(menu.highlighted(), Some(1), "wrapped to the top");
         menu.move_highlight(-1);
         assert_eq!(menu.highlighted(), Some(3), "wrapped to the bottom");
+    }
+
+    #[test]
+    fn test_j_and_k_step_as_down_and_up_do() {
+        let (mut window, mut menu) = drawn_menu();
+        let mut press = |menu: &mut Menu<u8>, letter| {
+            window.send(&key(KeyCode::Char(letter)), |input, cx| {
+                menu.handle(input, cx)
+            });
+            menu.highlighted()
+        };
+        assert_eq!(press(&mut menu, 'j'), Some(1));
+        assert_eq!(press(&mut menu, 'j'), Some(3), "past Save, disabled");
+        assert_eq!(press(&mut menu, 'k'), Some(1));
+    }
+
+    #[test]
+    fn test_home_end_and_paging_go_to_the_ends_without_wrapping() {
+        let items = (1..=30u8)
+            .map(|id| MenuItem::new(id, format!("Item {id}")).into())
+            .collect();
+        let mut menu = Menu::new(items);
+        menu.open(Rect::new(10.0, 0.0, 30.0, 30.0), PopupSide::Below);
+        let mut window = TestWindow::new(800, 200);
+        let mut frame = window.frame();
+        menu.draw(
+            &mut frame,
+            Rect::new(0.0, 0.0, 800.0, 200.0),
+            &Theme::dark(),
+        );
+        drop(frame);
+        let page = menu.page_items();
+        assert!((2..30).contains(&page), "a window's worth: {page}");
+        let mut press = |menu: &mut Menu<u8>, code| {
+            window.send(&key(code), |input, cx| menu.handle(input, cx));
+            menu.highlighted()
+        };
+        assert_eq!(press(&mut menu, KeyCode::End), Some(30));
+        assert_eq!(press(&mut menu, KeyCode::PageDown), Some(30), "no wrap");
+        assert_eq!(
+            press(&mut menu, KeyCode::PageUp),
+            Some(30 - page as u8),
+            "a page up"
+        );
+        assert_eq!(press(&mut menu, KeyCode::Home), Some(1));
+        assert_eq!(press(&mut menu, KeyCode::PageUp), Some(1), "no wrap");
+    }
+
+    #[test]
+    fn test_a_letter_steps_through_the_items_it_starts() {
+        let mut menu = Menu::new(vec![
+            MenuItem::new(1, "Open").into(),
+            MenuItem::new(2, "Quit").into(),
+            MenuItem::new(3, "options").into(),
+            MenuItem::new(4, "Other").with_enabled(false).into(),
+        ]);
+        menu.open(Rect::new(10.0, 0.0, 30.0, 30.0), PopupSide::Below);
+        assert!(menu.highlight_starting_with('o'));
+        assert_eq!(menu.highlighted(), Some(1));
+        assert!(menu.highlight_starting_with('o'));
+        assert_eq!(menu.highlighted(), Some(3), "any case");
+        assert!(menu.highlight_starting_with('O'));
+        assert_eq!(menu.highlighted(), Some(1), "past the disabled, wrapped");
+        assert!(!menu.highlight_starting_with('x'));
+        assert_eq!(menu.highlighted(), Some(1), "none: left where it was");
     }
 
     #[test]
@@ -1297,8 +1452,8 @@ mod tests {
         let layout = layout();
         // 16 cells at least (4 + 3 + 6 = 13 here), 2 padding, 2 border.
         assert_eq!(layout.popup.rect().width, 182.0);
-        // Three 30 pixel items, a 10 pixel separator, padding and border.
-        assert_eq!(layout.popup.rect().height, 110.0);
+        // Three items a line tall, a 10 pixel separator, padding and border.
+        assert_eq!(layout.popup.rect().height, 80.0);
         assert_eq!(layout.popup.rect().y, 30.0, "under the anchor");
     }
 
@@ -1312,13 +1467,20 @@ mod tests {
             row_padding: 4,
             ..Shape::GRID
         };
-        let layout = MenuLayout::new(&entries(), anchor, WINDOW, METRICS, &roomy, 1.0, |text| {
-            text::width(text) as f32 * METRICS.width
-        });
+        let layout = MenuLayout::new(
+            &entries(),
+            anchor,
+            WINDOW,
+            METRICS,
+            METRICS.height,
+            &roomy,
+            1.0,
+            |text| text::width(text) as f32 * METRICS.width,
+        );
         let heights: Vec<f32> = layout.rows.iter().map(|row| row.height).collect();
         assert_eq!(
             heights,
-            [38.0, 18.0, 38.0, 38.0],
+            [28.0, 18.0, 28.0, 28.0],
             "each plus 4 above and below"
         );
     }
@@ -1328,11 +1490,11 @@ mod tests {
         let layout = layout();
         let top = layout.rows[0].y;
         assert_eq!(top, 35.0, "border 1 and padding 4 under y 30");
-        assert_eq!(layout.rows[1].y, top + 30.0);
-        assert_eq!(layout.rows[2].y, top + 40.0);
+        assert_eq!(layout.rows[1].y, top + 20.0);
+        assert_eq!(layout.rows[2].y, top + 30.0, "under the 10 pixel separator");
         assert_eq!(layout.entry_at(Point::new(50.0, top + 1.0)), Some(0));
-        assert_eq!(layout.entry_at(Point::new(50.0, top + 35.0)), Some(1));
-        assert_eq!(layout.entry_at(Point::new(50.0, top + 75.0)), Some(3));
+        assert_eq!(layout.entry_at(Point::new(50.0, top + 25.0)), Some(1));
+        assert_eq!(layout.entry_at(Point::new(50.0, top + 55.0)), Some(3));
         assert_eq!(layout.entry_at(Point::new(50.0, 31.0)), None, "padding");
     }
 
@@ -1485,8 +1647,9 @@ mod tests {
         send(key(KeyCode::Down), &mut menu);
         assert_eq!(menu.highlighted(), Some(3), "Save is disabled");
         assert_eq!(
-            send(key(KeyCode::Char('q')), &mut menu),
-            MenuResponse::Ignored
+            send(key(KeyCode::Char('z')), &mut menu),
+            MenuResponse::Ignored,
+            "a letter no item starts with is the app's"
         );
         assert_eq!(
             send(key(KeyCode::Enter), &mut menu),
@@ -1961,7 +2124,16 @@ mod tests {
                 side: PopupSide::Below,
             };
             let measure = |text: &str| text::width(text) as f32 * METRICS.width;
-            MenuLayout::new(entries, anchor, WINDOW, METRICS, &Shape::GRID, 1.0, measure)
+            MenuLayout::new(
+                entries,
+                anchor,
+                WINDOW,
+                METRICS,
+                METRICS.height,
+                &Shape::GRID,
+                1.0,
+                measure,
+            )
         };
         let long = "a label of twenty cells"
             .chars()
