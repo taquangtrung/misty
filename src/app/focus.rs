@@ -32,6 +32,12 @@
 //!   it. [`FocusTree::close_trap`] (or simply no longer drawing the
 //!   trapped widget) gives the focus back to the widget that had it
 //!   before.
+//! - **Popovers** ([`FocusTree::open_popover`]) hold the focus as a trap
+//!   does, for a layer the user puts away by clicking elsewhere (a
+//!   floating panel, a peek): a press outside closes it, gives the focus
+//!   back, and goes on to what it landed on, focusing that, and keys it
+//!   leaves come back for the app's keymap rather than going nowhere.
+//!   [`FocusTree::take_dismissed`] says which a press closed.
 //! - **Each widget's focus** follows the tree through one call a frame,
 //!   before the widget is drawn: [`FocusTree::sync`] tells a widget
 //!   whether it has the keyboard, [`FocusTree::sync_within`] tells a
@@ -79,6 +85,8 @@ pub struct FocusTree {
     /// The widget that took the pointer press still held, which keeps
     /// the pointer until the release.
     captured: Option<FocusId>,
+    /// The popovers a press outside closed since the app last asked.
+    dismissed: Vec<FocusId>,
     /// The widget with the keyboard, if any.
     focused: Option<FocusId>,
     /// The widgets the last pointer move reached, to tell when it leaves
@@ -146,6 +154,9 @@ struct FocusNode {
 struct Trap {
     /// The widget the focus is kept inside.
     id: FocusId,
+    /// Whether it is a popover: closed by a press outside it, and leaving
+    /// the keys it does not take to the app.
+    popover: bool,
     /// The widget focused when the trap opened, focused again when it
     /// closes.
     restore: Option<FocusId>,
@@ -433,8 +444,29 @@ impl FocusTree {
     /// ring hides, since a dialog or popup marks its own focus, until Tab
     /// moves the focus inside it.
     pub fn open_trap(&mut self, id: FocusId) {
+        self.open(id, false);
+    }
+
+    /// Keeps the focus inside the widget `id` as [`FocusTree::open_trap`]
+    /// does, for a layer the user puts away by clicking elsewhere: a press
+    /// outside it closes it, gives the focus back, and goes on to the
+    /// widget under it, which it focuses; a key nothing inside it takes
+    /// comes back [`Route::Unhandled`] for the app's keymap.
+    pub fn open_popover(&mut self, id: FocusId) {
+        self.open(id, true);
+    }
+
+    /// The popovers a press outside closed since the last call, oldest
+    /// first, for the app to stop drawing them.
+    pub fn take_dismissed(&mut self) -> Vec<FocusId> {
+        std::mem::take(&mut self.dismissed)
+    }
+
+    /// Opens a trap on `id`, a popover when `popover` is set.
+    fn open(&mut self, id: FocusId, popover: bool) {
         self.traps.push(Trap {
             id,
+            popover,
             restore: self.focused,
             restore_ring: self.ring_visible,
         });
@@ -564,9 +596,9 @@ impl FocusTree {
             self.move_focus(delta);
             return Route::Moved;
         }
-        match root {
-            Some(_) => Route::Trapped,
-            None => Route::Unhandled,
+        match self.traps.last() {
+            Some(trap) if !trap.popover => Route::Trapped,
+            Some(_) | None => Route::Unhandled,
         }
     }
 
@@ -620,6 +652,9 @@ impl FocusTree {
         let Some(point) = input.position() else {
             return Route::Unhandled;
         };
+        if matches!(input, Input::PointerButton(button) if button.pressed) {
+            self.dismiss_popovers_outside(point);
+        }
         if let Some(press) = input.press(PointerButton::Left) {
             self.press(press.position);
         }
@@ -745,6 +780,22 @@ impl FocusTree {
     /// The widget the innermost open trap keeps the focus in.
     fn trap_root(&self) -> Option<FocusId> {
         self.traps.last().map(|trap| trap.id)
+    }
+
+    /// Closes the popovers open innermost that `point` is outside of, up
+    /// to the first trap that holds it or is no popover.
+    fn dismiss_popovers_outside(&mut self, point: Point) {
+        while let Some(trap) = self.traps.last().copied() {
+            let inside = self
+                .node(trap.id)
+                .and_then(|node| self.visible_rect(node))
+                .is_some_and(|rect| rect.contains(point));
+            if !trap.popover || inside {
+                break;
+            }
+            self.close_trap(trap.id);
+            self.dismissed.push(trap.id);
+        }
     }
 
     /// The node registered as `id` in the last frame.
@@ -909,6 +960,8 @@ mod tests {
     const DIALOG: FocusId = FocusId::new("dialog");
     const OK: FocusId = FocusId::new("ok");
     const CANCEL: FocusId = FocusId::new("cancel");
+    const POPOVER: FocusId = FocusId::new("popover");
+    const FIELD: FocusId = FocusId::new("field");
 
     /// A rectangle 10 pixels tall in row `row` of a window 100 wide.
     fn row(row: f32) -> Rect {
@@ -1112,6 +1165,92 @@ mod tests {
         tree.close_trap(DIALOG);
         assert_eq!(tree.focused(), Some(EDITOR), "back where it was");
         assert_eq!(tree.ring_rect(), Some(row(2.0)), "with its ring");
+    }
+
+    /// Registers the frame of [`frame`] with a popover holding one field
+    /// over the list's right half.
+    fn frame_with_popover(tree: &mut FocusTree, dialog: bool) {
+        tree.begin_frame();
+        tree.register(TABS, row(0.0));
+        tree.enter(PANEL, Rect::new(0.0, 10.0, 100.0, 40.0));
+        tree.register(LIST, row(1.0));
+        tree.register(EDITOR, row(2.0));
+        tree.leave();
+        if dialog {
+            tree.enter(DIALOG, Rect::new(20.0, 20.0, 60.0, 20.0));
+            tree.register(CANCEL, Rect::new(20.0, 30.0, 30.0, 10.0));
+            tree.register(OK, Rect::new(50.0, 30.0, 30.0, 10.0));
+            tree.leave();
+        }
+        tree.enter(POPOVER, Rect::new(50.0, 10.0, 50.0, 10.0));
+        tree.register(FIELD, Rect::new(50.0, 10.0, 50.0, 10.0));
+        tree.leave();
+        tree.end_frame();
+    }
+
+    #[test]
+    fn test_a_press_outside_a_popover_closes_it_and_reaches_what_it_lands_on() {
+        let mut tree = FocusTree::new();
+        frame(&mut tree, false);
+        tree.focus(EDITOR);
+        tree.open_popover(POPOVER);
+        frame_with_popover(&mut tree, false);
+        assert_eq!(tree.focused(), Some(FIELD), "the popover's first stop");
+        let (route, _) = offer(&mut tree, &left(true, 60.0, 15.0), &[FIELD]);
+        assert_eq!(
+            route,
+            Route::Delivered(FIELD),
+            "a press inside stays inside"
+        );
+        assert!(tree.take_dismissed().is_empty());
+        offer(&mut tree, &left(false, 60.0, 15.0), &[FIELD]);
+        let (route, _) = offer(&mut tree, &left(true, 5.0, 5.0), &[TABS]);
+        assert_eq!(route, Route::Delivered(TABS), "the press goes on");
+        assert_eq!(tree.take_dismissed(), [POPOVER]);
+        assert!(tree.take_dismissed().is_empty(), "told once");
+        assert!(!tree.is_trapped());
+        assert_eq!(tree.focused(), Some(TABS), "what it landed on");
+    }
+
+    #[test]
+    fn test_a_key_a_popover_leaves_comes_back_for_the_app_and_its_close_restores_focus() {
+        let mut tree = FocusTree::new();
+        frame(&mut tree, false);
+        tree.focus(EDITOR);
+        tree.open_popover(POPOVER);
+        frame_with_popover(&mut tree, false);
+        let mut offered = Vec::new();
+        let route = tree.dispatch(&key("C-t"), |id, _| {
+            offered.push(id);
+            false
+        });
+        assert_eq!(route, Route::Unhandled, "the app's keymap may take it");
+        assert_eq!(offered, [FIELD, POPOVER], "never past the popover");
+        frame(&mut tree, false);
+        assert_eq!(
+            tree.focused(),
+            Some(EDITOR),
+            "no longer drawn: back where it was"
+        );
+        assert!(
+            tree.take_dismissed().is_empty(),
+            "the app put it away itself"
+        );
+    }
+
+    #[test]
+    fn test_a_press_outside_a_popover_in_a_dialog_closes_only_the_popover() {
+        let mut tree = FocusTree::new();
+        frame(&mut tree, false);
+        tree.open_trap(DIALOG);
+        frame(&mut tree, true);
+        tree.open_popover(POPOVER);
+        frame_with_popover(&mut tree, true);
+        let (route, _) = offer(&mut tree, &left(true, 55.0, 35.0), &[OK]);
+        assert_eq!(route, Route::Delivered(OK));
+        assert_eq!(tree.take_dismissed(), [POPOVER]);
+        assert!(tree.is_trapped(), "the dialog stays");
+        assert_eq!(tree.focused(), Some(OK));
     }
 
     #[test]
