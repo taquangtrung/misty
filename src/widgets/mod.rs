@@ -52,6 +52,7 @@ pub(crate) mod radio;
 pub(crate) mod rich_text;
 pub(crate) mod row_content;
 pub(crate) mod scroll_view;
+pub(crate) mod scrollbar;
 pub(crate) mod select;
 pub(crate) mod slider;
 pub(crate) mod split_view;
@@ -158,6 +159,7 @@ pub use rich_text::{
 };
 pub use row_content::{Badge, RowContent, RowIcon};
 pub use scroll_view::{ScrollView, ScrollViewResponse};
+pub use scrollbar::Scrollbar;
 pub use select::{Select, SelectProps, SelectResponse};
 pub use slider::{NumberProps, Slider, SliderResponse};
 pub use stepper::{Stepper, StepperResponse};

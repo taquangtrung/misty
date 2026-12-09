@@ -33,15 +33,14 @@ use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::clock;
-use super::super::base::color::Rgb;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods, vim_arrow};
-use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::scroll::SmoothScroll;
 use super::super::base::scrollbar::{ScrollbarFade, ScrollbarShow};
 use super::super::base::theme::Theme;
 use super::super::input::event::{Input, PointerButton, WheelDelta, WheelInput};
 use super::super::render::icon::logical;
+use super::scrollbar::{Scrollbar, draw_bar, min_thumb, thumb_span};
 
 // ========================================================================
 // Constants
@@ -49,17 +48,7 @@ use super::super::render::icon::logical;
 
 /// How wide a scrollbar's track is, the strip taken from the viewport, in
 /// logical pixels.
-pub(crate) const TRACK_WIDTH: f32 = 10.0;
-
-/// How wide a resting thumb is, in logical pixels.
-const THUMB_WIDTH: f32 = 4.0;
-
-/// How wide the thumb under the pointer or being dragged is, in logical
-/// pixels.
-const THUMB_WIDTH_HOVER: f32 = 8.0;
-
-/// The shortest a thumb gets, however long the content, in logical pixels.
-const MIN_THUMB: f32 = 24.0;
+pub(crate) const TRACK_WIDTH: f32 = Scrollbar::TRACK_WIDTH;
 
 /// The lines one notch of a mouse wheel scrolls.
 const WHEEL_LINES: f32 = 3.0;
@@ -536,7 +525,7 @@ impl ScrollView {
         let track = axis.track(&layout)?;
         let (track_start, track_length) = axis.span(track);
         let (_, view) = axis.span(layout.viewport);
-        let min = logical(MIN_THUMB, layout.scale_factor);
+        let min = min_thumb(layout.scale_factor);
         let (start, length) = thumb_span(
             track_length,
             view,
@@ -627,25 +616,8 @@ impl ScrollView {
             (true, ScrollbarShow::Auto) => 1.0,
             _ => self.fade.opacity(self.show, now),
         };
-        if opacity <= 0.0 {
-            return;
-        }
-        let faded = |color: Rgb| color.mix(theme.background, 1.0 - opacity);
-        let scale_factor = layout.scale_factor;
-        // The track lights as any quiet part under the pointer, fading
-        // with the bar.
-        let state = Interaction {
-            hover: f32::from(u8::from(lit)) * opacity,
-            ..Interaction::default()
-        };
-        frame.draw_look(track, &theme.look(LookRole::Quiet, state, scale_factor));
-        let (width, color) = match lit {
-            true => (THUMB_WIDTH_HOVER, faded(theme.scrollbar_hover)),
-            false => (THUMB_WIDTH, faded(theme.scrollbar)),
-        };
-        let width = logical(width, scale_factor);
-        let shown = axis.across(thumb, width);
-        frame.draw_box(shown, &theme.shape.highlight(color, scale_factor));
+        let horizontal = axis == Axis::Horizontal;
+        draw_bar(frame, track, thumb, horizontal, lit, opacity, theme);
     }
 }
 
@@ -758,14 +730,6 @@ impl Axis {
         }
     }
 
-    /// `rect` narrowed across this axis to `width`, against its far edge.
-    fn across(self, rect: Rect, width: f32) -> Rect {
-        match self {
-            Self::Horizontal => Rect::new(rect.x, rect.y + rect.height - width, rect.width, width),
-            Self::Vertical => Rect::new(rect.x + rect.width - width, rect.y, width, rect.height),
-        }
-    }
-
     /// The track of this axis's scrollbar in `layout`, if it has one.
     fn track(self, layout: &ScrollLayout) -> Option<Rect> {
         match self {
@@ -816,20 +780,6 @@ fn lay_out(
         vertical: vertical.then(|| Rect::new(right - track, area.y, track, height)),
         viewport,
     }
-}
-
-/// Where a thumb starts along a track `track` long, and how long it is,
-/// for a viewport `view` long onto content `content` long scrolled to
-/// `offset`: as long as the share of the content in sight, but at least
-/// `min` (and no longer than the track).
-fn thumb_span(track: f32, view: f32, content: f32, offset: f32, min: f32) -> (f32, f32) {
-    if content <= 0.0 {
-        return (0.0, track);
-    }
-    let length = (track * view / content).max(min).min(track);
-    let max = (content - view).max(0.0);
-    let share = if max > 0.0 { offset / max } else { 0.0 };
-    ((track - length) * share.clamp(0.0, 1.0), length)
 }
 
 // ========================================================================
