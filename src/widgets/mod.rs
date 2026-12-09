@@ -159,7 +159,7 @@ pub use rich_text::{
 };
 pub use row_content::{Badge, RowContent, RowIcon};
 pub use scroll_view::{ScrollView, ScrollViewResponse};
-pub use scrollbar::Scrollbar;
+pub use scrollbar::{ScrollMetrics, Scrollbar, ScrollbarResponse};
 pub use select::{Select, SelectProps, SelectResponse};
 pub use slider::{NumberProps, Slider, SliderResponse};
 pub use stepper::{Stepper, StepperResponse};

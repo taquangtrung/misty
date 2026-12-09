@@ -11,10 +11,9 @@
 //! PageDown (Shift+Space and Space) a viewport less a line, Home and End
 //! (`g g` and `G`, as in lists) to the top and the bottom. The wheel over the view
 //! scrolls three lines a notch, a touchpad by its pixels, and with Shift
-//! held the vertical wheel scrolls sideways. A press on a scrollbar's
-//! thumb drags it; a press on its track beside the thumb pages toward the
-//! pointer. The thumb under the pointer widens in the theme's `scrollbar_hover`. Keys and
-//! wheel notches glide there (see [`SmoothScroll`]); call its
+//! held the vertical wheel scrolls sideways. Each scrollbar is a
+//! [`Scrollbar`], which says how it looks and how the pointer drags it.
+//! Keys and wheel notches glide there (see [`SmoothScroll`]); call its
 //! [`Widget::about_to_wait`](crate::Widget::about_to_wait) so each glide
 //! gets its frames. While motion is reduced ([`EventCx::reduced_motion`])
 //! scrolls jump instead.
@@ -36,11 +35,11 @@ use super::super::base::clock;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods, vim_arrow};
 use super::super::base::scroll::SmoothScroll;
-use super::super::base::scrollbar::{ScrollbarFade, ScrollbarShow};
+use super::super::base::scrollbar::ScrollbarShow;
 use super::super::base::theme::Theme;
-use super::super::input::event::{Input, PointerButton, WheelDelta, WheelInput};
+use super::super::input::event::{Input, WheelDelta, WheelInput};
 use super::super::render::icon::logical;
-use super::scrollbar::{Scrollbar, draw_bar, min_thumb, thumb_span};
+use super::scrollbar::{ScrollMetrics, Scrollbar, ScrollbarResponse};
 
 // ========================================================================
 // Constants
@@ -63,24 +62,21 @@ const GO_PREFIX: char = 'g';
 /// A scrolled viewport onto content the app draws, with scrollbars.
 #[derive(Clone, Debug, Default)]
 pub struct ScrollView {
+    /// The scrollbar along the bottom.
+    bar_x: Scrollbar,
+    /// The scrollbar down the right.
+    bar_y: Scrollbar,
     /// Whether the scrollbars are left out, the viewport taking the whole
     /// view.
     bars_hidden: bool,
     /// The content's size, in physical pixels.
     content: Point,
-    /// The thumb being dragged, if any.
-    drag: Option<ThumbDrag>,
     /// The offset the last frame was drawn at.
     drawn: Point,
-    /// When the scrollbars show while the theme says
-    /// [`ScrollbarShow::Auto`].
-    fade: ScrollbarFade,
     /// Whether the view has the keyboard.
     focused: bool,
     /// Whether `g` was pressed, so a second `g` goes to the top.
     go_pending: bool,
-    /// The scrollbar under the pointer, if any.
-    hover: Option<Axis>,
     /// Where the parts were drawn last, for the pointer.
     layout: Option<ScrollLayout>,
     /// How far past the view's right edge its vertical scrollbar may run,
@@ -125,15 +121,6 @@ struct ScrollLayout {
     viewport: Rect,
 }
 
-/// A thumb being dragged.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct ThumbDrag {
-    /// Which scrollbar's thumb.
-    axis: Axis,
-    /// How far along the thumb the pointer took hold of it.
-    grab: f32,
-}
-
 /// The direction a scrollbar scrolls.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Axis {
@@ -154,7 +141,10 @@ impl ScrollView {
 
     /// A view of no content yet, scrolled to the top left.
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            bar_x: Scrollbar::horizontal(),
+            ..Self::default()
+        }
     }
 
     /// Sets how big the content is, in physical pixels. The offset is
@@ -178,13 +168,9 @@ impl ScrollView {
     /// Puts the view at `offset` at once, held inside the content when
     /// the view is next drawn.
     pub fn scroll_to(&mut self, offset: Point) {
-        let before = Point::new(self.scroll_x.target(), self.scroll_y.target());
         self.scroll_x.jump_to(offset.x.max(0.0));
         self.scroll_y.jump_to(offset.y.max(0.0));
         self.drawn = Point::new(self.scroll_x.target(), self.scroll_y.target());
-        if self.drawn != before {
-            self.fade.wake(clock::now());
-        }
     }
 
     /// Scrolls the least that shows `rect` of the content (a focused child,
@@ -248,8 +234,8 @@ impl ScrollView {
     /// again.
     pub(crate) fn set_bars_hidden(&mut self, hidden: bool) {
         self.bars_hidden = hidden;
-        self.drag = None;
-        self.hover = None;
+        self.bar_x.clear();
+        self.bar_y.clear();
     }
 
     /// Scrolls down by `delta` pixels (up for negative), gliding there,
@@ -371,111 +357,32 @@ impl ScrollView {
         scroll_response(moved_x || moved_y)
     }
 
-    /// Reacts to pointer `input`: drags and pages with the scrollbars,
-    /// lighting the one under the pointer.
+    /// Reacts to pointer `input`: offers it to the scrollbars, which drag
+    /// the view, and scrolls by the wheel.
     fn handle_pointer(&mut self, input: &Input, cx: &mut EventCx<'_>) -> ScrollViewResponse {
-        match input {
-            Input::PointerButton(button) if button.button == PointerButton::Left => {
-                match button.pressed {
-                    true => self.press(button.position),
-                    false => match self.drag.take() {
-                        Some(_) => {
-                            self.hover = self.bar_at(button.position);
-                            ScrollViewResponse::Handled
-                        }
-                        None => ScrollViewResponse::Ignored,
-                    },
+        if let Input::Wheel(wheel) = input {
+            return self.handle_wheel(wheel);
+        }
+        let now = clock::now();
+        let mut response = ScrollViewResponse::Ignored;
+        for axis in [Axis::Vertical, Axis::Horizontal] {
+            match self.bar_mut(axis).handle(input, now) {
+                ScrollbarResponse::ScrollTo(target) => {
+                    let moved = self.move_to(axis, target, false, now);
+                    if moved {
+                        self.drawn = Point::new(self.scroll_x.target(), self.scroll_y.target());
+                    }
+                    response = match moved {
+                        true => ScrollViewResponse::Scrolled,
+                        false => ScrollViewResponse::Handled,
+                    };
                 }
+                ScrollbarResponse::Took => response = ScrollViewResponse::Handled,
+                ScrollbarResponse::Changed => cx.request_redraw(),
+                _ => {}
             }
-            Input::PointerMoved(position) => match self.drag {
-                Some(drag) => self.drag_to(drag, *position),
-                None => {
-                    self.set_hover(self.bar_at(*position), cx);
-                    ScrollViewResponse::Ignored
-                }
-            },
-            Input::PointerLeft => {
-                self.set_hover(None, cx);
-                ScrollViewResponse::Ignored
-            }
-            Input::FocusLost => {
-                self.drag = None;
-                ScrollViewResponse::Ignored
-            }
-            Input::Wheel(wheel) => self.handle_wheel(wheel),
-            Input::KeyReleased(_)
-            | Input::AppearanceChanged(_)
-            | Input::CloseRequested
-            | Input::FileDropped(_)
-            | Input::FileHovered(_)
-            | Input::FileHoverCancelled
-            | Input::FocusGained
-            | Input::Ime(_)
-            | Input::Key(_)
-            | Input::PointerButton(_) => ScrollViewResponse::Ignored,
         }
-    }
-
-    /// Reacts to a left press at `point`: takes hold of the thumb under it,
-    /// or pages toward it on a track.
-    fn press(&mut self, point: Point) -> ScrollViewResponse {
-        let Some(axis) = self.bar_at(point) else {
-            return ScrollViewResponse::Ignored;
-        };
-        let Some(thumb) = self.thumb(axis) else {
-            return ScrollViewResponse::Ignored;
-        };
-        let (start, length) = axis.span(thumb);
-        let along = axis.pick(point);
-        if (start..start + length).contains(&along) {
-            self.drag = Some(ThumbDrag {
-                axis,
-                grab: along - start,
-            });
-            return ScrollViewResponse::Handled;
-        }
-        let Some(layout) = self.layout else {
-            return ScrollViewResponse::Ignored;
-        };
-        let (_, view) = axis.span(layout.viewport);
-        let direction = if along < start { -1.0 } else { 1.0 };
-        let target = self.motion(axis).target() + direction * view;
-        let moved = self.move_to(axis, target, true, clock::now());
-        match moved {
-            true => ScrollViewResponse::Scrolled,
-            false => ScrollViewResponse::Handled,
-        }
-    }
-
-    /// Moves the dragged thumb so the pointer at `point` holds it where it
-    /// took hold, scrolling the content with it at once.
-    fn drag_to(&mut self, drag: ThumbDrag, point: Point) -> ScrollViewResponse {
-        let (Some(layout), Some(thumb)) = (self.layout, self.thumb(drag.axis)) else {
-            return ScrollViewResponse::Ignored;
-        };
-        let Some(track) = drag.axis.track(&layout) else {
-            return ScrollViewResponse::Ignored;
-        };
-        let (track_start, track_length) = drag.axis.span(track);
-        let (_, length) = drag.axis.span(thumb);
-        let room = (track_length - length).max(1.0);
-        let share = (drag.axis.pick(point) - drag.grab - track_start) / room;
-        let max = drag.axis.pick(self.max_offset(&layout));
-        let moved = self.move_to(drag.axis, share * max, false, clock::now());
-        if moved {
-            self.drawn = Point::new(self.scroll_x.target(), self.scroll_y.target());
-        }
-        scroll_response(moved)
-    }
-
-    /// Lights the scrollbar `hover`, asking for a redraw when that changes.
-    fn set_hover(&mut self, hover: Option<Axis>, cx: &mut EventCx<'_>) {
-        if self.hover != hover {
-            self.hover = hover;
-            // Over a bar it shows; left, it holds a moment before fading.
-            self.fade.wake(clock::now());
-            cx.request_redraw();
-        }
+        response
     }
 
     // ------------------------------------------------------------------
@@ -497,7 +404,6 @@ impl ScrollView {
             true => motion.scroll_to(target, now),
             false => motion.jump_to(target),
         }
-        self.fade.wake(now);
         true
     }
 
@@ -509,31 +415,12 @@ impl ScrollView {
         )
     }
 
-    /// The scrollbar whose track holds `point`, as last drawn.
-    fn bar_at(&self, point: Point) -> Option<Axis> {
-        let layout = self.layout?;
-        [Axis::Vertical, Axis::Horizontal].into_iter().find(|axis| {
-            axis.track(&layout)
-                .is_some_and(|track| track.contains(point))
-        })
-    }
-
-    /// Where the thumb of the scrollbar along `axis` lies, at its full
-    /// track width, as last drawn.
-    fn thumb(&self, axis: Axis) -> Option<Rect> {
-        let layout = self.layout?;
-        let track = axis.track(&layout)?;
-        let (track_start, track_length) = axis.span(track);
-        let (_, view) = axis.span(layout.viewport);
-        let min = min_thumb(layout.scale_factor);
-        let (start, length) = thumb_span(
-            track_length,
-            view,
-            axis.pick(self.content),
-            axis.pick(self.drawn),
-            min,
-        );
-        Some(axis.with_span(track, track_start + start, length))
+    /// The scrollbar along `axis`, to change.
+    fn bar_mut(&mut self, axis: Axis) -> &mut Scrollbar {
+        match axis {
+            Axis::Horizontal => &mut self.bar_x,
+            Axis::Vertical => &mut self.bar_y,
+        }
     }
 
     /// The easing of the offset along `axis`.
@@ -592,32 +479,21 @@ impl ScrollView {
             self.scroll_y.position(now).round(),
         );
         self.show = theme.scrollbar_show;
-        if !self.bars_hidden {
-            for axis in [Axis::Vertical, Axis::Horizontal] {
-                self.draw_bar(frame, axis, theme, now);
+        for axis in [Axis::Vertical, Axis::Horizontal] {
+            let metrics = ScrollMetrics::new(
+                axis.pick(self.content),
+                axis.span(layout.viewport).1,
+                axis.pick(self.drawn),
+            );
+            let track = axis.track(&layout).filter(|_| !self.bars_hidden);
+            let bar = self.bar_mut(axis);
+            match track {
+                Some(track) => bar.set(track, metrics, scale_factor, now),
+                None => bar.clear(),
             }
+            bar.draw(frame, theme, now);
         }
         layout.viewport
-    }
-
-    /// Draws the scrollbar along `axis`, if the content overflows that way:
-    /// its thumb, a little wider and its track lit while lit; faded toward
-    /// the background as the theme's [`ScrollbarShow`] says, in full while
-    /// lit unless it is never shown.
-    fn draw_bar(&self, frame: &mut Frame, axis: Axis, theme: &Theme, now: Instant) {
-        let (Some(layout), Some(thumb)) = (self.layout, self.thumb(axis)) else {
-            return;
-        };
-        let Some(track) = axis.track(&layout) else {
-            return;
-        };
-        let lit = self.hover == Some(axis) || self.drag.is_some_and(|drag| drag.axis == axis);
-        let opacity = match (lit, self.show) {
-            (true, ScrollbarShow::Auto) => 1.0,
-            _ => self.fade.opacity(self.show, now),
-        };
-        let horizontal = axis == Axis::Horizontal;
-        draw_bar(frame, track, thumb, horizontal, lit, opacity, theme);
     }
 }
 
@@ -681,7 +557,10 @@ impl Widget for ScrollView {
             self.scroll_y.target().round(),
         );
         let now = clock::now();
-        let fade = self.fade.next_frame(self.show, now);
+        let fade = [self.bar_x, self.bar_y]
+            .iter()
+            .filter_map(|bar| bar.next_frame(self.show, now))
+            .min();
         let glide = (self.drawn != target).then(|| {
             [self.scroll_x, self.scroll_y]
                 .iter()
@@ -719,14 +598,6 @@ impl Axis {
         match self {
             Self::Horizontal => (rect.x, rect.width),
             Self::Vertical => (rect.y, rect.height),
-        }
-    }
-
-    /// `rect` cut along this axis to start at `start` and be `length` long.
-    fn with_span(self, rect: Rect, start: f32, length: f32) -> Rect {
-        match self {
-            Self::Horizontal => Rect::new(start, rect.y, length, rect.height),
-            Self::Vertical => Rect::new(rect.x, start, rect.width, length),
         }
     }
 
@@ -794,7 +665,7 @@ mod tests {
     use crate::app::offscreen;
     use crate::base::color::Rgba;
     use crate::base::key::parse_key;
-    use crate::input::event::ButtonInput;
+    use crate::input::event::{ButtonInput, PointerButton};
     use crate::testing::{TestWindow, ui_text};
 
     const AREA: Rect = Rect::new(0.0, 0.0, 200.0, 100.0);
@@ -847,14 +718,6 @@ mod tests {
         let short = lay_out(AREA, Point::new(150.0, 1000.0), 10.0, 5.0, 16.0, 1.0);
         assert_eq!(short.viewport.width, 195.0);
         assert_eq!(short.vertical, Some(Rect::new(195.0, 0.0, 10.0, 100.0)));
-    }
-
-    #[test]
-    fn test_the_thumb_shows_the_share_in_sight_but_never_shrinks_past_its_minimum() {
-        assert_eq!(thumb_span(100.0, 100.0, 400.0, 0.0, 10.0), (0.0, 25.0));
-        assert_eq!(thumb_span(100.0, 100.0, 400.0, 300.0, 10.0), (75.0, 25.0));
-        assert_eq!(thumb_span(100.0, 100.0, 400.0, 150.0, 10.0), (37.5, 25.0));
-        assert_eq!(thumb_span(100.0, 10.0, 100_000.0, 0.0, 20.0).1, 20.0);
     }
 
     #[test]
@@ -936,14 +799,14 @@ mod tests {
     }
 
     #[test]
-    fn test_dragging_the_thumb_scrolls_in_proportion_and_a_track_press_pages() {
+    fn test_dragging_the_thumb_scrolls_in_proportion_and_a_track_press_jumps_there() {
         let mut window = still(400, 300);
         let mut view = view(&window);
         let track = view
             .layout
             .and_then(|layout| layout.vertical)
             .expect("a bar");
-        let thumb = view.thumb(Axis::Vertical).expect("a thumb");
+        let thumb = view.bar_y.thumb().expect("a thumb");
         let x = track.x + track.width / 2.0;
         let grab = Point::new(x, thumb.y + 2.0);
         let press = ButtonInput::press(PointerButton::Left, grab);
@@ -968,10 +831,7 @@ mod tests {
             ScrollViewResponse::Scrolled
         );
         draw(&mut view, &window);
-        assert_eq!(
-            view.offset().y,
-            450.0 + view.layout.expect("drawn").viewport.height
-        );
+        assert_eq!(view.offset().y, 900.0, "the thumb's middle at the bottom");
     }
 
     #[test]
@@ -1052,14 +912,14 @@ mod tests {
         let Some(rest) = render(&mut view, clock::now()) else {
             return;
         };
-        let thumb = view.thumb(Axis::Vertical).expect("a thumb");
+        let thumb = view.bar_y.thumb().expect("a thumb");
         // The thumb's last column, two in from the track's edge.
         let at = (thumb.x + thumb.width - 3.0, thumb.y + 4.0);
         rest.assert_pixel(at.0, at.1, theme.background, "hidden before any scroll");
         view.scroll_to(Point::new(0.0, 40.0));
         let scrolled = clock::now();
         let shown = render(&mut view, scrolled).expect("rendered");
-        let thumb = view.thumb(Axis::Vertical).expect("a thumb");
+        let thumb = view.bar_y.thumb().expect("a thumb");
         // The thumb's last column, two in from the track's edge.
         let at = (thumb.x + thumb.width - 3.0, thumb.y + 4.0);
         shown.assert_pixel(at.0, at.1, theme.scrollbar, "shown after a scroll");
@@ -1079,7 +939,7 @@ mod tests {
         }) else {
             return;
         };
-        let thumb = view.thumb(Axis::Vertical).expect("a thumb");
+        let thumb = view.bar_y.thumb().expect("a thumb");
         // The thumb's last column, two in from the track's edge.
         let right = thumb.x + thumb.width - 3.0;
         snapshot.assert_pixel(right, thumb.y + 4.0, theme.scrollbar, "resting thumb");
