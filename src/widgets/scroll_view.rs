@@ -1053,13 +1053,15 @@ mod tests {
             return;
         };
         let thumb = view.thumb(Axis::Vertical).expect("a thumb");
-        let at = (thumb.x + thumb.width - 1.0, thumb.y + 4.0);
+        // The thumb's last column, two in from the track's edge.
+        let at = (thumb.x + thumb.width - 3.0, thumb.y + 4.0);
         rest.assert_pixel(at.0, at.1, theme.background, "hidden before any scroll");
         view.scroll_to(Point::new(0.0, 40.0));
         let scrolled = clock::now();
         let shown = render(&mut view, scrolled).expect("rendered");
         let thumb = view.thumb(Axis::Vertical).expect("a thumb");
-        let at = (thumb.x + thumb.width - 1.0, thumb.y + 4.0);
+        // The thumb's last column, two in from the track's edge.
+        let at = (thumb.x + thumb.width - 3.0, thumb.y + 4.0);
         shown.assert_pixel(at.0, at.1, theme.scrollbar, "shown after a scroll");
         let later =
             render(&mut view, scrolled + std::time::Duration::from_secs(3)).expect("rendered");
@@ -1078,8 +1080,15 @@ mod tests {
             return;
         };
         let thumb = view.thumb(Axis::Vertical).expect("a thumb");
-        let right = thumb.x + thumb.width - 1.0;
+        // The thumb's last column, two in from the track's edge.
+        let right = thumb.x + thumb.width - 3.0;
         snapshot.assert_pixel(right, thumb.y + 4.0, theme.scrollbar, "resting thumb");
+        snapshot.assert_pixel(
+            thumb.x + thumb.width - 1.0,
+            thumb.y + 4.0,
+            theme.background,
+            "clear of the edge",
+        );
         snapshot.assert_pixel(
             thumb.x,
             thumb.y + 4.0,
@@ -1107,6 +1116,7 @@ mod tests {
                 1.0,
             )
             .over(theme.background);
-        lit.assert_pixel(thumb.x, thumb.y + 4.0, track, "lit track");
+        let edge = thumb.x + thumb.width - 1.0;
+        lit.assert_pixel(edge, thumb.y + 4.0, track, "lit track, in the inset");
     }
 }
