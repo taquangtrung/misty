@@ -566,6 +566,19 @@ mod tests {
     }
 
     #[test]
+    fn test_a_keyword_finds_its_row_and_lights_no_drawn_field() {
+        let row = row("Edit: Swap Words").with_keywords(["transpose"]);
+        let on = MatchOn::LABEL | MatchOn::KEYWORDS;
+        let (_, lit) = Query::parse("transp").score_row(&row, on).expect("matched");
+        assert!(lit.label.is_empty(), "nothing drawn is lit");
+        assert!(
+            Query::parse("transp")
+                .score_row(&row, MatchOn::LABEL)
+                .is_none()
+        );
+    }
+
+    #[test]
     fn test_a_whole_label_scores_highest_and_lights_all() {
         let (points, lit) = score("Split Vertical", "split vertical").unwrap();
         assert_eq!(level(points), LEVEL_WHOLE);

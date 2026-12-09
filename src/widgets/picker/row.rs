@@ -34,6 +34,10 @@ pub struct Row {
     pub icon: Option<String>,
     /// What names the row to its source, which holds the data behind it.
     pub key: RowKey,
+    /// More words a query finds the row by, never drawn: another name for
+    /// a command (`transpose` for Swap Words), one word apart from the next
+    /// by a space. Empty for none.
+    pub keywords: String,
     /// What the row is, drawn first.
     pub label: String,
     /// Optional section heading grouping this row with neighboring rows of
@@ -57,6 +61,8 @@ pub enum Field {
     Detail,
     /// The text at the line's right: a key chord.
     Hint,
+    /// The words a query finds the row by, never drawn.
+    Keywords,
     /// The row's name, drawn first.
     Label,
 }
@@ -78,6 +84,8 @@ pub struct Highlights {
     pub detail: Vec<usize>,
     /// In the hint.
     pub hint: Vec<usize>,
+    /// In the keywords, which are never drawn.
+    pub keywords: Vec<usize>,
     /// In the label.
     pub label: Vec<usize>,
 }
@@ -97,6 +105,7 @@ impl Row {
             hint: String::new(),
             icon: None,
             key,
+            keywords: String::new(),
             label: label.into(),
             section: None,
         }
@@ -140,6 +149,18 @@ impl Row {
         }
     }
 
+    /// The same row, found by `keywords` too, which are never drawn.
+    pub fn with_keywords(self, keywords: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
+        let keywords: Vec<String> = keywords
+            .into_iter()
+            .map(|word| word.as_ref().to_string())
+            .collect();
+        Self {
+            keywords: keywords.join(" "),
+            ..self
+        }
+    }
+
     /// The same row, with the icon named `icon` before its label.
     pub fn with_icon(self, icon: impl Into<String>) -> Self {
         Self {
@@ -171,6 +192,7 @@ impl Row {
             Field::Description => &self.description,
             Field::Detail => &self.detail,
             Field::Hint => &self.hint,
+            Field::Keywords => &self.keywords,
             Field::Label => &self.label,
         }
     }
@@ -190,6 +212,9 @@ impl MatchOn {
     pub const HINT: Self = Self(1 << 3);
     /// A row's columns, each after its label.
     pub const COLUMNS: Self = Self(1 << 4);
+    /// A row's keywords, never drawn: what a command palette finds a
+    /// command by besides its title.
+    pub const KEYWORDS: Self = Self(1 << 5);
     /// A row's label, its main text.
     pub const LABEL: Self = Self(1);
 
@@ -208,6 +233,7 @@ impl MatchOn {
             (Self::DESCRIPTION, Field::Description),
             (Self::HINT, Field::Hint),
             (Self::DETAIL, Field::Detail),
+            (Self::KEYWORDS, Field::Keywords),
         ] {
             if named(flag) {
                 fields.push(field);
@@ -242,6 +268,7 @@ impl Highlights {
             Field::Description => &mut self.description,
             Field::Detail => &mut self.detail,
             Field::Hint => &mut self.hint,
+            Field::Keywords => &mut self.keywords,
             Field::Label => &mut self.label,
         }
     }
@@ -254,6 +281,14 @@ impl Highlights {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_keywords_are_matched_last_and_joined_by_spaces() {
+        let row = Row::new(RowKey(0), "Swap Words").with_keywords(["transpose", "flip"]);
+        assert_eq!(row.field(Field::Keywords), "transpose flip");
+        let on = MatchOn::KEYWORDS | MatchOn::LABEL;
+        assert_eq!(on.fields(&row), [Field::Label, Field::Keywords]);
+    }
 
     #[test]
     fn test_match_on_names_its_fields_in_drawing_order() {
