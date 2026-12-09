@@ -23,10 +23,10 @@ use super::super::render::icon::logical;
 // ========================================================================
 
 /// How wide a resting thumb is, in logical pixels.
-const THUMB_WIDTH: f32 = 4.0;
+const THUMB_WIDTH: f32 = 5.0;
 
 /// How wide a lit thumb is, in logical pixels.
-const THUMB_WIDTH_LIT: f32 = 8.0;
+const THUMB_WIDTH_LIT: f32 = 6.0;
 
 /// The shortest a thumb gets, however long the content, in logical pixels.
 const MIN_THUMB: f32 = 24.0;
@@ -203,11 +203,11 @@ mod tests {
         let resting = shown_thumb(thumb, false, false, 2.0);
         assert_eq!(
             resting,
-            Rect::new(88.0, 10.0, 8.0, 50.0),
-            "4 wide, 2 in, at twice the scale"
+            Rect::new(86.0, 10.0, 10.0, 50.0),
+            "5 wide, 2 in, at twice the scale"
         );
         let lit = shown_thumb(thumb, false, true, 2.0);
-        assert_eq!(lit.x + lit.width, 96.0, "wider, as far in");
+        assert_eq!(lit, Rect::new(84.0, 10.0, 12.0, 50.0), "6 wide, as far in");
         let along = shown_thumb(Rect::new(0.0, 80.0, 50.0, 20.0), true, false, 2.0);
         assert_eq!(along.y + along.height, 96.0, "clear of the bottom edge");
     }
