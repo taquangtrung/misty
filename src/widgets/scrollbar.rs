@@ -1,7 +1,7 @@
 //! [`Scrollbar`]: one vertical scrollbar drawn as misty's own scroll views
 //! draw theirs, for a widget that scrolls itself (a grid of cells, an
-//! editor): a thin thumb down the right edge of what scrolls, its track
-//! taking the pointer but never drawn, a little wider while lit (the pointer over it or dragging its thumb),
+//! editor): a thin thumb across the middle of a narrow track down the
+//! right edge of what scrolls, a little wider, the track lit, while lit (the pointer over it or dragging its thumb),
 //! faded toward the background as far as its opacity says (see
 //! [`ScrollbarFade`](crate::ScrollbarFade)).
 //!
@@ -12,8 +12,8 @@
 //! to tell a press on it from one on the track.
 
 use super::super::app::frame::Frame;
-use super::super::base::color::Rgb;
 use super::super::base::geometry::Rect;
+use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::theme::Theme;
 use super::super::render::icon::logical;
 
@@ -30,9 +30,9 @@ const THUMB_WIDTH_LIT: f32 = 6.0;
 /// The shortest a thumb gets, however long the content, in logical pixels.
 const MIN_THUMB: f32 = 24.0;
 
-/// How far a thumb sits in from its track's outer edge, in logical pixels,
-/// so it never touches a border or the window's edge.
-const THUMB_INSET: f32 = 2.0;
+/// The room on either side of a lit thumb in its lane, in logical pixels,
+/// so the thumb never touches a border or the window's edge.
+const THUMB_PADDING: f32 = 1.0;
 
 // ========================================================================
 // Data Structures
@@ -61,9 +61,10 @@ pub struct Scrollbar {
 // ========================================================================
 
 impl Scrollbar {
-    /// How wide a scrollbar's track is, the strip that takes the pointer,
-    /// in logical pixels.
-    pub const TRACK_WIDTH: f32 = 10.0;
+    /// How wide a scrollbar's track is, in logical pixels: its lane, the
+    /// lit thumb and [`THUMB_PADDING`] on each side. It is all of the bar
+    /// there is: what lights under the pointer and what takes it.
+    pub const TRACK_WIDTH: f32 = THUMB_WIDTH_LIT + 2.0 * THUMB_PADDING;
 
     /// The track of a scrollbar down the right edge of `area`, at
     /// `scale_factor`.
@@ -84,7 +85,15 @@ impl Scrollbar {
     /// Draws the bar into `frame` in `theme`'s colors.
     pub fn draw(&self, frame: &mut Frame, theme: &Theme) {
         let thumb = self.thumb(frame.scale_factor());
-        draw_bar(frame, thumb, false, self.lit, self.opacity, theme);
+        draw_bar(
+            frame,
+            self.track,
+            thumb,
+            false,
+            self.lit,
+            self.opacity,
+            theme,
+        );
     }
 }
 
@@ -92,14 +101,15 @@ impl Scrollbar {
 // Functions
 // ========================================================================
 
-/// Draws a scrollbar's `thumb`, given at its track's full width, along the
-/// bottom when `horizontal` and down the right otherwise: thin at rest and
-/// a little wider, in the hover color, while `lit` (the track itself is
-/// never drawn, though it takes the pointer), [`THUMB_INSET`] in from the
-/// track's outer edge, everything faded toward the
-/// background as far as `opacity` falls short of 1, and nothing drawn at 0.
+/// Draws a scrollbar's `thumb` in its `track`, both given at the track's
+/// full width, along the bottom when `horizontal` and down the right
+/// otherwise: the track lit as any quiet part while `lit`, and the thumb
+/// across its middle, thin at rest and a little wider in the hover color
+/// while `lit`; everything faded toward the background as far as
+/// `opacity` falls short of 1, nothing at 0.
 pub(crate) fn draw_bar(
     frame: &mut Frame,
+    track: Rect,
     thumb: Rect,
     horizontal: bool,
     lit: bool,
@@ -110,38 +120,41 @@ pub(crate) fn draw_bar(
         return;
     }
     let scale_factor = frame.scale_factor();
-    let faded = |color: Rgb| color.mix(theme.background, 1.0 - opacity);
+    if lit {
+        let state = Interaction {
+            hover: opacity,
+            ..Interaction::default()
+        };
+        frame.draw_look(track, &theme.look(LookRole::Quiet, state, scale_factor));
+    }
     let color = match lit {
-        true => faded(theme.scrollbar_hover),
-        false => faded(theme.scrollbar),
+        true => theme.scrollbar_hover,
+        false => theme.scrollbar,
     };
+    let color = color.mix(theme.background, 1.0 - opacity);
     let shown = shown_thumb(thumb, horizontal, lit, scale_factor);
     frame.draw_box(shown, &theme.shape.highlight(color, scale_factor));
 }
 
-/// The part of `thumb`, at its track's full width, that is drawn: thin at
-/// rest and wider while `lit`, [`THUMB_INSET`] in from the track's outer
-/// edge (the bottom when `horizontal`, else the right), at `scale_factor`.
+/// The part of `thumb`, given at its track's full width, that is drawn:
+/// thin at rest and wider while `lit`, across the middle of the track (on
+/// whole pixels at `scale_factor`), so it grows evenly to either side.
 fn shown_thumb(thumb: Rect, horizontal: bool, lit: bool, scale_factor: f64) -> Rect {
     let width = match lit {
         true => THUMB_WIDTH_LIT,
         false => THUMB_WIDTH,
     };
     let width = logical(width, scale_factor);
-    let inset = logical(THUMB_INSET, scale_factor);
+    let across = match horizontal {
+        true => thumb.height,
+        false => thumb.width,
+    };
+    // An odd pixel left over goes before the thumb, keeping it off the
+    // track's outer edge.
+    let before = ((across - width) / 2.0).ceil().max(0.0);
     match horizontal {
-        true => Rect::new(
-            thumb.x,
-            thumb.y + thumb.height - width - inset,
-            thumb.width,
-            width,
-        ),
-        false => Rect::new(
-            thumb.x + thumb.width - width - inset,
-            thumb.y,
-            width,
-            thumb.height,
-        ),
+        true => Rect::new(thumb.x, thumb.y + before, thumb.width, width),
+        false => Rect::new(thumb.x + before, thumb.y, width, thumb.height),
     }
 }
 
@@ -177,24 +190,36 @@ mod tests {
         let track = Scrollbar::track_at(Rect::new(0.0, 0.0, 100.0, 50.0), 2.0);
         assert_eq!(
             track,
-            Rect::new(80.0, 0.0, 20.0, 50.0),
-            "ten logical pixels"
+            Rect::new(84.0, 0.0, 16.0, 50.0),
+            "the lit thumb and a pixel each side, at twice the scale"
         );
     }
 
     #[test]
-    fn test_the_thumb_is_drawn_clear_of_the_track_s_outer_edge_lit_or_not() {
-        let thumb = Rect::new(80.0, 10.0, 20.0, 50.0);
+    fn test_the_thumb_grows_evenly_across_the_middle_of_its_track() {
+        // A track of 16 at twice the scale.
+        let thumb = Rect::new(84.0, 10.0, 16.0, 50.0);
         let resting = shown_thumb(thumb, false, false, 2.0);
         assert_eq!(
             resting,
-            Rect::new(86.0, 10.0, 10.0, 50.0),
-            "5 wide, 2 in, at twice the scale"
+            Rect::new(87.0, 10.0, 10.0, 50.0),
+            "5 wide, 1.5 each side"
         );
         let lit = shown_thumb(thumb, false, true, 2.0);
-        assert_eq!(lit, Rect::new(84.0, 10.0, 12.0, 50.0), "6 wide, as far in");
-        let along = shown_thumb(Rect::new(0.0, 80.0, 50.0, 20.0), true, false, 2.0);
-        assert_eq!(along.y + along.height, 96.0, "clear of the bottom edge");
+        assert_eq!(
+            lit,
+            Rect::new(86.0, 10.0, 12.0, 50.0),
+            "6 wide, 1 each side"
+        );
+        // At the scale of 1 the odd pixel goes before, off the edge.
+        let one = shown_thumb(Rect::new(92.0, 0.0, 8.0, 50.0), false, false, 1.0);
+        assert_eq!((one.x, one.width), (94.0, 5.0));
+        let along = shown_thumb(Rect::new(0.0, 84.0, 50.0, 16.0), true, true, 2.0);
+        assert_eq!(
+            (along.y, along.height),
+            (86.0, 12.0),
+            "the same along the bottom"
+        );
     }
 
     #[test]

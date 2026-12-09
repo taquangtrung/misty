@@ -601,23 +601,23 @@ impl ScrollView {
     }
 
     /// Draws the scrollbar along `axis`, if the content overflows that way:
-    /// its thumb, a little wider while lit; faded toward
+    /// its thumb, a little wider and its track lit while lit; faded toward
     /// the background as the theme's [`ScrollbarShow`] says, in full while
     /// lit unless it is never shown.
     fn draw_bar(&self, frame: &mut Frame, axis: Axis, theme: &Theme, now: Instant) {
         let (Some(layout), Some(thumb)) = (self.layout, self.thumb(axis)) else {
             return;
         };
-        if axis.track(&layout).is_none() {
+        let Some(track) = axis.track(&layout) else {
             return;
-        }
+        };
         let lit = self.hover == Some(axis) || self.drag.is_some_and(|drag| drag.axis == axis);
         let opacity = match (lit, self.show) {
             (true, ScrollbarShow::Auto) => 1.0,
             _ => self.fade.opacity(self.show, now),
         };
         let horizontal = axis == Axis::Horizontal;
-        draw_bar(frame, thumb, horizontal, lit, opacity, theme);
+        draw_bar(frame, track, thumb, horizontal, lit, opacity, theme);
     }
 }
 
@@ -1106,18 +1106,18 @@ mod tests {
             return;
         };
         lit.assert_pixel(right, thumb.y + 4.0, theme.muted, "lit thumb");
+        let track = theme
+            .look(
+                crate::Role::Quiet,
+                crate::Interaction {
+                    hover: 1.0,
+                    ..Default::default()
+                },
+                1.0,
+            )
+            .over(theme.background);
         let edge = thumb.x + thumb.width - 1.0;
-        lit.assert_pixel(
-            edge,
-            thumb.y + 4.0,
-            theme.background,
-            "no track drawn, lit or not",
-        );
-        lit.assert_pixel(
-            thumb.x,
-            thumb.y + 4.0,
-            theme.background,
-            "the lit thumb stays thin",
-        );
+        lit.assert_pixel(edge, thumb.y + 4.0, track, "the lane lit beside the thumb");
+        lit.assert_pixel(thumb.x, thumb.y + 4.0, track, "on both sides");
     }
 }
