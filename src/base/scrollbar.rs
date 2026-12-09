@@ -42,7 +42,7 @@ pub enum ScrollbarShow {
 
 /// One scrollbar's showing while it is [`ScrollbarShow::Auto`]: hidden
 /// until first [woken](Self::wake).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScrollbarFade {
     /// Its opacity over time, from the last wake.
     opacity: Tween<f32>,

@@ -75,7 +75,7 @@ const DIMMED: f32 = 0.5;
 // ========================================================================
 
 /// One scrollbar, as the module documentation describes.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scrollbar {
     /// Whether it shows at half strength while not lit or held, as an
     /// inactive pane's does.
