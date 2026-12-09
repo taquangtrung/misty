@@ -1,7 +1,7 @@
 //! [`Scrollbar`]: one vertical scrollbar drawn as misty's own scroll views
 //! draw theirs, for a widget that scrolls itself (a grid of cells, an
-//! editor): a thin thumb on a quiet track down the right edge of what
-//! scrolls, wider while lit (the pointer over it or dragging its thumb),
+//! editor): a thin thumb down the right edge of what scrolls, its track
+//! taking the pointer but never drawn, a little wider while lit (the pointer over it or dragging its thumb),
 //! faded toward the background as far as its opacity says (see
 //! [`ScrollbarFade`](crate::ScrollbarFade)).
 //!
@@ -14,7 +14,6 @@
 use super::super::app::frame::Frame;
 use super::super::base::color::Rgb;
 use super::super::base::geometry::Rect;
-use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::theme::Theme;
 use super::super::render::icon::logical;
 
@@ -85,15 +84,7 @@ impl Scrollbar {
     /// Draws the bar into `frame` in `theme`'s colors.
     pub fn draw(&self, frame: &mut Frame, theme: &Theme) {
         let thumb = self.thumb(frame.scale_factor());
-        draw_bar(
-            frame,
-            self.track,
-            thumb,
-            false,
-            self.lit,
-            self.opacity,
-            theme,
-        );
+        draw_bar(frame, thumb, false, self.lit, self.opacity, theme);
     }
 }
 
@@ -101,15 +92,14 @@ impl Scrollbar {
 // Functions
 // ========================================================================
 
-/// Draws a scrollbar's `track` and its `thumb`, both at the track's full
-/// width, along the bottom when `horizontal` and down the right otherwise:
-/// the track lit as any quiet part under the pointer while `lit`, the
-/// thumb thin at rest and wider while `lit`, [`THUMB_INSET`] in from the
+/// Draws a scrollbar's `thumb`, given at its track's full width, along the
+/// bottom when `horizontal` and down the right otherwise: thin at rest and
+/// a little wider, in the hover color, while `lit` (the track itself is
+/// never drawn, though it takes the pointer), [`THUMB_INSET`] in from the
 /// track's outer edge, everything faded toward the
 /// background as far as `opacity` falls short of 1, and nothing drawn at 0.
 pub(crate) fn draw_bar(
     frame: &mut Frame,
-    track: Rect,
     thumb: Rect,
     horizontal: bool,
     lit: bool,
@@ -121,11 +111,6 @@ pub(crate) fn draw_bar(
     }
     let scale_factor = frame.scale_factor();
     let faded = |color: Rgb| color.mix(theme.background, 1.0 - opacity);
-    let state = Interaction {
-        hover: f32::from(u8::from(lit)) * opacity,
-        ..Interaction::default()
-    };
-    frame.draw_look(track, &theme.look(LookRole::Quiet, state, scale_factor));
     let color = match lit {
         true => faded(theme.scrollbar_hover),
         false => faded(theme.scrollbar),
