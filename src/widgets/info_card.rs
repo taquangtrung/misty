@@ -7,7 +7,7 @@
 //! inside [`Frame::with_label_font`] for the cell grid, or keeps its code
 //! in spans of the monospace family.
 //!
-//! A line wider than [`MAX_LINE_CELLS`] cells is wrapped (on the grid,
+//! A line wider than [`MAX_LINE_SPACES`] spaces is wrapped (on the grid,
 //! folded at a space, or at the limit where it has none), and a card longer
 //! than [`MAX_LINES`] lines is cut there, ending in an ellipsis. What kind of thing the card is about
 //! (a problem's kind and what found it) can sit apart at its foot, dimmed,
@@ -26,7 +26,7 @@ use super::super::base::theme::{LabelFont, Theme, ThemeToken};
 use super::super::input::event::Input;
 use super::super::render::icon::logical;
 use super::super::render::paragraph::Paragraph;
-use super::label::styled_paragraph;
+use super::label::{label_space, styled_paragraph};
 use super::popup::{Popup, PopupSide};
 
 // ========================================================================
@@ -36,8 +36,9 @@ use super::popup::{Popup, PopupSide};
 /// The most lines a card shows; past them it ends in an ellipsis.
 const MAX_LINES: usize = 18;
 
-/// The widest a line is drawn, in cells, before it is folded.
-const MAX_LINE_CELLS: usize = 90;
+/// The widest a line is drawn before it is folded, in
+/// [`label_space`] units: cells on the grid.
+const MAX_LINE_SPACES: usize = 90;
 
 /// The space above and below the body and the foot, in logical pixels.
 const PADDING_Y: f32 = 5.0;
@@ -137,9 +138,8 @@ impl Widget for InfoCard {
     /// Draws the card in the overlay over its anchor, inside `area`, in
     /// the frame's label font.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
-        let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
-        let padding = metrics.width.round();
+        let padding = label_space(frame, theme).round();
         let padding_y = logical(PADDING_Y, scale_factor);
         let divider = logical(DIVIDER, scale_factor);
         let inset = Popup::inset(&theme.shape, scale_factor);
@@ -203,7 +203,7 @@ impl Widget for InfoCard {
 /// most: each line folded to fit, as [`card_lines`] does the body.
 fn lay_out_cells(frame: &Frame, body: &[StyledText], footer: &[StyledText], room: f32) -> Laid {
     let metrics = frame.cell_metrics();
-    let cells = MAX_LINE_CELLS.min(metrics.cols_in(room)).max(1);
+    let cells = MAX_LINE_SPACES.min(metrics.cols_in(room)).max(1);
     let placed = |line: StyledText| Placed {
         height: metrics.height,
         shown: Shown::Cells(line),
@@ -219,7 +219,7 @@ fn lay_out_cells(frame: &Frame, body: &[StyledText], footer: &[StyledText], room
 }
 
 /// `body` and `footer` laid out in the proportional font, as wide as the
-/// widest line but no wider than [`MAX_LINE_CELLS`] cells or `room`: each
+/// widest line but no wider than [`MAX_LINE_SPACES`] spaces or `room`: each
 /// line a paragraph wrapped to that, blank lines at the body's end dropped,
 /// and the body cut after [`MAX_LINES`] lines, ending in an ellipsis.
 fn lay_out_paragraphs(
@@ -229,7 +229,7 @@ fn lay_out_paragraphs(
     room: f32,
 ) -> Laid {
     let line = frame.ui_line_height();
-    let widest = (MAX_LINE_CELLS as f32 * frame.cell_metrics().width)
+    let widest = (MAX_LINE_SPACES as f32 * frame.label_space_in(LabelFont::Proportional))
         .min(room)
         .max(1.0);
     let mut body = body.to_vec();
@@ -423,14 +423,14 @@ mod tests {
     #[test]
     fn test_a_long_card_is_cut_to_the_most_lines_and_ends_in_an_ellipsis() {
         let lines: Vec<StyledText> = (0..30).map(|n| plain(&n.to_string())).collect();
-        let card = card_lines(&lines, MAX_LINE_CELLS);
+        let card = card_lines(&lines, MAX_LINE_SPACES);
         assert_eq!(card.len(), MAX_LINES + 1);
         assert_eq!(texts(&card).last().map(String::as_str), Some("\u{2026}"));
     }
 
     #[test]
     fn test_blank_lines_at_the_end_are_dropped() {
-        let card = card_lines(&[plain("docs"), plain(""), plain("  ")], MAX_LINE_CELLS);
+        let card = card_lines(&[plain("docs"), plain(""), plain("  ")], MAX_LINE_SPACES);
         assert_eq!(texts(&card), ["docs"]);
     }
 

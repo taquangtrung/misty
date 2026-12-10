@@ -39,7 +39,7 @@ use super::super::input::event::{Input, PointerButton};
 use super::super::render::font::CellMetrics;
 use super::super::render::icon::logical;
 use super::FOCUS_STROKE;
-use super::label::{draw_label, label_width};
+use super::label::{draw_label, label_space, label_width};
 use super::popup::{Popup, PopupSide};
 use super::radio::is_same_options;
 
@@ -53,8 +53,9 @@ const BORDER: f32 = 1.0;
 /// The space above and below the label inside the box, in logical pixels.
 const PADDING_Y: f32 = 3.0;
 
-/// The blank cells between the box's edges and its label or chevron.
-const PADDING_CELLS: f32 = 1.0;
+/// The space between the box's edges and its label or chevron, in
+/// [`label_space`] units.
+const PADDING_SPACES: f32 = 1.0;
 
 /// The width of the chevron, in logical pixels.
 const CHEVRON_WIDTH: f32 = 8.0;
@@ -652,7 +653,7 @@ impl<T: Clone> Select<T> {
             true => theme.foreground,
             false => theme.muted,
         };
-        let padding = (PADDING_CELLS * metrics.width).round();
+        let padding = (PADDING_SPACES * label_space(frame, theme)).round();
         let chevron_width = logical(CHEVRON_WIDTH, scale_factor);
         let chevron = Rect::new(
             area.x + area.width - padding - chevron_width,
@@ -685,7 +686,7 @@ impl<T: Clone> Select<T> {
     fn draw_list(&self, frame: &mut Frame, list: &ListLayout, theme: &Theme) {
         let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
-        let padding = (PADDING_CELLS * metrics.width).round();
+        let padding = (PADDING_SPACES * label_space(frame, theme)).round();
         let mark = logical(MARK_WIDTH, scale_factor);
         list.popup.draw(frame, theme);
         frame.overlay(|frame| {
@@ -776,6 +777,7 @@ impl<T: Clone> Widget for Select<T> {
                 area,
                 window,
                 metrics,
+                label_space(frame, theme),
                 &theme.shape,
                 scale_factor,
             )
@@ -877,21 +879,24 @@ impl ListLayout {
     /// The layout of a list of `count` options whose widest label is
     /// `widest` pixels, opened below `field` (above when only there it
     /// fits) inside `window`, at least as wide as `field`, in cells of
-    /// `metrics` and a box of `shape` on a display scaled by
-    /// `scale_factor`; unscrolled.
+    /// `metrics`, its padding in [`label_space`] units of `space` pixels,
+    /// and a box of `shape` on a display scaled by `scale_factor`;
+    /// unscrolled.
+    #[allow(clippy::too_many_arguments)]
     fn new(
         count: usize,
         widest: f32,
         field: Rect,
         window: Rect,
         metrics: CellMetrics,
+        space: f32,
         shape: &Shape,
         scale_factor: f64,
     ) -> Self {
         let row_height = (metrics.height * ROW_HEIGHT_RATIO).round();
         let padding_y = logical(LIST_PADDING_Y, scale_factor);
         let inset = Popup::inset(shape, scale_factor);
-        let padding = (PADDING_CELLS * metrics.width).round();
+        let padding = (PADDING_SPACES * space).round();
         let width = (widest + 2.0 * (padding + inset)).ceil().max(field.width);
         let height = count as f32 * row_height + 2.0 * (padding_y + inset);
         let popup = Popup::new(field, width, height, PopupSide::Below, window);

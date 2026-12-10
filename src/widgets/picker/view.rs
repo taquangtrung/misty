@@ -63,7 +63,7 @@ use super::super::popup_frame::{
     frame_title,
 };
 use super::super::text_field::{
-    PLACEHOLDER_INDENT_CELLS, TextFieldResponse, draw_frame, framed_height,
+    PLACEHOLDER_INDENT_SPACES, TextFieldResponse, draw_frame, framed_height,
 };
 use super::super::tooltip::Tooltip;
 use super::{
@@ -1067,7 +1067,11 @@ impl<O, P> Picker<O, P> {
         if view.query.is_empty() && !view.placeholder.is_empty() {
             let placeholder = StyledText::plain(view.placeholder.as_str(), QUIET_COLOR);
             // Clear of the caret at the field's start, as a text field's is.
-            let indent = (PLACEHOLDER_INDENT_CELLS * frame.cell_metrics().width).round();
+            let space = match proportional {
+                true => frame.label_space_in(LabelFont::Proportional),
+                false => frame.cell_metrics().width,
+            };
+            let indent = (PLACEHOLDER_INDENT_SPACES * space).round();
             let at = Point::new(field.x + indent, top);
             match proportional {
                 true => {

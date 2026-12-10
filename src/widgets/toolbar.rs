@@ -36,6 +36,7 @@ use super::super::render::icon::logical;
 use super::super::render::image::Svg;
 use super::button::{ButtonFace, ButtonVariant, hover_light};
 use super::command::CommandRegistry;
+use super::label::label_space;
 use super::menu::{Menu, MenuEntry, MenuItem, MenuResponse};
 use super::popup::PopupSide;
 
@@ -49,8 +50,8 @@ const MORE_GLYPH: &str = "\u{2026}";
 /// The blank between two items, in logical pixels.
 const ITEM_GAP: f32 = 2.0;
 
-/// How wide a separator is, in cells.
-const SEPARATOR_CELLS: f32 = 1.0;
+/// How wide a separator is, in [`label_space`](super::label::label_space) units.
+const SEPARATOR_SPACES: f32 = 1.0;
 
 /// The thickness of a separator's line, in logical pixels.
 const SEPARATOR_STROKE: f32 = 1.0;
@@ -282,7 +283,7 @@ impl<I: Copy + PartialEq> Toolbar<I> {
     /// item and no "more" button, so an app can size it to its buttons and
     /// lay another widget beside it.
     pub fn natural_width(&self, frame: &Frame, theme: &Theme) -> f32 {
-        let (separator, gap) = spacing(frame);
+        let (separator, gap) = spacing(frame, theme);
         let (_, total) = self.item_widths(separator, gap, |button| button.face_width(frame, theme));
         total
     }
@@ -826,7 +827,7 @@ impl<I: Copy + PartialEq> Widget for Toolbar<I> {
             area.width,
             height,
         );
-        let (separator, gap) = spacing(frame);
+        let (separator, gap) = spacing(frame, theme);
         let layout = self.lay_out(row, height, separator, gap, |button| {
             button.face_width(frame, theme)
         });
@@ -1065,10 +1066,10 @@ fn slot_node(slot: Slot) -> u64 {
     slot.item as u64 * MEMBER_NODES + slot.member as u64
 }
 
-/// A separator's width and the gap between items in `frame`, in physical
-/// pixels.
-fn spacing(frame: &Frame) -> (f32, f32) {
-    let separator = (SEPARATOR_CELLS * frame.cell_metrics().width).round();
+/// A separator's width and the gap between items in `frame` with
+/// `theme`, in physical pixels.
+fn spacing(frame: &Frame, theme: &Theme) -> (f32, f32) {
+    let separator = (SEPARATOR_SPACES * label_space(frame, theme)).round();
     (separator, logical(ITEM_GAP, frame.scale_factor()))
 }
 

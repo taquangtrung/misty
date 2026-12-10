@@ -591,7 +591,7 @@ impl List {
         // In from the highlight's inset too, so text keeps its distance
         // from the highlight's edge.
         let inset = (f32::from(shape.highlight_inset) * scale_factor).round();
-        let padding = metrics.width.round() + inset;
+        let padding = self.font.space(frame).round() + inset;
         let row_padding = (f32::from(shape.row_padding) * scale_factor).round();
         let font = self.font;
         // A proportional row is a line of the UI font tall, a grid row a

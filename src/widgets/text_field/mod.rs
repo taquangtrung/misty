@@ -68,7 +68,7 @@ use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::motion::Blink;
 use super::super::base::styled::{Span, StyledText, TextColor};
 use super::super::base::text;
-use super::super::base::theme::{Theme, ThemeToken};
+use super::super::base::theme::{LabelFont, Theme, ThemeToken};
 use super::super::input::click::is_double_click;
 use super::super::input::event::{ImeInput, Input, PointerButton};
 use super::super::platform::clipboard::{ClipboardKind, HAS_PRIMARY_SELECTION, SystemClipboard};
@@ -76,7 +76,7 @@ use super::super::render::font::CellMetrics;
 use super::super::render::icon::{Icon, logical};
 use super::super::render::image::Svg;
 use super::super::render::paragraph::{Paragraph, ParagraphLayout};
-use super::label::{draw_label, fit_proportional, label_width, styled_paragraph};
+use super::label::{draw_label, fit_proportional, label_space, label_width, styled_paragraph};
 use crate::base::cursor::CursorIcon;
 
 use line::{Edit, LineEdit};
@@ -94,8 +94,8 @@ pub(super) const BORDER: f32 = 1.0;
 /// The space above and below the text inside a frame, in logical pixels.
 pub(super) const PADDING_Y: f32 = 3.0;
 
-/// The blank cells between a frame and the text.
-const PADDING_CELLS: f32 = 1.0;
+/// The space between a frame and the text, in [`label_space`](super::label::label_space) units.
+const PADDING_SPACES: f32 = 1.0;
 
 /// What a masked field draws for each character of its text.
 const MASK: char = '\u{2022}';
@@ -125,13 +125,14 @@ const ICON_SHARE: f32 = 0.8;
 const CLEAR_CROSS: f32 = 8.0;
 const CLEAR_STROKE: f32 = 1.0;
 
-/// The blank cells between the search icon, the clear button, or the hint
-/// and the text.
-const ADORNMENT_GAP_CELLS: f32 = 0.5;
+/// The space between the search icon, the clear button, or the hint and
+/// the text, in [`label_space`](super::label::label_space) units.
+const ADORNMENT_GAP_SPACES: f32 = 0.5;
 
-/// The blank cells before an empty field's placeholder, so the caret at the
-/// field's start stands clear of it rather than against its first letter.
-pub(crate) const PLACEHOLDER_INDENT_CELLS: f32 = 0.5;
+/// The space before an empty field's placeholder, so the caret at the
+/// field's start stands clear of it rather than against its first letter,
+/// in [`label_space`](super::label::label_space) units of the field's font: cells on the grid.
+pub(crate) const PLACEHOLDER_INDENT_SPACES: f32 = 0.5;
 
 // ========================================================================
 // Data Structures
@@ -771,7 +772,7 @@ impl TextField {
         let left = room.x - self.scroll as f32 * metrics.width;
         let cell_x = |cells: usize| left + cells as f32 * metrics.width;
         if line_edit.text().is_empty() && self.preedit.is_none() {
-            let indent = (PLACEHOLDER_INDENT_CELLS * metrics.width).round();
+            let indent = (PLACEHOLDER_INDENT_SPACES * metrics.width).round();
             let placeholder =
                 StyledText::plain(self.placeholder.as_str(), PLACEHOLDER_COLOR).with_ellipsis();
             frame.draw_text(
@@ -815,8 +816,7 @@ impl TextField {
         room: Rect,
         theme: &Theme,
     ) -> (Rect, Option<Rect>) {
-        let metrics = frame.cell_metrics();
-        let gap = (ADORNMENT_GAP_CELLS * metrics.width).round();
+        let gap = (ADORNMENT_GAP_SPACES * label_space(frame, theme)).round();
         let side = (room.height * ICON_SHARE).round();
         let top = (room.y + (room.height - side) / 2.0).round();
         let mut room = room;
@@ -880,7 +880,8 @@ impl TextField {
         let text = line_edit.text();
         if text.is_empty() && self.preedit.is_none() {
             self.scroll_x = 0.0;
-            let indent = (PLACEHOLDER_INDENT_CELLS * metrics.width).round();
+            let space = frame.label_space_in(LabelFont::Proportional);
+            let indent = (PLACEHOLDER_INDENT_SPACES * space).round();
             let placeholder =
                 StyledText::plain(self.placeholder.as_str(), PLACEHOLDER_COLOR).with_ellipsis();
             let room_left = (room.width - indent).max(0.0);
@@ -1431,7 +1432,7 @@ pub(crate) fn draw_frame(
         ..theme.shape.highlight(theme.background, scale_factor)
     };
     frame.draw_box(area, &style);
-    let inset = frame_inset_x(frame.cell_metrics(), scale_factor);
+    let inset = frame_inset_x(label_space(frame, theme), scale_factor);
     Rect::new(
         area.x + inset,
         area.y,
@@ -1441,9 +1442,10 @@ pub(crate) fn draw_frame(
 }
 
 /// How far a framed field's or area's text sits inside its left and right
-/// edges: the border and a cell of padding.
-pub(super) fn frame_inset_x(metrics: CellMetrics, scale_factor: f64) -> f32 {
-    logical(BORDER, scale_factor) + (PADDING_CELLS * metrics.width).round()
+/// edges, its padding in [`label_space`] units of `space` pixels: the
+/// border and a unit of padding.
+pub(super) fn frame_inset_x(space: f32, scale_factor: f64) -> f32 {
+    logical(BORDER, scale_factor) + (PADDING_SPACES * space).round()
 }
 
 /// Whether `mods` move by words with Left and Right: Ctrl (Alt on macOS,

@@ -22,17 +22,23 @@ const BUTTON_RATIO: f32 = 1.6;
 /// The close button's side as a share of a strip button's width.
 const CLOSE_SHARE: f32 = 0.6;
 
-/// The fewest cells of room a tab makes for its title, so a short title
-/// still gives a tab wide enough to aim at.
-const MIN_TITLE_CELLS: usize = 6;
+/// The least room a tab makes for its title, in [`label_space`] units, so
+/// a short title still gives a tab wide enough to aim at.
+///
+/// [`label_space`]: crate::widgets::label_space
+const MIN_TITLE_SPACES: f32 = 6.0;
 
-/// The most cells of room a tab makes for its title; a longer title ends
-/// in an ellipsis.
-const MAX_TITLE_CELLS: usize = 20;
+/// The most room a tab makes for its title, in [`label_space`] units; a
+/// longer title ends in an ellipsis.
+///
+/// [`label_space`]: crate::widgets::label_space
+const MAX_TITLE_SPACES: f32 = 20.0;
 
-/// The cells a tab's icon or spinner takes before its title, the gap after
-/// it included.
-const LEAD_CELLS: usize = 2;
+/// The space between a tab's icon or spinner and its title, in
+/// [`label_space`] units.
+///
+/// [`label_space`]: crate::widgets::label_space
+const LEAD_GAP_SPACES: f32 = 0.5;
 
 /// The icon's side as a share of the cell height.
 const ICON_SHARE: f32 = 0.75;
@@ -155,7 +161,7 @@ struct TabSizes {
     /// The side of the square a spinner takes after the title in a strip
     /// without close buttons.
     mark: f32,
-    /// One cell's width.
+    /// One cell's width, which a badge's count is drawn in.
     cell: f32,
     /// The icon's side.
     icon: f32,
@@ -165,6 +171,8 @@ struct TabSizes {
     height: f32,
     /// The space left of the title and right of the close button.
     padding: f32,
+    /// One unit of the space around the titles, in their font.
+    space: f32,
     /// How far below the strip's top the title's line box starts.
     title_top: f32,
 }
@@ -176,12 +184,14 @@ struct TabSizes {
 /// How tall a strip is for cells of `metrics`, `height_ratio` of the
 /// cell height, or the default.
 pub(crate) fn strip_height(metrics: CellMetrics, height_ratio: Option<f32>) -> f32 {
-    TabSizes::new(metrics, TabClose::default(), height_ratio).height
+    TabSizes::new(metrics, metrics.width, TabClose::default(), height_ratio).height
 }
 
 impl TabStripLayout {
-    /// The layout of `tabs` along the top of `area` in cells of `metrics`
-    /// on a display scaled by `scale_factor`, drawn as `options` says,
+    /// The layout of `tabs` along the top of `area` in cells of `metrics`,
+    /// its gaps in [`label_space`](crate::widgets::label_space) units of
+    /// `space` pixels, on a display scaled by `scale_factor`, drawn as
+    /// `options` says,
     /// their titles `title_widths` wide (one for each tab, as labels in the
     /// label font, in pixels), scrolled to start at `first` or as close to
     /// it as still fills the strip, and scrolled further if needed to show
@@ -190,6 +200,7 @@ impl TabStripLayout {
     pub(crate) fn new(
         area: Rect,
         metrics: CellMetrics,
+        space: f32,
         scale_factor: f64,
         options: TabOptions,
         tabs: &[Tab],
@@ -199,7 +210,7 @@ impl TabStripLayout {
     ) -> Self {
         let sizes = TabSizes {
             icon_only: options.width == TabWidth::Icon,
-            ..TabSizes::new(metrics, options.close, options.height_ratio)
+            ..TabSizes::new(metrics, space, options.close, options.height_ratio)
         };
         let bar = Rect::new(area.x, area.y, area.width, sizes.height.min(area.height));
         let button_width = sizes.button;
@@ -383,7 +394,7 @@ impl TabSizes {
     /// The sizes for cells of `metrics`, `height_ratio` of the cell height
     /// tall (or the default), making room for a close button unless
     /// `close` shows none.
-    fn new(metrics: CellMetrics, close: TabClose, height_ratio: Option<f32>) -> Self {
+    fn new(metrics: CellMetrics, space: f32, close: TabClose, height_ratio: Option<f32>) -> Self {
         let ratio = height_ratio.unwrap_or(STRIP_HEIGHT_RATIO);
         let height = (metrics.height * ratio).round();
         let button = (metrics.height * BUTTON_RATIO).round();
@@ -400,7 +411,8 @@ impl TabSizes {
             icon: (metrics.height * ICON_SHARE).round(),
             icon_only: false,
             height,
-            padding: metrics.width.round(),
+            padding: space.round(),
+            space,
             title_top: ((height - metrics.height) / 2.0).round(),
         }
     }
@@ -428,10 +440,7 @@ impl TabSizes {
         if self.icon_only {
             return self.height;
         }
-        let room = title.clamp(
-            MIN_TITLE_CELLS as f32 * self.cell,
-            MAX_TITLE_CELLS as f32 * self.cell,
-        );
+        let room = title.clamp(MIN_TITLE_SPACES * self.space, MAX_TITLE_SPACES * self.space);
         let lead = self.lead_width(marks);
         let extra = (marks.extra_cells * self.cell).ceil();
         (2.0 * self.padding + lead + room + self.trail_width(marks) + extra).round()
@@ -440,7 +449,7 @@ impl TabSizes {
     /// The width the icon takes before the title, its gap included.
     fn lead_width(&self, marks: Marks) -> f32 {
         match marks.lead {
-            true => LEAD_CELLS as f32 * self.cell,
+            true => self.icon + (LEAD_GAP_SPACES * self.space).round(),
             false => 0.0,
         }
     }
@@ -673,6 +682,7 @@ mod tests {
         TabStripLayout::new(
             Rect::new(0.0, 0.0, width, 600.0),
             METRICS,
+            METRICS.width,
             1.0,
             options(),
             tabs,
@@ -706,7 +716,17 @@ mod tests {
     fn layout_with(options: TabOptions, width: f32, tabs: &[Tab]) -> TabStripLayout {
         let area = Rect::new(0.0, 0.0, width, 600.0);
         let widths = cell_widths(tabs, METRICS);
-        TabStripLayout::new(area, METRICS, 1.0, options, tabs, &widths, 0, None)
+        TabStripLayout::new(
+            area,
+            METRICS,
+            METRICS.width,
+            1.0,
+            options,
+            tabs,
+            &widths,
+            0,
+            None,
+        )
     }
 
     #[test]
@@ -894,7 +914,17 @@ mod tests {
         let tabs = tabs(&[6, 7, 13]);
         let area = Rect::new(0.0, 0.0, 2000.0, 600.0);
         let widths = cell_widths(&tabs, metrics);
-        let layout = TabStripLayout::new(area, metrics, 1.0, options(), &tabs, &widths, 0, None);
+        let layout = TabStripLayout::new(
+            area,
+            metrics,
+            metrics.width,
+            1.0,
+            options(),
+            &tabs,
+            &widths,
+            0,
+            None,
+        );
         for (slot, width) in layout.slots.iter().zip(widths) {
             assert!(
                 metrics.cols_in(slot.title_room) >= metrics.cols_in(width),
@@ -1024,6 +1054,7 @@ mod tests {
         let layout = TabStripLayout::new(
             Rect::new(0.0, 0.0, 400.0, 400.0),
             compact,
+            compact.width,
             1.0,
             options(),
             &tabs,

@@ -35,18 +35,17 @@ use super::super::base::look::{Interaction, Look, Role};
 use super::super::base::motion::{DEFAULT_HOVER_FADE, HoverFade};
 use super::super::base::theme::{ControlSize, Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
-use super::super::render::font::CellMetrics;
 use super::super::render::icon::logical;
 use super::super::render::image::Svg;
 use super::FOCUS_STROKE;
-use super::label::{draw_label, label_width};
+use super::label::{draw_label, label_space, label_width};
 
 // ========================================================================
 // Constants
 // ========================================================================
 
-/// The blank cells between a button's icon and its label.
-const ICON_GAP_CELLS: f32 = 0.5;
+/// The space between a button's icon and its label, in [`label_space`](super::label::label_space) units.
+const ICON_GAP_SPACES: f32 = 0.5;
 
 /// How thick the line under a shortcut letter is, in logical pixels.
 const SHORTCUT_STROKE: f32 = 1.0;
@@ -658,7 +657,6 @@ impl ButtonFace<'_> {
             };
             frame.draw_box(rect, &style);
         }
-        let metrics = frame.cell_metrics();
         let line = MeasureCx::new(frame, theme).label_line;
         let content = self.content_width(frame, theme);
         let mut x = (rect.x + (rect.width - content).max(0.0) / 2.0).round();
@@ -671,7 +669,7 @@ impl ButtonFace<'_> {
                     false => ink,
                 };
                 frame.draw_icon(icon, Rect::new(x, y, side, side), ink);
-                x += side + self.icon_gap(metrics);
+                x += side + self.icon_gap(label_space(frame, theme));
             }
             if !self.label.is_empty() {
                 draw_label(frame, theme, self.label, Point::new(x, y), ink);
@@ -716,24 +714,26 @@ impl ButtonFace<'_> {
 
     /// The width of the icon and label side by side, without padding.
     fn content_width(&self, frame: &Frame, theme: &Theme) -> f32 {
-        let metrics = frame.cell_metrics();
         let line = MeasureCx::new(frame, theme).label_line;
         let label = match self.label.is_empty() {
             true => 0.0,
             false => label_width(frame, theme, self.label),
         };
         let icon = match self.icon {
-            Some(_) => line.round() + self.icon_gap(metrics),
+            Some(_) => line.round() + self.icon_gap(label_space(frame, theme)),
             None => 0.0,
         };
         icon + label
     }
 
-    /// The blank between the icon and the label: none without a label.
-    fn icon_gap(&self, metrics: CellMetrics) -> f32 {
+    /// The space between the icon and the label, in [`label_space`] units
+    /// of `space` pixels: none without a label.
+    ///
+    /// [`label_space`]: super::label::label_space
+    fn icon_gap(&self, space: f32) -> f32 {
         match self.label.is_empty() {
             true => 0.0,
-            false => (ICON_GAP_CELLS * metrics.width).round(),
+            false => (ICON_GAP_SPACES * space).round(),
         }
     }
 
@@ -1017,7 +1017,7 @@ mod tests {
         let width = |button: Button| button.width(&frame, &theme);
         let label = |text: &str| label_width(&frame, &theme, text);
         let padded = |content: f32| (content + 2.0 * cx.px(room.across)).ceil();
-        let icon = cx.label_line.round() + (0.5 * metrics.width).round();
+        let icon = cx.label_line.round() + (ICON_GAP_SPACES * cx.label_space).round();
         let height = cx.label_line.round() + 2.0 * cx.px(room.down);
         assert_eq!(cx.control_height(ControlSize::Regular), height);
         assert_eq!(width(Button::new("Save")), padded(label("Save")));

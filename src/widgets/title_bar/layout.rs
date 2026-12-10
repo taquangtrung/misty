@@ -8,7 +8,7 @@ use super::super::super::base::geometry::{Point, Rect};
 use super::super::super::platform::resize::ResizeEdge;
 use super::super::super::render::font::CellMetrics;
 use super::{
-    APP_BUTTON_PADDING_CELLS, MENU_TITLE_PADDING_CELLS, TitleBarHit, WindowButton, WindowButtons,
+    APP_BUTTON_PADDING_SPACES, MENU_TITLE_PADDING_SPACES, TitleBarHit, WindowButton, WindowButtons,
 };
 
 // ========================================================================
@@ -73,7 +73,9 @@ pub(crate) fn bar_height(metrics: CellMetrics, height_ratio: Option<f32>) -> f32
 
 impl TitleBarLayout {
     /// The layout in `window`, sized for cells of `metrics` (the bar
-    /// `height_ratio` cells tall, or misty's default for `None`) on a
+    /// `height_ratio` cells tall, or misty's default for `None`), its gaps
+    /// in [`label_space`](crate::widgets::label_space) units of `space`
+    /// pixels, on a
     /// display scaled by `scale_factor`, with a menu button when `has_menu_button`,
     /// a menubar of titles `menu_widths` wide (as labels in the label
     /// font, in pixels, before their padding), and the app's buttons, each
@@ -86,6 +88,7 @@ impl TitleBarLayout {
     pub(crate) fn new(
         window: Rect,
         metrics: CellMetrics,
+        space: f32,
         height_ratio: Option<f32>,
         scale_factor: f64,
         has_menu_button: bool,
@@ -137,7 +140,7 @@ impl TitleBarLayout {
                 minimize.map_or(right, |rect| rect.x),
             ),
         };
-        let app_padding = 2.0 * APP_BUTTON_PADDING_CELLS as f32 * metrics.width;
+        let app_padding = 2.0 * APP_BUTTON_PADDING_SPACES * space;
         let app_width = |content: f32| match content > 0.0 {
             true => (content + app_padding).round().max(button_width),
             false => button_width,
@@ -166,7 +169,7 @@ impl TitleBarLayout {
             })
             .collect();
         let mut menu_titles = Vec::new();
-        let padding = 2.0 * MENU_TITLE_PADDING_CELLS as f32 * metrics.width;
+        let padding = 2.0 * MENU_TITLE_PADDING_SPACES * space;
         for title in menu_widths {
             let width = (title + padding).round();
             if x + width > end {

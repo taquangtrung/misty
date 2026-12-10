@@ -14,6 +14,7 @@ use super::super::base::geometry::Rect;
 use super::super::base::theme::Theme;
 use super::super::input::event::Input;
 use super::draft::{Draft, DraftEvent};
+use super::label::label_space;
 
 // ========================================================================
 // Constants
@@ -22,8 +23,8 @@ use super::draft::{Draft, DraftEvent};
 /// What a color's text starts with.
 const HEX_PREFIX: char = '#';
 
-/// The blank cells between the swatch and the field.
-const SWATCH_GAP_CELLS: f32 = 1.0;
+/// The space between the swatch and the field, in [`label_space`](super::label::label_space) units.
+const SWATCH_GAP_SPACES: f32 = 1.0;
 
 // ========================================================================
 // Data Structures
@@ -115,10 +116,9 @@ impl Widget for ColorField {
     /// Draws the swatch, a cell row square, then the field in the rest of
     /// `area`.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
-        let metrics = frame.cell_metrics();
         let side = area.height.min(area.width);
         frame.fill_rect(Rect::new(area.x, area.y, side, side), self.value);
-        let gap = (SWATCH_GAP_CELLS * metrics.width).round();
+        let gap = (SWATCH_GAP_SPACES * label_space(frame, theme)).round();
         let left = side + gap;
         let field = Rect::new(
             area.x + left,

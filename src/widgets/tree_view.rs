@@ -60,11 +60,10 @@ use super::super::base::key::KeyScheme;
 use super::super::base::list::ListState;
 use super::super::base::strings::{self, Strings};
 use super::super::base::styled::{Span, StyledText, TextColor, TextSize};
-use super::super::base::theme::{LabelFont, Theme, ThemeToken};
+use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::Input;
 use super::super::render::icon::Icon;
 use super::super::render::paragraph::TextAlign;
-use super::label::label_space_in;
 use super::list_keys::{CountedKey, ListKey, ListKeys, Read};
 use super::list_view::{List, ListResponse, RowDrop, RowsToDraw};
 use super::row_content::{RowContent, RowFont, draw_content_in};
@@ -985,10 +984,7 @@ impl<K: Clone + Eq + Hash> Widget for TreeView<K> {
         let words = &theme.strings;
         let metrics = frame.cell_metrics();
         // Indents and gaps in the rows' own font's spaces.
-        let space = match self.font {
-            RowFont::Proportional => label_space_in(frame, LabelFont::Proportional),
-            RowFont::Cells => metrics.width,
-        };
+        let space = self.font.space(frame);
         self.space = space;
         let scale_factor = frame.scale_factor();
         let row_padding =

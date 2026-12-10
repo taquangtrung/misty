@@ -73,7 +73,7 @@ use super::super::input::event::{Input, PointerButton, WheelDelta};
 use super::super::render::icon::{Icon, logical};
 use super::super::render::image::IconSet;
 use super::super::widgets::drag::{Drag, DragResponse, Dropped};
-use super::super::widgets::label::{draw_styled_label, styled_label_width};
+use super::super::widgets::label::{draw_styled_label, label_space, styled_label_width};
 
 use super::super::render::font::{CellMetrics, Font};
 use super::super::widgets::row_content::{RowIcon, draw_row_icon};
@@ -1726,6 +1726,7 @@ impl Widget for TabStrip {
         let layout = TabStripLayout::new(
             area,
             frame.cell_metrics(),
+            label_space(frame, theme),
             frame.scale_factor(),
             self.options,
             &self.tabs,

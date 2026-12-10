@@ -22,7 +22,7 @@ use super::super::base::styled::{StyledText, TextColor};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::icon::{logical, outline};
-use super::label::{draw_styled_label, styled_label_width};
+use super::label::{draw_styled_label, fit_label, label_space, styled_label_width};
 use super::popup::{Popup, PopupSide};
 
 // ========================================================================
@@ -33,11 +33,13 @@ use super::popup::{Popup, PopupSide};
 /// becomes a drag, in logical pixels.
 const DRAG_THRESHOLD: f32 = 4.0;
 
-/// The most cells a drag label shows before it is cut with an ellipsis.
-const LABEL_MAX_CELLS: usize = 32;
+/// The widest a drag label shows before it is cut with an ellipsis, in
+/// [`label_space`](super::label::label_space) units.
+const LABEL_MAX_SPACES: f32 = 32.0;
 
-/// How far the drag label sits right of and below the pointer, in cells.
-const LABEL_OFFSET_CELLS: f32 = 1.0;
+/// How far the drag label sits right of and below the pointer, in
+/// [`label_space`](super::label::label_space) units.
+const LABEL_OFFSET_SPACES: f32 = 1.0;
 
 /// How opaque the wash over a drop target is, out of 255; doubled while
 /// the drop would land on it.
@@ -369,14 +371,14 @@ pub fn draw_drop_target(frame: &mut Frame, area: Rect, is_over: bool, theme: &Th
 pub(crate) fn draw_drag_label(frame: &mut Frame, pointer: Point, label: &str, theme: &Theme) {
     let metrics = frame.cell_metrics();
     let scale_factor = frame.scale_factor();
-    let text = StyledText::plain(label, LABEL_COLOR)
-        .with_ellipsis()
-        .fit(LABEL_MAX_CELLS);
+    let space = label_space(frame, theme);
+    let whole = StyledText::plain(label, LABEL_COLOR).with_ellipsis();
+    let text = fit_label(frame, theme, &whole, LABEL_MAX_SPACES * space);
     let inset = Popup::inset(&theme.shape, scale_factor);
-    let padding = metrics.width.round();
+    let padding = space.round();
     let width = styled_label_width(frame, theme, &text) + 2.0 * (padding + inset);
     let height = metrics.height + 2.0 * inset;
-    let offset = LABEL_OFFSET_CELLS * metrics.width;
+    let offset = LABEL_OFFSET_SPACES * space;
     let anchor = Rect::new(pointer.x + offset, pointer.y + offset, 0.0, 0.0);
     let popup = Popup::new(
         anchor,

@@ -97,8 +97,9 @@ const DEFAULT_MIN_WIDTH: f32 = 24.0;
 /// sideways, in logical pixels.
 const SIDEWAYS_STEP: f32 = 48.0;
 
-/// The blank cells at each side of a cell's text.
-const PADDING_CELLS: f32 = 0.5;
+/// The space at each side of a cell's text, in [`label_space`](super::label::label_space) units of the
+/// table's font.
+const PADDING_SPACES: f32 = 0.5;
 
 /// The thickness of the header's lines, in logical pixels.
 const STROKE: f32 = 1.0;
@@ -1256,7 +1257,7 @@ impl Table {
             frozen: layout.frozen,
             late: Vec::new(),
             line_height: metrics.height,
-            padding: (PADDING_CELLS * metrics.width).round(),
+            padding: (PADDING_SPACES * self.font.space(frame)).round(),
             pinned: self.frozen_rows.min(count).min(whole_rows),
             row_height,
             row_padding,
@@ -1444,7 +1445,7 @@ impl Table {
         let header = layout.header;
         let metrics = frame.cell_metrics();
         let title_y = header.y + row_padding;
-        let padding = (PADDING_CELLS * metrics.width).round();
+        let padding = (PADDING_SPACES * self.font.space(frame)).round();
         let spans = layout.spans().enumerate().skip(columns.start);
         for (index, (left, right)) in spans.take(columns.len()) {
             let column = &self.columns[index];
@@ -1933,7 +1934,7 @@ fn draw_late_cells<'a>(
     theme: &Theme,
 ) {
     let metrics = frame.cell_metrics();
-    let padding = (PADDING_CELLS * metrics.width).round();
+    let padding = (PADDING_SPACES * font.space(frame)).round();
     for cell in cells.clone() {
         let Some((content, align)) = &cell.content else {
             continue;

@@ -62,7 +62,7 @@ use super::super::platform::resize::ResizeEdge;
 use super::super::render::font::CellMetrics;
 use super::super::render::icon::{Icon, logical};
 use super::super::render::image::Svg;
-use super::super::widgets::label::{draw_label, draw_styled_label, label_width};
+use super::super::widgets::label::{draw_label, draw_styled_label, label_space, label_width};
 use super::tab_strip::{TabStrip, TabStripResponse};
 use layout::{TitleBarLayout, bar_height};
 
@@ -97,18 +97,20 @@ const TABS_NODE: u64 = 4;
 /// others follow it.
 const FIRST_MENU_TITLE_NODE: u64 = 5;
 
-/// The blank cells at each side of a menu title.
-pub(super) const MENU_TITLE_PADDING_CELLS: usize = 1;
+/// The space at each side of a menu title, in [`label_space`] units.
+pub(super) const MENU_TITLE_PADDING_SPACES: f32 = 1.0;
 
 /// The child index of the first app button's accessibility node; the
 /// others follow it, far past the menu titles'.
 pub(crate) const FIRST_APP_BUTTON_NODE: u64 = 1 << 16;
 
-/// The blank cells at each side of an app button with a label.
-pub(super) const APP_BUTTON_PADDING_CELLS: usize = 1;
+/// The space at each side of an app button with a label, in
+/// [`label_space`] units.
+pub(super) const APP_BUTTON_PADDING_SPACES: f32 = 1.0;
 
-/// The blank between an app button's icon and its label, in cells.
-const APP_ICON_GAP_CELLS: f32 = 0.5;
+/// The space between an app button's icon and its label, in
+/// [`label_space`] units.
+const APP_ICON_GAP_SPACES: f32 = 0.5;
 
 // ========================================================================
 // Data Structures
@@ -855,6 +857,7 @@ impl Widget for TitleBar {
         let layout = TitleBarLayout::new(
             area,
             metrics,
+            label_space(frame, theme),
             self.height_ratio,
             scale_factor,
             self.has_menu_button,
@@ -887,7 +890,7 @@ impl Widget for TitleBar {
                 ]
             }
             None => {
-                let padding = metrics.width;
+                let padding = label_space(frame, theme);
                 let room = (middle.width - 2.0 * padding).max(0.0);
                 // Whole characters only: a cut-off one reads worse than none.
                 let title =
@@ -912,7 +915,7 @@ impl Widget for TitleBar {
             let lit = self.open_menu == Some(index)
                 || self.hovered == Some(TitleBarHit::MenuTitle(index));
             frame.draw_look(*rect, &quiet(theme, lit, false, scale_factor));
-            let x = rect.x + MENU_TITLE_PADDING_CELLS as f32 * metrics.width;
+            let x = rect.x + MENU_TITLE_PADDING_SPACES * label_space(frame, theme);
             draw_label(frame, theme, title, Point::new(x, bar.y + top), text_color);
         }
         self.layout = Some(layout.clone());
@@ -1017,7 +1020,9 @@ impl TitleBarButton {
         }
         let metrics = frame.cell_metrics();
         let icon = match self.icon {
-            Some(_) => metrics.height.round() + (APP_ICON_GAP_CELLS * metrics.width).round(),
+            Some(_) => {
+                metrics.height.round() + (APP_ICON_GAP_SPACES * label_space(frame, theme)).round()
+            }
             None => 0.0,
         };
         icon + label_width(frame, theme, &self.label)
@@ -1036,7 +1041,7 @@ impl TitleBarButton {
         frame.clipped(rect, |frame| {
             if let Some(icon) = &self.icon {
                 frame.draw_icon(icon, Rect::new(x, y, side, side), color);
-                x += side + (APP_ICON_GAP_CELLS * metrics.width).round();
+                x += side + (APP_ICON_GAP_SPACES * label_space(frame, theme)).round();
             }
             if !self.label.is_empty() {
                 draw_label(frame, theme, &self.label, Point::new(x, y), color);
@@ -1116,6 +1121,7 @@ mod tests {
         TitleBarLayout::new(
             WINDOW,
             METRICS,
+            METRICS.width,
             None,
             1.0,
             false,
@@ -1204,6 +1210,7 @@ mod tests {
         let layout = TitleBarLayout::new(
             WINDOW,
             METRICS,
+            METRICS.width,
             None,
             1.0,
             true,
@@ -1241,6 +1248,7 @@ mod tests {
         let layout = TitleBarLayout::new(
             WINDOW,
             METRICS,
+            METRICS.width,
             None,
             1.0,
             true,
@@ -1267,6 +1275,7 @@ mod tests {
         let layout = TitleBarLayout::new(
             WINDOW,
             METRICS,
+            METRICS.width,
             None,
             1.0,
             true,
@@ -1336,7 +1345,7 @@ mod tests {
             "wider than its cells: {width} against {cells}"
         );
         let rect = bar.layout.expect("drawn").menu_titles[0];
-        let x = rect.x + MENU_TITLE_PADDING_CELLS as f32 * frame.cell_metrics().width;
+        let x = rect.x + MENU_TITLE_PADDING_SPACES * label_space(&frame, &theme);
         assert!(x + width <= rect.x + rect.width, "{rect:?} holds {width}");
     }
 
@@ -1345,6 +1354,7 @@ mod tests {
         let layout = TitleBarLayout::new(
             WINDOW,
             METRICS,
+            METRICS.width,
             None,
             1.0,
             true,
@@ -1372,6 +1382,7 @@ mod tests {
         let layout = TitleBarLayout::new(
             narrow,
             METRICS,
+            METRICS.width,
             None,
             1.0,
             false,
@@ -1390,6 +1401,7 @@ mod tests {
         bar.layout = Some(TitleBarLayout::new(
             WINDOW,
             METRICS,
+            METRICS.width,
             None,
             1.0,
             false,
@@ -1637,6 +1649,7 @@ mod tests {
         let layout = TitleBarLayout::new(
             WINDOW,
             METRICS,
+            METRICS.width,
             None,
             1.0,
             true,
@@ -1659,6 +1672,7 @@ mod tests {
         let right = TitleBarLayout::new(
             WINDOW,
             METRICS,
+            METRICS.width,
             None,
             1.0,
             true,
@@ -1679,6 +1693,7 @@ mod tests {
         let layout = TitleBarLayout::new(
             narrow,
             METRICS,
+            METRICS.width,
             None,
             1.0,
             false,

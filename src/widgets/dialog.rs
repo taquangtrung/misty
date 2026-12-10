@@ -47,7 +47,7 @@ use super::super::input::event::{Input, PointerButton};
 use super::super::render::layout::{Align, Edges, Element, Justify, Length, Style};
 use super::super::render::paragraph::{Paragraph, ParagraphLayout};
 use super::button::{ButtonFace, ButtonVariant};
-use super::label::label_width;
+use super::label::{label_space, label_width};
 use super::popup::{Popup, draw_backdrop};
 
 // ========================================================================
@@ -58,16 +58,16 @@ use super::popup::{Popup, draw_backdrop};
 /// buttons' count from 0.
 const PARAGRAPH_NODES: u64 = 1 << 32;
 
-/// The widest the dialog grows, in cells: a question reads as a short
-/// column, not a line across the window.
-const MAX_COLS: usize = 46;
+/// The widest the dialog grows, in [`label_space`] units: a question
+/// reads as a short column, not a line across the window.
+const MAX_WIDTH_SPACES: f32 = 46.0;
 
-/// The blank margin kept between the dialog and the window's edges, in
-/// cells.
-const WINDOW_MARGIN_CELLS: f32 = 2.0;
+/// The margin kept between the dialog and the window's edges, in
+/// [`label_space`] units.
+const WINDOW_MARGIN_SPACES: f32 = 2.0;
 
-/// The blank space inside the dialog's edge, in cells.
-const PADDING_CELLS: f32 = 2.5;
+/// The space inside the dialog's edge, in [`label_space`] units.
+const PADDING_SPACES: f32 = 2.5;
 
 /// The space between the title and the body, and between paragraphs, in
 /// rows.
@@ -79,12 +79,12 @@ const BUTTONS_GAP_ROWS: f32 = 1.5;
 /// The space between a severity glyph and the title.
 const SEVERITY_GAP: &str = "  ";
 
-/// The blank cells on each side of a button's label.
-const BUTTON_PADDING_CELLS: usize = 2;
+/// The space on each side of a button's label, in [`label_space`] units.
+const BUTTON_PADDING_SPACES: f32 = 2.0;
 
-/// The narrowest a button is, in cells, so a short label (`Stop`) still
-/// reads as a button and sits evenly beside its neighbors.
-const BUTTON_MIN_CELLS: f32 = 10.0;
+/// The narrowest a button is, in [`label_space`] units, so a short label
+/// (`Stop`) still reads as a button and sits evenly beside its neighbors.
+const BUTTON_MIN_SPACES: f32 = 10.0;
 
 /// The title's color.
 const TITLE_COLOR: TextColor = TextColor::Token(ThemeToken::Foreground);
@@ -629,23 +629,23 @@ impl<T: Clone> Widget for Dialog<T> {
         let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
         let window = area;
-        let (cell, row) = (metrics.width, metrics.height);
+        let (space, row) = (label_space(frame, theme), metrics.height);
         let inset = Popup::inset(&theme.shape, scale_factor);
-        let margin = WINDOW_MARGIN_CELLS * cell;
+        let margin = WINDOW_MARGIN_SPACES * space;
         let width = (window.width - 2.0 * margin)
-            .min(MAX_COLS as f32 * cell)
+            .min(MAX_WIDTH_SPACES * space)
             .max(0.0)
             .floor();
-        let padding = (PADDING_CELLS * cell).round() + inset;
+        let padding = (PADDING_SPACES * space).round() + inset;
         let button_height = MeasureCx::new(frame, theme).control_height(ControlSize::Regular);
         let buttons = self
             .buttons
             .iter()
             .enumerate()
             .map(|(index, button)| {
-                let padding = 2.0 * BUTTON_PADDING_CELLS as f32 * cell;
+                let padding = 2.0 * BUTTON_PADDING_SPACES * space;
                 let width = (label_width(frame, theme, &button.label) + padding)
-                    .max(BUTTON_MIN_CELLS * cell)
+                    .max(BUTTON_MIN_SPACES * space)
                     .ceil();
                 let style = Style::new()
                     .with_width(Length::Fixed(width))
@@ -689,7 +689,7 @@ impl<T: Clone> Widget for Dialog<T> {
                     Style::new()
                         .with_justify(Justify::End)
                         .with_align(Align::Center)
-                        .with_gap(cell),
+                        .with_gap(space),
                     buttons,
                 )])
                 .collect(),
@@ -883,9 +883,9 @@ mod tests {
         let buttons = dialog.layout.as_ref().expect("drawn").buttons.clone();
         let [discard, cancel, save] = [buttons[0], buttons[1], buttons[2]];
         assert!(discard.x < cancel.x && cancel.x < save.x, "left to right");
-        let cell = snapshot.metrics().width;
-        let page_right = (width as f32 + MAX_COLS as f32 * cell) / 2.0;
-        let padding = (PADDING_CELLS + 1.0) * cell;
+        let space = label_space(&offscreen::plain_frame(width, height), &theme);
+        let page_right = (width as f32 + MAX_WIDTH_SPACES * space) / 2.0;
+        let padding = (PADDING_SPACES + 1.0) * space;
         assert!(save.x + save.width <= page_right && save.x + save.width > page_right - padding);
         snapshot.assert_pixel(
             save.x + 4.0,

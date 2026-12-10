@@ -41,10 +41,6 @@ const ROOM_SLACK: f32 = 0.5;
 /// than one a little longer than its room.
 const NARROWEST_CHAR_EM: f32 = 0.15;
 
-/// One unit of the space around labels in the proportional font, as a
-/// share of its size: an en, half an em.
-const SPACE_EM: f32 = 0.5;
-
 // ========================================================================
 // Functions
 // ========================================================================
@@ -58,21 +54,11 @@ pub fn label_width(frame: &Frame, theme: &Theme, text: &str) -> f32 {
 }
 
 /// One unit of the space around and between labels in `theme`'s label
-/// font, in whole pixels: a cell's width on the cell grid, an en of the
-/// proportional font in it. A widget counts its gaps, paddings, and
+/// font, in whole pixels: a cell's width on the cell grid, about as wide
+/// in the proportional font, scaled with its size. A widget counts its gaps, paddings, and
 /// indents in this, so they follow the font its labels are in.
 pub fn label_space(frame: &Frame, theme: &Theme) -> f32 {
-    label_space_in(frame, frame.label_font(theme))
-}
-
-/// One unit of the space around labels in `font`, whatever the theme's
-/// label font, as [`label_space`] says: for words set in a font of their
-/// own.
-pub(crate) fn label_space_in(frame: &Frame, font: LabelFont) -> f32 {
-    match font {
-        LabelFont::Cells => frame.cell_metrics().width,
-        LabelFont::Proportional => (frame.paragraph_font().size * SPACE_EM).round().max(1.0),
-    }
+    frame.label_space_in(frame.label_font(theme))
 }
 
 /// Draws `text` as a label in `color` (a theme color) on the line a cell

@@ -76,9 +76,7 @@ use super::super::render::font::CellMetrics;
 use super::super::render::layout::{self, Align, Edges, Length, Style};
 use super::super::widgets::drag::{Drag, FileDrop, FileDropped, draw_drag_label, draw_drop_target};
 use super::super::widgets::hints::{Hints, HintsResponse};
-use super::super::widgets::label::{
-    self, draw_proportional_label, label_space_in, styled_paragraph,
-};
+use super::super::widgets::label::{self, draw_proportional_label, styled_paragraph};
 use super::super::widgets::popup::draw_backdrop;
 use super::super::widgets::scroll_view::ScrollView;
 use super::super::widgets::tooltip::Tooltip;
@@ -123,7 +121,8 @@ const OVERLAY_SLOT: u64 = 1 << 33;
 /// the other nodes misty makes under an element's id.
 const GROUP_NODE: u64 = 1 << 36;
 
-/// The cell columns between a form's widest label and its controls.
+/// The space between a form's widest label and its controls, in
+/// [`label_space`](label::label_space) units of the form's font.
 const LABEL_GAP: f32 = 3.0;
 
 /// The pixels a text may overrun its room and still count as whole: what
@@ -138,7 +137,7 @@ const EDGE_SLACK: f32 = 0.5;
 /// The rows between two rows of a form.
 const FORM_ROW_GAP: f32 = 0.5;
 
-/// The cell columns between two elements of a row.
+/// The space between two elements of a row, in [`label_space`](label::label_space) units.
 const ROW_GAP: f32 = 1.0;
 
 /// The function key that, with Shift, asks for the context menu of the
@@ -593,7 +592,7 @@ impl Store {
             scale: frame.scale_factor(),
             measure: MeasureCx::new(frame, theme),
             ui_line: frame.ui_line_height(),
-            ui_space: label_space_in(frame, LabelFont::Proportional),
+            ui_space: frame.label_space_in(LabelFont::Proportional),
         };
         self.metrics = Some(room.metrics);
         self.named.clear();
@@ -1791,12 +1790,12 @@ impl Store {
         }
     }
 
-    /// How wide the label column of the form element `index` is with
-    /// `metrics`: its widest label, as [`Store::measure_widths`] measured
-    /// it in the form's font, and the gap after it.
-    fn label_width(&self, index: usize, metrics: CellMetrics) -> f32 {
+    /// How wide the label column of the form element `index` is in
+    /// `room`: its widest label, as [`Store::measure_widths`] measured it
+    /// in the form's font, and the gap after it.
+    fn label_width(&self, index: usize, room: Room) -> f32 {
         let widest = self.widths.get(&index).copied().unwrap_or(0.0);
-        (widest + LABEL_GAP * metrics.width).ceil()
+        (widest + LABEL_GAP * room.measure.label_space).ceil()
     }
 
     /// The layout of element `index` of `flat` and the elements inside it,
@@ -1986,12 +1985,12 @@ impl Store {
                     .map(|child| self.layout_of(flat, *child, Place::Row, room))
                     .collect();
                 let style = style
-                    .with_gap(ROW_GAP * metrics.width)
+                    .with_gap(ROW_GAP * room.measure.label_space)
                     .with_align(Align::Center);
                 layout::Element::row(arranged(style, true), children)
             }
             Direction::Form => {
-                let width = self.label_width(index, metrics);
+                let width = self.label_width(index, room);
                 let label = Style::new().with_width(Length::Fixed(width));
                 let rows = children
                     .iter()
@@ -2208,7 +2207,7 @@ impl Store {
             }
             FlatKind::Container(shape) => {
                 self.note_regions(flat, index, rect, scroll);
-                let width = self.label_width(index, room.metrics);
+                let width = self.label_width(index, room);
                 let room = match shape.bars_in_padding {
                     true => {
                         let sizing = node.extras.as_ref().map(|extras| &extras.sizing);
@@ -2284,7 +2283,7 @@ impl Store {
             viewport,
         };
         let width = match &node.kind {
-            FlatKind::Container(_) => self.label_width(index, room.metrics),
+            FlatKind::Container(_) => self.label_width(index, room),
             FlatKind::Control(_) | FlatKind::Split(_) | FlatKind::Text(_) => 0.0,
         };
         // What it holds scrolls inside it, so no bar there runs past it.
@@ -4865,8 +4864,7 @@ mod tests {
             ])
         });
         let hits: Vec<Rect> = window.store().hits.iter().map(|(_, rect)| *rect).collect();
-        let metrics = window.frame().cell_metrics();
-        let gap = ROW_GAP * metrics.width;
+        let gap = ROW_GAP * MeasureCx::new(window.frame(), &Theme::dark()).label_space;
         assert_eq!(hits[0].x, 0.0);
         assert_eq!(
             hits[1].x,

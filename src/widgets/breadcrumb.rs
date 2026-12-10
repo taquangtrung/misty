@@ -41,7 +41,7 @@ use super::super::base::theme::{ControlSize, Theme};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::image::Svg;
 use super::button::{ButtonFace, ButtonVariant, hover_light};
-use super::label::{draw_label, label_width};
+use super::label::{draw_label, label_space, label_width};
 use super::menu::{Menu, MenuEntry, MenuItem, MenuResponse};
 use super::popup::PopupSide;
 use super::text_field::{TextField, TextFieldResponse};
@@ -56,8 +56,8 @@ const SEPARATOR_GLYPH: &str = "\u{203a}";
 /// What the ellipsis hiding the middle crumbs shows.
 const ELLIPSIS_GLYPH: &str = "\u{2026}";
 
-/// The blank cells on each side of a separator.
-const SEPARATOR_PADDING_CELLS: f32 = 0.5;
+/// The space on each side of a separator, in [`label_space`](super::label::label_space) units.
+const SEPARATOR_PADDING_SPACES: f32 = 0.5;
 
 /// The child index of the ellipsis's accessibility node; the crumbs'
 /// count from 0.
@@ -641,7 +641,7 @@ impl Widget for Breadcrumb {
             .iter()
             .map(|crumb| crumb.face(false, false, false).width(frame, theme))
             .collect();
-        let padding = SEPARATOR_PADDING_CELLS * metrics.width;
+        let padding = SEPARATOR_PADDING_SPACES * label_space(frame, theme);
         let separator = (label_width(frame, theme, SEPARATOR_GLYPH) + 2.0 * padding).ceil();
         let ellipsis = ellipsis_face(false, false).width(frame, theme);
         let layout = self.lay_out(row, &widths, separator, ellipsis);

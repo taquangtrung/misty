@@ -11,7 +11,7 @@
 use super::super::app::frame::Frame;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::styled::{Span, StyledText, TextColor};
-use super::super::base::theme::{Theme, ThemeToken};
+use super::super::base::theme::{LabelFont, Theme, ThemeToken};
 use super::super::render::icon::logical;
 use super::super::render::image::Svg;
 use super::super::render::paragraph::TextAlign;
@@ -24,11 +24,12 @@ use super::label::{fit_proportional, styled_paragraph};
 /// What a [`Badge::Dot`] draws: one cell wide.
 const DOT_MARK: &str = "\u{25cf}";
 
-/// The cells between the icon and the text.
-const ICON_GAP_CELLS: f32 = 0.5;
+/// The space between the icon and the text, in [`label_space`](super::label::label_space) units.
+const ICON_GAP_SPACES: f32 = 0.5;
 
-/// The cells between two badges, and between the text and the badges.
-const BADGE_GAP_CELLS: f32 = 1.0;
+/// The space between two badges, and between the text and the badges, in
+/// [`label_space`](super::label::label_space) units.
+const BADGE_GAP_SPACES: f32 = 1.0;
 
 /// The space above and below the icon inside the row, in logical pixels.
 const ICON_INSET: f32 = 2.0;
@@ -182,6 +183,16 @@ impl Badge {
 // ========================================================================
 
 impl RowFont {
+    /// One unit of the space around text in this font, in whole pixels: a
+    /// cell's width on the grid, as [`label_space`](super::label::label_space)
+    /// says in the proportional font.
+    pub(crate) fn space(self, frame: &Frame) -> f32 {
+        match self {
+            Self::Cells => frame.cell_metrics().width,
+            Self::Proportional => frame.label_space_in(LabelFont::Proportional),
+        }
+    }
+
     /// How wide `text` is in this font, in pixels.
     fn width(self, frame: &Frame, text: &StyledText) -> f32 {
         match self {
@@ -267,11 +278,11 @@ pub(crate) fn draw_content_in(
             }
             (_, None) => {}
         }
-        right = x - BADGE_GAP_CELLS * metrics.width;
+        right = x - BADGE_GAP_SPACES * font.space(frame);
     }
     let room = (right - rect.x).max(0.0);
     let icon_room = match content.icon {
-        Some(_) => metrics.height + (ICON_GAP_CELLS * metrics.width).round(),
+        Some(_) => metrics.height + (ICON_GAP_SPACES * font.space(frame)).round(),
         None => 0.0,
     };
     let line = font.fit(

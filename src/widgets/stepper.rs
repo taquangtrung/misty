@@ -30,7 +30,7 @@ use super::super::input::event::{Input, PointerButton};
 use super::super::render::font::CellMetrics;
 use super::super::render::icon::logical;
 use super::FOCUS_STROKE;
-use super::label::{draw_label, label_width};
+use super::label::{draw_label, label_space, label_width};
 use super::number_range::{NumberRange, PAGE_STEPS};
 use super::slider::NumberProps;
 
@@ -50,11 +50,11 @@ const DECREMENT_GLYPH: &str = "-";
 /// What the plus button shows.
 const INCREMENT_GLYPH: &str = "+";
 
-/// How wide each button is, in cells.
-const BUTTON_CELLS: f32 = 3.0;
+/// How wide each button is, in [`label_space`] units.
+const BUTTON_SPACES: f32 = 3.0;
 
-/// The blank cells on each side of the number.
-const VALUE_PADDING_CELLS: f32 = 1.0;
+/// The space on each side of the number, in [`label_space`] units.
+const VALUE_PADDING_SPACES: f32 = 1.0;
 
 /// The space above and below the number inside the box, in logical pixels.
 const PADDING_Y: f32 = 3.0;
@@ -427,8 +427,9 @@ impl Widget for Stepper {
             .map(|number| label_width(frame, theme, &self.range.format(number)))
             .into_iter()
             .fold(0.0, f32::max);
-        let button = (BUTTON_CELLS * metrics.width).round();
-        let number = (widest + 2.0 * VALUE_PADDING_CELLS * metrics.width).ceil();
+        let space = label_space(frame, theme);
+        let button = (BUTTON_SPACES * space).round();
+        let number = (widest + 2.0 * VALUE_PADDING_SPACES * space).ceil();
         let boxed = Rect::new(left, top, 2.0 * button + number, height);
         let (border, width) = match self.focused && self.enabled {
             true => (theme.accent, logical(FOCUS_STROKE, scale_factor)),

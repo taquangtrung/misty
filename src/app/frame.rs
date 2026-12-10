@@ -44,6 +44,11 @@ use super::focus::FocusId;
 /// head's length: inside the head, overlapping it enough to leave no seam.
 const ARROW_SHAFT_INSIDE_HEAD: f32 = 0.8;
 
+/// One unit of the space around labels in the proportional font, as a
+/// share of its size: about a monospace cell's width at that size, so a
+/// count of units reads as it did on the cell grid.
+const SPACE_EM: f32 = 0.6;
+
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -636,6 +641,18 @@ impl Frame {
             None => self.metrics.height * self.ui_ratio,
         };
         line.round().max(1.0)
+    }
+
+    /// One unit of the space around labels set in `font` here, in whole
+    /// physical pixels: a cell's width on the grid, about as wide in the
+    /// proportional font, scaled with its size. Widgets count their gaps,
+    /// paddings, and indents in it
+    /// ([`label_space`](crate::widgets::label_space)).
+    pub(crate) fn label_space_in(&self, font: LabelFont) -> f32 {
+        match font {
+            LabelFont::Cells => self.metrics.width,
+            LabelFont::Proportional => (self.ui_font_size() * SPACE_EM).round().max(1.0),
+        }
     }
 
     /// The size proportional text is drawn at here, in physical pixels.

@@ -18,7 +18,7 @@ use super::super::base::styled::StyledText;
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::Input;
 use super::super::render::icon::logical;
-use super::label::{draw_styled_label, label_width};
+use super::label::{draw_styled_label, label_space, label_width};
 use super::popup::{Popup, PopupSide};
 
 // ========================================================================
@@ -35,8 +35,8 @@ const PADDING_Y: f32 = 3.0;
 /// The space between a centered tooltip and its anchor, in logical pixels.
 const ANCHOR_GAP: f32 = 2.0;
 
-/// The most cells wide a tooltip's text runs before it wraps.
-const MAX_CELLS: f32 = 60.0;
+/// The widest a tooltip's text runs before it wraps, in [`label_space`](super::label::label_space) units.
+const MAX_SPACES: f32 = 60.0;
 
 /// The most lines a tooltip shows; longer text ends in an ellipsis.
 const MAX_LINES: usize = 6;
@@ -242,11 +242,12 @@ impl Widget for Tooltip {
         };
         let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
-        let padding = metrics.width.round();
+        let space = label_space(frame, theme);
+        let padding = space.round();
         let padding_y = logical(PADDING_Y, scale_factor);
         let inset = Popup::inset(&theme.shape, scale_factor);
-        let room = (MAX_CELLS * metrics.width).min(area.width - 2.0 * (padding + inset));
-        let lines = wrap(&hover.text, room.max(metrics.width), |part| {
+        let room = (MAX_SPACES * space).min(area.width - 2.0 * (padding + inset));
+        let lines = wrap(&hover.text, room.max(space), |part| {
             label_width(frame, theme, part)
         });
         let label = lines

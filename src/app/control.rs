@@ -15,7 +15,6 @@
 
 use super::super::base::theme::{ControlSize, LabelFont, Spacing, Theme};
 use super::super::render::font::CellMetrics;
-use super::super::widgets::label::label_space_in;
 use super::frame::Frame;
 use super::widget::Widget;
 
@@ -36,8 +35,9 @@ pub struct MeasureCx {
     /// font's ([`Frame::ui_line_height`]) in the proportional font.
     pub label_line: f32,
     /// One unit of the space around a control's labels, in physical
-    /// pixels: a cell's width on the grid, an en of the UI font in the
-    /// proportional font ([`label_space`](crate::widgets::label_space)).
+    /// pixels: a cell's width on the grid, as wide in the UI font's size
+    /// in the proportional font
+    /// ([`label_space`](crate::widgets::label_space)).
     pub label_space: f32,
     /// The display's scale factor, from logical pixels to physical.
     pub scale_factor: f64,
@@ -61,7 +61,7 @@ impl MeasureCx {
         Self {
             cell,
             label_line,
-            label_space: label_space_in(frame, font),
+            label_space: frame.label_space_in(font),
             scale_factor: frame.scale_factor(),
             spacing: theme.spacing,
         }

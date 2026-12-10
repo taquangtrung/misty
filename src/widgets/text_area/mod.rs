@@ -1266,7 +1266,7 @@ impl Control for TextArea {
     fn measure(&self, width: f32, cx: &MeasureCx) -> f32 {
         let (inset_x, inset_y) = match self.framed {
             true => (
-                frame_inset_x(cx.cell, cx.scale_factor),
+                frame_inset_x(cx.label_space, cx.scale_factor),
                 logical(BORDER, cx.scale_factor) + logical(PADDING_Y, cx.scale_factor),
             ),
             false => (0.0, 0.0),

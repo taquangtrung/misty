@@ -30,18 +30,19 @@ use super::popup::{Popup, PopupSide};
 // Constants
 // ========================================================================
 
-/// How wide the card is, in cells, and the least it shrinks to in a narrow
-/// area before the area clips it instead.
-const WIDTH_CELLS: f32 = 34.0;
-const MIN_WIDTH_CELLS: f32 = 14.0;
+/// How wide the card is, in [`label_space`](super::label::label_space) units, and the least it
+/// shrinks to in a narrow area before the area clips it instead.
+const WIDTH_SPACES: f32 = 34.0;
+const MIN_WIDTH_SPACES: f32 = 14.0;
 
 /// How far in from the area's top and right edges the card hangs, in
 /// logical pixels.
 const EDGE_GAP: f32 = 6.0;
 
-/// The room around the card's contents, and between its parts, in cells.
-const PAD_CELLS: f32 = 0.6;
-const GAP_CELLS: f32 = 0.5;
+/// The room around the card's contents, and between its parts, in
+/// [`label_space`](super::label::label_space) units.
+const PAD_SPACES: f32 = 0.6;
+const GAP_SPACES: f32 = 0.5;
 
 /// How far the query sits in from the well's left edge, in logical pixels.
 const WELL_INSET: f32 = 4.0;
@@ -158,14 +159,14 @@ impl Widget for FindCard {
     /// Draws the card hung from the top right corner of `area`, the area
     /// being searched.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
-        let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
-        let line = MeasureCx::new(frame, theme).label_line;
+        let cx = MeasureCx::new(frame, theme);
+        let (line, space) = (cx.label_line, cx.label_space);
         let gap = logical(EDGE_GAP, scale_factor);
-        let pad = (PAD_CELLS * metrics.width).round();
+        let pad = (PAD_SPACES * space).round();
         let inset = Popup::inset(&theme.shape, scale_factor);
-        let room = (area.width - 2.0 * gap).max(MIN_WIDTH_CELLS * metrics.width);
-        let width = (WIDTH_CELLS * metrics.width).min(room).floor();
+        let room = (area.width - 2.0 * gap).max(MIN_WIDTH_SPACES * space);
+        let width = (WIDTH_SPACES * space).min(room).floor();
         let height = (line + 2.0 * (pad + inset)).ceil();
         let anchor = Rect::new(area.x + area.width - gap - width, area.y + gap, width, 0.0);
         let popup = Popup::new(anchor, width, height, PopupSide::Below, frame.bounds());
@@ -173,7 +174,7 @@ impl Widget for FindCard {
         self.drawn = Some(popup.rect());
         let content = popup.content(&theme.shape, scale_factor);
         let top = content.y + pad;
-        let part_gap = (GAP_CELLS * metrics.width).round();
+        let part_gap = (GAP_SPACES * space).round();
         let label = StyledText::from(
             Span::new(self.label.as_str(), TextColor::Token(ThemeToken::Muted)).bold(),
         );
@@ -190,7 +191,7 @@ impl Widget for FindCard {
         let field = Rect::new(
             field_x,
             top,
-            (right - count_width - field_x).max(metrics.width),
+            (right - count_width - field_x).max(space),
             line,
         );
         let well_inset = logical(WELL_INSET, scale_factor);
