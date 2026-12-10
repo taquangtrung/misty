@@ -3,14 +3,15 @@
 //! device and queue lent to an app that renders into textures of its own.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use pollster::block_on;
 #[cfg(any(test, feature = "testing"))]
 use wgpu::DeviceType;
 use wgpu::{
-    Adapter, Backends, Device, DeviceDescriptor, DownlevelFlags, Instance, InstanceDescriptor,
-    PowerPreference, Queue, RequestAdapterError, RequestAdapterOptions, Surface, TextureFormat,
-    TextureUsages,
+    Adapter, Backends, Device, DeviceDescriptor, DeviceLostReason, DownlevelFlags, Instance,
+    InstanceDescriptor, PowerPreference, Queue, RequestAdapterError, RequestAdapterOptions,
+    Surface, TextureFormat, TextureUsages,
 };
 use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window;
@@ -43,6 +44,9 @@ pub(crate) struct GpuContext {
     pub(crate) device: Device,
     /// The connection to the graphics API, which makes surfaces.
     instance: Instance,
+    /// Whether the device was lost (a driver reset, a GPU gone), so
+    /// nothing made on it draws until it is opened again.
+    lost: Arc<AtomicBool>,
     /// The device's command queue.
     pub(crate) queue: Queue,
 }
@@ -189,8 +193,30 @@ impl GpuContext {
             adapter,
             device,
             instance,
+            lost: Arc::new(AtomicBool::new(false)),
             queue,
         })
+    }
+
+    /// Calls `wake` when the device is lost, from whatever thread the
+    /// driver reports it on, after [`GpuContext::is_lost`] turns true. The
+    /// device being dropped is not a loss.
+    pub(crate) fn on_lost(&self, wake: impl Fn() + Send + 'static) {
+        let lost = Arc::clone(&self.lost);
+        self.device
+            .set_device_lost_callback(move |reason, message| {
+                if reason == DeviceLostReason::Destroyed {
+                    return;
+                }
+                log::error!("GPU device lost: {message}");
+                lost.store(true, Ordering::Release);
+                wake();
+            });
+    }
+
+    /// Whether the device was lost, so it must be opened again.
+    pub(crate) fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire)
     }
 
     /// The device and queue as an app borrows them.
@@ -265,5 +291,19 @@ mod tests {
     fn test_a_window_falls_back_to_gl_unless_wgpu_backend_chose() {
         assert_eq!(fallback_backends(None), Some(Backends::GL));
         assert_eq!(fallback_backends(Some(Backends::VULKAN)), None);
+    }
+
+    #[test]
+    fn test_a_device_destroyed_on_purpose_is_not_lost() {
+        let Ok(gpu) = GpuContext::headless() else {
+            return;
+        };
+        let woken = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&woken);
+        gpu.on_lost(move || flag.store(true, Ordering::Release));
+        gpu.device.destroy();
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        assert!(!gpu.is_lost());
+        assert!(!woken.load(Ordering::Acquire));
     }
 }

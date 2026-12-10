@@ -184,6 +184,15 @@ pub trait Application: 'static {
         log::error!("the app panicked and carried on: {why}");
     }
 
+    /// Called after the GPU was lost (a driver reset or update, a GPU
+    /// unplugged) and misty opened it again: every window is redrawn, and
+    /// what misty itself held on the GPU is made again as it is drawn. A
+    /// [`GpuTexture`](crate::GpuTexture) the app made on the old
+    /// [`Gpu`](crate::Gpu) draws nothing now; the app makes it again on
+    /// [`AppContext::gpu`]. The default does nothing, which is all an app
+    /// without textures of its own needs.
+    fn gpu_reset(&mut self, _cx: &mut AppContext<'_, Self::Message>) {}
+
     /// What to do about a callback that does not return, asked once as the
     /// app starts: the main thread draws every window, so one callback
     /// stuck in a loop freezes them all, which a panic guard cannot catch.

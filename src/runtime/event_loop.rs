@@ -10,11 +10,13 @@ use std::time::Instant;
 
 use accesskit::TreeUpdate;
 use accesskit_winit::{Adapter, Event as AccessEvent, WindowEvent as AccessEventKind};
-use wgpu::TextureViewDescriptor;
+use wgpu::{Surface, TextureViewDescriptor};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, PhysicalPosition, PhysicalSize};
 use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::event_loop::{
+    ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle,
+};
 use winit::window::{self, Fullscreen, Theme, Window};
 
 use super::super::app::access::{AccessTree, access_action};
@@ -137,6 +139,9 @@ struct OpenWindow {
     /// The GPU surface the window is drawn to. Declared before `window`
     /// so it is dropped first.
     surface: WindowSurface,
+    /// The bytes of pictures the window keeps on the GPU, asked for when it
+    /// opened, given its renderer again when the GPU is.
+    texture_budget: usize,
     /// The window's title, which names its accessibility tree (winit
     /// cannot read it back on X11 and Wayland).
     title: String,
@@ -169,7 +174,14 @@ impl<A: Application> Runtime<A> {
         window: Arc<Window>,
         options: &WindowOptions,
     ) -> Result<(), Error> {
+        // A GPU lost with no window open to open it again on is opened anew
+        // here, the fonts kept.
         let (shared, surface) = match self.shared.take() {
+            Some(shared) if shared.gpu.is_lost() => {
+                let display = event_loop.owned_display_handle();
+                let (gpu, surface) = self.open_gpu(display, Arc::clone(&window))?;
+                (Shared { gpu, ..shared }, surface)
+            }
             Some(shared) => match shared.gpu.create_surface(Arc::clone(&window)) {
                 Ok(surface) => (shared, surface),
                 Err(error) => {
@@ -179,7 +191,7 @@ impl<A: Application> Runtime<A> {
             },
             None => {
                 let display = event_loop.owned_display_handle();
-                let (gpu, surface) = GpuContext::new(display, Arc::clone(&window))?;
+                let (gpu, surface) = self.open_gpu(display, Arc::clone(&window))?;
                 let fonts = Arc::new(Mutex::new(Fonts::new()));
                 (Shared { fonts, gpu }, surface)
             }
@@ -249,11 +261,67 @@ impl<A: Application> Runtime<A> {
             renderer,
             shown,
             surface,
+            texture_budget: options.texture_budget(),
             title: options.title().to_owned(),
             window,
         });
         self.call_app(event_loop, |app, cx| app.init(cx, id));
         Ok(())
+    }
+
+    /// The GPU opened for `window`, with its surface, waking the loop when
+    /// the device is lost so [`Runtime::recover_gpu`] opens it again.
+    fn open_gpu(
+        &self,
+        display: OwnedDisplayHandle,
+        window: Arc<Window>,
+    ) -> Result<(GpuContext, Surface<'static>), Error> {
+        let (gpu, surface) = GpuContext::new(display, window)?;
+        let waker = self.waker.clone();
+        gpu.on_lost(move || waker.wake());
+        Ok((gpu, surface))
+    }
+
+    /// Opens the GPU again after it was lost, gives every window a new
+    /// surface and pipelines on it, redraws them, and tells the app. When
+    /// it cannot be opened yet, the next event tries again.
+    fn recover_gpu(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(first) = self.windows.first() else {
+            return;
+        };
+        let display = event_loop.owned_display_handle();
+        let (gpu, surface) = match self.open_gpu(display, Arc::clone(&first.window)) {
+            Ok(opened) => opened,
+            Err(error) => {
+                log::error!("could not open the GPU again: {error}");
+                return;
+            }
+        };
+        let mut first_surface = Some(surface);
+        for open in &mut self.windows {
+            let surface = match first_surface.take() {
+                Some(surface) => Ok(surface),
+                None => gpu.create_surface(Arc::clone(&open.window)),
+            };
+            let size = open.window.inner_size();
+            let transparent = open.surface.is_blending();
+            let surface = surface.and_then(|surface| {
+                WindowSurface::new(&gpu, surface, size.width, size.height, transparent)
+            });
+            match surface {
+                Ok(surface) => {
+                    open.renderer = Renderer::new(&gpu, surface.format());
+                    open.renderer.set_texture_budget(open.texture_budget);
+                    open.surface = surface;
+                }
+                Err(error) => log::error!("could not draw a window on the new GPU: {error}"),
+            }
+            open.window.request_redraw();
+        }
+        if let Some(shared) = &mut self.shared {
+            shared.gpu = gpu;
+        }
+        self.call_app(event_loop, |app, cx| app.gpu_reset(cx));
     }
 
     /// Runs `call` on the app with a fresh context, then carries out what
@@ -739,6 +807,13 @@ impl<A: Application> ApplicationHandler<UserEvent<A::Message>> for Runtime<A> {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let _busy = Busy::begin(self.beat.as_ref(), HangPhase::Waiting);
+        if self
+            .shared
+            .as_ref()
+            .is_some_and(|shared| shared.gpu.is_lost())
+        {
+            self.recover_gpu(event_loop);
+        }
         let app_deadline = self
             .call_app(event_loop, |app, cx| app.about_to_wait(cx))
             .flatten();
