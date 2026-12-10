@@ -87,7 +87,7 @@ use super::element::{Direction, Element, Kind, LayerKeys, Lazy, MenuRequest, Ove
 use super::embed::ScrollStep;
 use super::host::{Host, WindowHost};
 use super::node::{Call, ControlDrag, MovingDrag, Node, Stored, layer_id, over_id};
-use super::props::{Corners, ElementSize, Extent, Extras, Payload, Sizing, ThemePadding};
+use super::props::{Corners, ElementSize, Extent, Extras, Payload, Sizing, TextUnit, ThemePadding};
 use super::region::{RegionBox, RegionCx, describe_button, describe_image, region_id};
 
 // ========================================================================
@@ -98,9 +98,9 @@ use super::region::{RegionBox, RegionCx, describe_button, describe_image, region
 /// many show is not known yet.
 const LAZY_FIRST_ROWS: usize = 64;
 
-/// How tall a lazy column takes a row to be, in cell rows, before it has
+/// How tall a lazy column takes a row to be, in text units, before it has
 /// measured any.
-const LAZY_FIRST_ROW_CELLS: f32 = 1.5;
+const LAZY_FIRST_ROW_UNITS: f32 = 1.5;
 
 /// The id the root element's id is made from.
 const ROOT: FocusId = FocusId::new("misty.view");
@@ -384,7 +384,7 @@ struct Flat<'a, A> {
     name: Option<&'a str>,
     /// Its tab order among its siblings, if the app gave one.
     order: Option<i32>,
-    /// The blank space inside it, in cell columns and rows.
+    /// The blank space inside it, in text units across and down.
     padding: (f32, f32),
     /// The index of its parent in the list.
     parent: Option<usize>,
@@ -493,6 +493,14 @@ struct Room {
 }
 
 impl Room {
+    /// One text unit here: what [`Extent::Text`] and [`Space::Text`] count.
+    fn text_unit(self) -> TextUnit {
+        TextUnit {
+            across: self.measure.label_space,
+            down: self.measure.label_line,
+        }
+    }
+
     /// This room with controls measured for words set in `font`: a line a
     /// cell tall on the grid, a line of the UI font in the proportional one.
     fn in_font(self, font: LabelFont) -> Self {
@@ -1959,7 +1967,7 @@ impl Store {
                 return style;
             };
             let style = match sizing.gap {
-                Some(gap) => style.with_gap(gap.pixels(across, metrics, room.scale)),
+                Some(gap) => style.with_gap(gap.pixels(across, room.text_unit(), room.scale)),
                 None => style,
             };
             let style = match sizing.align {
@@ -2341,7 +2349,7 @@ impl Store {
         let state = self.lazies.entry(node.id).or_default();
         let average = match state.average > 0.0 {
             true => state.average,
-            false => (LAZY_FIRST_ROW_CELLS * room.metrics.height).round(),
+            false => (LAZY_FIRST_ROW_UNITS * room.measure.label_line).round(),
         };
         let moved = state.cursor != Some(lazy.cursor);
         state.cursor = Some(lazy.cursor);
@@ -3037,18 +3045,18 @@ fn bar_outset(room: Room, rect: Rect) -> f32 {
         .map_or(0.0, |bar| bar.outer - right)
 }
 
-/// The blank space inside an element: `cells` in cell columns and rows,
+/// The blank space inside an element: `units` text units across and down,
 /// and the pixels `sizing` adds, in physical pixels in `room`.
-fn padding((columns, rows): (f32, f32), sizing: Option<&Sizing>, room: Room) -> Edges {
-    let metrics = room.metrics;
+fn padding((across, down): (f32, f32), sizing: Option<&Sizing>, room: Room) -> Edges {
+    let unit = room.text_unit();
     let pixels = sizing.map_or(Edges::default(), |sizing| {
         sizing.padding(room.padding, room.scale)
     });
     Edges {
-        bottom: rows * metrics.height + pixels.bottom,
-        left: columns * metrics.width + pixels.left,
-        right: columns * metrics.width + pixels.right,
-        top: rows * metrics.height + pixels.top,
+        bottom: down * unit.down + pixels.bottom,
+        left: across * unit.across + pixels.left,
+        right: across * unit.across + pixels.right,
+        top: down * unit.down + pixels.top,
     }
 }
 
@@ -3061,7 +3069,7 @@ fn sized(style: Style, sizing: Option<&Sizing>, place: Place, room: Room) -> Sty
     let Some(sizing) = sizing else {
         return style;
     };
-    let (metrics, scale) = (room.metrics, room.scale);
+    let (unit, scale) = (room.text_unit(), room.scale);
     let mut style = style;
     if let Some(grow) = sizing.grow {
         style = match place {
@@ -3071,22 +3079,22 @@ fn sized(style: Style, sizing: Option<&Sizing>, place: Place, room: Room) -> Sty
         };
     }
     if let Some(width) = sizing.width {
-        style = style.with_width(width.length(true, metrics, scale));
+        style = style.with_width(width.length(true, unit, scale));
     }
     if let Some(height) = sizing.height {
-        style = style.with_height(height.length(false, metrics, scale));
+        style = style.with_height(height.length(false, unit, scale));
     }
     if let Some(width) = sizing.min_width {
-        style = style.with_min_width(width.length(true, metrics, scale));
+        style = style.with_min_width(width.length(true, unit, scale));
     }
     if let Some(width) = sizing.max_width {
-        style = style.with_max_width(width.length(true, metrics, scale));
+        style = style.with_max_width(width.length(true, unit, scale));
     }
     if let Some(height) = sizing.min_height {
-        style = style.with_min_height(height.length(false, metrics, scale));
+        style = style.with_min_height(height.length(false, unit, scale));
     }
     if let Some(height) = sizing.max_height {
-        style = style.with_max_height(height.length(false, metrics, scale));
+        style = style.with_max_height(height.length(false, unit, scale));
     }
     match sizing.shrink {
         Some(shrink) => style.with_shrink(shrink),

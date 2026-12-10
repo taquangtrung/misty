@@ -52,7 +52,7 @@ pub fn meter<'a, A: 'static>(fraction: f32, tone: ThemeToken) -> Element<'a, A> 
         }
     })
     .into();
-    bar.height(Extent::Cells(1.0))
+    bar.height(Extent::Text(1.0))
 }
 
 /// A line through `values` over time on an axis of `capacity` readings,
@@ -88,7 +88,7 @@ pub fn sparkline<'a, A: 'static>(
         frame.stroke_path(&trace.build(), &Stroke::new(LINE_WIDTH), color);
     })
     .into();
-    line.height(Extent::Cells(SPARKLINE_ROWS))
+    line.height(Extent::Text(SPARKLINE_ROWS))
 }
 
 /// The track of a meter drawn over `area` and its filled part

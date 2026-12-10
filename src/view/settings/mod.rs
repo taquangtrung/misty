@@ -633,7 +633,7 @@ impl<'a, A: 'static> From<SettingsPage<'a, A>> for Element<'a, A> {
             (Some(header), Some(field)) => shown.header(
                 row([
                     header.grow(1.0),
-                    field.width(Extent::Cells(FILTER_COLS)).shrink(0.0),
+                    field.width(Extent::Text(FILTER_COLS)).shrink(0.0),
                 ])
                 .gap(Space::Px(HEADER_GAP_PX))
                 .align(Align::Center),

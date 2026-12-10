@@ -5,10 +5,12 @@
 //! ([`ElementSize`]). [`Extras`] holds them for one
 //! element, boxed so an element without any stays small.
 //!
-//! Sizes come in three units. **Cells** (cell columns across, rows down)
-//! are the unit of text and of the rest of the tree (padding, a form's
-//! label column), so an element sized in cells keeps its place beside text
-//! whatever the font size: use them by default. **Pixels** are logical
+//! Sizes come in three units. **Text units** (a
+//! [`label_space`](crate::widgets::label_space) across, a line of the
+//! label font down, a cell on the grid) are the unit of text and of the
+//! rest of the tree (padding, a form's label column), so an element sized
+//! in them keeps its place beside text whatever the font and its size: use
+//! them by default. **Pixels** are logical
 //! pixels, multiplied by the display's scale factor, for what is drawn
 //! rather than written (a thumbnail, a page, a color swatch). A
 //! **fraction** is a share of the parent's size.
@@ -24,7 +26,6 @@ use super::super::base::key::Mods;
 use super::super::base::look::Role;
 use super::super::base::theme::{ControlSize, Spacing, ThemeToken};
 use super::super::input::event::{PointerButton, WheelInput};
-use super::super::render::font::CellMetrics;
 use super::super::render::layout::{Align, Edges, Justify, Length};
 use super::super::widgets::drag::FileDropped;
 use super::controls::Callback;
@@ -40,9 +41,10 @@ pub enum Extent {
     /// As large as its content, or stretched across its container: what
     /// an element is without one.
     Auto,
-    /// This many cell columns across, or cell rows down: the unit of text,
-    /// to use by default.
-    Cells(f32),
+    /// This many text units: a [`label_space`](crate::widgets::label_space)
+    /// across, a line of the label font down, so it follows the font the
+    /// words are set in (a cell on the grid). The unit to use by default.
+    Text(f32),
     /// This share (0 to 1) of its container.
     Fraction(f32),
     /// One physical pixel, whatever the display's scale, its fill drawn on
@@ -59,8 +61,9 @@ pub enum Extent {
 /// [`Element::padding_px`](crate::Element::padding_px).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Space {
-    /// This many cell columns across, or rows down.
-    Cells(f32),
+    /// This many text units: a [`label_space`](crate::widgets::label_space)
+    /// across, a line of the label font down.
+    Text(f32),
     /// This many logical pixels, scaled by the display's scale factor.
     Px(f32),
 }
@@ -194,6 +197,16 @@ pub(crate) struct Extras<'a, A> {
     pub(crate) surface: Surface,
 }
 
+/// One text unit, in physical pixels, for the font words are set in where
+/// an element lays out: what [`Extent::Text`] and [`Space::Text`] count.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TextUnit {
+    /// A [`label_space`](crate::widgets::label_space).
+    pub(crate) across: f32,
+    /// A line of the label font.
+    pub(crate) down: f32,
+}
+
 /// How an element is sized and spaced, beyond what its place gives it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Sizing {
@@ -316,12 +329,12 @@ impl ElementSize {
 // ========================================================================
 
 impl Extent {
-    /// This extent as a layout length across (`across`) or down, in a
-    /// frame of `metrics` and `scale`.
-    pub(crate) fn length(self, across: bool, metrics: CellMetrics, scale: f64) -> Length {
+    /// This extent as a layout length across (`across`) or down, with text
+    /// units of `unit` pixels (across, down) and `scale`.
+    pub(crate) fn length(self, across: bool, unit: TextUnit, scale: f64) -> Length {
         match self {
             Self::Auto => Length::Auto,
-            Self::Cells(cells) => Length::Fixed(cells * cell_size(across, metrics)),
+            Self::Text(units) => Length::Fixed(units * unit.along(across)),
             Self::Fraction(share) => Length::Percent(share),
             Self::Hairline => Length::Fixed(1.0),
             Self::Px(pixels) => Length::Fixed(pixels * scale as f32),
@@ -334,12 +347,26 @@ impl Extent {
 // ========================================================================
 
 impl Space {
-    /// This space in physical pixels across (`across`) or down, in a frame
-    /// of `metrics` and `scale`.
-    pub(crate) fn pixels(self, across: bool, metrics: CellMetrics, scale: f64) -> f32 {
+    /// This space in physical pixels across (`across`) or down, with text
+    /// units of `unit` pixels and `scale`.
+    pub(crate) fn pixels(self, across: bool, unit: TextUnit, scale: f64) -> f32 {
         match self {
-            Self::Cells(cells) => cells * cell_size(across, metrics),
+            Self::Text(units) => units * unit.along(across),
             Self::Px(pixels) => pixels * scale as f32,
+        }
+    }
+}
+
+// ========================================================================
+// TextUnit Implementations
+// ========================================================================
+
+impl TextUnit {
+    /// The unit across (`across`) or down.
+    fn along(self, across: bool) -> f32 {
+        match across {
+            true => self.across,
+            false => self.down,
         }
     }
 }
@@ -438,18 +465,5 @@ impl Sizing {
         }
         let scale = scale as f32;
         Edges::symmetric(across * scale, down * scale)
-    }
-}
-
-// ========================================================================
-// Functions
-// ========================================================================
-
-/// How wide a cell column is (`across`) or how tall a row is, in
-/// `metrics`.
-fn cell_size(across: bool, metrics: CellMetrics) -> f32 {
-    match across {
-        true => metrics.width,
-        false => metrics.height,
     }
 }

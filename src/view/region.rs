@@ -549,7 +549,7 @@ mod tests {
     fn card(_probe: &Probe) -> Element<'_, Probe> {
         column([
             Element::from(text("Card").monospace())
-                .height(Extent::Cells(3.0))
+                .height(Extent::Text(3.0))
                 .background(ThemeToken::Surface)
                 .role(LookRole::Item)
                 .border(ThemeToken::Border)
@@ -629,7 +629,7 @@ mod tests {
     fn test_min_and_max_hold_a_growing_element_and_cells_follow_the_font() {
         fn view(_probe: &Probe) -> Element<'_, Probe> {
             row([
-                pad("Max").grow(1.0).max_width(Extent::Cells(10.0)),
+                pad("Max").grow(1.0).max_width(Extent::Text(10.0)),
                 pad("Min")
                     .width(Extent::Px(1.0))
                     .min_width(Extent::Px(50.0))
@@ -723,7 +723,7 @@ mod tests {
     /// button.
     fn nested(_probe: &Probe) -> Element<'_, Probe> {
         column([row([
-            Element::from(text("Name").monospace()).width(Extent::Cells(20.0)),
+            Element::from(text("Name").monospace()).width(Extent::Text(20.0)),
             pad("Part"),
         ])
         .role(LookRole::Item)
@@ -815,7 +815,7 @@ mod tests {
         fn view(_probe: &Probe) -> Element<'_, Probe> {
             column([
                 Element::from(text("Card").monospace())
-                    .height(Extent::Cells(3.0))
+                    .height(Extent::Text(3.0))
                     .on_pointer_move(|probe: &mut Probe, at| probe.moves.push(at)),
                 Element::from(text("Plain").monospace()).on_hover(|_: &mut Probe, _| {}),
             ])
@@ -864,7 +864,7 @@ mod tests {
         fn view(_probe: &Probe) -> Element<'_, Probe> {
             column([
                 Element::from(text("Pages").monospace())
-                    .height(Extent::Cells(3.0))
+                    .height(Extent::Text(3.0))
                     .on_pointer_press(|probe: &mut Probe, press| probe.presses.push(press))
                     .access_name("Pages"),
                 button("Zoom")

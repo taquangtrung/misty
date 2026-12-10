@@ -30,7 +30,7 @@ use super::props::{
 // Constants
 // ========================================================================
 
-/// How many cell rows tall a form's heading row is: a line and the room
+/// How many text units tall a form's heading row is: a line and the room
 /// above it that sets its group apart.
 const HEADING_ROWS: f32 = 2.0;
 
@@ -69,7 +69,7 @@ pub struct Element<'a, A> {
     /// `None` for an [`Element::overlay_if`] not showing now, so the layers
     /// after it keep their ids.
     pub(crate) overlays: Vec<Option<Overlay<'a, A>>>,
-    /// The blank space inside it, in cell columns and rows.
+    /// The blank space inside it, in text units across and down.
     pub(crate) padding: (f32, f32),
     /// The help a tooltip shows when the pointer rests on it.
     pub(crate) tooltip: Option<Cow<'a, str>>,
@@ -277,11 +277,11 @@ impl<'a, A> Element<'a, A> {
         }
     }
 
-    /// This element with `columns` blank cell columns at its left and right
-    /// and `rows` blank rows above and below it, inside its area.
-    pub fn padding(self, columns: f32, rows: f32) -> Self {
+    /// This element with `across` text units ([`Space::Text`]) blank at its
+    /// left and right and `down` above and below it, inside its area.
+    pub fn padding(self, across: f32, down: f32) -> Self {
         Self {
-            padding: (columns, rows),
+            padding: (across, down),
             ..self
         }
     }
@@ -1009,7 +1009,7 @@ pub fn field<'a, A>(label: &'a str, control: impl Into<Element<'a, A>>) -> Field
 /// above. It may run past the label column and does not widen it.
 pub fn heading<'a, A>(title: &'a str) -> Field<'a, A> {
     Field {
-        control: column(Vec::new()).height(Extent::Cells(HEADING_ROWS)),
+        control: column(Vec::new()).height(Extent::Text(HEADING_ROWS)),
         heading: true,
         label: title,
     }

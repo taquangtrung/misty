@@ -66,29 +66,28 @@ use super::props::{Corners, Extent, Press, Space};
 // Constants
 // ========================================================================
 
-/// The cell columns between the cells of a grid's row.
+/// The text units between the cells of a grid's row.
 const GRID_GAP_COLS: f32 = 2.0;
 
-/// How wide a page's sidebar is, in cell columns.
+/// How wide a page's sidebar is, in text units.
 const SIDEBAR_COLS: f32 = 22.0;
 
-/// The rows above and below a page's heading and footer; the room at
+/// The text units above and below a page's heading and footer; the room at
 /// their sides is the theme's ([`Spacing::page_inset`](crate::Spacing)).
 const BAND_PADDING_ROWS: f32 = 0.5;
 
-/// The rows above and below a page's content under its heading.
+/// The text units above and below a page's content under its heading.
 const CONTENT_PADDING_ROWS: f32 = 1.0;
 
-/// The rows between a page's sections, and between a section's heading
+/// The text units between a page's sections, and between a section's heading
 /// and its card.
 const SECTION_GAP_ROWS: f32 = 1.5;
 const HEADING_GAP_ROWS: f32 = 0.5;
 
-/// The blank space inside an item, in cell columns across and rows down.
+/// The blank space inside an item, in text units across and down.
 const ITEM_PADDING: (f32, f32) = (1.5, 0.5);
 
-/// The blank space inside a sidebar entry, in cell columns across and rows
-/// down.
+/// The blank space inside a sidebar entry, in text units across and down.
 const ENTRY_PADDING: (f32, f32) = (1.0, 0.25);
 
 /// The blank space at the sides of a badge and of a key cap, in logical
@@ -252,7 +251,7 @@ pub struct Item<'a, A> {
 impl<'a, A: 'static> Page<'a, A> {
     /// This page with `down` above and below its content, in place of the
     /// rows misty leaves: to fit one page to what is around it, as
-    /// `Space::Cells(0.0)` puts a table's headings right under the tab that
+    /// `Space::Text(0.0)` puts a table's headings right under the tab that
     /// shows it.
     pub fn content_padding(mut self, down: Space) -> Self {
         self.parts.content_padding = Some(down);
@@ -271,7 +270,7 @@ impl<'a, A: 'static> Page<'a, A> {
     /// This page with `down` above and below its header and its footer, in
     /// place of the room misty leaves (the compact bar inset for the
     /// header, half a row for the footer): for an app that sizes those bands
-    /// itself, as `Space::Cells(0.0)` leaves a band as tall as what it
+    /// itself, as `Space::Text(0.0)` leaves a band as tall as what it
     /// holds.
     pub fn band_padding(mut self, down: Space) -> Self {
         self.parts.band_padding = Some(down);
@@ -325,7 +324,7 @@ impl<'a, A: 'static> Page<'a, A> {
             .padding(1.0, 0.0)
             .on_press(move |state: &mut A, _| on_choose(state, index))
         });
-        self.parts.scopes = Some(row(tabs).gap(Space::Cells(0.0)));
+        self.parts.scopes = Some(row(tabs).gap(Space::Text(0.0)));
         self
     }
 
@@ -366,15 +365,15 @@ impl<'a, A: 'static> PageParts<'a, A> {
     fn pad_content(&self, content: Element<'a, A>) -> Element<'a, A> {
         let down = match (self.content_padding, &self.title) {
             (Some(down), _) => down,
-            (None, Some(_)) => Space::Cells(CONTENT_PADDING_ROWS),
-            (None, None) => Space::Cells(BAND_PADDING_ROWS),
+            (None, Some(_)) => Space::Text(CONTENT_PADDING_ROWS),
+            (None, None) => Space::Text(BAND_PADDING_ROWS),
         };
         padded(content, self.side_padding, down)
     }
 
     /// A band of the page, its heading, with the page's room at its sides.
     fn pad_band(&self, band: Element<'a, A>) -> Element<'a, A> {
-        padded(band, self.side_padding, Space::Cells(BAND_PADDING_ROWS))
+        padded(band, self.side_padding, Space::Text(BAND_PADDING_ROWS))
     }
 
     /// The header, with the page's room at its sides and above and below
@@ -382,7 +381,7 @@ impl<'a, A: 'static> PageParts<'a, A> {
     fn pad_header(&self, band: Element<'a, A>) -> Element<'a, A> {
         match self.band_padding {
             Some(down) => padded(column([band]), self.side_padding, down),
-            None => padded(column([band]), self.side_padding, Space::Cells(0.0))
+            None => padded(column([band]), self.side_padding, Space::Text(0.0))
                 .bar_inset(ControlSize::Compact),
         }
     }
@@ -390,7 +389,7 @@ impl<'a, A: 'static> PageParts<'a, A> {
     /// The footer, with the page's room at its sides and the app's above and
     /// below, if it set it, else half a row.
     fn pad_footer(&self, band: Element<'a, A>) -> Element<'a, A> {
-        let down = self.band_padding.unwrap_or(Space::Cells(BAND_PADDING_ROWS));
+        let down = self.band_padding.unwrap_or(Space::Text(BAND_PADDING_ROWS));
         padded(column([band]), self.side_padding, down)
     }
 
@@ -412,7 +411,7 @@ impl<'a, A: 'static> PageParts<'a, A> {
         let body = match self.sidebar.take() {
             Some(sidebar) => row([
                 column([sidebar])
-                    .width(Extent::Cells(SIDEBAR_COLS))
+                    .width(Extent::Text(SIDEBAR_COLS))
                     .shrink(0.0)
                     .background(ThemeToken::Surface)
                     .corners(Corners::Square),
@@ -421,7 +420,7 @@ impl<'a, A: 'static> PageParts<'a, A> {
             ]),
             None => row([content]),
         }
-        .gap(Space::Cells(0.0))
+        .gap(Space::Text(0.0))
         .align(Align::Stretch)
         .grow(1.0);
         let mut parts = Vec::new();
@@ -438,7 +437,7 @@ impl<'a, A: 'static> PageParts<'a, A> {
             parts.push(divider());
             parts.push(self.pad_footer(footer));
         }
-        column(parts).gap(Space::Cells(0.0)).grow(1.0)
+        column(parts).gap(Space::Text(0.0)).grow(1.0)
     }
 }
 
@@ -541,11 +540,11 @@ impl<'a, A: 'static> From<Section<'a, A>> for Element<'a, A> {
             }
         }
         let card = column(rows)
-            .gap(Space::Cells(0.0))
+            .gap(Space::Text(0.0))
             .border(ThemeToken::Border)
             .corners(Corners::Box);
-        column([column(heading).gap(Space::Cells(0.0)), card])
-            .gap(Space::Cells(HEADING_GAP_ROWS))
+        column([column(heading).gap(Space::Text(0.0)), card])
+            .gap(Space::Text(HEADING_GAP_ROWS))
             .padding(0.0, SECTION_GAP_ROWS / 2.0)
     }
 }
@@ -806,7 +805,7 @@ impl<'a, A: 'static> From<Item<'a, A>> for Element<'a, A> {
         title.extend(item.badges);
         let mut left = vec![row(title)];
         left.extend(item.description.map(Element::from));
-        let mut parts = vec![column(left).gap(Space::Cells(0.0)).grow(1.0)];
+        let mut parts = vec![column(left).gap(Space::Text(0.0)).grow(1.0)];
         parts.extend(item.trailing);
         let mut element = row(parts).padding(ITEM_PADDING.0, ITEM_PADDING.1);
         if let Some(id) = item.id {
@@ -847,7 +846,7 @@ impl<'a, A: 'static> From<Item<'a, A>> for Element<'a, A> {
 /// that is `None`, and `down` above and below it.
 fn padded<A>(element: Element<'_, A>, across: Option<Space>, down: Space) -> Element<'_, A> {
     let split = |space: Space| match space {
-        Space::Cells(cells) => (cells, 0.0),
+        Space::Text(cells) => (cells, 0.0),
         Space::Px(px) => (0.0, px),
     };
     let (columns, across_px) = across.map_or((0.0, 0.0), split);
@@ -937,7 +936,7 @@ pub fn sidebar<'a, A: 'static, N: Into<Cow<'a, str>>>(
             false => entry,
         }
     });
-    column(entries).gap(Space::Cells(0.0)).padding(1.0, 0.5)
+    column(entries).gap(Space::Text(0.0)).padding(1.0, 0.5)
 }
 
 /// `cells` in rows of `columns` (at least one), each cell an equal share
@@ -961,11 +960,11 @@ pub fn grid<'a, A: 'static>(
         }
         rows.push(
             row(line)
-                .gap(Space::Cells(GRID_GAP_COLS))
+                .gap(Space::Text(GRID_GAP_COLS))
                 .align(Align::Stretch),
         );
     }
-    column(rows).gap(Space::Cells(0.0))
+    column(rows).gap(Space::Text(0.0))
 }
 
 /// A group of items under the heading `title`, with none yet.
@@ -1486,7 +1485,7 @@ mod tests {
         assert!(at("Go") < at("Headed"), "over the heading: {drawn:?}");
         assert!(at("Body") < at("Details"), "the footer at the foot");
         assert!(
-            header_top(Some(Space::Cells(0.0))) < header_top(None),
+            header_top(Some(Space::Text(0.0))) < header_top(None),
             "none above it"
         );
     }
@@ -1513,7 +1512,7 @@ mod tests {
     #[test]
     fn test_a_pages_own_padding_overrides_the_theme() {
         let (left, top) = Padded {
-            content_padding: Some(Space::Cells(0.0)),
+            content_padding: Some(Space::Text(0.0)),
             side_padding: Some(Space::Px(0.0)),
             ..Padded::untitled()
         }
@@ -1570,7 +1569,7 @@ mod tests {
     impl App for Ruled {
         fn view(&self, _window: WindowId) -> Element<'_, Self> {
             let above = column(Vec::new()).height(Extent::Px(10.6));
-            column([above, divider()]).gap(Space::Cells(0.0))
+            column([above, divider()]).gap(Space::Text(0.0))
         }
 
         fn theme(&self) -> &Theme {

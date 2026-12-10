@@ -218,7 +218,7 @@ impl Workbench {
         let owned = title.to_owned();
         Element::from(text(title))
             .id(title)
-            .height(Extent::Cells(CARD_ROWS))
+            .height(Extent::Text(CARD_ROWS))
             .padding_px(8.0, 0.0)
             .background(fill)
             .role(Role::Item)
@@ -247,7 +247,7 @@ impl Workbench {
         let heading = Element::from(text(shelf.title()).muted());
         column(std::iter::once(heading).chain(cards))
             .id(shelf.title())
-            .width(Extent::Cells(SHELF_COLUMNS))
+            .width(Extent::Text(SHELF_COLUMNS))
             .gap(Space::Px(CARD_GAP))
             .padding_px(8.0, 8.0)
             .background(ThemeToken::Surface)
@@ -302,7 +302,7 @@ impl Workbench {
             row([filter.into(), details.into()]),
             row([self.shelf(Shelf::Library), self.shelf(Shelf::Reading)])
                 .align(Align::Stretch)
-                .gap(Space::Cells(2.0)),
+                .gap(Space::Text(2.0)),
             Element::from(notes_view).grow(1.0),
             Element::from(sketch)
                 .height(Extent::Px(SKETCH_HEIGHT))
