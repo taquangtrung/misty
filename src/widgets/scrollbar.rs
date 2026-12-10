@@ -135,7 +135,7 @@ pub enum ScrollbarResponse {
 
 impl Scrollbar {
     /// How wide a scrollbar's track is, in logical pixels: the lit thumb
-    /// and [`THUMB_PADDING`] on each side. It is all of the bar there is:
+    /// and a logical pixel on each side. It is all of the bar there is:
     /// what lights under the pointer and what takes it.
     pub const TRACK_WIDTH: f32 = THUMB_WIDTH_LIT + 2.0 * THUMB_PADDING;
 

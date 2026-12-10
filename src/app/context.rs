@@ -265,7 +265,7 @@ impl<'a> EventCx<'a> {
     /// physical key `/` with Ctrl and Shift. `None` for a key at a place
     /// misty has no name for (a numpad or media key), when the window
     /// system named none, and in a test that set none
-    /// ([`TestWindow::set_physical_key`](crate::testing::TestWindow::set_physical_key)).
+    /// (`testing::TestWindow::set_physical_key`).
     /// A tree app reads it in [`App::key`](crate::App::key) through
     /// [`AppCx::event_cx`](crate::AppCx::event_cx).
     pub fn physical_key(&self) -> Option<PhysicalKey> {

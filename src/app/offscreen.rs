@@ -387,7 +387,7 @@ pub(crate) fn render_at(
 
 /// Times `frames` frames `width` by `height` pixels, each built by `draw`
 /// (handed the frame's number) and drawn, waiting for the GPU after each;
-/// `None`, as [`render`] says, without an adapter. Nothing is read back, so
+/// `None` without a GPU adapter. Nothing is read back, so
 /// the times are those of drawing a window's frame.
 #[cfg(any(test, feature = "testing"))]
 pub fn time_frames(

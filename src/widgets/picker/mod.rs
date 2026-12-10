@@ -24,7 +24,7 @@
 //! - What a picker remembers ([`History`], [`Recency`], [`PickerMemory`])
 //!   the app keeps with its own state; with misty's `serde` feature it
 //!   serializes.
-//! - With misty's `files` feature, [`files`] has ready-made sources over
+//! - With misty's `files` feature, `files` has ready-made sources over
 //!   the file system: a folder browser and a scan of files by kind.
 
 mod act;

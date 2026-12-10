@@ -497,7 +497,7 @@ impl<'a, A> Element<'a, A> {
     /// ([`Element::grow`], an [`Extent::Fraction`], the room its column
     /// leaves) rather than by what the callback changes inside it: an
     /// element whose size follows its own report may never settle, a
-    /// size each frame. In tests, [`TreeWindow::about_to_wait`](crate::testing::TreeWindow::about_to_wait)
+    /// size each frame. In tests, `testing::TreeWindow::about_to_wait`
     /// reports it.
     pub fn on_size_change(mut self, apply: impl Fn(&mut A, ElementSize) + 'static) -> Self {
         self.extras().on_size_change = Some(Rc::new(apply));
@@ -601,8 +601,8 @@ impl<'a, A> Element<'a, A> {
 
     /// What runs on the app's state when the pointer comes over this
     /// element (`true`) and when it leaves (`false`), whatever is inside
-    /// it; for a highlight alone, [`Element::hover_background`] needs no
-    /// state.
+    /// it; for a highlight alone, [`Element::role`] with
+    /// [`Role::Item`](crate::Role::Item) needs no state.
     pub fn on_hover(mut self, apply: impl Fn(&mut A, bool) + 'static) -> Self {
         self.extras().on_hover = Some(Rc::new(apply));
         self

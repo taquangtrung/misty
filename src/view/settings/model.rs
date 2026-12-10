@@ -164,7 +164,7 @@ impl Setting {
     /// A row with a button reading `caption` that does something rather
     /// than holds a value (`Clear history`, `Rescan folders`): Enter,
     /// Space, or a click on it answers
-    /// [`SettingsPageResponse::Activated`](super::SettingsPageResponse::Activated)
+    /// [`SettingEdit::Activated`](super::SettingEdit::Activated)
     /// with `id` for the app to do it. Its value is an empty text that
     /// never changes.
     pub fn action(

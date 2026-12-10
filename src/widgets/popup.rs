@@ -162,8 +162,8 @@ impl Popup {
     /// header across the box's inside, in lines `line` pixels high, in a box
     /// of `shape` on a display scaled by `scale_factor`: as far in from the
     /// sides as down from the header, which is half the room the box's
-    /// inset and [`field_gap`] make, and [`FIELD_TOP`] more, so the field
-    /// stands clear of the header. Every popup with a field, the picker's
+    /// inset and the gap under the field make, and 2 logical pixels more,
+    /// so the field stands clear of the header. Every popup with a field, the picker's
     /// query and a gallery's filter, places it here, so none drifts.
     pub fn field_rect(under: Rect, shape: &Shape, scale_factor: f64, line: f32) -> Rect {
         let above = (Self::inset(shape, scale_factor) - shape.border(scale_factor)).max(0.0);

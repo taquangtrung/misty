@@ -5,8 +5,8 @@
 // Data Structures
 // ========================================================================
 
-/// A pointer shape, asked for with
-/// [`EventCx::set_cursor`](crate::EventCx::set_cursor). The window system
+/// A pointer shape, which a widget answers from
+/// [`Widget::cursor_at`](crate::Widget::cursor_at). The window system
 /// draws each in its own style; where it has no such shape it shows its
 /// nearest one.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]

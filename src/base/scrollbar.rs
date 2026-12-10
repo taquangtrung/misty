@@ -60,7 +60,7 @@ impl ScrollbarFade {
         Self { opacity }
     }
 
-    /// Shows it in full from `now`, for [`HOLD`] and then fading out: the
+    /// Shows it in full from `now`, for a second and then fading out: the
     /// view scrolled, or the pointer is over the scrollbar or drags it.
     pub fn wake(&mut self, now: Instant) {
         self.opacity = fade();

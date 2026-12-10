@@ -1023,8 +1023,8 @@ pub fn badge<'a, A: 'static>(label: impl Into<Cow<'a, str>>, tone: ThemeToken) -
 }
 
 /// A key as a key cap, `label` centered on the raised color lined with the
-/// border: a keybinding's chord. A single key's cap is a square
-/// [`KEYCAP_SIDE_PX`] on a side; a longer chord's widens to fit.
+/// border: a keybinding's chord. A single key's cap is a square 21 logical
+/// pixels on a side; a longer chord's widens to fit.
 pub fn keycap<'a, A: 'static>(label: impl Into<Cow<'a, str>>) -> Element<'a, A> {
     row([text(label).monospace().into()])
         .width(Extent::Auto)
