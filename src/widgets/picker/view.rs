@@ -794,19 +794,21 @@ impl<O, P> Picker<O, P> {
         let inset = Popup::inset(&theme.shape, scale_factor);
         let stroke = logical(SEPARATOR_STROKE, scale_factor);
         let margins = 2.0 * (padding + inset);
-        let room = metrics.cols_in(area.width - margins);
-        let natural_cols = match self.anchor {
-            Some(_) => {
-                let width = anchored_width(frame, theme, units, view, self.icon_column(view));
-                ((width / units.col).ceil() as usize).min(MAX_COLS)
-            }
-            None => MAX_COLS,
+        // The list in pixels, as wide as its text measures; the panel,
+        // which previews code, in columns a column after it.
+        let column = metrics.width;
+        let panel_width = PANEL_COLS as f32 * column;
+        let room = (area.width - margins).max(0.0);
+        let most = MAX_COLS as f32 * column;
+        let natural = match self.anchor {
+            Some(_) => anchored_width(frame, theme, units, view, self.icon_column(view)).min(most),
+            None => most,
         };
         let shown = view.panel && view.preview_kind == PreviewKind::Panel;
-        let natural_beside = shown && room >= natural_cols + 1 + PANEL_COLS;
-        let natural_list = natural_cols.min(room);
-        let natural_width_cols = match natural_beside {
-            true => natural_list + 1 + PANEL_COLS,
+        let natural_beside = shown && room >= natural + column + panel_width;
+        let natural_list = natural.min(room);
+        let natural_width = match natural_beside {
+            true => natural_list + column + panel_width,
             false => natural_list,
         };
         let slot = row_slot(units);
@@ -841,7 +843,7 @@ impl<O, P> Picker<O, P> {
                 + strokes as f32 * stroke
                 + 2.0 * inset
         };
-        let width = (natural_width_cols as f32 * metrics.width + margins).ceil();
+        let width = (natural_width + margins).ceil();
         let natural_height = natural_rows as f32 * row_height + around_rows(natural_beside);
         // Where the box goes is the frame's, as every popup's is.
         let popup_frame = self.popup_frame();
@@ -850,14 +852,10 @@ impl<O, P> Picker<O, P> {
         let popup = popup_frame.moved(placed);
         let sized = Rect::new(placed.x, placed.y, popup.width, popup.height);
         // What fits the box as it ended up.
-        let cols = metrics.cols_in(popup.width - margins);
+        let fits = (popup.width - margins).max(0.0);
         let beside = match sized == placed && self.anchor.is_none() && placed.width == width {
             true => natural_beside,
-            false => shown && cols >= MIN_COLS + 1 + PANEL_COLS,
-        };
-        let list_cols = match beside {
-            true => cols.saturating_sub(1 + PANEL_COLS),
-            false => cols,
+            false => shown && fits >= MIN_COLS as f32 * column + column + panel_width,
         };
         let rows = match popup.height == natural_height {
             true => natural_rows,
@@ -894,11 +892,11 @@ impl<O, P> Picker<O, P> {
             _ => (rows, popup),
         };
         let content = Popup::with_rect(popup).content(&theme.shape, scale_factor);
-        // Whole columns beside a panel, which starts a column after them;
+        // Beside a panel, what the panel and the column before it leave;
         // alone, the list takes the box's width, its padding even on both
         // sides.
         let list_width = match beside {
-            true => list_cols as f32 * metrics.width,
+            true => (fits - column - panel_width).max(0.0),
             false => (content.width - 2.0 * padding).max(0.0),
         };
         let list = Rect::new(
@@ -912,9 +910,9 @@ impl<O, P> Picker<O, P> {
         );
         let panel = shown.then(|| match beside {
             true => Rect::new(
-                list.x + list.width + metrics.width,
+                list.x + list.width + column,
                 content.y,
-                PANEL_COLS as f32 * metrics.width,
+                panel_width,
                 list.height,
             ),
             false => Rect::new(
@@ -2694,6 +2692,14 @@ mod tests {
             "as wide as its widest: {:?}",
             layout.popup
         );
+        // As wide as its text measures, not rounded up to whole columns.
+        let theme = Theme::dark();
+        let units = pick.units(&frame, &theme);
+        let view = pick.picker().view();
+        let text = anchored_width(&frame, &theme, units, &view, pick.icon_column(&view));
+        let inset = Popup::inset(&theme.shape, frame.scale_factor());
+        let width = (text + 2.0 * (units.pad + inset)).ceil();
+        assert_eq!(layout.popup.width, width, "its measured text and margins");
         send(&mut pick, &keys("r e"));
         draw(&mut pick, &mut frame);
         let popup = pick.layout.expect("drawn").popup;
