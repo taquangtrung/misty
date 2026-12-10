@@ -137,7 +137,8 @@ pub use info_card::InfoCard;
 pub use key_capture::{KeyCapture, KeyCaptureProps, KeyCaptureResponse, KeyEdit};
 pub use key_hint::{KeyHint, KeyHintEntry, KeyHintResponse};
 pub use label::{
-    draw_keycap, draw_label, draw_styled_label, fit_label, label_width, styled_label_width,
+    draw_keycap, draw_label, draw_styled_label, fit_label, label_space, label_width,
+    styled_label_width,
 };
 pub use list_keys::{FilterLayout, FilterNav, ListKeys, filter_nav};
 pub use list_view::{List, ListResponse, ListSource, RowDrop};

@@ -60,7 +60,7 @@ use super::super::input::event::{Input, PointerButton};
 use super::super::render::font::CellMetrics;
 use super::super::render::icon::logical;
 use super::super::render::image::{IconSet, Svg};
-use super::super::widgets::label::{draw_styled_label, styled_label_cells, styled_label_width};
+use super::super::widgets::label::{draw_styled_label, label_space, styled_label_width};
 use crate::base::notice::{Notifier, Severity, Task};
 
 // ========================================================================
@@ -73,23 +73,25 @@ const PADDING_Y: f32 = 3.0;
 /// The thickness of the line along the bar's top, in logical pixels.
 const STROKE: f32 = 1.0;
 
-/// The blank cells at each end of the bar.
-const EDGE_CELLS: usize = 1;
+/// The space at each end of the bar, in [`label_space`] units.
+const EDGE_SPACES: f32 = 1.0;
 
-/// The blank cells between two parts on the left.
-const LEFT_GAP_CELLS: usize = 1;
+/// The space between two parts on the left, in [`label_space`] units.
+const LEFT_GAP_SPACES: f32 = 1.0;
 
-/// The blank cells between two right segments.
-const RIGHT_GAP_CELLS: usize = 1;
+/// The space between two right segments, in [`label_space`] units.
+const RIGHT_GAP_SPACES: f32 = 1.0;
 
 /// The thickness of a prompt's caret, in logical pixels.
 const CARET: f32 = 2.0;
 
-/// The blank cells at each side of a mode badge's label.
-const BADGE_PADDING_CELLS: usize = 1;
+/// The space at each side of a mode badge's label, in [`label_space`]
+/// units.
+const BADGE_PADDING_SPACES: f32 = 1.0;
 
-/// The blank cells between a segment's icon and its text.
-const ICON_GAP_CELLS: f32 = 0.5;
+/// The space between a segment's icon and its text, in [`label_space`]
+/// units; a segment with no text has none.
+const ICON_GAP_SPACES: f32 = 0.5;
 
 /// The icon's side as a share of the cell height.
 const ICON_SHARE: f32 = 0.75;
@@ -241,22 +243,22 @@ pub struct ModeBadge {
     label: String,
 }
 
-/// Where each part of a line goes, in cells from the bar's left end.
+/// Where each part of a line goes, in pixels from the bar's left end.
 #[derive(Clone, Debug, PartialEq)]
 struct StatusLayout {
-    /// Each segment after the primary text, by index, with its first cell.
-    after: Vec<(usize, usize)>,
-    /// The badge's first cell and width, padding included.
-    badge: Option<(usize, usize)>,
-    /// Each left segment, by index, with its first cell.
-    left: Vec<(usize, usize)>,
-    /// The pending keys' first cell and width.
-    pending: Option<(usize, usize)>,
-    /// The primary text's first cell and the cells it may take.
-    primary: (usize, usize),
-    /// Each right segment shown, by index, with its first cell; the
-    /// segments left out are not listed.
-    right: Vec<(usize, usize)>,
+    /// Each segment after the primary text, by index, with its start.
+    after: Vec<(usize, f32)>,
+    /// The badge's start and width, padding included.
+    badge: Option<(f32, f32)>,
+    /// Each left segment, by index, with its start.
+    left: Vec<(usize, f32)>,
+    /// The pending keys' start and width.
+    pending: Option<(f32, f32)>,
+    /// The primary text's start and the room it may take.
+    primary: (f32, f32),
+    /// Each right segment shown, by index, with its start; the segments
+    /// left out are not listed.
+    right: Vec<(usize, f32)>,
 }
 
 // ========================================================================
@@ -353,34 +355,31 @@ impl StatusBar {
         let interior_y = bar.y + stroke;
         let interior_h = (bar.height - stroke).max(0.0);
         let top = interior_y + ((interior_h - metrics.height) / 2.0).round();
-        let at = |cell: usize| Point::new(bar.x + cell as f32 * metrics.width, top);
-        // Measured as they are drawn, so each label fits the cells it is
-        // laid out in whatever the label font.
-        let cells = |segment: &StatusSegment| segment.width(frame, theme);
-        let left_widths: Vec<usize> = left.iter().map(cells).collect();
-        let after_widths: Vec<usize> = after.iter().map(cells).collect();
+        let at = |x: f32| Point::new(bar.x + x, top);
+        let space = label_space(frame, theme);
+        // Measured as they are drawn, in whole pixels, whatever the label
+        // font.
+        let measure = |segment: &StatusSegment| segment.width(frame, theme);
+        let label = |text: &StyledText| styled_label_width(frame, theme, text).ceil();
+        let left_widths: Vec<f32> = left.iter().map(measure).collect();
+        let after_widths: Vec<f32> = after.iter().map(measure).collect();
         let badge = line.mode.as_ref().map(|mode| mode.width(frame, theme));
         let pending = line
             .pending
             .as_deref()
-            .map(|pending| styled_label_cells(frame, theme, &pending_label(pending)));
+            .map(|pending| label(&pending_label(pending)));
         let primary = primary_text(line, notifier, theme);
-        let primary_width = styled_label_cells(frame, theme, &primary);
+        let primary_width = label(&primary);
         let lay_out = |right: &[StatusSegment]| {
-            let widths: Vec<usize> = right.iter().map(cells).collect();
-            let weighed: Vec<(usize, u32)> = right
+            let widths: Vec<f32> = right.iter().map(measure).collect();
+            let weighed: Vec<(f32, u32)> = right
                 .iter()
                 .zip(&widths)
                 .map(|(segment, &width)| (width, segment.priority))
                 .collect();
-            let layout = StatusLayout::new(
-                metrics.cols_in(bar.width),
-                badge,
-                pending,
-                &left_widths,
-                &weighed,
-            )
-            .with_after(primary_width, &after_widths);
+            let layout =
+                StatusLayout::new(bar.width, space, badge, pending, &left_widths, &weighed)
+                    .with_after(primary_width, &after_widths, space);
             (layout, widths)
         };
         // Short of room, the segments take their short texts before any is
@@ -391,19 +390,20 @@ impl StatusBar {
             right = right.into_iter().map(StatusSegment::shortened).collect();
             (layout, right_widths) = lay_out(&right);
         }
-        if let (Some(mode), Some((cell, width))) = (&line.mode, layout.badge) {
-            let origin = at(cell);
-            let badge = Rect::new(origin.x, bar.y, width as f32 * metrics.width, bar.height);
+        if let (Some(mode), Some((x, width))) = (&line.mode, layout.badge) {
+            let origin = at(x);
+            let badge = Rect::new(origin.x, bar.y, width, bar.height);
             frame.fill_rect(badge, theme.color(mode.color));
             let label = mode.styled_label();
-            draw_styled_label(frame, theme, &label, at(cell + BADGE_PADDING_CELLS), bar);
+            let padding = BADGE_PADDING_SPACES * space;
+            draw_styled_label(frame, theme, &label, at(x + padding), bar);
         }
-        if let (Some(pending), Some((cell, _))) = (&line.pending, layout.pending) {
-            draw_styled_label(frame, theme, &pending_label(pending), at(cell), bar);
+        if let (Some(pending), Some((x, _))) = (&line.pending, layout.pending) {
+            draw_styled_label(frame, theme, &pending_label(pending), at(x), bar);
         }
-        let (cell, room) = layout.primary;
-        let clip = Rect::new(at(cell).x, bar.y, room as f32 * metrics.width, bar.height);
-        draw_styled_label(frame, theme, &primary, at(cell), clip);
+        let (start, room) = layout.primary;
+        let clip = Rect::new(at(start).x, bar.y, room, bar.height);
+        draw_styled_label(frame, theme, &primary, at(start), clip);
         if let Some(prompt) = &line.prompt {
             // The caret after what the line holds before it, measured in
             // the font the line is set in.
@@ -415,7 +415,7 @@ impl StatusBar {
                 .cloned()
                 .fold(StyledText::new(), StyledText::with);
             let before = whole.fit(text::width(&prompt.label) + 1 + text::width(&typed));
-            let x = at(cell).x + styled_label_width(frame, theme, &before);
+            let x = at(start).x + styled_label_width(frame, theme, &before);
             if x < clip.x + clip.width {
                 let caret = Rect::new(x, top, logical(CARET, scale_factor), metrics.height);
                 frame.fill_rect_over_text(caret, theme.foreground);
@@ -425,22 +425,22 @@ impl StatusBar {
         self.clickable.clear();
         self.named.clear();
         let mut shown_svgs = HashSet::new();
-        let mut segments: Vec<(&StatusSegment, usize, usize)> = Vec::new();
-        for &(index, cell) in &layout.left {
-            segments.push((&left[index], cell, left_widths[index]));
+        let mut segments: Vec<(&StatusSegment, f32, f32)> = Vec::new();
+        for &(index, x) in &layout.left {
+            segments.push((&left[index], x, left_widths[index]));
         }
-        for &(index, cell) in &layout.after {
-            segments.push((&after[index], cell, after_widths[index]));
+        for &(index, x) in &layout.after {
+            segments.push((&after[index], x, after_widths[index]));
         }
-        for &(index, cell) in &layout.right {
-            segments.push((&right[index], cell, right_widths[index]));
+        for &(index, x) in &layout.right {
+            segments.push((&right[index], x, right_widths[index]));
         }
-        for (segment, cell, cells) in segments {
-            let origin = at(cell);
-            let width = cells as f32 * metrics.width;
+        for (segment, x, width) in segments {
+            let origin = at(x);
             if let Some(id) = segment.id {
-                // Half a cell either side, so the light does not touch the text.
-                let half = (metrics.width / 2.0).round();
+                // Half a space either side, so the light does not touch the
+                // text.
+                let half = (space / 2.0).round();
                 let rect = Rect::new(origin.x - half, bar.y, width + 2.0 * half, bar.height);
                 match segment.pressable {
                     true => {
@@ -462,8 +462,7 @@ impl StatusBar {
             let mut text_origin = origin;
             if let Some(icon) = &segment.icon {
                 let size = (metrics.height * ICON_SHARE).round();
-                let gap = (ICON_GAP_CELLS * metrics.width).round();
-                text_origin.x += size + gap;
+                text_origin.x += size + segment.icon_gap(space);
                 let y = (interior_y + (interior_h - size) / 2.0).round();
                 let rect = Rect::new(origin.x, y, size, size);
                 let svg = match icon {
@@ -960,19 +959,27 @@ impl StatusSegment {
         }
     }
 
-    /// The cells it takes as drawn in `theme`'s label font, its icon and
-    /// the gap after it included.
-    fn width(&self, frame: &Frame, theme: &Theme) -> usize {
-        let metrics = frame.cell_metrics();
+    /// The whole pixels it takes as drawn in `theme`'s label font, its
+    /// icon and the gap after it included.
+    fn width(&self, frame: &Frame, theme: &Theme) -> f32 {
         let icon = match self.icon {
             Some(_) => {
-                let size = (metrics.height * ICON_SHARE).round();
-                let gap = (ICON_GAP_CELLS * metrics.width).round();
-                ((size + gap) / metrics.width).ceil() as usize
+                let size = (frame.cell_metrics().height * ICON_SHARE).round();
+                size + self.icon_gap(label_space(frame, theme))
             }
-            None => 0,
+            None => 0.0,
         };
-        icon + styled_label_cells(frame, theme, &self.text)
+        icon + styled_label_width(frame, theme, &self.text).ceil()
+    }
+
+    /// The pixels between its icon and its text, a [`label_space`] of
+    /// `space` pixels; none when it has no text, so an icon alone takes
+    /// only its own width.
+    fn icon_gap(&self, space: f32) -> f32 {
+        match self.text.width() {
+            0 => 0.0,
+            _ => (ICON_GAP_SPACES * space).round(),
+        }
     }
 
     /// The color a tinted icon takes: the muted color when stale, else its
@@ -1011,10 +1018,11 @@ impl ModeBadge {
         self.color
     }
 
-    /// The cells the badge takes as drawn in `theme`'s label font, its
-    /// padding included.
-    fn width(&self, frame: &Frame, theme: &Theme) -> usize {
-        styled_label_cells(frame, theme, &self.styled_label()) + 2 * BADGE_PADDING_CELLS
+    /// The whole pixels the badge takes as drawn in `theme`'s label font,
+    /// its padding included.
+    fn width(&self, frame: &Frame, theme: &Theme) -> f32 {
+        let padding = BADGE_PADDING_SPACES * label_space(frame, theme);
+        styled_label_width(frame, theme, &self.styled_label()).ceil() + 2.0 * padding
     }
 
     /// The badge's label: its mode on the badge's color.
@@ -1028,23 +1036,28 @@ impl ModeBadge {
 // ========================================================================
 
 impl StatusLayout {
-    /// The layout of a bar `cols` cells wide holding a badge `badge` cells
-    /// wide, pending keys `pending` cells wide, and right segments of
-    /// `right` widths. The badge and the pending keys come first; the right
+    /// The layout of a bar `width` pixels wide, its gaps counted in
+    /// [`label_space`] units of `space` pixels, holding a badge `badge`
+    /// wide, pending keys `pending` wide, and right segments of `right`
+    /// widths. The badge and the pending keys come first; the right
     /// segments that fit sit at the right end, dropped leftmost first; the
-    /// primary text gets the cells between.
+    /// primary text gets the room between.
     fn new(
-        cols: usize,
-        badge: Option<usize>,
-        pending: Option<usize>,
-        left: &[usize],
-        right: &[(usize, u32)],
+        width: f32,
+        space: f32,
+        badge: Option<f32>,
+        pending: Option<f32>,
+        left: &[f32],
+        right: &[(f32, u32)],
     ) -> Self {
-        let mut next = EDGE_CELLS;
-        let mut place = |width: usize| {
-            let cell = next;
-            next += width + LEFT_GAP_CELLS;
-            (cell, width)
+        let edge = EDGE_SPACES * space;
+        let left_gap = LEFT_GAP_SPACES * space;
+        let right_gap = RIGHT_GAP_SPACES * space;
+        let mut next = edge;
+        let mut place = |width: f32| {
+            let start = next;
+            next += width + left_gap;
+            (start, width)
         };
         let badge = badge.map(&mut place);
         let pending = pending.map(&mut place);
@@ -1054,14 +1067,14 @@ impl StatusLayout {
             .map(|(index, &width)| (index, place(width).0))
             .collect();
         let primary_start = next;
-        let end = cols.saturating_sub(EDGE_CELLS);
+        let end = (width - edge).max(0.0);
         // The right segments that fit: short of room, the least important
         // go first, the leftmost of equals.
-        let room = end.saturating_sub(primary_start);
+        let room = (end - primary_start).max(0.0);
         let mut kept: Vec<usize> = (0..right.len()).collect();
-        let span = |kept: &[usize]| -> usize {
-            let widths: usize = kept.iter().map(|&index| right[index].0).sum();
-            widths + RIGHT_GAP_CELLS * kept.len().saturating_sub(1)
+        let span = |kept: &[usize]| -> f32 {
+            let widths: f32 = kept.iter().map(|&index| right[index].0).sum();
+            widths + right_gap * kept.len().saturating_sub(1) as f32
         };
         while !kept.is_empty() && span(&kept) > room {
             let drop = kept
@@ -1076,48 +1089,50 @@ impl StatusLayout {
         let mut left_edge = end;
         for &index in kept.iter().rev() {
             let gap = match shown.is_empty() {
-                true => 0,
-                false => RIGHT_GAP_CELLS,
+                true => 0.0,
+                false => right_gap,
             };
-            left_edge = left_edge.saturating_sub(right[index].0 + gap);
+            left_edge = (left_edge - right[index].0 - gap).max(0.0);
             shown.push((index, left_edge));
         }
         shown.reverse();
         let primary_end = match shown.is_empty() {
             true => end,
-            false => left_edge.saturating_sub(RIGHT_GAP_CELLS),
+            false => (left_edge - right_gap).max(0.0),
         };
         Self {
             after: Vec::new(),
             badge,
             left,
             pending,
-            primary: (primary_start, primary_end.saturating_sub(primary_start)),
+            primary: (primary_start, (primary_end - primary_start).max(0.0)),
             right: shown,
         }
     }
 
     /// This layout with segments of `after` widths right after a primary
-    /// text `primary` cells wide, which keeps only the room they leave it.
-    /// With none, the primary text keeps every cell between.
-    fn with_after(self, primary: usize, after: &[usize]) -> Self {
+    /// text `primary` wide, which keeps only the room they leave it, its
+    /// gaps counted in [`label_space`] units of `space` pixels. With none,
+    /// the primary text keeps all the room between.
+    fn with_after(self, primary: f32, after: &[f32], space: f32) -> Self {
         if after.is_empty() {
             return self;
         }
+        let gap = LEFT_GAP_SPACES * space;
         let (start, room) = self.primary;
-        let span: usize = after.iter().map(|width| width + LEFT_GAP_CELLS).sum();
-        let kept = primary.min(room.saturating_sub(span));
-        let mut next = match kept {
-            0 => start,
-            _ => start + kept + LEFT_GAP_CELLS,
+        let span: f32 = after.iter().map(|width| width + gap).sum();
+        let kept = primary.min((room - span).max(0.0));
+        let mut next = match kept > 0.0 {
+            true => start + kept + gap,
+            false => start,
         };
         let after = after
             .iter()
             .enumerate()
             .map(|(index, &width)| {
-                let cell = next;
-                next += width + LEFT_GAP_CELLS;
-                (index, cell)
+                let start = next;
+                next += width + gap;
+                (index, start)
             })
             .collect();
         Self {
@@ -1284,16 +1299,14 @@ mod tests {
         assert_eq!(id, "branch");
         assert_eq!(bar.segment_rect("branch"), Some(rect));
         assert_eq!(bar.segment_rect("nothing"), None);
-        let metrics = window.frame().cell_metrics();
-        let icon_cells = (((metrics.height * ICON_SHARE).round()
-            + (ICON_GAP_CELLS * metrics.width).round())
-            / metrics.width)
-            .ceil();
-        // "main" (4 cells) + its icon and gap, and half a cell either side.
-        assert_eq!(
-            rect.width,
-            (4.0 + icon_cells) * metrics.width + 2.0 * (metrics.width / 2.0).round()
-        );
+        let frame = window.frame();
+        let theme = Theme::dark();
+        let space = label_space(&frame, &theme);
+        let icon = (frame.cell_metrics().height * ICON_SHARE).round();
+        let text = styled_label_width(&frame, &theme, &plain("main")).ceil();
+        // "main", its icon and the gap between, and half a space either side.
+        let gap = (ICON_GAP_SPACES * space).round();
+        assert_eq!(rect.width, text + icon + gap + 2.0 * (space / 2.0).round());
         let (x, y) = (rect.x + 2.0, rect.y + 2.0);
         let mut send = |input: Input, bar: &mut StatusBar| {
             window.send(&input, |input, cx| {
@@ -1351,55 +1364,60 @@ mod tests {
     }
 
     #[test]
-    fn test_a_wide_segment_in_the_proportional_font_is_laid_out_cells_enough_to_hold_it() {
+    fn test_a_segment_in_the_proportional_font_takes_its_measured_width_not_whole_cells() {
         let frame = offscreen::plain_frame(400, 100);
         let theme = Theme {
             label_font: LabelFont::Proportional,
             ..Theme::dark()
         };
-        let segment = StatusSegment::new(plain("WWWWWW"));
-        let width = styled_label_width(&frame, &theme, &segment.text);
-        let cells = segment.width(&frame, &theme);
-        assert!(cells > 6, "more than its characters: {cells}");
-        assert!(cells as f32 * frame.cell_metrics().width >= width);
-    }
-
-    #[test]
-    fn test_an_icon_takes_space_and_a_gap_before_its_segments_text() {
-        let frame = offscreen::plain_frame(400, 100);
-        let theme = Theme::dark();
-        let metrics = frame.cell_metrics();
-        let plain = StatusSegment::new(plain("main"));
-        let plain_cells = plain.width(&frame, &theme);
-        let with_icon_cells = plain.with_icon("branch").width(&frame, &theme);
-        let icon_px = (metrics.height * ICON_SHARE).round();
-        let gap_px = (ICON_GAP_CELLS * metrics.width).round();
-        assert_eq!(
-            with_icon_cells - plain_cells,
-            ((icon_px + gap_px) / metrics.width).ceil() as usize
+        let cell = frame.cell_metrics().width;
+        for text in ["WWWWWW", "iiiiii"] {
+            let segment = StatusSegment::new(plain(text));
+            let measured = styled_label_width(&frame, &theme, &segment.text);
+            let width = segment.width(&frame, &theme);
+            assert_eq!(width, measured.ceil(), "{text}: whole pixels that hold it");
+        }
+        let narrow = StatusSegment::new(plain("iiiiii")).width(&frame, &theme);
+        assert!(
+            narrow < 6.0 * cell,
+            "narrow glyphs take less than their cells"
         );
     }
 
     #[test]
+    fn test_an_icon_takes_its_width_and_a_gap_before_text_and_alone_no_more() {
+        let frame = offscreen::plain_frame(400, 100);
+        let theme = Theme::dark();
+        let icon = (frame.cell_metrics().height * ICON_SHARE).round();
+        let gap = (ICON_GAP_SPACES * label_space(&frame, &theme)).round();
+        let text = StatusSegment::new(plain("main"));
+        let with_icon = text.clone().with_icon("bell").width(&frame, &theme);
+        assert_eq!(with_icon - text.width(&frame, &theme), icon + gap);
+        let alone = StatusSegment::new(plain("")).with_icon("bell");
+        assert_eq!(alone.width(&frame, &theme), icon, "no gap with no text");
+    }
+
+    #[test]
     fn test_left_parts_stack_and_right_segments_sit_at_the_right_end() {
-        // 1 edge, a 8-cell badge at 1, keys at 10, primary from 13.
-        let layout = StatusLayout::new(60, Some(8), Some(2), &[], &[(5, 0), (3, 0)]);
-        assert_eq!(layout.badge, Some((1, 8)));
-        assert_eq!(layout.pending, Some((10, 2)));
-        // The last segment ends at 59, the edge; the first 1 cell before it.
-        assert_eq!(layout.right, [(0, 50), (1, 56)]);
-        assert_eq!(layout.primary, (13, 36));
+        // With a 1 px space: 1 edge, an 8 px badge at 1, keys at 10, primary from 13.
+        let layout = StatusLayout::new(60.0, 1.0, Some(8.0), Some(2.0), &[], &[(5.0, 0), (3.0, 0)]);
+        assert_eq!(layout.badge, Some((1.0, 8.0)));
+        assert_eq!(layout.pending, Some((10.0, 2.0)));
+        // The last segment ends at 59, the edge; the first 1 px before it.
+        assert_eq!(layout.right, [(0, 50.0), (1, 56.0)]);
+        assert_eq!(layout.primary, (13.0, 36.0));
     }
 
     #[test]
     fn test_right_segments_that_do_not_fit_are_dropped_leftmost_first_never_cut() {
-        let layout = StatusLayout::new(20, None, None, &[], &[(10, 0), (4, 0), (6, 0)]);
+        let layout =
+            StatusLayout::new(20.0, 1.0, None, None, &[], &[(10.0, 0), (4.0, 0), (6.0, 0)]);
         // 6 at 13..19, 4 at 8..12; 10 more would start before the left.
-        assert_eq!(layout.right, [(1, 8), (2, 13)]);
-        assert_eq!(layout.primary, (1, 6));
-        let narrow = StatusLayout::new(4, None, None, &[], &[(6, 0)]);
+        assert_eq!(layout.right, [(1, 8.0), (2, 13.0)]);
+        assert_eq!(layout.primary, (1.0, 6.0));
+        let narrow = StatusLayout::new(4.0, 1.0, None, None, &[], &[(6.0, 0)]);
         assert!(narrow.right.is_empty());
-        assert_eq!(narrow.primary, (1, 2));
+        assert_eq!(narrow.primary, (1.0, 2.0));
     }
 
     #[test]
@@ -1455,18 +1473,24 @@ mod tests {
 
     #[test]
     fn test_segments_after_the_primary_text_follow_it_and_cut_it_first() {
-        let layout = StatusLayout::new(60, None, None, &[], &[(5, 0)]);
-        // The primary text from 1, 52 cells to the gap before the right segment at 54.
-        let short = layout.clone().with_after(10, &[4, 6]);
-        assert_eq!(short.primary, (1, 10));
-        assert_eq!(short.after, [(0, 12), (1, 17)]);
-        // Too long to fit beside them: cut to the 52 less their 12 cells.
-        let long = layout.clone().with_after(80, &[4, 6]);
-        assert_eq!(long.primary, (1, 40));
-        assert_eq!(long.after, [(0, 42), (1, 47)]);
+        let layout = StatusLayout::new(60.0, 1.0, None, None, &[], &[(5.0, 0)]);
+        // The primary text from 1, 52 px to the gap before the right segment at 54.
+        let short = layout.clone().with_after(10.0, &[4.0, 6.0], 1.0);
+        assert_eq!(short.primary, (1.0, 10.0));
+        assert_eq!(short.after, [(0, 12.0), (1, 17.0)]);
+        // Too long to fit beside them: cut to the 52 less their 12 px.
+        let long = layout.clone().with_after(80.0, &[4.0, 6.0], 1.0);
+        assert_eq!(long.primary, (1.0, 40.0));
+        assert_eq!(long.after, [(0, 42.0), (1, 47.0)]);
         // An empty primary text leaves no gap before them.
-        assert_eq!(layout.clone().with_after(0, &[4]).after, [(0, 1)]);
-        assert_eq!(layout.clone().with_after(80, &[]).primary, (1, 52));
+        assert_eq!(
+            layout.clone().with_after(0.0, &[4.0], 1.0).after,
+            [(0, 1.0)]
+        );
+        assert_eq!(
+            layout.clone().with_after(80.0, &[], 1.0).primary,
+            (1.0, 52.0)
+        );
     }
 
     #[test]
@@ -1497,10 +1521,10 @@ mod tests {
 
     #[test]
     fn test_left_segments_follow_the_badge_and_push_the_primary_text_right() {
-        // A 1 cell edge, the badge at 1 (8 cells), the segments at 10 and 15.
-        let layout = StatusLayout::new(60, Some(8), None, &[4, 6], &[(5, 0)]);
-        assert_eq!(layout.left, [(0, 10), (1, 15)]);
-        assert_eq!(layout.primary.0, 22);
+        // A 1 px edge, the badge at 1 (8 px), the segments at 10 and 15.
+        let layout = StatusLayout::new(60.0, 1.0, Some(8.0), None, &[4.0, 6.0], &[(5.0, 0)]);
+        assert_eq!(layout.left, [(0, 10.0), (1, 15.0)]);
+        assert_eq!(layout.primary.0, 22.0);
     }
 
     #[test]
@@ -1563,11 +1587,11 @@ mod tests {
 
     #[test]
     fn test_short_of_room_the_least_important_segment_goes_first_wherever_it_sits() {
-        // 20 cells hold two 6 cell segments and a gap, not three.
-        let layout = StatusLayout::new(20, None, None, &[], &[(6, 2), (6, 0), (6, 1)]);
+        // 20 px hold two 6 px segments and a gap, not three.
+        let layout = StatusLayout::new(20.0, 1.0, None, None, &[], &[(6.0, 2), (6.0, 0), (6.0, 1)]);
         let kept: Vec<usize> = layout.right.iter().map(|(index, _)| *index).collect();
         assert_eq!(kept, [0, 2], "the middle one, least important, went");
-        let equal = StatusLayout::new(20, None, None, &[], &[(6, 0), (6, 0), (6, 0)]);
+        let equal = StatusLayout::new(20.0, 1.0, None, None, &[], &[(6.0, 0), (6.0, 0), (6.0, 0)]);
         let kept: Vec<usize> = equal.right.iter().map(|(index, _)| *index).collect();
         assert_eq!(kept, [1, 2], "the leftmost of equals goes first");
     }
@@ -1735,14 +1759,16 @@ mod tests {
         }) else {
             return;
         };
-        let metrics = snapshot.metrics();
+        let measure = offscreen::plain_frame(400, 100);
+        let space = label_space(&measure, &theme);
+        let badge = ModeBadge::new("INSERT", ThemeToken::Warning).width(&measure, &theme);
         let top = above.height;
         snapshot.assert_pixel(1.0, top, theme.border, "the top border");
         snapshot.assert_pixel(1.0, top + 2.0, theme.surface, "the bar's left edge");
-        snapshot.assert_pixel(metrics.width, top + 2.0, theme.warning, "the badge");
+        snapshot.assert_pixel(space + 1.0, top + 2.0, theme.warning, "the badge");
         snapshot.assert_pixel(1.0, top - 1.0, theme.background, "above the bar");
-        // The primary text starts after the badge (8 cells) and a gap.
-        let primary = Rect::new(10.0 * metrics.width, top, 200.0, 100.0 - top);
+        // The primary text starts after the edge, the badge, and a gap.
+        let primary = Rect::new(2.0 * space + badge, top, 200.0, 100.0 - top);
         assert!(
             snapshot.contains_color(primary, theme.danger),
             "the message"

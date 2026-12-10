@@ -5,7 +5,9 @@
 //! label of several styles (a bold title, a muted note after it) is a
 //! [`StyledText`], measured with [`styled_label_width`] (or in whole cells
 //! with [`styled_label_cells`], for a widget laid out on the cell grid) and
-//! drawn with [`draw_styled_label`], which also cuts it to its room.
+//! drawn with [`draw_styled_label`], which also cuts it to its room. The
+//! space around and between labels is counted in [`label_space`], so it
+//! follows the font they are set in.
 
 use super::super::app::frame::Frame;
 use super::super::base::cell::CellColor;
@@ -40,6 +42,10 @@ const ROOM_SLACK: f32 = 0.5;
 /// than one a little longer than its room.
 const NARROWEST_CHAR_EM: f32 = 0.15;
 
+/// One unit of the space around labels in the proportional font, as a
+/// share of its size: an en, half an em.
+const SPACE_EM: f32 = 0.5;
+
 // ========================================================================
 // Functions
 // ========================================================================
@@ -49,6 +55,17 @@ pub fn label_width(frame: &Frame, theme: &Theme, text: &str) -> f32 {
     match frame.label_font(theme) {
         LabelFont::Cells => text::width(text) as f32 * frame.cell_metrics().width,
         LabelFont::Proportional => frame.paragraph_width(&paragraph(text, theme.foreground)),
+    }
+}
+
+/// One unit of the space around and between labels in `theme`'s label
+/// font, in whole pixels: a cell's width on the cell grid, an en of the
+/// proportional font in it. A widget counts its gaps, paddings, and
+/// indents in this, so they follow the font its labels are in.
+pub fn label_space(frame: &Frame, theme: &Theme) -> f32 {
+    match frame.label_font(theme) {
+        LabelFont::Cells => frame.cell_metrics().width,
+        LabelFont::Proportional => (frame.paragraph_font().size * SPACE_EM).round().max(1.0),
     }
 }
 
