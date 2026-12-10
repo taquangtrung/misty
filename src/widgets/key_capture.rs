@@ -18,14 +18,14 @@ use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::styled::{Span, StyledText};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
-use super::label::{draw_keycap_in, draw_styled_label};
+use super::label::{draw_keycap_in, draw_styled_label, label_space};
 
 // ========================================================================
 // Constants
 // ========================================================================
 
-/// The blank cells between two key caps.
-const KEYCAP_GAP_CELLS: f32 = 1.0;
+/// The space between two key caps, in [`label_space`] units.
+const KEYCAP_GAP_SPACES: f32 = 1.0;
 
 /// What stands between a command's keys in what screen readers hear.
 const KEYS_SEPARATOR: &str = ", ";
@@ -176,7 +176,7 @@ impl Widget for KeyCapture {
             draw_styled_label(frame, theme, &prompt, Point::new(area.x, top), area);
             return;
         }
-        let gap = (KEYCAP_GAP_CELLS * metrics.width).round();
+        let gap = (KEYCAP_GAP_SPACES * label_space(frame, theme)).round();
         let color = match self.conflicted {
             true => ThemeToken::Danger,
             false => ThemeToken::Foreground,
