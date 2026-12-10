@@ -34,7 +34,7 @@ use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::icon::logical;
 use super::checkbox::{LABEL_GAP_CELLS, MARK_SHARE, draw_check_box};
-use super::label::draw_styled_label;
+use super::label::{draw_styled_label, fit_label, label_space, styled_label_width};
 use super::popup::Popup;
 use super::popup_frame::{
     FrameHeader, FrameParts, draw_frame_header, frame_header_height, frame_title,
@@ -45,17 +45,17 @@ use super::radio::draw_radio_dot;
 // Constants
 // ========================================================================
 
-/// The blank cells inside the card's left and right edges.
-const EDGE_CELLS: usize = 1;
+/// The space inside the card's left and right edges, in [`label_space`]
+/// units.
+const EDGE_SPACES: f32 = 1.0;
 
-/// The blank cells between a row's key and what follows it.
-const KEY_GAP_CELLS: usize = 2;
+/// The space between a row's key and what follows it, in [`label_space`]
+/// units.
+const KEY_GAP_SPACES: f32 = 2.0;
 
-/// The cells a switch's mark takes with the blank after it.
-const MARK_CELLS: usize = 1 + LABEL_GAP_CELLS as usize;
-
-/// The most cells a label takes; a longer one ends in an ellipsis.
-const MAX_LABEL_CELLS: usize = 60;
+/// The widest a label is shown, in [`label_space`] units; a longer one
+/// ends in an ellipsis.
+const MAX_LABEL_SPACES: f32 = 60.0;
 
 /// The space above and below the card's lines, in logical pixels.
 const PADDING_Y: f32 = 4.0;
@@ -358,25 +358,52 @@ impl ActionMenu {
         lines
     }
 
-    /// The cells the widest key takes.
-    fn key_cells(&self) -> usize {
+    /// How wide the widest key is, in pixels: keys are drawn on the cell
+    /// grid, whatever the label font.
+    fn key_width(&self, frame: &Frame) -> f32 {
         let keys = self.rows().map(|row| text::width(self.key_of(row)));
-        keys.max().unwrap_or(0)
+        keys.max().unwrap_or(0) as f32 * frame.cell_metrics().width
     }
 
-    /// The cells `row` takes past its key and the gap after it.
-    fn row_cells(&self, row: ActionMenuRow) -> usize {
+    /// Where what follows a row's key starts, past the widest key and the
+    /// gap after it, from the key's start.
+    fn after_key(&self, frame: &Frame, theme: &Theme) -> f32 {
+        (self.key_width(frame) + KEY_GAP_SPACES * label_space(frame, theme)).round()
+    }
+
+    /// How wide `row` is past its key and the gap after it, in pixels: its
+    /// mark, for a switch, and its label.
+    fn row_width(&self, frame: &Frame, theme: &Theme, row: ActionMenuRow) -> f32 {
+        let mark = match row {
+            ActionMenuRow::Command(_) => 0.0,
+            ActionMenuRow::Switch(_) => mark_width(frame, theme),
+        };
+        mark + styled_label_width(frame, theme, &self.row_label(frame, theme, row)).ceil()
+    }
+
+    /// What `row` says after its key and mark: its label, cut to the
+    /// widest a label is shown, and for a switch its flag after it, lit
+    /// while the switch is on.
+    fn row_label(&self, frame: &Frame, theme: &Theme, row: ActionMenuRow) -> StyledText {
+        let foreground = TextColor::Token(ThemeToken::Foreground);
+        let most = MAX_LABEL_SPACES * label_space(frame, theme);
+        let cut = |label: &str| {
+            let label = StyledText::plain(label, foreground).with_ellipsis();
+            fit_label(frame, theme, &label, most)
+        };
         match row {
-            ActionMenuRow::Command(index) => {
-                text::width(&self.commands[index].label).min(MAX_LABEL_CELLS)
-            }
+            ActionMenuRow::Command(index) => cut(&self.commands[index].label),
             ActionMenuRow::Switch(index) => {
                 let switch = &self.switches[index];
-                let flag = switch
-                    .flag
-                    .as_deref()
-                    .map_or(0, |flag| 1 + text::width(&flag_text(flag)));
-                MARK_CELLS + text::width(&switch.label).min(MAX_LABEL_CELLS) + flag
+                let mut line = cut(&switch.label);
+                if let Some(text) = &switch.flag {
+                    let flag = TextColor::Token(match switch.checked {
+                        true => ThemeToken::Accent,
+                        false => ThemeToken::Muted,
+                    });
+                    line.push(Span::new(format!(" {}", flag_text(text)), flag));
+                }
+                line
             }
         }
     }
@@ -393,49 +420,33 @@ impl ActionMenu {
         let metrics = frame.cell_metrics();
         let key = StyledText::plain(self.key_of(row), TextColor::Token(ThemeToken::Accent));
         frame.draw_text(&key, origin, clip, theme);
-        let after_key = origin.x + (self.key_cells() + KEY_GAP_CELLS) as f32 * metrics.width;
-        let foreground = TextColor::Token(ThemeToken::Foreground);
-        match row {
-            ActionMenuRow::Command(index) => {
-                let label = StyledText::plain(&self.commands[index].label, foreground);
-                let label = label.with_ellipsis().fit(MAX_LABEL_CELLS);
-                draw_styled_label(frame, theme, &label, Point::new(after_key, origin.y), clip);
-            }
-            ActionMenuRow::Switch(index) => {
-                let switch = &self.switches[index];
-                let size = (metrics.height * MARK_SHARE).round();
-                let y = (origin.y + (metrics.height - size) / 2.0).round();
-                let mark = Rect::new(after_key.round(), y, size, size);
-                match switch.kind {
-                    SwitchKind::Checkbox => draw_check_box(
-                        frame,
-                        mark,
-                        switch.checked,
-                        theme.accent,
-                        theme.raised,
-                        theme,
-                    ),
-                    SwitchKind::Radio => {
-                        let edge = match switch.checked {
-                            true => theme.accent,
-                            false => theme.border,
-                        };
-                        draw_radio_dot(frame, mark, switch.checked, edge, theme.raised);
-                    }
+        let mut label_x = origin.x + self.after_key(frame, theme);
+        if let ActionMenuRow::Switch(index) = row {
+            let switch = &self.switches[index];
+            let size = (metrics.height * MARK_SHARE).round();
+            let y = (origin.y + (metrics.height - size) / 2.0).round();
+            let mark = Rect::new(label_x.round(), y, size, size);
+            match switch.kind {
+                SwitchKind::Checkbox => draw_check_box(
+                    frame,
+                    mark,
+                    switch.checked,
+                    theme.accent,
+                    theme.raised,
+                    theme,
+                ),
+                SwitchKind::Radio => {
+                    let edge = match switch.checked {
+                        true => theme.accent,
+                        false => theme.border,
+                    };
+                    draw_radio_dot(frame, mark, switch.checked, edge, theme.raised);
                 }
-                let flag = TextColor::Token(match switch.checked {
-                    true => ThemeToken::Accent,
-                    false => ThemeToken::Muted,
-                });
-                let mut line = StyledText::plain(&switch.label, foreground).with_ellipsis();
-                line = line.fit(MAX_LABEL_CELLS);
-                if let Some(text) = &switch.flag {
-                    line.push(Span::new(format!(" {}", flag_text(text)), flag));
-                }
-                let label_x = after_key + MARK_CELLS as f32 * metrics.width;
-                draw_styled_label(frame, theme, &line, Point::new(label_x, origin.y), clip);
             }
+            label_x += mark_width(frame, theme);
         }
+        let label = self.row_label(frame, theme, row);
+        draw_styled_label(frame, theme, &label, Point::new(label_x, origin.y), clip);
     }
 }
 
@@ -513,18 +524,23 @@ impl Widget for ActionMenu {
         let inset = Popup::inset(&theme.shape, scale_factor);
         let padding_y = logical(PADDING_Y, scale_factor);
         let lines = self.lines(theme);
-        let key_cells = self.key_cells();
+        let space = label_space(frame, theme);
+        let after_key = self.after_key(frame, theme);
         let rows = self
             .rows()
-            .map(|row| key_cells + KEY_GAP_CELLS + self.row_cells(row));
+            .map(|row| after_key + self.row_width(frame, theme, row));
         let headings = lines.iter().filter_map(|line| match line {
-            Line::Heading(heading) => Some(text::width(heading)),
+            Line::Heading(heading) => {
+                Some(styled_label_width(frame, theme, &heading_label(heading, theme)).ceil())
+            }
             Line::Row(_) | Line::Space | Line::Title => None,
         });
-        let title = text::width(&self.title);
-        let cells = rows.chain(headings).chain([title]).max().unwrap_or(0) + 2 * EDGE_CELLS;
+        let title = frame
+            .paragraph_width(&frame_title(&self.title, theme))
+            .ceil();
+        let widest = rows.chain(headings).chain([title]).fold(0.0, f32::max);
         let (share_x, share_y) = self.area_share.unwrap_or((0.0, 0.0));
-        let width = (cells as f32 * metrics.width + 2.0 * inset)
+        let width = (widest + 2.0 * EDGE_SPACES * space + 2.0 * inset)
             .ceil()
             .max((area.width * share_x).round())
             .max(self.size_floor.0)
@@ -552,7 +568,7 @@ impl Widget for ActionMenu {
             .shape
             .floating_box(theme.raised, theme.border, scale_factor);
         let content = popup.content(&theme.shape, scale_factor);
-        let left = content.x + EDGE_CELLS as f32 * metrics.width;
+        let left = content.x + (EDGE_SPACES * space).round();
         let selected = self.selected();
         let mut drawn = Vec::new();
         let mut drawn_title = None;
@@ -564,9 +580,7 @@ impl Widget for ActionMenu {
                 let origin = Point::new(left, top);
                 match *line {
                     Line::Heading(heading) => {
-                        let muted = TextColor::Token(ThemeToken::Muted);
-                        let heading = Span::new(heading, muted).emphasized(theme.emphasis);
-                        let heading = StyledText::new().with(heading);
+                        let heading = heading_label(heading, theme);
                         draw_styled_label(frame, theme, &heading, origin, content);
                     }
                     Line::Row(row) => {
@@ -686,6 +700,18 @@ fn card_key(key: Key) -> Option<CardKey> {
     }
 }
 
+/// A group's `heading`, muted and stressed as `theme` stresses.
+fn heading_label(heading: &str, theme: &Theme) -> StyledText {
+    let muted = TextColor::Token(ThemeToken::Muted);
+    StyledText::new().with(Span::new(heading, muted).emphasized(theme.emphasis))
+}
+
+/// How wide a switch's mark is with the gap after it, in pixels.
+fn mark_width(frame: &Frame, theme: &Theme) -> f32 {
+    let size = (frame.cell_metrics().height * MARK_SHARE).round();
+    size + (LABEL_GAP_CELLS * label_space(frame, theme)).round()
+}
+
 /// A switch's `flag` as it is shown after the label: `(--all)`.
 fn flag_text(flag: &str) -> String {
     format!("({flag})")
@@ -729,6 +755,40 @@ mod tests {
 
     fn char(c: char) -> Input {
         key(KeyCode::Char(c), Mods::NONE)
+    }
+
+    #[test]
+    fn test_a_proportional_card_is_as_wide_as_its_measured_rows_not_their_characters() {
+        let mut frame = offscreen::plain_frame(800, 400);
+        let theme = Theme::dark();
+        let narrow = "il".repeat(20);
+        let mut card = ActionMenu::new("", Vec::new(), vec![ActionMenuCommand::new("c", &narrow)]);
+        let bounds = frame.bounds();
+        card.draw(&mut frame, bounds, &theme);
+        let width = card.drawn_card.expect("drawn").width;
+        let row = ActionMenuRow::Command(0);
+        let measured = card.after_key(&frame, &theme) + card.row_width(&frame, &theme, row);
+        assert!(width >= measured, "holds its row: {width} < {measured}");
+        let characters = (1 + narrow.len()) as f32 * frame.cell_metrics().width;
+        assert!(
+            width < characters,
+            "narrow glyphs take less: {width} >= {characters}"
+        );
+    }
+
+    #[test]
+    fn test_a_long_label_is_cut_to_the_widest_a_label_is_shown() {
+        let frame = offscreen::plain_frame(800, 400);
+        let theme = Theme::dark();
+        let card = ActionMenu::new(
+            "",
+            Vec::new(),
+            vec![ActionMenuCommand::new("c", "W".repeat(500))],
+        );
+        let label = card.row_label(&frame, &theme, ActionMenuRow::Command(0));
+        let most = MAX_LABEL_SPACES * label_space(&frame, &theme);
+        assert!(styled_label_width(&frame, &theme, &label) <= most);
+        assert!(label.width() < 500, "cut");
     }
 
     #[test]
