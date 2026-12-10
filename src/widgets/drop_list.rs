@@ -27,16 +27,16 @@ use super::super::base::look::{Interaction, Role};
 use super::super::base::styled::{StyledText, TextColor};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
-use super::label::{draw_styled_label, styled_label_width};
+use super::label::{draw_styled_label, label_space, styled_label_width};
 use super::popup::Popup;
-use super::tree_view::{ARROW_CELLS, INDENT_CELLS, PADDING_CELLS, draw_chevron};
+use super::tree_view::{ARROW_SPACES, PADDING_SPACES, draw_chevron, indent};
 
 // ========================================================================
 // Constants
 // ========================================================================
 
 /// The blank cells between a label and its note.
-const NOTE_GAP_CELLS: usize = 2;
+const NOTE_GAP_SPACES: f32 = 2.0;
 
 // ========================================================================
 // Data Structures
@@ -91,7 +91,7 @@ pub enum DropListResponse {
 /// Where a list's rows were drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct DrawnRows {
-    /// The cells of one row: their width and height.
+    /// One unit of the space around the labels, and a row's height.
     cell: (f32, f32),
     /// The index of the first row in sight.
     first: usize,
@@ -170,19 +170,20 @@ impl DropList {
             true => (TextColor::Token(ThemeToken::Foreground), theme.foreground),
             false => (TextColor::Token(ThemeToken::Muted), theme.muted),
         };
-        let arrow_x = rows.x + (PADDING_CELLS + row.depth * INDENT_CELLS) as f32 * metrics.width;
+        let space = label_space(frame, theme);
+        let arrow_x = rows.x + (indent(row.depth) * space).round();
         if let Some(open) = row.fold {
-            let area = Rect::new(arrow_x, top, metrics.width, metrics.height);
+            let area = Rect::new(arrow_x, top, space, metrics.height);
             draw_chevron(frame, area, open, chevron);
         }
-        let label_x = arrow_x + ARROW_CELLS as f32 * metrics.width;
-        let right = rows.x + rows.width - PADDING_CELLS as f32 * metrics.width;
+        let label_x = arrow_x + (ARROW_SPACES * space).round();
+        let right = rows.x + rows.width - (PADDING_SPACES * space).round();
         let mut label_right = right;
         if let Some(note) = &row.note {
             let note = StyledText::plain(note.as_str(), quiet);
             let note_x = right - styled_label_width(frame, theme, &note);
             draw_styled_label(frame, theme, &note, Point::new(note_x, top), line);
-            label_right = note_x - NOTE_GAP_CELLS as f32 * metrics.width;
+            label_right = note_x - NOTE_GAP_SPACES * space;
         }
         let color = TextColor::Token(match row.dim {
             true => ThemeToken::Muted,
@@ -234,14 +235,14 @@ impl Widget for DropList {
         if !button.pressed {
             return DropListResponse::Handled;
         }
-        let (cell_width, cell_height) = drawn.cell;
-        let index = drawn.first + ((button.position.y - drawn.rect.y) / cell_height) as usize;
+        let (space, row_height) = drawn.cell;
+        let index = drawn.first + ((button.position.y - drawn.rect.y) / row_height) as usize;
         let Some(row) = self.rows.get(index) else {
             return DropListResponse::Handled;
         };
-        let col = ((button.position.x - drawn.rect.x) / cell_width) as usize;
-        let arrow = PADDING_CELLS + row.depth * INDENT_CELLS;
-        match row.fold.is_some() && (arrow..arrow + ARROW_CELLS).contains(&col) {
+        let x = button.position.x - drawn.rect.x;
+        let arrow = (indent(row.depth) * space).round();
+        match row.fold.is_some() && (arrow..arrow + ARROW_SPACES * space).contains(&x) {
             true => DropListResponse::Toggled(index),
             false => DropListResponse::Activated(index),
         }
@@ -278,7 +279,7 @@ impl Widget for DropList {
             }
         });
         self.drawn = Some(DrawnRows {
-            cell: (metrics.width, metrics.height),
+            cell: (label_space(frame, theme), metrics.height),
             first,
             rect: rows,
         });
@@ -441,7 +442,7 @@ mod tests {
             "on its cells"
         );
         let row = |index: usize| 40.0 + (index as f32 + 0.5) * height;
-        let arrow = 40.0 + (PADDING_CELLS as f32 + 0.5) * width;
+        let arrow = 40.0 + (PADDING_SPACES + 0.5) * width;
         assert_eq!(
             click(&mut list, Point::new(arrow, row(1))),
             DropListResponse::Toggled(1)

@@ -33,7 +33,7 @@ use super::super::base::text;
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::icon::logical;
-use super::checkbox::{LABEL_GAP_CELLS, MARK_SHARE, draw_check_box};
+use super::checkbox::{LABEL_GAP_SPACES, MARK_SHARE, draw_check_box};
 use super::label::{draw_styled_label, fit_label, label_space, styled_label_width};
 use super::popup::Popup;
 use super::popup_frame::{
@@ -709,7 +709,7 @@ fn heading_label(heading: &str, theme: &Theme) -> StyledText {
 /// How wide a switch's mark is with the gap after it, in pixels.
 fn mark_width(frame: &Frame, theme: &Theme) -> f32 {
     let size = (frame.cell_metrics().height * MARK_SHARE).round();
-    size + (LABEL_GAP_CELLS * label_space(frame, theme)).round()
+    size + (LABEL_GAP_SPACES * label_space(frame, theme)).round()
 }
 
 /// A switch's `flag` as it is shown after the label: `(--all)`.

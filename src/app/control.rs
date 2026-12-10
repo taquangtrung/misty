@@ -15,6 +15,7 @@
 
 use super::super::base::theme::{ControlSize, LabelFont, Spacing, Theme};
 use super::super::render::font::CellMetrics;
+use super::super::widgets::label::label_space_in;
 use super::frame::Frame;
 use super::widget::Widget;
 
@@ -34,6 +35,10 @@ pub struct MeasureCx {
     /// line of the theme's [`LabelFont`], a cell's on the grid and the UI
     /// font's ([`Frame::ui_line_height`]) in the proportional font.
     pub label_line: f32,
+    /// One unit of the space around a control's labels, in physical
+    /// pixels: a cell's width on the grid, an en of the UI font in the
+    /// proportional font ([`label_space`](crate::widgets::label_space)).
+    pub label_space: f32,
     /// The display's scale factor, from logical pixels to physical.
     pub scale_factor: f64,
     /// The theme's spacing, in logical pixels.
@@ -48,13 +53,15 @@ impl MeasureCx {
     /// What controls drawn in `frame` with `theme` are measured in.
     pub fn new(frame: &Frame, theme: &Theme) -> Self {
         let cell = frame.cell_metrics();
-        let label_line = match frame.label_font(theme) {
+        let font = frame.label_font(theme);
+        let label_line = match font {
             LabelFont::Cells => cell.height,
             LabelFont::Proportional => frame.ui_line_height(),
         };
         Self {
             cell,
             label_line,
+            label_space: label_space_in(frame, font),
             scale_factor: frame.scale_factor(),
             spacing: theme.spacing,
         }
@@ -67,6 +74,7 @@ impl MeasureCx {
         Self {
             cell,
             label_line: cell.height,
+            label_space: cell.width,
             scale_factor,
             spacing: Spacing::STANDARD,
         }

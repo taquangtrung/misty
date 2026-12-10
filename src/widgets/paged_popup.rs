@@ -32,7 +32,7 @@ use super::super::base::styled::{StyledText, TextColor};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton, WheelDelta};
 use super::super::render::icon::{Icon, logical};
-use super::checkbox::{MARK_SHARE, draw_check_box};
+use super::checkbox::{LABEL_GAP_SPACES, MARK_SHARE, draw_check_box};
 use super::label::{draw_styled_label, styled_label_width};
 use super::popup::{Popup, draw_backdrop};
 use super::popup_frame::{
@@ -50,24 +50,21 @@ const WIDTH_COLS: f32 = 72.0;
 /// rows take.
 const BODY_ROWS: usize = 14;
 
-/// The blank cells inside the body's left and right edges.
-const PAD_CELLS: f32 = 1.0;
+/// The space inside the body's left and right edges, in [`label_space`]
+/// units.
+const PAD_SPACES: f32 = 1.0;
 
-/// The blank cells between an entry's lead and its title, and between two
-/// columns.
-const LEAD_GAP_CELLS: f32 = 1.0;
-const COLUMN_GAP_CELLS: f32 = 3.0;
+/// The space between an entry's lead and its title, and between two
+/// columns, in [`label_space`] units.
+const LEAD_GAP_SPACES: f32 = 1.0;
+const COLUMN_GAP_SPACES: f32 = 3.0;
 
-/// The most cells an entry's title is measured at for the columns' width;
-/// a longer one is cut with an ellipsis.
-const MAX_TITLE_CELLS: f32 = 32.0;
+/// The widest an entry's title is measured at for the columns' width, in
+/// [`label_space`] units; a longer one is cut with an ellipsis.
+const MAX_TITLE_SPACES: f32 = 32.0;
 
 /// The most columns a page has.
 const MAX_COLUMNS: usize = 3;
-
-/// The cells a check box takes before an entry's title, the gap after it
-/// included.
-const CHECK_CELLS: f32 = 1.5;
 
 /// The size of a page button's chevron and the thickness of its strokes,
 /// in logical pixels.
@@ -357,21 +354,22 @@ impl PagedPopup {
     /// `theme`, each row `row_height` tall: as many columns of the widest
     /// entry as fit, up to three.
     fn grid(&self, frame: &Frame, theme: &Theme, body: Rect, row_height: f32) -> PageGrid {
-        let cell = frame.cell_metrics().width;
-        let gap = (COLUMN_GAP_CELLS * cell).round();
+        let cx = MeasureCx::new(frame, theme);
+        let space = cx.label_space;
+        let gap = (COLUMN_GAP_SPACES * space).round();
         let lead = self.lead_width(frame, theme);
         let title = self
             .entries
             .iter()
             .map(|entry| styled_label_width(frame, theme, &entry.title_text()))
             .fold(0.0, f32::max)
-            .min(MAX_TITLE_CELLS * cell);
+            .min(MAX_TITLE_SPACES * space);
         let checks = self.entries.iter().any(|entry| entry.checked.is_some());
         let check = match checks {
-            true => CHECK_CELLS * cell,
+            true => check_width(&cx),
             false => 0.0,
         };
-        let natural = lead + (LEAD_GAP_CELLS * cell).round() + check + title;
+        let natural = lead + (LEAD_GAP_SPACES * space).round() + check + title;
         let fit = ((body.width + gap) / (natural + gap).max(1.0)).floor() as usize;
         let columns = fit.clamp(1, MAX_COLUMNS);
         let column_width = ((body.width - (columns - 1) as f32 * gap) / columns as f32)
@@ -532,7 +530,7 @@ impl Widget for PagedPopup {
         let scale_factor = frame.scale_factor();
         let cx = MeasureCx::new(frame, theme);
         let inset = Popup::inset(&theme.shape, scale_factor);
-        let pad = (PAD_CELLS * metrics.width).round();
+        let pad = (PAD_SPACES * cx.label_space).round();
         let row_pad = (f32::from(theme.shape.row_padding) * scale_factor as f32).round();
         let row_height = cx.label_line + 2.0 * row_pad;
         let header_height = frame_header_height(&cx);
@@ -591,8 +589,8 @@ impl Widget for PagedPopup {
         self.per_page = grid.rows * grid.columns;
         self.page = self.page.min(self.page_count() - 1);
         let lead_width = self.lead_width(frame, theme);
-        let lead_gap = (LEAD_GAP_CELLS * metrics.width).round();
-        let gap = (COLUMN_GAP_CELLS * metrics.width).round();
+        let lead_gap = (LEAD_GAP_SPACES * cx.label_space).round();
+        let gap = (COLUMN_GAP_SPACES * cx.label_space).round();
         let first = self.page * self.per_page;
         let mut entries = Vec::new();
         let mut buttons = (None, None);
@@ -632,7 +630,7 @@ impl Widget for PagedPopup {
                     let mark_y = (text_y + (cx.label_line - size) / 2.0).round();
                     let mark = Rect::new(title_x.round(), mark_y, size, size);
                     draw_check_box(frame, mark, checked, theme.accent, theme.raised, theme);
-                    title_x += CHECK_CELLS * metrics.width;
+                    title_x += check_width(&cx);
                 }
                 let room = Rect::new(title_x, y, (x + cell.width - title_x).max(0.0), row_height);
                 draw_styled_label(
@@ -704,6 +702,16 @@ impl PagedEntry {
         )
         .with_ellipsis()
     }
+}
+
+// ========================================================================
+// Functions
+// ========================================================================
+
+/// How wide an entry's check box is with the gap after it, measured in
+/// `cx`: the mark a label line's share tall, and a check box's gap.
+fn check_width(cx: &MeasureCx) -> f32 {
+    (cx.label_line * MARK_SHARE).round() + (LABEL_GAP_SPACES * cx.label_space).round()
 }
 
 // ========================================================================

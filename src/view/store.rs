@@ -76,7 +76,9 @@ use super::super::render::font::CellMetrics;
 use super::super::render::layout::{self, Align, Edges, Length, Style};
 use super::super::widgets::drag::{Drag, FileDrop, FileDropped, draw_drag_label, draw_drop_target};
 use super::super::widgets::hints::{Hints, HintsResponse};
-use super::super::widgets::label::{self, draw_proportional_label, styled_paragraph};
+use super::super::widgets::label::{
+    self, draw_proportional_label, label_space_in, styled_paragraph,
+};
 use super::super::widgets::popup::draw_backdrop;
 use super::super::widgets::scroll_view::ScrollView;
 use super::super::widgets::tooltip::Tooltip;
@@ -486,19 +488,23 @@ struct Room {
     /// How tall a line of proportional text is
     /// ([`Frame::ui_line_height`]).
     ui_line: f32,
+    /// One unit of the space around proportional text
+    /// ([`label_space`](label::label_space)).
+    ui_space: f32,
 }
 
 impl Room {
     /// This room with controls measured for words set in `font`: a line a
     /// cell tall on the grid, a line of the UI font in the proportional one.
     fn in_font(self, font: LabelFont) -> Self {
-        let label_line = match font {
-            LabelFont::Cells => self.metrics.height,
-            LabelFont::Proportional => self.ui_line,
+        let (label_line, label_space) = match font {
+            LabelFont::Cells => (self.metrics.height, self.metrics.width),
+            LabelFont::Proportional => (self.ui_line, self.ui_space),
         };
         Self {
             measure: MeasureCx {
                 label_line,
+                label_space,
                 ..self.measure
             },
             ..self
@@ -587,6 +593,7 @@ impl Store {
             scale: frame.scale_factor(),
             measure: MeasureCx::new(frame, theme),
             ui_line: frame.ui_line_height(),
+            ui_space: label_space_in(frame, LabelFont::Proportional),
         };
         self.metrics = Some(room.metrics);
         self.named.clear();

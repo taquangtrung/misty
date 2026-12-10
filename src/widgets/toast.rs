@@ -30,12 +30,11 @@ use super::super::base::strings::{self, Strings};
 use super::super::base::styled::{Span, StyledText, TextColor, TextSize};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
-use super::super::render::font::CellMetrics;
 use super::super::render::icon::logical;
 use super::super::render::image::Svg;
 use super::super::render::paragraph::Paragraph;
 use super::floating_window::Corner;
-use super::label::{draw_label, draw_styled_label, label_width, styled_label_width};
+use super::label::{draw_label, draw_styled_label, label_space, label_width, styled_label_width};
 use super::popup::Popup;
 use super::progress::ProgressBar;
 use crate::base::notice::{Notifier, ProgressId, Severity, Task, Toast, ToastId};
@@ -68,21 +67,23 @@ const SEVERITY_ICON_GAP: f32 = 10.0;
 /// The font scale for a fallback severity glyph when no SVG icon is set.
 const SEVERITY_GLYPH_SCALE: f32 = 1.45;
 
-/// The fewest cells of text a card is wide.
-const MIN_TEXT_CELLS: usize = 28;
+/// The narrowest a card's text is, in [`label_space`] units.
+const MIN_TEXT_SPACES: f32 = 28.0;
 
-/// The most cells of text a card shows; a longer message ends in an
-/// ellipsis.
-const MAX_TEXT_CELLS: usize = 64;
+/// The widest a card's text is, in [`label_space`] units; a longer
+/// message ends in an ellipsis.
+const MAX_TEXT_SPACES: f32 = 64.0;
 
 /// What a toast's close button shows.
 const CLOSE_GLYPH: &str = "\u{00d7}";
 
-/// The cells a toast's close button takes at its right end.
+/// The cells a toast's close button takes at its right end: its glyph is
+/// drawn on the cell grid.
 const CLOSE_CELLS: usize = 2;
 
-/// The blank cells at each side of a task's Cancel button's label.
-const CANCEL_PADDING_CELLS: usize = 1;
+/// The space at each side of a task's Cancel button's label, and after
+/// the button, in [`label_space`] units.
+const CANCEL_PADDING_SPACES: f32 = 1.0;
 
 /// What follows a card's source before its message.
 const SOURCE_SEPARATOR: &str = ": ";
@@ -352,6 +353,7 @@ impl Toasts {
         let scale_factor = frame.scale_factor();
         let padding_x = logical(PADDING_X, scale_factor);
         let padding_y = logical(PADDING_Y, scale_factor);
+        let space = label_space(frame, theme);
         let icon_size = logical(SEVERITY_ICON_SIZE, scale_factor);
         let icon_gap = logical(SEVERITY_ICON_GAP, scale_factor);
         let inset = Popup::inset(&theme.shape, scale_factor);
@@ -379,10 +381,7 @@ impl Toasts {
         let sizes: Vec<(f32, f32)> = cards
             .iter()
             .map(|shown| {
-                let room = text_room(
-                    styled_label_width(frame, theme, &shown.line(theme)),
-                    metrics,
-                );
+                let room = text_room(styled_label_width(frame, theme, &shown.line(theme)), space);
                 let button = shown.button_width(frame, theme);
                 let width = room + button + 2.0 * (padding_x + inset) + lead;
                 let lines = shown.lines() as f32;
@@ -412,10 +411,10 @@ impl Toasts {
             let origin_y = (content.y + (content.height - lines_height) / 2.0).round();
             let origin = Point::new(content.x + lead + padding_x, origin_y);
             let label = shown.line(theme);
-            let room = text_room(styled_label_width(frame, theme, &label), metrics);
+            let room = text_room(styled_label_width(frame, theme, &label), space);
             let hovered = self.hovered == Some(shown.card());
             let button_width = shown.button_width(frame, theme);
-            let button = shown.button_rect(rect, origin.y, button_width, metrics);
+            let button = shown.button_rect(rect, origin.y, button_width, (metrics.height, space));
             let color = shown.color(theme);
             let bars = &mut self.bars;
             let icons = &self.icons;
@@ -478,7 +477,7 @@ impl Toasts {
                             };
                             let fill = theme.look(Role::Quiet, state, 1.0).over(theme.raised);
                             frame.fill_rect(cancel, fill);
-                            let label_x = cancel.x + CANCEL_PADDING_CELLS as f32 * metrics.width;
+                            let label_x = cancel.x + CANCEL_PADDING_SPACES * space;
                             let label = theme.strings.cancel.as_ref();
                             let label_at = Point::new(label_x, at.y);
                             draw_label(frame, theme, label, label_at, theme.foreground);
@@ -622,27 +621,33 @@ impl Shown<'_> {
     /// measured as it is drawn, padded on both sides; nothing for a task
     /// that cannot be cancelled.
     fn button_width(&self, frame: &Frame, theme: &Theme) -> f32 {
-        let cell = frame.cell_metrics().width;
         match self {
             Self::Task(task) if task.cancellable => {
-                let padding = 2.0 * CANCEL_PADDING_CELLS as f32 * cell;
+                let padding = 2.0 * CANCEL_PADDING_SPACES * label_space(frame, theme);
                 (label_width(frame, theme, &theme.strings.cancel) + padding).ceil()
             }
             Self::Task(_) => 0.0,
-            Self::Toast(_) => CLOSE_CELLS as f32 * cell,
+            Self::Toast(_) => CLOSE_CELLS as f32 * frame.cell_metrics().width,
         }
     }
 
     /// Its button `width` wide in the card at `rect`, on the line starting
-    /// at `top`: a task's Cancel on its first line, a toast's close down its
-    /// right end; `None` when it has none.
-    fn button_rect(&self, rect: Rect, top: f32, width: f32, metrics: CellMetrics) -> Option<Rect> {
+    /// at `top`, `line` tall, with [`label_space`] units of `space` pixels:
+    /// a task's Cancel on its first line, a space short of the card's right
+    /// end, a toast's close down its right end; `None` when it has none.
+    fn button_rect(
+        &self,
+        rect: Rect,
+        top: f32,
+        width: f32,
+        (line, space): (f32, f32),
+    ) -> Option<Rect> {
         (width > 0.0).then(|| match self {
             Self::Task(_) => Rect::new(
-                rect.x + rect.width - width - metrics.width,
+                rect.x + rect.width - width - CANCEL_PADDING_SPACES * space,
                 top,
                 width,
-                metrics.height,
+                line,
             ),
             Self::Toast(_) => Rect::new(rect.x + rect.width - width, rect.y, width, rect.height),
         })
@@ -678,11 +683,10 @@ fn held_toast(card: Option<Card>) -> Option<ToastId> {
 }
 
 /// How wide the room for a card's text is, in pixels, when its label is
-/// `width` wide and the grid's cells are `metrics`: the label's width,
-/// held between [`MIN_TEXT_CELLS`] and [`MAX_TEXT_CELLS`] cells.
-fn text_room(width: f32, metrics: CellMetrics) -> f32 {
-    let cell = metrics.width;
-    width.clamp(MIN_TEXT_CELLS as f32 * cell, MAX_TEXT_CELLS as f32 * cell)
+/// `width` wide, in [`label_space`] units of `space` pixels: the label's
+/// width, held between [`MIN_TEXT_SPACES`] and [`MAX_TEXT_SPACES`].
+fn text_room(width: f32, space: f32) -> f32 {
+    width.clamp(MIN_TEXT_SPACES * space, MAX_TEXT_SPACES * space)
 }
 
 /// Boxes of `sizes` (width, height), the first in `corner` of `window` and
@@ -771,10 +775,10 @@ mod tests {
         let room = |text: &str| {
             let label = StyledText::plain(text, ThemeToken::Foreground.into());
             let width = styled_label_width(&frame, &Theme::dark().with_grid_look(), &label);
-            text_room(width, metrics) / metrics.width
+            text_room(width, metrics.width) / metrics.width
         };
-        assert_eq!(room(&"x".repeat(80)), MAX_TEXT_CELLS as f32);
-        assert_eq!(room("hi"), MIN_TEXT_CELLS as f32);
+        assert_eq!(room(&"x".repeat(80)), MAX_TEXT_SPACES);
+        assert_eq!(room("hi"), MIN_TEXT_SPACES);
         assert_eq!(room(&"漢".repeat(20)), 40.0, "two cells each");
     }
 

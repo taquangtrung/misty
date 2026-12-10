@@ -55,7 +55,6 @@ use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::styled::{Span, StyledText, TextColor};
 use super::super::base::theme::{Shape, Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton, WheelDelta, WheelInput};
-use super::super::render::font::CellMetrics;
 use super::super::render::icon::logical;
 use super::label::{draw_label, draw_styled_label, label_width};
 use super::popup::{Popup, PopupSide};
@@ -70,18 +69,19 @@ const SEPARATOR_HEIGHT_RATIO: f32 = 0.5;
 /// The space above the first and below the last entry, in logical pixels.
 const PADDING_Y: f32 = 4.0;
 
-/// The cells between an item's label and its accelerator.
-const ACCELERATOR_GAP_CELLS: usize = 3;
+/// The space between an item's label and its accelerator, in
+/// [`label_space`] units.
+const ACCELERATOR_GAP_SPACES: f32 = 3.0;
 
-/// The fewest cells of text a menu is wide.
-const MIN_TEXT_CELLS: usize = 16;
+/// The narrowest a menu's text is, in [`label_space`] units.
+const MIN_TEXT_SPACES: f32 = 16.0;
 
 /// The thickness of a separator line, in logical pixels.
 const SEPARATOR_STROKE: f32 = 1.0;
 
-/// The cells kept left of the labels for check marks and radio dots, when
-/// any item has one.
-const MARK_CELLS: f32 = 2.0;
+/// The space kept left of the labels for check marks and radio dots, when
+/// any item has one, in [`label_space`] units.
+const MARK_SPACES: f32 = 2.0;
 
 /// What a checked item shows left of its label.
 const CHECK_GLYPH: &str = "\u{2713}";
@@ -955,14 +955,14 @@ impl<I: Copy> Widget for Menu<I> {
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) -> Option<Rect> {
         let anchor = self.opened_at?;
         self.settle_hover(clock::now());
-        let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
-        let line = MeasureCx::new(frame, theme).label_line;
+        let measure_cx = MeasureCx::new(frame, theme);
+        let (line, space) = (measure_cx.label_line, measure_cx.label_space);
         let mut layout = MenuLayout::new(
             &self.entries,
             anchor,
             area,
-            metrics,
+            space,
             line,
             &theme.shape,
             scale_factor,
@@ -985,7 +985,7 @@ impl<I: Copy> Widget for Menu<I> {
         layout.scroll_to(scroll);
         self.scroll = layout.scroll;
         layout.popup.draw(frame, theme);
-        let padding = metrics.width.round();
+        let padding = space.round();
         let stroke = logical(SEPARATOR_STROKE, scale_factor);
         let text_top = |row: Rect| row.y + ((row.height - line) / 2.0).round();
         let muted = TextColor::Token(ThemeToken::Muted);
@@ -1149,8 +1149,9 @@ impl<I> From<MenuItem<I>> for MenuEntry<I> {
 // ========================================================================
 
 impl MenuLayout {
-    /// The layout of `entries` opened at `anchor` inside `window`, in cells
-    /// of `metrics` and a box of `shape` on a display scaled by
+    /// The layout of `entries` opened at `anchor` inside `window`, its
+    /// gaps in [`label_space`] units of `space` pixels, and a box of
+    /// `shape` on a display scaled by
     /// `scale_factor`, each label `line` tall and as wide as `measure`
     /// says, in pixels. An item is a label's line and the shape's row
     /// padding above and below it, as tall as a desktop menu's.
@@ -1159,7 +1160,7 @@ impl MenuLayout {
         entries: &[MenuEntry<I>],
         anchor: MenuAnchor,
         window: Rect,
-        metrics: CellMetrics,
+        space: f32,
         line: f32,
         shape: &Shape,
         scale_factor: f64,
@@ -1185,7 +1186,7 @@ impl MenuLayout {
             .chain(headings.map(&measure))
             .fold(0.0, f32::max);
         let gutter = match items.clone().any(|item| item.mark != Mark::Plain) {
-            true => (MARK_CELLS * metrics.width).round(),
+            true => (MARK_SPACES * space).round(),
             false => 0.0,
         };
         let accelerator_width = items
@@ -1195,12 +1196,9 @@ impl MenuLayout {
             })
             .map(&measure)
             .reduce(f32::max)
-            .map_or(0.0, |width| {
-                width + ACCELERATOR_GAP_CELLS as f32 * metrics.width
-            });
-        let text_width =
-            (gutter + label_width + accelerator_width).max(MIN_TEXT_CELLS as f32 * metrics.width);
-        let width = (text_width + 2.0 * metrics.width.round() + 2.0 * inset).ceil();
+            .map_or(0.0, |width| width + ACCELERATOR_GAP_SPACES * space);
+        let text_width = (gutter + label_width + accelerator_width).max(MIN_TEXT_SPACES * space);
+        let width = (text_width + 2.0 * space.round() + 2.0 * inset).ceil();
         let heights: Vec<f32> = entries
             .iter()
             .map(|entry| match entry {
@@ -1309,6 +1307,7 @@ mod tests {
     use crate::base::text;
     use crate::base::theme::{LabelFont, Theme};
     use crate::input::event::ButtonInput;
+    use crate::render::font::CellMetrics;
     use crate::testing::{TestWindow, ui_text};
 
     const METRICS: CellMetrics = CellMetrics {
@@ -1344,7 +1343,7 @@ mod tests {
             &entries(),
             anchor,
             WINDOW,
-            METRICS,
+            METRICS.width,
             METRICS.height,
             &Shape::GRID,
             1.0,
@@ -1471,7 +1470,7 @@ mod tests {
             &entries(),
             anchor,
             WINDOW,
-            METRICS,
+            METRICS.width,
             METRICS.height,
             &roomy,
             1.0,
@@ -2128,7 +2127,7 @@ mod tests {
                 entries,
                 anchor,
                 WINDOW,
-                METRICS,
+                METRICS.width,
                 METRICS.height,
                 &Shape::GRID,
                 1.0,
@@ -2142,10 +2141,10 @@ mod tests {
         let plain = layout(&[MenuItem::new(1, long.as_str()).into()]);
         let marked = layout(&[MenuItem::new(1, long.as_str()).with_checked(false).into()]);
         assert_eq!(plain.gutter, 0.0);
-        assert_eq!(marked.gutter, MARK_CELLS * METRICS.width);
+        assert_eq!(marked.gutter, MARK_SPACES * METRICS.width);
         assert_eq!(
             marked.popup.rect().width,
-            plain.popup.rect().width + MARK_CELLS * METRICS.width
+            plain.popup.rect().width + MARK_SPACES * METRICS.width
         );
     }
 }

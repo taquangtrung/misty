@@ -62,7 +62,14 @@ pub fn label_width(frame: &Frame, theme: &Theme, text: &str) -> f32 {
 /// proportional font in it. A widget counts its gaps, paddings, and
 /// indents in this, so they follow the font its labels are in.
 pub fn label_space(frame: &Frame, theme: &Theme) -> f32 {
-    match frame.label_font(theme) {
+    label_space_in(frame, frame.label_font(theme))
+}
+
+/// One unit of the space around labels in `font`, whatever the theme's
+/// label font, as [`label_space`] says: for words set in a font of their
+/// own.
+pub(crate) fn label_space_in(frame: &Frame, font: LabelFont) -> f32 {
+    match font {
         LabelFont::Cells => frame.cell_metrics().width,
         LabelFont::Proportional => (frame.paragraph_font().size * SPACE_EM).round().max(1.0),
     }

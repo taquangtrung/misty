@@ -23,7 +23,7 @@ use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::theme::Theme;
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::icon::logical;
-use super::label::{draw_label, label_width};
+use super::label::{draw_label, label_space, label_width};
 
 // ========================================================================
 // Constants
@@ -33,8 +33,8 @@ use super::label::{draw_label, label_width};
 /// dot is tall.
 pub(crate) const MARK_SHARE: f32 = 0.75;
 
-/// The blank cells between a mark and its label.
-pub(crate) const LABEL_GAP_CELLS: f32 = 1.0;
+/// The space between a mark and its label, in [`label_space`] units.
+pub(crate) const LABEL_GAP_SPACES: f32 = 1.0;
 
 /// The thickness of an empty mark's outline, in logical pixels: drawn even
 /// when the theme's boxes have no border, so the mark never vanishes.
@@ -394,7 +394,7 @@ impl Widget for Checkbox {
         };
         let y = (area.y + (metrics.height - size) / 2.0).round();
         let mark = Rect::new(area.x, y, width, size);
-        let label_x = (mark.x + mark.width + LABEL_GAP_CELLS * metrics.width).round();
+        let label_x = (mark.x + mark.width + LABEL_GAP_SPACES * label_space(frame, theme)).round();
         match self.look {
             Look::Box => self.draw_box(frame, mark, theme),
             Look::Switch => self.draw_switch(frame, mark, theme),

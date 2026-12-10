@@ -60,10 +60,11 @@ use super::super::base::key::KeyScheme;
 use super::super::base::list::ListState;
 use super::super::base::strings::{self, Strings};
 use super::super::base::styled::{Span, StyledText, TextColor, TextSize};
-use super::super::base::theme::{Theme, ThemeToken};
+use super::super::base::theme::{LabelFont, Theme, ThemeToken};
 use super::super::input::event::Input;
 use super::super::render::icon::Icon;
 use super::super::render::paragraph::TextAlign;
+use super::label::label_space_in;
 use super::list_keys::{CountedKey, ListKey, ListKeys, Read};
 use super::list_view::{List, ListResponse, RowDrop, RowsToDraw};
 use super::row_content::{RowContent, RowFont, draw_content_in};
@@ -72,14 +73,17 @@ use super::row_content::{RowContent, RowFont, draw_content_in};
 // Constants
 // ========================================================================
 
-/// The cells each level of depth indents a row.
-pub(crate) const INDENT_CELLS: usize = 2;
+/// How far each level of depth indents a row, in
+/// [`label_space`](super::label::label_space) units.
+pub(crate) const INDENT_SPACES: f32 = 2.0;
 
-/// The cells before the first level, past the cursor bar.
-pub(crate) const PADDING_CELLS: usize = 1;
+/// The space before the first level, past the cursor bar, in
+/// [`label_space`](super::label::label_space) units.
+pub(crate) const PADDING_SPACES: f32 = 1.0;
 
-/// The cells the arrow and the space after it take.
-pub(crate) const ARROW_CELLS: usize = 2;
+/// The room the arrow and the space after it take, in
+/// [`label_space`](super::label::label_space) units.
+pub(crate) const ARROW_SPACES: f32 = 2.0;
 
 /// The side of the chevron a node shows, in logical pixels.
 const CHEVRON_SIZE: f32 = 8.0;
@@ -118,8 +122,9 @@ static NEXT_VERSION: AtomicU64 = AtomicU64::new(1);
 /// cursor, selection, and scroll over the rows.
 #[derive(Clone, Debug)]
 pub struct TreeView<K> {
-    /// The width of one cell in the last frame, for the arrows' places.
-    cell_width: f32,
+    /// One unit of the space around the rows' labels in the last frame,
+    /// in their font, for the arrows' places.
+    space: f32,
     /// The children of each node the app handed over or is loading.
     children: HashMap<K, Children<K>>,
     /// The nodes expanded, whether their children are loaded or not.
@@ -397,7 +402,7 @@ impl<K: Clone + Eq + Hash> TreeView<K> {
         let mut list = List::new();
         list.turn_drag_off();
         Self {
-            cell_width: 0.0,
+            space: 0.0,
             children: HashMap::new(),
             expanded: HashSet::new(),
             font: RowFont::Proportional,
@@ -932,8 +937,8 @@ impl<K: Clone + Eq + Hash> TreeView<K> {
         let (Some(row), Some(rect)) = (self.rows.get(index), self.list.row_rect(index)) else {
             return false;
         };
-        let start = rect.x + indent_cells(row.depth) as f32 * self.cell_width;
-        x >= start && x < start + ARROW_CELLS as f32 * self.cell_width
+        let start = rect.x + (indent(row.depth) * self.space).round();
+        x >= start && x < start + ARROW_SPACES * self.space
     }
 }
 
@@ -979,7 +984,12 @@ impl<K: Clone + Eq + Hash> Widget for TreeView<K> {
         }
         let words = &theme.strings;
         let metrics = frame.cell_metrics();
-        self.cell_width = metrics.width;
+        // Indents and gaps in the rows' own font's spaces.
+        let space = match self.font {
+            RowFont::Proportional => label_space_in(frame, LabelFont::Proportional),
+            RowFont::Cells => metrics.width,
+        };
+        self.space = space;
         let scale_factor = frame.scale_factor();
         let row_padding =
             (f32::from(theme.shape.row_padding) * ROW_PADDING_SCALE * scale_factor as f32).round();
@@ -1000,8 +1010,8 @@ impl<K: Clone + Eq + Hash> Widget for TreeView<K> {
         let draw_row = |frame: &mut Frame, index: usize, rect: Rect| {
             let row = &shown[index];
             let y = rect.y + row_padding;
-            let x = rect.x + (indent_cells(row.depth) as f32 * metrics.width);
-            let label_x = x + (ARROW_CELLS as f32 * metrics.width);
+            let x = rect.x + (indent(row.depth) * space).round();
+            let label_x = x + (ARROW_SPACES * space).round();
             let clip = Rect::new(
                 label_x,
                 y,
@@ -1026,7 +1036,7 @@ impl<K: Clone + Eq + Hash> Widget for TreeView<K> {
                 }
                 RowKind::Item(item) => {
                     if item.has_children {
-                        let area = Rect::new(x, y, metrics.width, metrics.height);
+                        let area = Rect::new(x, y, space, metrics.height);
                         let open = expanded.contains(&item.id);
                         draw_chevron(frame, area, open, theme.muted);
                     }
@@ -1090,9 +1100,10 @@ fn next_version() -> u64 {
     NEXT_VERSION.fetch_add(1, Ordering::Relaxed)
 }
 
-/// The cells before the arrow of a row at `depth`.
-fn indent_cells(depth: usize) -> usize {
-    PADDING_CELLS + depth * INDENT_CELLS
+/// How far the arrow of a row at `depth` is indented, in
+/// [`label_space`](super::label::label_space) units.
+pub(crate) fn indent(depth: usize) -> f32 {
+    PADDING_SPACES + depth as f32 * INDENT_SPACES
 }
 
 /// What identifies `row` across rebuilds: its item, or the node whose

@@ -16,6 +16,7 @@
 use std::fmt;
 
 use super::super::app::context::EventCx;
+use super::super::app::control::MeasureCx;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
@@ -50,8 +51,9 @@ const MONTHS: [&str; 12] = [
 /// The days of the week as the header names them, Monday first.
 const WEEKDAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
-/// The cells a day takes across, its number and the gap after it.
-const DAY_CELLS: usize = 4;
+/// The room a day takes across, its number and the gap after it, in
+/// [`label_space`](super::label::label_space) units.
+const DAY_SPACES: f32 = 4.0;
 
 /// The weeks a month's grid always shows, so the popup keeps its size.
 const WEEKS: usize = 6;
@@ -60,8 +62,9 @@ const WEEKS: usize = 6;
 /// week.
 const HEADER_ROWS: usize = 3;
 
-/// The blank cells inside the popup's left and right borders.
-const EDGE_CELLS: usize = 1;
+/// The space inside the popup's left and right borders, in
+/// [`label_space`](super::label::label_space) units.
+const EDGE_SPACES: f32 = 1.0;
 
 /// The arrows stepping the month back and on.
 const PREVIOUS_MONTH: &str = "\u{2039}";
@@ -337,13 +340,15 @@ impl Widget for DatePicker {
 
     /// Draws the popup in the middle of `area`, in the overlay.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
-        let metrics = frame.cell_metrics();
+        // Laid out in the label font's spaces and lines, as its words are.
+        let cx = MeasureCx::new(frame, theme);
+        let (space, line) = (cx.label_space, cx.label_line.round());
         let scale_factor = frame.scale_factor();
         let inset = Popup::inset(&theme.shape, scale_factor);
-        let cols = 7 * DAY_CELLS + 2 * EDGE_CELLS;
+        let spaces = 7.0 * DAY_SPACES + 2.0 * EDGE_SPACES;
         let rows = HEADER_ROWS + WEEKS;
-        let width = (cols as f32 * metrics.width + 2.0 * inset).ceil();
-        let height = (rows as f32 * metrics.height + 2.0 * inset).ceil();
+        let width = (spaces * space + 2.0 * inset).ceil();
+        let height = (rows as f32 * line + 2.0 * inset).ceil();
         let rect = Rect::new(
             (area.x + (area.width - width) / 2.0).round(),
             (area.y + (area.height - height) / 2.0).round(),
@@ -353,14 +358,14 @@ impl Widget for DatePicker {
         let popup = Popup::with_rect(rect);
         popup.draw(frame, theme);
         let content = popup.content(&theme.shape, scale_factor);
-        let left = content.x + EDGE_CELLS as f32 * metrics.width;
-        let row_y = |row: usize| content.y + row as f32 * metrics.height;
-        let cell = |column: f32, row: usize, cells: f32| {
+        let left = content.x + (EDGE_SPACES * space).round();
+        let row_y = |row: usize| content.y + row as f32 * line;
+        let cell = |column: f32, row: usize, spaces: f32| {
             Rect::new(
-                left + column * metrics.width,
+                (left + column * space).round(),
                 row_y(row),
-                cells * metrics.width,
-                metrics.height,
+                (spaces * space).round(),
+                line,
             )
         };
         let month = format!(
@@ -369,7 +374,7 @@ impl Widget for DatePicker {
             self.cursor.year
         );
         let previous = cell(0.0, 1, 2.0);
-        let next = cell((7 * DAY_CELLS - 2) as f32, 1, 2.0);
+        let next = cell(7.0 * DAY_SPACES - 2.0, 1, 2.0);
         let grid = self.grid();
         let mut days = Vec::with_capacity(grid.len());
         frame.overlay(|frame| {
@@ -383,23 +388,19 @@ impl Widget for DatePicker {
                 draw_styled_label(frame, theme, &styled, Point::new(x, at.y), at);
             };
             let title = text(&self.title, ThemeToken::Muted);
-            let header = cell(0.0, 0, (7 * DAY_CELLS) as f32);
+            let header = cell(0.0, 0, 7.0 * DAY_SPACES);
             draw_styled_label(frame, theme, &title, Point::new(header.x, header.y), header);
-            let whole = cell(0.0, 1, (7 * DAY_CELLS) as f32);
+            let whole = cell(0.0, 1, 7.0 * DAY_SPACES);
             write(frame, text(&month, ThemeToken::Foreground), whole);
             write(frame, text(PREVIOUS_MONTH, ThemeToken::Accent), previous);
             write(frame, text(NEXT_MONTH, ThemeToken::Accent), next);
             for (column, name) in WEEKDAYS.iter().enumerate() {
-                let at = cell((column * DAY_CELLS) as f32, 2, DAY_CELLS as f32);
+                let at = cell(column as f32 * DAY_SPACES, 2, DAY_SPACES);
                 write(frame, text(name, ThemeToken::Muted), at);
             }
             for (index, day) in grid.iter().enumerate() {
                 let (column, week) = (index % 7, index / 7);
-                let band = cell(
-                    (column * DAY_CELLS) as f32,
-                    HEADER_ROWS + week,
-                    DAY_CELLS as f32,
-                );
+                let band = cell(column as f32 * DAY_SPACES, HEADER_ROWS + week, DAY_SPACES);
                 let state = Interaction {
                     hover: f32::from(u8::from(Some(*day) == self.hovered)),
                     selected: *day == self.cursor,

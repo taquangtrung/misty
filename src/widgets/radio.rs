@@ -27,8 +27,8 @@ use super::super::base::theme::Theme;
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::font::CellMetrics;
 use super::super::render::icon::logical;
-use super::checkbox::{LABEL_GAP_CELLS, MARK_BORDER, MARK_SHARE, label_color, pill};
-use super::label::{draw_label, label_width};
+use super::checkbox::{LABEL_GAP_SPACES, MARK_BORDER, MARK_SHARE, label_color, pill};
+use super::label::{draw_label, label_space, label_width};
 
 // ========================================================================
 // Constants
@@ -405,7 +405,7 @@ impl<T: Clone> Widget for RadioGroup<T> {
         let metrics = frame.cell_metrics();
         let line = metrics.height.ceil();
         let size = (metrics.height * MARK_SHARE).round();
-        let label_x = (area.x + size + LABEL_GAP_CELLS * metrics.width).round();
+        let label_x = (area.x + size + LABEL_GAP_SPACES * label_space(frame, theme)).round();
         let color = label_color(self.enabled, theme);
         let mut dots = Vec::with_capacity(self.options.len());
         let mut rows = Vec::with_capacity(self.options.len());
