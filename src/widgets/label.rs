@@ -3,9 +3,8 @@
 //! measures its labels with [`label_width`] to lay itself out and draws
 //! them with [`draw_label`], so one theme switch changes every label. A
 //! label of several styles (a bold title, a muted note after it) is a
-//! [`StyledText`], measured with [`styled_label_width`] (or in whole cells
-//! with [`styled_label_cells`], for a widget laid out on the cell grid) and
-//! drawn with [`draw_styled_label`], which also cuts it to its room. The
+//! [`StyledText`], measured with [`styled_label_width`] and drawn with
+//! [`draw_styled_label`], which also cuts it to its room. The
 //! space around and between labels is counted in [`label_space`], so it
 //! follows the font they are set in.
 
@@ -97,20 +96,6 @@ pub(crate) fn styled_label_width_in(frame: &Frame, font: LabelFont, text: &Style
     match font {
         LabelFont::Cells => text.width() as f32 * frame.cell_metrics().width,
         LabelFont::Proportional => frame.paragraph_width(&styled_paragraph(text)),
-    }
-}
-
-/// How many whole cells `text` takes as a label in `theme`'s label font,
-/// for a widget laid out on the cell grid: its cells there, or as many as
-/// hold it in the proportional font.
-pub(crate) fn styled_label_cells(frame: &Frame, theme: &Theme, text: &StyledText) -> usize {
-    match frame.label_font(theme) {
-        LabelFont::Cells => text.width(),
-        LabelFont::Proportional => {
-            let cells = styled_label_width(frame, theme, text) / frame.cell_metrics().width;
-            // Rounding up is the point: the label must fit its cells.
-            cells.ceil() as usize
-        }
     }
 }
 
