@@ -115,6 +115,11 @@ pub struct Frame {
     /// ([`crate::testing::nested_scrolls`]).
     #[cfg(any(test, feature = "testing"))]
     pub(crate) nested_scrolls: Vec<String>,
+    /// How many elements the views drawn on this frame were built of, for
+    /// a test to see that a long list builds only the rows that show
+    /// ([`crate::testing::laid_out`]).
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) laid_out: usize,
     /// Whether widgets cut their animations short.
     reduced_motion: bool,
     /// The family and size the cell grid's glyphs are drawn in beyond the
@@ -167,6 +172,8 @@ impl Frame {
             pressables: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
             nested_scrolls: Vec::new(),
+            #[cfg(any(test, feature = "testing"))]
+            laid_out: 0,
             reduced_motion: false,
             run_style: RunStyle::default(),
             scale_factor,
@@ -254,6 +261,16 @@ impl Frame {
     pub(crate) fn note_nested_scroll(&mut self, name: impl FnOnce() -> String) {
         #[cfg(any(test, feature = "testing"))]
         self.nested_scrolls.push(name());
+    }
+
+    /// Note that a view built of `elements` elements was drawn, for a test
+    /// to count; nothing outside tests.
+    #[cfg_attr(not(any(test, feature = "testing")), allow(unused_variables))]
+    pub(crate) fn note_laid_out(&mut self, elements: usize) {
+        #[cfg(any(test, feature = "testing"))]
+        {
+            self.laid_out += elements;
+        }
     }
 
     /// How many screen reader nodes this frame described so far.

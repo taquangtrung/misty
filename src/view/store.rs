@@ -98,6 +98,11 @@ use super::region::{RegionBox, RegionCx, describe_button, describe_image, region
 /// many show is not known yet.
 const LAZY_FIRST_ROWS: usize = 64;
 
+/// The most elements one container holds directly before a debug build
+/// stops on it: a form or a dashboard holds tens, so more than this is a
+/// list built whole that a `lazy_column` should build as it shows.
+const MAX_BUILT_CHILDREN: usize = 500;
+
 /// How tall a lazy column takes a row to be, in text units, before it has
 /// measured any.
 const LAZY_FIRST_ROW_UNITS: f32 = 1.5;
@@ -589,6 +594,7 @@ impl Store {
         let tree = flatten(view, self.scope, &self.lazies);
         self.sync(&tree);
         let flat = &tree.flat;
+        frame.note_laid_out(flat.len());
         let room = Room {
             bar_room: None,
             border: theme.shape.border(frame.scale_factor()),
@@ -1444,6 +1450,7 @@ impl Store {
         let flat = &tree.flat;
         if cfg!(debug_assertions) {
             check_unique_ids(flat);
+            check_no_long_lists(flat);
             self.check_stable_ids(flat);
         }
         for entry in self.entries.values_mut() {
@@ -2933,6 +2940,24 @@ fn check_unique_ids<A>(flat: &[Flat<'_, A>]) {
                 "misty: two elements have the id {name:?} ({} and {}).\nGive one of them \
                  another id with `.id(..)`, or build it once.",
                 path(flat, first),
+                path(flat, index),
+            );
+        }
+    }
+}
+
+/// Panic, in a debug build, on a container holding more elements than
+/// [`MAX_BUILT_CHILDREN`]: a list that grows with the app's data, built
+/// whole, which slows every frame with each row it gains.
+fn check_no_long_lists<A>(flat: &[Flat<'_, A>]) {
+    for (index, node) in flat.iter().enumerate() {
+        let count = node.children.len();
+        if matches!(node.kind, FlatKind::Container(_)) && count > MAX_BUILT_CHILDREN {
+            panic!(
+                "misty: the {} at {} holds {count} elements, every one built and laid out \
+                 each frame.\nList them in a `lazy_column` over a `LazySource`, in a \
+                 `Page::filled` page, which builds only the rows that show.",
+                kind_name(&node.kind),
                 path(flat, index),
             );
         }

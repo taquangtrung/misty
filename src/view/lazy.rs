@@ -212,6 +212,68 @@ mod tests {
         assert!(built < 100, "of ten thousand, {built} built");
     }
 
+    /// Every row of a long list built at once, as a lazy column never does.
+    struct Eager {
+        theme: Theme,
+    }
+
+    impl App for Eager {
+        fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            let rows = (0..400).map(|index| text(format!("row {index:05}")).into());
+            page("Eager")
+                .scrolling(super::super::element::column(rows.collect::<Vec<_>>()))
+                .into()
+        }
+
+        fn theme(&self) -> &Theme {
+            &self.theme
+        }
+    }
+
+    /// A list of more rows than a debug build lets one container hold.
+    struct TooLong {
+        theme: Theme,
+    }
+
+    impl App for TooLong {
+        fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            let rows = (0..501).map(|index| text(format!("row {index:05}")).into());
+            page("Too long")
+                .scrolling(super::super::element::column(rows.collect::<Vec<_>>()))
+                .into()
+        }
+
+        fn theme(&self) -> &Theme {
+            &self.theme
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "lazy_column")]
+    fn test_a_debug_build_stops_on_a_long_list_built_whole() {
+        let too_long = TooLong {
+            theme: Theme::dark(),
+        };
+        let _ = TreeWindow::new(too_long, "too long", 600, 400);
+    }
+
+    #[test]
+    fn test_the_elements_laid_out_count_the_rows_built_not_the_rows_listed() {
+        let lazy = window(true);
+        let built = crate::testing::laid_out(lazy.frame());
+        assert!(built < 200, "of ten thousand rows, {built} elements");
+        let eager = TreeWindow::new(
+            Eager {
+                theme: Theme::dark(),
+            },
+            "eager",
+            600,
+            400,
+        );
+        let built = crate::testing::laid_out(eager.frame());
+        assert!(built >= 400, "every row of four hundred, {built} elements");
+    }
+
     #[test]
     fn test_the_cursor_moved_to_the_last_row_brings_it_into_view() {
         let mut window = window(true);

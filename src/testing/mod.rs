@@ -420,6 +420,15 @@ pub fn nested_scrolls(frame: &Frame) -> Vec<String> {
     frame.nested_scrolls.clone()
 }
 
+/// How many elements the views drawn on `frame` were built of: a
+/// [`lazy_column`](crate::view::lazy_column)'s rows only while they show.
+/// A test draws a page over a list twice, the second time with several
+/// times the rows, and asserts this stays the same, so a long list that
+/// builds every row, and so slows with each one, cannot ship.
+pub fn laid_out(frame: &Frame) -> usize {
+    frame.laid_out
+}
+
 /// The controls `draw` draws of `state` that the pointer does not light:
 /// each control [`unnamed_controls`] would look at, and each region that
 /// takes only the pointer's press, is hovered in turn,
