@@ -163,7 +163,7 @@ pub struct TextField<'a, A> {
     /// What Enter runs while it has the keyboard, if anything.
     on_submit: Option<Callback<A, ()>>,
     /// What it shows while empty.
-    placeholder: &'a str,
+    placeholder: Cow<'a, str>,
     /// Whether its text is in the proportional font, as it is unless
     /// `monospace` puts it on the cell grid.
     proportional: bool,
@@ -815,9 +815,9 @@ impl<'a, A> TextField<'a, A> {
     }
 
     /// This field showing `placeholder` while it is empty.
-    pub fn placeholder(self, placeholder: &'a str) -> Self {
+    pub fn placeholder(self, placeholder: impl Into<Cow<'a, str>>) -> Self {
         Self {
-            placeholder,
+            placeholder: placeholder.into(),
             ..self
         }
     }
@@ -954,7 +954,7 @@ impl<A: 'static> Spec<A> for TextField<'_, A> {
     fn props<'b>(&'b self, name: Option<&'b str>) -> TextFieldProps<'b> {
         TextFieldProps {
             label: name,
-            placeholder: self.placeholder,
+            placeholder: &self.placeholder,
             text: self.text,
         }
     }
@@ -1263,7 +1263,7 @@ pub fn text_field<'a, A>(text: &'a str) -> TextField<'a, A> {
         on_change: None,
         on_key: None,
         on_submit: None,
-        placeholder: "",
+        placeholder: Cow::Borrowed(""),
         proportional: true,
         search: false,
         text,

@@ -616,7 +616,7 @@ impl<'a, A: 'static> From<SettingsPage<'a, A>> for Element<'a, A> {
             let apply = Rc::clone(apply);
             let field = text_field(settings.filter)
                 .search()
-                .placeholder(&settings.strings.settings_filter_placeholder)
+                .placeholder(settings.strings.settings_filter_placeholder.as_ref())
                 .hint(settings.filter_hint)
                 .status(settings.filter_status.clone())
                 .on_change(move |app, filter| apply(app, filter));
