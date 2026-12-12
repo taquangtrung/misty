@@ -1,6 +1,7 @@
-//! [`SystemClipboard`]: the operating system's clipboard as text or as a
-//! list of files, and on X11 and Wayland the primary selection (selected
-//! text, pasted with the middle button) beside it.
+//! [`SystemClipboard`]: the operating system's clipboard as text, as HTML
+//! with plain text for apps that paste only that, or as a list of files,
+//! and on X11 and Wayland the primary selection (selected text, pasted with
+//! the middle button) beside it.
 //!
 //! Files go as the platform's file list (`text/uri-list` on X11 and
 //! Wayland, `CF_HDROP` on Windows, file URLs on macOS), which file
@@ -127,6 +128,9 @@ trait ClipboardBackend: Send {
 
     /// Puts `files` on the clipboard.
     fn set_files(&mut self, files: &[PathBuf]) -> Result<(), arboard::Error>;
+    /// Puts `html` on the clipboard, with `text` for apps that paste only
+    /// plain text.
+    fn set_html(&mut self, html: &str, text: &str) -> Result<(), arboard::Error>;
 }
 
 // ========================================================================
@@ -168,6 +172,17 @@ impl SystemClipboard {
             return Err(ClipboardError::Unavailable);
         };
         backend.set(kind, text).map_err(write_error)
+    }
+
+    /// Puts `html` on the clipboard, with `text` for apps that paste only
+    /// plain text, keeping `text` in the process too, so the app reads it
+    /// back even when the system refused it, as the error says.
+    pub fn write_html(&mut self, html: &str, text: &str) -> Result<(), ClipboardError> {
+        self.clipboard = Some(text.to_owned());
+        let Some(backend) = self.backend.as_mut() else {
+            return Err(ClipboardError::Unavailable);
+        };
+        backend.set_html(html, text).map_err(write_error)
     }
 
     /// Puts `files` on the clipboard, copied or cut as `operation` says,
@@ -274,6 +289,10 @@ impl ClipboardBackend for ArboardBackend {
     fn set_files(&mut self, files: &[PathBuf]) -> Result<(), arboard::Error> {
         self.0.set().file_list(files)
     }
+
+    fn set_html(&mut self, html: &str, text: &str) -> Result<(), arboard::Error> {
+        self.0.set_html(html, Some(text))
+    }
 }
 
 #[cfg(not(all(
@@ -301,6 +320,10 @@ impl ClipboardBackend for ArboardBackend {
 
     fn set_files(&mut self, files: &[PathBuf]) -> Result<(), arboard::Error> {
         self.0.set().file_list(files)
+    }
+
+    fn set_html(&mut self, html: &str, text: &str) -> Result<(), arboard::Error> {
+        self.0.set_html(html, Some(text))
     }
 }
 
@@ -408,6 +431,7 @@ mod tests {
     struct FakeBackend {
         files: Option<Vec<PathBuf>>,
         held: HashMap<ClipboardKind, String>,
+        html: Option<String>,
         unsupported: Vec<ClipboardKind>,
     }
 
@@ -439,6 +463,12 @@ mod tests {
 
         fn set_files(&mut self, files: &[PathBuf]) -> Result<(), arboard::Error> {
             self.files = Some(files.to_vec());
+            Ok(())
+        }
+
+        fn set_html(&mut self, html: &str, text: &str) -> Result<(), arboard::Error> {
+            self.html = Some(html.to_owned());
+            self.held.insert(ClipboardKind::Clipboard, text.to_owned());
             Ok(())
         }
     }
@@ -497,6 +527,23 @@ mod tests {
             Some("kept")
         );
         assert_eq!(clipboard.read_text(ClipboardKind::Primary), None);
+    }
+
+    #[test]
+    fn test_html_pastes_as_its_text_in_apps_that_take_only_text() {
+        let mut clipboard = with_fake(FakeBackend::default());
+        assert!(clipboard.write_html("<b>bold</b>", "bold").is_ok());
+        assert_eq!(
+            clipboard.read_text(ClipboardKind::Clipboard).as_deref(),
+            Some("bold")
+        );
+        let mut offline = SystemClipboard::with_backend(None);
+        let written = offline.write_html("<b>kept</b>", "kept");
+        assert!(matches!(written, Err(ClipboardError::Unavailable)));
+        assert_eq!(
+            offline.read_text(ClipboardKind::Clipboard).as_deref(),
+            Some("kept")
+        );
     }
 
     #[test]
