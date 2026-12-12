@@ -703,6 +703,41 @@ impl Frame {
         });
     }
 
+    /// Draws the box `style` describes over `rect` with what `draw` draws
+    /// inside it: the box's shadow and fill, then `draw`'s contents kept
+    /// inside the border by a clip with the box's inner corners
+    /// ([`Frame::clipped_rounded`]), then the border over them. Nothing
+    /// drawn inside can cover the border or show past a rounded corner, so
+    /// a popup or a card can fill its header or a row edge to edge.
+    pub fn boxed(&mut self, rect: Rect, style: &BoxStyle, draw: impl FnOnce(&mut Frame)) {
+        self.draw_box(
+            rect,
+            &BoxStyle {
+                border: None,
+                ..*style
+            },
+        );
+        let width = style.border.map_or(0.0, |border| border.width.max(0.0));
+        let inside = Rect::new(
+            rect.x + width,
+            rect.y + width,
+            (rect.width - 2.0 * width).max(0.0),
+            (rect.height - 2.0 * width).max(0.0),
+        );
+        let radius = (style.corner_radius - width).max(0.0);
+        self.clipped_rounded(inside, radius, draw);
+        if style.border.is_some() {
+            self.draw_box(
+                rect,
+                &BoxStyle {
+                    fill: Rgba::new(0, 0, 0, 0),
+                    shadow: None,
+                    ..*style
+                },
+            );
+        }
+    }
+
     /// Draws a control's `look` over `rect`: its fill, then its state
     /// layer blended over the fill, then its outline, over what was drawn
     /// before. A look at rest with no fill draws nothing.
@@ -784,6 +819,17 @@ impl Frame {
     /// clipped, so a popup opened inside a clipped view still shows whole.
     pub fn clipped(&mut self, clip: Rect, draw: impl FnOnce(&mut Frame)) {
         self.then_since(draw, |layer, marks| layer.clip_since(marks, clip));
+    }
+
+    /// Runs `draw` as [`Frame::clipped`] does, with the clip's corners
+    /// rounded by `radius` pixels: fills and boxes are cut along the curve,
+    /// antialiased, so nothing square shows past a rounded box drawn around
+    /// them. Text, paths, and pictures are kept inside the clip's
+    /// rectangle only. A clip inside a turned transform is not rounded.
+    pub fn clipped_rounded(&mut self, clip: Rect, radius: f32, draw: impl FnOnce(&mut Frame)) {
+        self.then_since(draw, |layer, marks| {
+            layer.round_clip_since(marks, clip, radius);
+        });
     }
 
     /// Runs `draw` with the alpha of everything it draws in the current
@@ -1312,6 +1358,30 @@ mod tests {
     fn same_pixels(a: &offscreen::Snapshot, b: &offscreen::Snapshot) -> bool {
         (0..SIDE)
             .all(|y| (0..SIDE).all(|x| a.pixel(x as f32, y as f32) == b.pixel(x as f32, y as f32)))
+    }
+
+    #[test]
+    fn test_a_boxed_box_keeps_square_contents_inside_its_rounded_border() {
+        const BORDER: Rgb = Rgb::new(200, 40, 40);
+        let rect = Rect::new(10.0, 10.0, 100.0, 100.0);
+        let style = BoxStyle {
+            border: Some(Border {
+                color: Rgba::from(BORDER),
+                width: 2.0,
+            }),
+            corner_radius: 20.0,
+            fill: Rgba::from(BACKGROUND),
+            shadow: None,
+        };
+        let Some(snapshot) = offscreen::render(SIDE, SIDE, |frame| {
+            frame.boxed(rect, &style, |frame| frame.fill_rect(rect, INK));
+        }) else {
+            return;
+        };
+        snapshot.assert_pixel(60.0, 60.0, INK, "the contents inside");
+        snapshot.assert_pixel(10.5, 60.0, BORDER, "the border over the contents");
+        snapshot.assert_pixel(13.0, 13.0, BACKGROUND, "nothing past the rounded corner");
+        snapshot.assert_pixel(16.0, 16.0, BORDER, "the border along the curve");
     }
 
     #[test]

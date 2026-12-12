@@ -32,12 +32,13 @@ use super::gpu::GpuContext;
 const LABEL: &str = "misty quads";
 
 /// The floats each quad instance holds: its rect, fill color, border
-/// color, shape (radius, border width, blur, and padding), and clip.
-const FLOATS_PER_QUAD: usize = 20;
+/// color, shape (radius, border width, blur, and its rounded clip's
+/// radius), clip, and rounded clip.
+const FLOATS_PER_QUAD: usize = 24;
 
 /// The vertex attributes of an instance, four floats each, in the order
 /// [`FLOATS_PER_QUAD`] lists them.
-const ATTRIBUTES_PER_QUAD: usize = 5;
+const ATTRIBUTES_PER_QUAD: usize = 6;
 
 /// The border color of a quad with no border: never seen, since its width
 /// is 0.
@@ -192,12 +193,17 @@ impl QuadPipeline {
                 None => (NO_BORDER, 0.0),
             };
             floats.extend(border_color);
-            floats.extend([quad.radius, border_width, quad.blur, 0.0]);
+            let (round_rect, round_radius) = match quad.round_clip {
+                Some(round) => (round.rect, round.radius),
+                None => (whole, 0.0),
+            };
+            floats.extend([quad.radius, border_width, quad.blur, round_radius]);
             let unclipped = match quad.transform {
                 Some(_) => UNCLIPPED,
                 None => whole,
             };
             floats.extend(rect_floats(quad.clip.unwrap_or(unclipped)));
+            floats.extend(rect_floats(round_rect));
         }
         if !floats.is_empty() {
             gpu.queue

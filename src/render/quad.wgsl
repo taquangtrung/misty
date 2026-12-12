@@ -16,10 +16,14 @@ struct Instance {
     @location(1) color: vec4<f32>,
     // The border's color, in the same space; unseen when its width is 0.
     @location(2) border_color: vec4<f32>,
-    // Corner radius, border width, blur, and padding, in physical pixels.
+    // Corner radius, border width, blur, and the rounded clip's corner
+    // radius (0 for none), in physical pixels.
     @location(3) shape: vec4<f32>,
     // Left, top, width, height of the area outside which nothing is drawn.
     @location(4) clip: vec4<f32>,
+    // Left, top, width, height in window pixels of the rounded area outside
+    // which nothing is drawn, its corners rounded by `shape.w`.
+    @location(5) round_clip: vec4<f32>,
 }
 
 struct VertexOutput {
@@ -29,6 +33,7 @@ struct VertexOutput {
     @location(2) @interpolate(flat) border_color: vec4<f32>,
     @location(3) @interpolate(flat) shape: vec4<f32>,
     @location(4) @interpolate(flat) clip: vec4<f32>,
+    @location(5) @interpolate(flat) round_clip: vec4<f32>,
 }
 
 @group(0) @binding(0)
@@ -58,6 +63,7 @@ fn vs_main(@builtin(vertex_index) vertex: u32, instance: Instance) -> VertexOutp
     out.border_color = instance.border_color;
     out.shape = instance.shape;
     out.clip = instance.clip;
+    out.round_clip = instance.round_clip;
     return out;
 }
 
@@ -77,6 +83,18 @@ fn coverage(distance: f32, soft: bool) -> f32 {
     return select(0.0, 1.0, distance <= 0.0);
 }
 
+// How much of the pixel at window position `p` lies inside the area `area`
+// with its corners rounded by `radius`, antialiased along the curve: all of
+// it when `radius` is 0, for a quad in no rounded clip.
+fn round_clip_coverage(p: vec2<f32>, area: vec4<f32>, radius: f32) -> f32 {
+    if radius <= 0.0 {
+        return 1.0;
+    }
+    let half = area.zw * 0.5;
+    let rounding = min(radius, min(half.x, half.y));
+    return coverage(rounded_box_distance(p - (area.xy + half), half, rounding), true);
+}
+
 fn premultiply(color: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(color.rgb * color.a, color.a);
 }
@@ -93,9 +111,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let border = max(in.shape.y, 0.0);
     let blur = max(in.shape.z, 0.0);
     let distance = rounded_box_distance(p - (in.rect.xy + half), half, radius);
+    let rounded = round_clip_coverage(p, in.round_clip, in.shape.w);
     if blur > 0.0 {
         let fade = 1.0 - smoothstep(-blur, blur, distance);
-        return vec4<f32>(in.color.rgb, in.color.a * fade);
+        let alpha = in.color.a * fade * rounded;
+        if alpha <= 0.0 {
+            discard;
+        }
+        return vec4<f32>(in.color.rgb, alpha);
     }
     let soft = radius > 0.0;
     let outer = coverage(distance, soft);
@@ -103,7 +126,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // outer edge, the border. Mixed premultiplied, so a transparent fill
     // leaves the border alone rather than darkening it.
     let inner = select(1.0, coverage(distance + border, soft), border > 0.0);
-    let mixed = mix(premultiply(in.border_color), premultiply(in.color), inner) * outer;
+    let mixed = mix(premultiply(in.border_color), premultiply(in.color), inner) * outer * rounded;
     if mixed.a <= 0.0 {
         discard;
     }
@@ -115,13 +138,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 // pixels, and the window clip is in window pixels.
 struct Placement {
     // The matrix's a, b, c, d: how the quad's x and y add to the window's.
-    @location(5) matrix: vec4<f32>,
+    @location(6) matrix: vec4<f32>,
     // The matrix's e and f, what is added; window pixels per unit of the
     // quad's own; and 1 when the matrix turns rectangles off the axes.
-    @location(6) shift: vec4<f32>,
+    @location(7) shift: vec4<f32>,
     // Left, top, width, height of the window area outside which nothing is
     // drawn.
-    @location(7) window_clip: vec4<f32>,
+    @location(8) window_clip: vec4<f32>,
 }
 
 struct PlacedOutput {
@@ -136,6 +159,7 @@ struct PlacedOutput {
     @location(6) @interpolate(flat) window_clip: vec4<f32>,
     // Window pixels per unit, and 1 when turned.
     @location(7) @interpolate(flat) scale_turned: vec2<f32>,
+    @location(8) @interpolate(flat) round_clip: vec4<f32>,
 }
 
 // Where the point `p` of the quad's own coordinates lands in the window.
@@ -179,6 +203,7 @@ fn vs_placed(
     out.clip = instance.clip;
     out.window_clip = placement.window_clip;
     out.scale_turned = vec2<f32>(scale, placement.shift.w);
+    out.round_clip = instance.round_clip;
     return out;
 }
 
@@ -201,7 +226,8 @@ fn fs_placed(in: PlacedOutput) -> @location(0) vec4<f32> {
     let p = in.local;
     let scale = in.scale_turned.x;
     let turned = in.scale_turned.y > 0.5;
-    let clipped = area_coverage(p, in.clip, scale, turned);
+    let clipped = area_coverage(p, in.clip, scale, turned)
+        * round_clip_coverage(window, in.round_clip, in.shape.w);
     let half = in.rect.zw * 0.5;
     let radius = clamp(in.shape.x, 0.0, min(half.x, half.y));
     let border = max(in.shape.y, 0.0);

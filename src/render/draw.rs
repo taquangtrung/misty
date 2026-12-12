@@ -182,9 +182,24 @@ pub(crate) struct Quad {
     pub(crate) radius: f32,
     /// Where the rectangle is.
     pub(crate) rect: Rect,
+    /// The rounded area outside which nothing is drawn, set by
+    /// [`Frame::clipped_rounded`](crate::Frame::clipped_rounded); `None`
+    /// for none.
+    pub(crate) round_clip: Option<RoundClip>,
     /// How the quad, its `rect` and `clip` in coordinates of its own, lands
     /// in the window; `None` for drawn as it is.
     pub(crate) transform: Option<Transformed>,
+}
+
+/// A rectangle with rounded corners in window pixels, outside which a quad
+/// is not drawn: cut along the curve, antialiased, so nothing square pokes
+/// out past a rounded box drawn around it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RoundClip {
+    /// The radius of the corners' rounding, in pixels.
+    pub(crate) radius: f32,
+    /// Where the area is, in window pixels.
+    pub(crate) rect: Rect,
 }
 
 /// How a quad, picture, or text segment drawn inside
@@ -407,6 +422,7 @@ impl Quad {
             color,
             radius: 0.0,
             rect,
+            round_clip: None,
             transform: None,
         }
     }
@@ -432,8 +448,13 @@ impl Quad {
     /// The quad moved right by `dx` and down by `dy` in the window, its
     /// clips with it.
     fn translated(self, dx: f32, dy: f32) -> Self {
+        let round_clip = self.round_clip.map(|round| RoundClip {
+            rect: offset(round.rect, dx, dy),
+            ..round
+        });
         if let Some(transform) = self.transform {
             return Self {
+                round_clip,
                 transform: Some(transform.translated(dx, dy)),
                 ..self
             };
@@ -441,6 +462,7 @@ impl Quad {
         Self {
             clip: self.clip.map(|clip| offset(clip, dx, dy)),
             rect: offset(self.rect, dx, dy),
+            round_clip,
             ..self
         }
     }
@@ -731,6 +753,31 @@ impl DrawList {
             })
             .collect();
         self.order.extend(order);
+    }
+
+    /// Keeps what was drawn since `marks` inside `clip` with its corners
+    /// rounded by `radius` pixels: everything is clipped to `clip` as
+    /// [`DrawList::clip_since`] clips it, and fills and decorations are cut
+    /// along the corners' curve too. A quad already inside a rounded clip
+    /// keeps that inner one. Inside a transform that turns, only the
+    /// rectangle clips.
+    pub(crate) fn round_clip_since(&mut self, marks: DrawMarks, clip: Rect, radius: f32) {
+        self.clip_since(marks, clip);
+        let round = match self.transform {
+            None => RoundClip { radius, rect: clip },
+            Some(space) if space.is_axis_aligned() => RoundClip {
+                radius: radius * space.length_scale(),
+                rect: space.bounds_of(clip),
+            },
+            Some(_) => return,
+        };
+        if round.radius <= 0.0 {
+            return;
+        }
+        let start = marks.fills.min(self.fills.len());
+        round_quads(&mut self.fills[start..], round);
+        let start = marks.decorations.min(self.decorations.len());
+        round_quads(&mut self.decorations[start..], round);
     }
 
     /// Multiplies the alpha of everything drawn since `marks` by
@@ -1075,6 +1122,13 @@ fn cut_of(clip: Rect, space: Option<Transform>, matrix: Option<Transform>) -> Cu
     }
 }
 
+/// Puts each of `quads` not already inside a rounded clip inside `round`.
+fn round_quads(quads: &mut [Quad], round: RoundClip) {
+    for quad in quads {
+        quad.round_clip.get_or_insert(round);
+    }
+}
+
 /// `path` with its triangles cut to the convex quadrilateral `corners`,
 /// given in order around it either way: each triangle is cut along every
 /// edge, and what is left inside split back into triangles, their
@@ -1401,6 +1455,32 @@ mod tests {
         );
         assert_eq!(list.paths()[0].opacity, 0.25);
         assert_eq!(list.text()[0].runs[0].style.alpha, Some(64));
+    }
+
+    #[test]
+    fn test_a_rounded_clip_holds_the_inner_one_and_moves_with_its_quad() {
+        let mut list = DrawList::default();
+        let before = list.marks();
+        list.push_fill(quad(Rect::new(0.0, 0.0, 50.0, 50.0)));
+        let inner = list.marks();
+        list.push_fill(quad(Rect::new(0.0, 0.0, 50.0, 50.0)));
+        list.round_clip_since(inner, Rect::new(5.0, 5.0, 20.0, 20.0), 4.0);
+        list.round_clip_since(before, Rect::new(0.0, 0.0, 40.0, 40.0), 8.0);
+        let outer = RoundClip {
+            radius: 8.0,
+            rect: Rect::new(0.0, 0.0, 40.0, 40.0),
+        };
+        assert_eq!(list.fills()[0].round_clip, Some(outer));
+        assert_eq!(
+            list.fills()[1].round_clip.map(|round| round.radius),
+            Some(4.0),
+            "the inner clip kept"
+        );
+        list.translate_since(before, 3.0, -1.0);
+        assert_eq!(
+            list.fills()[0].round_clip.map(|round| round.rect),
+            Some(Rect::new(3.0, -1.0, 40.0, 40.0))
+        );
     }
 
     #[test]
