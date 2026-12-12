@@ -1203,8 +1203,15 @@ impl Store {
         cx: &mut EventCx<'_>,
     ) -> Option<Instant> {
         self.ime.follow(cx, self.caret);
+        // The widgets step first, so what one took in on its own reaches
+        // the app through the tick below in the same wake-up.
+        let stepped = self
+            .entries
+            .values_mut()
+            .filter_map(|entry| entry.widget.about_to_wait(cx))
+            .min();
         let due = match self.ticking {
-            true => tick(host, self.scope, &self.lazies, cx),
+            true => tick(host, self.scope, &self.lazies, &mut self.entries, cx),
             false => None,
         };
         self.report_sizes(host, cx);
@@ -1216,13 +1223,7 @@ impl Store {
         }
         let tooltip = Widget::about_to_wait(&mut self.tooltip, cx);
         let fade = self.light.next_frame(clock::now());
-        self.entries
-            .values_mut()
-            .filter_map(|entry| entry.widget.about_to_wait(cx))
-            .chain(due)
-            .chain(tooltip)
-            .chain(fade)
-            .min()
+        [stepped, due, tooltip, fade].into_iter().flatten().min()
     }
 
     /// Runs on `app` the `on_size_change` of each element of `window` the
@@ -2894,12 +2895,14 @@ fn subtree_ids<A>(flat: &[Flat<'_, A>], index: usize) -> HashSet<FocusId> {
 }
 
 /// Runs on `app` what the elements of its `window` say time changed (the
-/// toasts expiring), asking `cx` for a redraw when anything did; returns
-/// when the next change is due.
+/// toasts expiring) and what their widgets in `entries` came to on their
+/// own (a picker's held `Enter`), asking `cx` for a redraw when anything
+/// did; returns when the next change is due.
 fn tick<H: Host>(
     host: &mut H,
     scope: Option<FocusId>,
     lazies: &HashMap<FocusId, LazyState>,
+    entries: &mut HashMap<FocusId, Entry>,
     cx: &mut EventCx<'_>,
 ) -> Option<Instant> {
     let now = clock::now();
@@ -2914,6 +2917,9 @@ fn tick<H: Host>(
                 let (call, next) = control.tick(now);
                 calls.extend(call);
                 due = due.into_iter().chain(next).min();
+                if let Some(entry) = entries.get_mut(&node.id) {
+                    calls.extend(control.late_call(&mut *entry.widget));
+                }
             }
         }
         (calls, due)

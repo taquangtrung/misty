@@ -254,7 +254,8 @@ pub enum QueryStyle {
 #[non_exhaustive]
 pub struct PickerTick<O, P = ()> {
     /// What saving the rows came to, where the source saves them its own
-    /// way: carry it out and close the picker.
+    /// way, or what an `Enter` held for the query's rows ran once they
+    /// came: carry it out and close the picker.
     pub outcome: Option<O>,
     /// What to preview, when the selection came to rest on another row:
     /// read it and show it with [`Picker::set_panel`].

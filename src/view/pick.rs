@@ -148,6 +148,17 @@ impl<A: 'static, O: 'static, P: 'static> Spec<A> for Picker<'_, A, O, P> {
     fn caret(&self, widget: &PickBox<O, P>) -> Option<Rect> {
         widget.pick.cursor_area()
     }
+
+    /// Always, while it shows: an `Enter` pressed before the rows of the
+    /// query came runs once they do, between inputs ([`Spec::late`]).
+    fn is_ticking(&self) -> bool {
+        true
+    }
+
+    /// What an `Enter` held for the rows of the query ran, once they came.
+    fn late(&self, widget: &mut PickBox<O, P>) -> Option<Reply<O>> {
+        widget.pick.take_tick()?.outcome.map(Reply::Run)
+    }
 }
 
 impl<'a, A: 'static, O: 'static, P: 'static> From<Picker<'a, A, O, P>> for Overlay<'a, A> {
@@ -271,6 +282,8 @@ pub fn picker<'a, A, O, P>(open: impl Fn() -> PickerSession<O, P> + 'a) -> Picke
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use accesskit::Role;
 
     use super::*;
@@ -279,6 +292,7 @@ mod tests {
     use crate::view::app::App;
     use crate::view::controls::checkbox;
     use crate::view::element::column;
+    use crate::widgets::picker::harness::{FakeOutcome, FakeSource, PICK, Picked};
     use crate::widgets::picker::{FixedSource, PickerMemory, Row, RowKey};
 
     /// An app opening a picker of two files.
@@ -350,6 +364,59 @@ mod tests {
         window.press("RET");
         assert_eq!(window.app().opened, Some(2));
         assert!(!window.app().picking);
+    }
+
+    /// An app picking from a source slower than `Enter` waits for.
+    struct SlowDemo {
+        /// What the picker ran.
+        ran: Option<FakeOutcome>,
+        /// The colors it is drawn in.
+        theme: Theme,
+    }
+
+    impl App for SlowDemo {
+        fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            let open = || {
+                let source = FakeSource::rows(&["apple", "banana"]).answering_late(SLOW_ANSWER);
+                PickerSession::waking(Box::new(source), PickerMemory::default(), || {})
+            };
+            column(Vec::new()).overlay_if(
+                self.ran.is_none(),
+                picker(open).on_run(|demo: &mut Self, ran| demo.ran = Some(ran)),
+            )
+        }
+
+        fn theme(&self) -> &Theme {
+            &self.theme
+        }
+    }
+
+    /// Longer than an `Enter` waits for the rows of the query typed.
+    const SLOW_ANSWER: Duration = Duration::from_millis(600);
+
+    #[test]
+    fn test_enter_before_a_slow_source_s_rows_runs_once_they_come() {
+        let demo = SlowDemo {
+            ran: None,
+            theme: Theme::dark(),
+        };
+        let mut window = TreeWindow::new(demo, "t", 800, 600);
+        let end = Instant::now() + Duration::from_secs(5);
+        while !window.drawn_text().join(" ").contains("apple") {
+            assert!(Instant::now() < end, "the first rows came");
+            window.about_to_wait();
+        }
+        window.type_text("banana");
+        window.press("RET");
+        assert_eq!(window.app().ran, None, "held for the query's rows");
+        while window.app().ran.is_none() && Instant::now() < end {
+            window.about_to_wait();
+        }
+        let picked = Picked {
+            action: PICK,
+            row: RowKey(1),
+        };
+        assert_eq!(window.app().ran, Some(FakeOutcome::Picked(picked)));
     }
 
     #[test]

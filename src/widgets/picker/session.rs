@@ -71,6 +71,9 @@ pub struct PickerSession<O, P = ()> {
     /// The rows the matcher last sent: those on screen, and a margin of
     /// pages above and below them that a move scrolls through at once.
     shown: Vec<Shown>,
+    /// Whether Enter was pressed before the rows of the query typed came,
+    /// to run once they do; typing or moving the selection drops it.
+    accept_held: bool,
     /// The generation of a query the matcher has not answered yet, while
     /// the rows held are still those of the query before it.
     awaited: Option<u64>,
@@ -186,7 +189,8 @@ pub struct Tick<O, P = ()> {
     /// When to tick again for work waiting on a pause.
     pub again: Option<Instant>,
     /// What saving the rows came to, where the source saves them its own
-    /// way: carry it out and close the picker.
+    /// way, or what an `Enter` held for the query's rows ran once they
+    /// came: carry it out and close the picker.
     pub outcome: Option<O>,
     /// The rows saved as lines of text, where the source saves them no way
     /// of its own: keep them as the app keeps text, and close the picker.
@@ -329,6 +333,7 @@ impl<O, P> PickerSession<O, P> {
         wake: Option<Box<dyn Fn() + Send>>,
     ) -> Self {
         let mut picker = Self {
+            accept_held: false,
             awaited: None,
             due: None,
             error: None,
@@ -555,12 +560,19 @@ impl<O, P> PickerSession<O, P> {
             redraw = true;
         }
         redraw |= self.take_batches();
-        redraw |= self.take_matches();
-        let (outcome, saved) = match self.take_saved() {
+        let (came, fresh) = self.take_fresh_matches();
+        redraw |= came;
+        let (mut outcome, saved) = match self.take_saved() {
             Some(Ok(outcome)) => (Some(outcome), None),
             Some(Err(lines)) => (None, Some(lines)),
             None => (None, None),
         };
+        if self.accept_held && fresh && self.awaited.is_none() {
+            self.accept_held = false;
+            if let Reply::Run(ran) = self.accept_now() {
+                outcome = outcome.or(Some(ran));
+            }
+        }
         let preview = self.take_preview(now);
         Tick {
             again: [self.due, self.preview_due].into_iter().flatten().min(),
@@ -783,15 +795,6 @@ impl<O, P> PickerSession<O, P> {
         came
     }
 
-    /// Take in the matcher's newest answer; whether one came.
-    fn take_matches(&mut self) -> bool {
-        let Some(reply) = self.matcher.as_mut().and_then(Matcher::poll) else {
-            return false;
-        };
-        self.apply(reply);
-        true
-    }
-
     fn apply(&mut self, reply: MatchReply) {
         if self
             .awaited
@@ -876,6 +879,7 @@ impl<O, P> PickerSession<O, P> {
     /// The query changed: match it, or wait for the pause to feed it.
     fn query_changed(&mut self, now: Instant) {
         self.moved = false;
+        self.accept_held = false;
         let query = self.query().to_string();
         self.pin_query_row();
         match self.source.matching() {
@@ -983,6 +987,7 @@ impl<O, P> PickerSession<O, P> {
     /// among; a row past them is found by the matcher.
     fn select(&mut self, to: usize) {
         self.moved = true;
+        self.accept_held = false;
         self.selected = to;
         self.selected_key = self.held_row(to).map(|shown| shown.row.key);
         self.first = scroll_to_show(self.first, to, self.fit());
@@ -991,8 +996,18 @@ impl<O, P> PickerSession<O, P> {
         self.request_rows();
     }
 
+    /// Run `Enter` on the rows of the query typed: at once when they came
+    /// within [`ACCEPT_PATIENCE`], else held until they do, a later tick
+    /// handing back what it ran.
     fn accept(&mut self) -> Reply<O> {
-        self.catch_up();
+        if !self.catch_up() {
+            self.accept_held = true;
+            return Reply::Consumed;
+        }
+        self.accept_now()
+    }
+
+    fn accept_now(&mut self) -> Reply<O> {
         if matches!(self.source.matching(), Matching::Answer) {
             let query = self.query().to_string();
             return match self.source.answer(&query) {
@@ -1019,8 +1034,9 @@ impl<O, P> PickerSession<O, P> {
     /// since, so the selection is on the rows the query shows: a query a
     /// source matching by itself has not been fed yet, its typing pause not
     /// over, is fed now, and its rows waited for as well, until they are
-    /// matched or the source ends with none.
-    fn catch_up(&mut self) {
+    /// matched or the source ends with none. Says whether they came in
+    /// time.
+    fn catch_up(&mut self) -> bool {
         let refed = self.due.take().is_some();
         if refed {
             self.refeed(true);
@@ -1030,17 +1046,31 @@ impl<O, P> PickerSession<O, P> {
         let mut fresh = !refed;
         loop {
             self.take_batches();
-            if let Some(reply) = self.matcher.as_mut().and_then(Matcher::poll) {
-                let current = reply.current;
-                self.apply(reply);
-                fresh |= current && (!self.shown.is_empty() || self.feed.is_none());
-            }
+            fresh |= self.take_fresh_matches().1;
             let answered = self.awaited.is_none() && fresh;
-            if answered || self.matcher.is_none() || Instant::now() >= deadline {
-                return;
+            if answered || self.matcher.is_none() {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
             }
             std::thread::sleep(SETTLE_POLL);
         }
+    }
+
+    /// Take in the matcher's newest answer: whether one came, and whether
+    /// it is fresh, answering every command sent with rows to show or the
+    /// source done with none.
+    fn take_fresh_matches(&mut self) -> (bool, bool) {
+        let Some(reply) = self.matcher.as_mut().and_then(Matcher::poll) else {
+            return (false, false);
+        };
+        let current = reply.current;
+        self.apply(reply);
+        (
+            true,
+            current && (!self.shown.is_empty() || self.feed.is_none()),
+        )
     }
 
     /// What the source makes of `key` on the selected row, when it takes it.
@@ -1695,6 +1725,61 @@ mod tests {
             Reply::Run(FakeOutcome::Picked(picked)),
             "the row the query matches, not the one shown before it"
         );
+    }
+
+    /// A picker over a source slower than Enter's patience, opened and
+    /// settled on its first rows, with `typed` typed and Enter pressed.
+    fn held_enter(typed: &str) -> (PickerSession<FakeOutcome, String>, Reply<FakeOutcome>) {
+        let source =
+            FakeSource::rows(&["apple", "banana", "bandana"]).answering_late(ACCEPT_PATIENCE * 2);
+        let mut picker = open_threaded(source);
+        picker.settle(Duration::from_secs(5));
+        picker.tick(Instant::now());
+        let mut window = TestWindow::new(400, 300);
+        let now = Instant::now();
+        for c in typed.chars() {
+            picker.key(plain(KeyCode::Char(c)), &mut window.cx(), now);
+        }
+        let reply = picker.act(PickerAct::Accept, 10, now);
+        (picker, reply)
+    }
+
+    /// What the ticks hand back until `wait` passes.
+    fn outcome_within(
+        picker: &mut PickerSession<FakeOutcome, String>,
+        wait: Duration,
+    ) -> Option<FakeOutcome> {
+        let end = Instant::now() + wait;
+        while Instant::now() < end {
+            if let Some(outcome) = picker.tick(Instant::now()).outcome {
+                return Some(outcome);
+            }
+            std::thread::sleep(SETTLE_POLL);
+        }
+        None
+    }
+
+    #[test]
+    fn test_enter_before_a_slow_source_s_rows_runs_once_they_come() {
+        let (mut picker, reply) = held_enter("banana");
+        assert_eq!(reply, Reply::Consumed, "held, not run on the old rows");
+        let picked = Picked {
+            action: PICK,
+            row: RowKey(1),
+        };
+        assert_eq!(
+            outcome_within(&mut picker, Duration::from_secs(5)),
+            Some(FakeOutcome::Picked(picked))
+        );
+    }
+
+    #[test]
+    fn test_typing_after_a_held_enter_drops_it() {
+        let (mut picker, reply) = held_enter("ban");
+        assert_eq!(reply, Reply::Consumed);
+        let mut window = TestWindow::new(400, 300);
+        picker.key(plain(KeyCode::Char('d')), &mut window.cx(), Instant::now());
+        assert_eq!(outcome_within(&mut picker, ACCEPT_PATIENCE * 6), None);
     }
 
     #[test]

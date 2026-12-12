@@ -282,6 +282,14 @@ pub(crate) trait Spec<A> {
         (None, None)
     }
 
+    /// What a ticking element's `widget` came to on its own since the last
+    /// frame, not from an input: a picker's `Enter` run once the rows it
+    /// waited for came. It reaches the app as an input's response does.
+    /// Nothing by default.
+    fn late(&self, _widget: &mut Self::Widget) -> Option<<Self::Widget as Widget>::Response> {
+        None
+    }
+
     /// The height the element is held to in `cx`, or `None` for the height
     /// its widget measures.
     fn fixed_height(&self, _cx: &MeasureCx) -> Option<f32> {
@@ -339,6 +347,9 @@ pub(crate) trait Node<A> {
 
     /// What is due at `now`, and when the next change is.
     fn tick(&self, now: Instant) -> (Option<Call<A>>, Option<Instant>);
+
+    /// The call for what `widget` came to on its own ([`Spec::late`]).
+    fn late_call(&self, widget: &mut dyn Stored) -> Option<Call<A>>;
 
     /// Whether the element takes the height its parent leaves.
     fn grows(&self) -> bool;
@@ -462,6 +473,12 @@ impl<A, S: Spec<A>> Node<A> for S {
 
     fn tick(&self, now: Instant) -> (Option<Call<A>>, Option<Instant>) {
         Spec::tick(self, now)
+    }
+
+    fn late_call(&self, widget: &mut dyn Stored) -> Option<Call<A>> {
+        let widget = downcast_mut::<S::Widget>(widget);
+        let response = Spec::late(self, widget)?;
+        answer(self, widget, response).call
     }
 
     fn grows(&self) -> bool {
