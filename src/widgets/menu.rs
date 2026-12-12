@@ -984,7 +984,7 @@ impl<I: Copy> Widget for Menu<I> {
         };
         layout.scroll_to(scroll);
         self.scroll = layout.scroll;
-        layout.popup.draw(frame, theme);
+        let open = layout.popup.open(frame, theme);
         let padding = space.round();
         let stroke = logical(SEPARATOR_STROKE, scale_factor);
         let text_top = |row: Rect| row.y + ((row.height - line) / 2.0).round();
@@ -1053,6 +1053,7 @@ impl<I: Copy> Widget for Menu<I> {
             true => frame.clipped(layout.viewport, draw_rows),
             false => draw_rows(frame),
         });
+        frame.close_box(open);
         let rect = layout.popup.rect();
         self.layout = Some(layout);
         if let Some(entry) = self.submenu.as_ref().map(|submenu| submenu.entry) {

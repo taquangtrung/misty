@@ -688,7 +688,7 @@ impl<T: Clone> Select<T> {
         let scale_factor = frame.scale_factor();
         let padding = (PADDING_SPACES * label_space(frame, theme)).round();
         let mark = logical(MARK_WIDTH, scale_factor);
-        list.popup.draw(frame, theme);
+        let open = list.popup.open(frame, theme);
         frame.overlay(|frame| {
             frame.clipped(list.content, |frame| {
                 for (index, (option, &row)) in self.options.iter().zip(&list.rows).enumerate() {
@@ -711,6 +711,7 @@ impl<T: Clone> Select<T> {
                 }
             });
         });
+        frame.close_box(open);
     }
 }
 

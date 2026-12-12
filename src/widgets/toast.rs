@@ -22,8 +22,9 @@ use std::time::Instant;
 use super::super::app::context::EventCx;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Lent, Response, Widget};
+use super::super::base::box_style::BoxStyle;
 use super::super::base::clock;
-use super::super::base::color::Rgb;
+use super::super::base::color::{Rgb, Rgba};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::look::{Interaction, Role};
 use super::super::base::strings::{self, Strings};
@@ -399,12 +400,25 @@ impl Toasts {
         self.bars
             .retain(|id, _| notifier.tasks().iter().any(|task| task.id == *id));
         self.drawn.clear();
-        // Every card's box first, so a card's shadow stays under the text
-        // of the card next to it.
-        for rect in &rects {
-            Popup::with_rect(*rect).draw(frame, theme);
-        }
+        // Every card's shadow first, so it stays under the text of the card
+        // next to it.
+        let style = Popup::style(theme, scale_factor);
+        let shadow_only = BoxStyle {
+            border: None,
+            fill: Rgba::new(0, 0, 0, 0),
+            ..style
+        };
+        let card_style = BoxStyle {
+            shadow: None,
+            ..style
+        };
+        frame.overlay(|frame| {
+            for rect in &rects {
+                frame.draw_box(*rect, &shadow_only);
+            }
+        });
         for (shown, rect) in cards.iter().zip(rects) {
+            let open = frame.overlay(|frame| frame.open_box(rect, &card_style));
             let popup = Popup::with_rect(rect);
             let content = popup.content(&theme.shape, scale_factor);
             let lines_height = shown.lines() as f32 * line;
@@ -494,6 +508,7 @@ impl Toasts {
                     }
                 }
             });
+            frame.close_box(open);
             self.drawn.push(DrawnCard {
                 button,
                 card: shown.card(),

@@ -679,16 +679,18 @@ mod tests {
         );
     }
 
-    /// The boxes with a border `frame` drew, in the order drawn: a popup's
-    /// own box first, then its search field's.
+    /// The boxes with a border `frame` drew, widest first: a popup's own
+    /// box, then its search field's.
     fn bordered(frame: &Frame) -> Vec<Rect> {
-        frame
+        let mut boxes: Vec<Rect> = frame
             .draw
             .quads()
             .chain(frame.overlay.quads())
             .filter(|quad| quad.border.is_some())
             .map(|quad| quad.rect)
-            .collect()
+            .collect();
+        boxes.sort_by(|a, b| b.width.total_cmp(&a.width));
+        boxes
     }
 
     #[test]

@@ -32,6 +32,7 @@ use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::theme::Theme;
 use super::super::input::event::{ButtonInput, Input, PointerButton};
+use super::popup::Popup;
 use super::popup_frame::{
     FrameHeader, FrameParts, PopupFrame, draw_frame_header, frame_header_height, frame_title,
 };
@@ -416,8 +417,9 @@ impl Widget for FloatingWindow {
     }
 
     /// Draws the panel inside `area` (the part of the window it floats
-    /// in): its floating box, its header with the title and close button,
-    /// and returns the rect below the header for the content.
+    /// in): its floating box, its header with the title and close button
+    /// inside it, and returns the rect below the header for the content,
+    /// which the box does not clip: keep it clear of the bottom corners.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) -> Rect {
         let scale_factor = frame.scale_factor();
         let scale = scale_factor as f32;
@@ -431,15 +433,11 @@ impl Widget for FloatingWindow {
         let parts = FrameParts { close, ..parts };
         let strip = parts.strip;
         let header = Rect::new(rect.x, rect.y, rect.width, strip.y + strip.height - rect.y);
-        frame.draw_box(
-            rect,
-            &theme
-                .shape
-                .floating_box(theme.raised, theme.border, scale_factor),
-        );
+        let open = frame.open_box(rect, &Popup::style(theme, scale_factor));
         let mut frame_header = FrameHeader::new(frame, theme, &title);
         frame_header.close_lit = self.hovered_close;
         draw_frame_header(frame, theme, &parts, &frame_header);
+        frame.close_box(open);
         if self.close_label != theme.strings.close {
             self.close_label = theme.strings.close.to_string();
         }

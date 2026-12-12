@@ -5,7 +5,7 @@
 //! an app can put its own content inside [`Popup::content`], under a
 //! titled strip from [`draw_frame_header`](super::popup_frame::draw_frame_header).
 
-use super::super::app::frame::Frame;
+use super::super::app::frame::{Frame, OpenBox};
 use super::super::base::box_style::BoxStyle;
 use super::super::base::color::Rgb;
 use super::super::base::geometry::Rect;
@@ -196,13 +196,23 @@ impl Popup {
         )
     }
 
-    /// Draws the box in the overlay: the raised color lined with the border
-    /// color, as a floating box of the theme's shape.
-    pub fn draw(&self, frame: &mut Frame, theme: &Theme) {
-        let style = theme
+    /// Opens the box in the overlay ([`Frame::open_box`]): the raised color
+    /// lined with the border color, as a floating box of the theme's shape
+    /// ([`Popup::style`]). Draw what it holds, then close it with
+    /// [`Frame::close_box`], which keeps that inside the border and draws
+    /// the border over it.
+    pub fn open(&self, frame: &mut Frame, theme: &Theme) -> OpenBox {
+        let style = Self::style(theme, frame.scale_factor());
+        frame.overlay(|frame| frame.open_box(self.rect, &style))
+    }
+
+    /// How a popup's box looks in `theme` at `scale_factor`: the raised
+    /// color lined with the border color, as a floating box of the theme's
+    /// shape.
+    pub fn style(theme: &Theme, scale_factor: f64) -> BoxStyle {
+        theme
             .shape
-            .floating_box(theme.raised, theme.border, frame.scale_factor());
-        frame.overlay(|frame| frame.draw_box(self.rect, &style));
+            .floating_box(theme.raised, theme.border, scale_factor)
     }
 }
 
@@ -402,6 +412,35 @@ mod tests {
     }
 
     #[test]
+    fn test_what_a_popup_holds_stays_inside_its_border_and_corners() {
+        let theme = Theme {
+            shape: Shape::MODERN,
+            ..Theme::dark()
+        };
+        let popup = Popup::with_rect(Rect::new(20.0, 10.0, 60.0, 30.0));
+        let Some(snapshot) = offscreen::render(100, 70, |frame| {
+            frame.clear(Rgba::from(theme.background));
+            let open = popup.open(frame, &theme);
+            frame.overlay(|frame| frame.fill_rect(popup.rect(), theme.accent));
+            frame.close_box(open);
+        }) else {
+            return;
+        };
+        snapshot.assert_pixel(50.0, 25.0, theme.accent, "the inside");
+        snapshot.assert_pixel(
+            50.0,
+            10.0,
+            theme.border,
+            "the border over a full width fill",
+        );
+        assert_ne!(
+            snapshot.pixel(20.0, 10.0),
+            theme.accent,
+            "the fill rounded off at the corner"
+        );
+    }
+
+    #[test]
     fn test_a_modern_theme_rounds_the_popup_and_lifts_it_on_a_shadow() {
         let theme = Theme {
             shape: Shape::MODERN,
@@ -410,7 +449,8 @@ mod tests {
         let popup = Popup::with_rect(Rect::new(20.0, 10.0, 60.0, 30.0));
         let Some(snapshot) = offscreen::render(100, 70, |frame| {
             frame.clear(Rgba::from(theme.background));
-            popup.draw(frame, &theme);
+            let open = popup.open(frame, &theme);
+            frame.close_box(open);
         }) else {
             return;
         };

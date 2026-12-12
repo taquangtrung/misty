@@ -53,6 +53,22 @@ const SPACE_EM: f32 = 0.6;
 // Data Structures
 // ========================================================================
 
+/// A box [`Frame::open_box`] opened and [`Frame::close_box`] closes: until
+/// then, what its layer gets is kept inside its border, which is drawn over
+/// it when it closes.
+#[derive(Debug)]
+#[must_use = "close it with `Frame::close_box`, or its border is never drawn"]
+pub struct OpenBox {
+    /// Whether it was opened in the overlay.
+    in_overlay: bool,
+    /// Where its layer was when it opened.
+    marks: DrawMarks,
+    /// Where it is.
+    rect: Rect,
+    /// How it looks.
+    style: BoxStyle,
+}
+
 /// One frame of one window, built by [`Application::render`](crate::Application::render). Positions
 /// are in physical pixels from the window's top left corner. Everything is
 /// painted in the order it is drawn: a box, a path, a picture, or text
@@ -704,12 +720,23 @@ impl Frame {
     }
 
     /// Draws the box `style` describes over `rect` with what `draw` draws
-    /// inside it: the box's shadow and fill, then `draw`'s contents kept
-    /// inside the border by a clip with the box's inner corners
-    /// ([`Frame::clipped_rounded`]), then the border over them. Nothing
-    /// drawn inside can cover the border or show past a rounded corner, so
-    /// a popup or a card can fill its header or a row edge to edge.
+    /// inside it, as [`Frame::open_box`] and [`Frame::close_box`] around
+    /// `draw` do: nothing drawn inside can cover the border or show past a
+    /// rounded corner.
     pub fn boxed(&mut self, rect: Rect, style: &BoxStyle, draw: impl FnOnce(&mut Frame)) {
+        let open = self.open_box(rect, style);
+        draw(self);
+        self.close_box(open);
+    }
+
+    /// Draws the shadow and fill of the box `style` describes over `rect`
+    /// in the current layer, and opens it: what the layer gets until
+    /// [`Frame::close_box`] closes it is kept inside the border by a clip
+    /// with the box's inner corners ([`Frame::clipped_rounded`]), and the
+    /// border is drawn over it then. So a popup or a card can fill its
+    /// header or a row edge to edge, as a closure ([`Frame::boxed`]) or
+    /// across code that draws in steps. Boxes nest; close the inner first.
+    pub fn open_box(&mut self, rect: Rect, style: &BoxStyle) -> OpenBox {
         self.draw_box(
             rect,
             &BoxStyle {
@@ -717,6 +744,23 @@ impl Frame {
                 ..*style
             },
         );
+        OpenBox {
+            in_overlay: self.in_overlay,
+            marks: self.target().marks(),
+            rect,
+            style: *style,
+        }
+    }
+
+    /// Closes the box `open` opened: clips what its layer got since to the
+    /// inside of its border, rounded, then draws the border over it.
+    pub fn close_box(&mut self, open: OpenBox) {
+        let OpenBox {
+            in_overlay,
+            marks,
+            rect,
+            style,
+        } = open;
         let width = style.border.map_or(0.0, |border| border.width.max(0.0));
         let inside = Rect::new(
             rect.x + width,
@@ -725,17 +769,19 @@ impl Frame {
             (rect.height - 2.0 * width).max(0.0),
         );
         let radius = (style.corner_radius - width).max(0.0);
-        self.clipped_rounded(inside, radius, draw);
+        let was_in_overlay = mem::replace(&mut self.in_overlay, in_overlay);
+        self.target().round_clip_since(marks, inside, radius);
         if style.border.is_some() {
             self.draw_box(
                 rect,
                 &BoxStyle {
                     fill: Rgba::new(0, 0, 0, 0),
                     shadow: None,
-                    ..*style
+                    ..style
                 },
             );
         }
+        self.in_overlay = was_in_overlay;
     }
 
     /// Draws a control's `look` over `rect`: its fill, then its state
@@ -857,12 +903,13 @@ impl Frame {
     /// Runs `draw` with everything it draws going to the overlay: painted
     /// over the whole base layer, whenever it is drawn, and in the order
     /// drawn among the rest of the overlay. Popups, menus, and tooltips
-    /// draw here.
-    pub fn overlay(&mut self, draw: impl FnOnce(&mut Frame)) {
+    /// draw here. Returns what `draw` does.
+    pub fn overlay<R>(&mut self, draw: impl FnOnce(&mut Frame) -> R) -> R {
         let was_in_overlay = self.in_overlay;
         self.in_overlay = true;
-        draw(self);
+        let drawn = draw(self);
         self.in_overlay = was_in_overlay;
+        drawn
     }
 
     /// Runs `draw` as its own overlay layer: base draws inside `draw` land

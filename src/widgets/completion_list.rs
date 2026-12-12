@@ -309,7 +309,7 @@ impl Widget for CompletionList {
         let height = visible.len() as f32 * row_height + 2.0 * inset;
         let popup = Popup::new(self.anchor, width, height, PopupSide::Below, area);
         let style = shape.floating_box(theme.raised, theme.border, scale_factor);
-        frame.overlay(|frame| frame.draw_box(popup.rect(), &style));
+        let open = frame.overlay(|frame| frame.open_box(popup.rect(), &style));
         let content = popup.content(&shape, scale_factor);
         self.drawn = Some((content, visible.start));
         let (first, shown) = (visible.start, visible.len());
@@ -378,6 +378,7 @@ impl Widget for CompletionList {
             frame
                 .overlay(|frame| draw_thumb(frame, content, first, shown, self.items.len(), theme));
         }
+        frame.close_box(open);
         let selected = self.selected.and_then(|index| self.items.get(index));
         if let Some(documentation) = selected.and_then(Documentation::of) {
             // The card keeps clear of the text being completed as of the list.
@@ -464,7 +465,7 @@ impl<'a> Documentation<'a> {
             return;
         }
         let style = shape.floating_box(theme.raised, theme.border, scale_factor);
-        frame.overlay(|frame| frame.draw_box(rect, &style));
+        let open = frame.overlay(|frame| frame.open_box(rect, &style));
         let content = Popup::with_rect(rect).content(shape, scale_factor);
         let top = content.y + padding / 2.0;
         let text = Rect::new(content.x + padding, top + heading, text_width, text_height);
@@ -487,6 +488,7 @@ impl<'a> Documentation<'a> {
                 draw_styled_label(frame, theme, source, Point::new(text.x, y), content);
             }
         });
+        frame.close_box(open);
     }
 }
 

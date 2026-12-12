@@ -173,7 +173,7 @@ impl Widget for InfoCard {
         let content = popup.content(&theme.shape, scale_factor);
         let left = content.x + padding;
         frame.overlay(|frame| {
-            frame.draw_box(popup.rect(), &style);
+            let open = frame.open_box(popup.rect(), &style);
             draw_lines(
                 frame,
                 &laid.body,
@@ -181,16 +181,16 @@ impl Widget for InfoCard {
                 content,
                 theme,
             );
-            if laid.footer.is_empty() {
-                return;
+            if !laid.footer.is_empty() {
+                let rule = content.y + body_height;
+                frame.fill_rect(
+                    Rect::new(content.x, rule, content.width, divider),
+                    theme.border,
+                );
+                let top = rule + divider + padding_y;
+                draw_lines(frame, &laid.footer, Point::new(left, top), content, theme);
             }
-            let rule = content.y + body_height;
-            frame.fill_rect(
-                Rect::new(content.x, rule, content.width, divider),
-                theme.border,
-            );
-            let top = rule + divider + padding_y;
-            draw_lines(frame, &laid.footer, Point::new(left, top), content, theme);
+            frame.close_box(open);
         });
     }
 }

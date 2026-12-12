@@ -356,7 +356,7 @@ impl Widget for DatePicker {
             height,
         );
         let popup = Popup::with_rect(rect);
-        popup.draw(frame, theme);
+        let open = popup.open(frame, theme);
         let content = popup.content(&theme.shape, scale_factor);
         let left = content.x + (EDGE_SPACES * space).round();
         let row_y = |row: usize| content.y + row as f32 * line;
@@ -419,6 +419,7 @@ impl Widget for DatePicker {
                 days.push((band, *day));
             }
         });
+        frame.close_box(open);
         self.drawn = Some(Drawn {
             days,
             next,

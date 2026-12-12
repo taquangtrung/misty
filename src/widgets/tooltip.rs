@@ -283,7 +283,7 @@ impl Widget for Tooltip {
                 Popup::new(spaced, width, height, PopupSide::Below, area)
             }
         };
-        popup.draw(frame, theme);
+        let open = popup.open(frame, theme);
         let drawn = popup.rect();
         let content = popup.content(&theme.shape, scale_factor);
         let origin = Point::new(content.x + padding, content.y + padding_y);
@@ -300,6 +300,7 @@ impl Widget for Tooltip {
                 draw_styled_label(frame, theme, &text, at, clip);
             }
         });
+        frame.close_box(open);
         self.drawn = Some(drawn);
     }
 

@@ -1429,7 +1429,7 @@ impl<O, P> Widget for Picker<O, P> {
         if popup_frame.backdrop() {
             draw_backdrop(frame, area, theme);
         }
-        Popup::with_rect(geometry.popup).draw(frame, theme);
+        let open = Popup::with_rect(geometry.popup).open(frame, theme);
         let heading_height = Self::heading_height(frame, &view, theme);
         let parts = popup_frame.parts(geometry.popup, &theme.shape, scale_factor, heading_height);
         let content = parts.content;
@@ -1493,6 +1493,8 @@ impl<O, P> Widget for Picker<O, P> {
             if let Some(panel) = geometry.panel {
                 self.draw_panel(frame, panel, geometry.panel_beside, theme);
             }
+            // Closed before the action menu, which hangs past the box.
+            frame.close_box(open);
             if let Some(menu) = &view.menu {
                 let row = view
                     .selected
@@ -1782,7 +1784,7 @@ fn draw_menu(
     let content = popup.content(&theme.shape, scale_factor);
     let text_x = content.x + padding;
     let text_width = (content.width - 2.0 * padding).max(0.0);
-    frame.draw_box(popup.rect(), &style);
+    let open = frame.open_box(popup.rect(), &style);
     let line = Rect::new(text_x, content.y, text_width, metrics.height);
     let filter =
         StyledText::plain(PROMPT, PROMPT_COLOR).with(Span::new(menu.filter.as_str(), LABEL_COLOR));
@@ -1804,6 +1806,7 @@ fn draw_menu(
         draw_styled_label(frame, theme, &title, Point::new(text_x, top), clip);
         entries.push(band);
     }
+    frame.close_box(open);
     (popup.rect(), entries)
 }
 

@@ -272,11 +272,12 @@ impl Widget for DropList {
             .floating_box(theme.raised, theme.border, frame.scale_factor());
         let first = self.scroll;
         frame.overlay(|frame| {
-            frame.draw_box(card, &style);
+            let open = frame.open_box(card, &style);
             for (at, index) in (first..first + shown).enumerate() {
                 let top = rows.y + at as f32 * metrics.height;
                 self.draw_row(frame, index, top, rows, theme);
             }
+            frame.close_box(open);
         });
         self.drawn = Some(DrawnRows {
             cell: (label_space(frame, theme), metrics.height),

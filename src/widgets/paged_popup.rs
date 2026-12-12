@@ -581,7 +581,7 @@ impl Widget for PagedPopup {
         if placing.backdrop() {
             draw_backdrop(frame, area, theme);
         }
-        Popup::with_rect(rect).draw(frame, theme);
+        let open = Popup::with_rect(rect).open(frame, theme);
         let title = frame_title(&self.title, theme);
         let mut header = FrameHeader::new(frame, theme, &title);
         header.close_lit = self.hovered == Some(Part::Close);
@@ -649,6 +649,7 @@ impl Widget for PagedPopup {
             let footer = Rect::new(body.x, footer_top + row_pad, body.width, cx.label_line);
             buttons = self.draw_footer(frame, footer, theme);
         });
+        frame.close_box(open);
         let (previous, next) = buttons;
         self.drawn = Some(DrawnPages {
             close: parts.close,

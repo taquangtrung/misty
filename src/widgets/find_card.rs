@@ -170,7 +170,7 @@ impl Widget for FindCard {
         let height = (line + 2.0 * (pad + inset)).ceil();
         let anchor = Rect::new(area.x + area.width - gap - width, area.y + gap, width, 0.0);
         let popup = Popup::new(anchor, width, height, PopupSide::Below, frame.bounds());
-        popup.draw(frame, theme);
+        let open = popup.open(frame, theme);
         self.drawn = Some(popup.rect());
         let content = popup.content(&theme.shape, scale_factor);
         let top = content.y + pad;
@@ -232,6 +232,7 @@ impl Widget for FindCard {
                 draw_styled_label(frame, theme, count, at, content);
             }
         });
+        frame.close_box(open);
     }
 }
 

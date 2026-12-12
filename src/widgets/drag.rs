@@ -387,12 +387,13 @@ pub(crate) fn draw_drag_label(frame: &mut Frame, pointer: Point, label: &str, th
         PopupSide::Below,
         frame.bounds(),
     );
-    popup.draw(frame, theme);
+    let open = popup.open(frame, theme);
     let content = popup.content(&theme.shape, scale_factor);
     frame.overlay(|frame| {
         let origin = Point::new(content.x + padding, content.y);
         draw_styled_label(frame, theme, &text, origin, content);
     });
+    frame.close_box(open);
 }
 
 // ========================================================================

@@ -717,7 +717,7 @@ impl<T: Clone> Widget for Dialog<T> {
             )
         };
         draw_backdrop(frame, window, theme);
-        Popup::with_rect(page).draw(frame, theme);
+        let open = Popup::with_rect(page).open(frame, theme);
         let mut drawn = Vec::with_capacity(self.body.len());
         frame.overlay(|frame| {
             frame.draw_paragraph(&heading, title, theme);
@@ -728,6 +728,7 @@ impl<T: Clone> Widget for Dialog<T> {
                 self.draw_button(frame, index, *rect, theme);
             }
         });
+        frame.close_box(open);
         self.layout = Some(DialogLayout {
             buttons: button_rects,
             content: content_rect,

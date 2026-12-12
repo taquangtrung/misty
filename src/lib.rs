@@ -182,7 +182,7 @@ pub use app::control::{Control, MeasureCx};
 #[cfg(feature = "dialogs")]
 pub use app::file_dialog::FileDialog;
 pub use app::focus::{FocusId, FocusTree, Route};
-pub use app::frame::Frame;
+pub use app::frame::{Frame, OpenBox};
 pub use app::hang::{HangPhase, HangReport, HangWatch};
 #[cfg(feature = "global-hotkey")]
 pub use app::hotkey::{GlobalHotkeys, Hotkey, HotkeyError, HotkeyEvent};

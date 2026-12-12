@@ -573,7 +573,7 @@ impl Widget for ActionMenu {
         let mut drawn = Vec::new();
         let mut drawn_title = None;
         frame.overlay(|frame| {
-            frame.draw_box(popup.rect(), &style);
+            let open = frame.open_box(popup.rect(), &style);
             let mut top = content.y + padding_y;
             for line in &lines {
                 let height = line_height(line);
@@ -615,6 +615,7 @@ impl Widget for ActionMenu {
                 }
                 top += height;
             }
+            frame.close_box(open);
         });
         self.drawn = drawn;
         self.drawn_title = drawn_title;
