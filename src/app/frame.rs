@@ -55,10 +55,13 @@ const SPACE_EM: f32 = 0.6;
 
 /// A box [`Frame::open_box`] opened and [`Frame::close_box`] closes: until
 /// then, what its layer gets is kept inside its border, which is drawn over
-/// it when it closes.
+/// it when it closes. A debug build stops on one dropped without closing,
+/// as by an early return, which would leave the box without its border.
 #[derive(Debug)]
 #[must_use = "close it with `Frame::close_box`, or its border is never drawn"]
 pub struct OpenBox {
+    /// Whether [`Frame::close_box`] closed it.
+    closed: bool,
     /// Whether it was opened in the overlay.
     in_overlay: bool,
     /// Where its layer was when it opened.
@@ -745,6 +748,7 @@ impl Frame {
             },
         );
         OpenBox {
+            closed: false,
             in_overlay: self.in_overlay,
             marks: self.target().marks(),
             rect,
@@ -754,13 +758,9 @@ impl Frame {
 
     /// Closes the box `open` opened: clips what its layer got since to the
     /// inside of its border, rounded, then draws the border over it.
-    pub fn close_box(&mut self, open: OpenBox) {
-        let OpenBox {
-            in_overlay,
-            marks,
-            rect,
-            style,
-        } = open;
+    pub fn close_box(&mut self, mut open: OpenBox) {
+        open.closed = true;
+        let (in_overlay, marks, rect, style) = (open.in_overlay, open.marks, open.rect, open.style);
         let width = style.border.map_or(0.0, |border| border.width.max(0.0));
         let inside = Rect::new(
             rect.x + width,
@@ -870,8 +870,9 @@ impl Frame {
     /// Runs `draw` as [`Frame::clipped`] does, with the clip's corners
     /// rounded by `radius` pixels: fills, boxes, paths, and pictures are cut
     /// along the curve, antialiased, so nothing square shows past a rounded
-    /// box drawn around them. Text is kept inside the clip's rectangle
-    /// only. A clip inside a turned transform is not rounded.
+    /// box drawn around them. Text is kept out of the corners' squares,
+    /// as glyphs cannot be cut along a curve. A clip inside a turned
+    /// transform is not rounded.
     pub fn clipped_rounded(&mut self, clip: Rect, radius: f32, draw: impl FnOnce(&mut Frame)) {
         self.then_since(draw, |layer, marks| {
             layer.round_clip_since(marks, clip, radius);
@@ -1157,6 +1158,21 @@ impl Frame {
 }
 
 // ========================================================================
+// OpenBox Implementations
+// ========================================================================
+
+impl Drop for OpenBox {
+    fn drop(&mut self) {
+        // Not while a panic unwinds, which a second panic would abort.
+        debug_assert!(
+            self.closed || std::thread::panicking(),
+            "a box opened over {:?} was dropped without `Frame::close_box`: it has no border",
+            self.rect
+        );
+    }
+}
+
+// ========================================================================
 // Functions
 // ========================================================================
 
@@ -1214,6 +1230,25 @@ mod tests {
                 snapshot.assert_pixel(20.0, 20.0, look.over(theme.background), "lit");
             }
         }
+    }
+
+    #[test]
+    fn test_text_inside_a_rounded_clip_stays_out_of_its_corners() {
+        let theme = Theme::dark();
+        let blocks = "\u{2588}".repeat(40);
+        let text = StyledText::from(Span::new(blocks, TextColor::Token(ThemeToken::Foreground)));
+        let clip = Rect::new(0.0, 0.0, 200.0, 60.0);
+        let Some(snapshot) = offscreen::render(200, 60, |frame| {
+            frame.clear(Rgba::from(theme.background));
+            frame.clipped_rounded(clip, 12.0, |frame| {
+                frame.draw_text(&text, Point::new(0.0, 0.0), clip, &theme);
+            });
+        }) else {
+            return;
+        };
+        let ink = TextColor::Token(ThemeToken::Foreground).resolve(&theme);
+        snapshot.assert_pixel(100.0, 4.0, ink, "the text along the top edge");
+        snapshot.assert_pixel(1.0, 3.0, theme.background, "the corner left clear");
     }
 
     #[test]
@@ -1430,6 +1465,20 @@ mod tests {
         snapshot.assert_pixel(10.5, 60.0, BORDER, "the border over the contents");
         snapshot.assert_pixel(13.0, 13.0, BACKGROUND, "nothing past the rounded corner");
         snapshot.assert_pixel(16.0, 16.0, BORDER, "the border along the curve");
+    }
+
+    #[test]
+    #[should_panic(expected = "dropped without `Frame::close_box`")]
+    #[cfg(debug_assertions)]
+    fn test_a_box_dropped_open_stops_a_debug_build() {
+        let mut frame = offscreen::plain_frame(SIDE, SIDE);
+        let style = BoxStyle {
+            border: None,
+            corner_radius: 4.0,
+            fill: Rgba::from(INK),
+            shadow: None,
+        };
+        drop(frame.open_box(Rect::new(0.0, 0.0, 10.0, 10.0), &style));
     }
 
     #[test]

@@ -382,6 +382,7 @@ impl GridLayout<'_> {
                 align: SegmentAlign::Center(span as f32 * self.metrics.width),
                 clip: None,
                 origin,
+                round_clip: None,
                 runs: vec![TextRun {
                     color,
                     face,
@@ -413,6 +414,7 @@ impl GridLayout<'_> {
             align: SegmentAlign::Start,
             clip: None,
             origin,
+            round_clip: None,
             runs: vec![TextRun {
                 color,
                 face,

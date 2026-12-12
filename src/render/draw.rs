@@ -311,6 +311,9 @@ pub(crate) struct TextSegment {
     pub(crate) clip: Option<Rect>,
     /// The top left corner of the line box.
     pub(crate) origin: Point,
+    /// The rounded area in window pixels outside which no glyph shows;
+    /// `None` for none.
+    pub(crate) round_clip: Option<RoundClip>,
     /// The text, a run per change of color or face.
     pub(crate) runs: Vec<TextRun>,
     /// How the segment, its `origin` and `clip` in coordinates of its own,
@@ -774,10 +777,11 @@ impl DrawList {
     /// Keeps what was drawn since `marks` inside `clip` with its corners
     /// rounded by `radius` pixels: everything is clipped to `clip` as
     /// [`DrawList::clip_since`] clips it, and fills, decorations, paths,
-    /// and pictures are cut along the corners' curve too; text, which
-    /// glyphon draws, only to the rectangle. A draw already inside a
-    /// rounded clip keeps that inner one. Inside a transform that turns,
-    /// only the rectangle clips.
+    /// and pictures are cut along the corners' curve too. Text, which
+    /// glyphon cuts only to rectangles, is kept out of the corners' squares
+    /// where it reaches them. A draw already inside a rounded clip keeps
+    /// that inner one. Inside a transform that turns, only the rectangle
+    /// clips.
     pub(crate) fn round_clip_since(&mut self, marks: DrawMarks, clip: Rect, radius: f32) {
         self.clip_since(marks, clip);
         let round = match self.transform {
@@ -806,6 +810,10 @@ impl DrawList {
         let start = marks.pictures.min(self.pictures.len());
         for picture in &mut self.pictures[start..] {
             picture.round_clip.get_or_insert(round);
+        }
+        let start = marks.text.min(self.text.len());
+        for segment in &mut self.text[start..] {
+            segment.round_clip.get_or_insert(round);
         }
     }
 
@@ -1001,6 +1009,7 @@ impl TextSegment {
     /// Moves the segment right by `dx` and down by `dy` in the window, its
     /// clips with it.
     fn translate(&mut self, dx: f32, dy: f32) {
+        self.round_clip = self.round_clip.map(|round| round.translated(dx, dy));
         if let Some(transform) = self.transform {
             self.transform = Some(transform.translated(dx, dy));
             return;
@@ -1268,6 +1277,30 @@ mod tests {
     }
 
     #[test]
+    fn test_a_rounded_clip_reaches_text_drawn_after_its_mark() {
+        let mut list = DrawList::default();
+        let marks = list.marks();
+        list.push_text(TextSegment {
+            align: SegmentAlign::Start,
+            clip: None,
+            origin: Point::new(0.0, 0.0),
+            round_clip: None,
+            runs: Vec::new(),
+            transform: None,
+            wrap: None,
+        });
+        let clip = Rect::new(0.0, 0.0, 40.0, 40.0);
+        list.round_clip_since(marks, clip, 6.0);
+        assert_eq!(
+            list.text()[0].round_clip,
+            Some(RoundClip {
+                radius: 6.0,
+                rect: clip
+            })
+        );
+    }
+
+    #[test]
     fn test_clipping_cuts_only_what_was_drawn_since_the_marks() {
         let mut list = DrawList::default();
         list.push_fill(quad(Rect::new(0.0, 0.0, 100.0, 100.0)));
@@ -1278,6 +1311,7 @@ mod tests {
             align: SegmentAlign::Start,
             clip: Some(Rect::new(40.0, 40.0, 100.0, 100.0)),
             origin: Point::new(40.0, 40.0),
+            round_clip: None,
             runs: Vec::new(),
             transform: None,
             wrap: None,
@@ -1394,6 +1428,7 @@ mod tests {
             align: SegmentAlign::Start,
             clip: None,
             origin: Point::new(0.0, 0.0),
+            round_clip: None,
             runs: Vec::new(),
             transform: None,
             wrap: None,
@@ -1461,6 +1496,7 @@ mod tests {
             align: SegmentAlign::Start,
             clip: None,
             origin: Point::new(0.0, 0.0),
+            round_clip: None,
             runs: vec![TextRun {
                 color: Rgb::new(1, 2, 3),
                 face: Face::default(),

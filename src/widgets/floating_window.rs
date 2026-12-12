@@ -4,8 +4,9 @@
 //! with a [`FocusTree`](crate::FocusTree) as an ordinary stop, not a trap.
 //!
 //! The panel draws its box, its header (a title and an optional close
-//! button), and returns the rect below the header for the app to draw the
-//! panel's content in. A left press on the header and a drag move it, kept
+//! button), and the panel's content the app draws in the rect below the
+//! header ([`FloatingWindow::draw_with`]), kept inside the box's border and
+//! corners. A left press on the header and a drag move it, kept
 //! inside the area it is drawn in. Keys, while the app says it is focused:
 //! Alt and an arrow move it a step that way. Made with
 //! [`FloatingWindow::with_snapping`], it rests only in the area's corners:
@@ -194,6 +195,55 @@ impl FloatingWindow {
     pub fn contains(&self, point: Point) -> bool {
         self.layout
             .is_some_and(|layout| layout.rect.contains(point))
+    }
+
+    /// Draws the panel inside `area` (the part of the window it floats
+    /// in): its floating box, its header with the title and close button,
+    /// and what `content` draws in the rect below the header, all kept
+    /// inside the box's border and corners, the border drawn over them.
+    /// Returns that rect.
+    pub fn draw_with(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        theme: &Theme,
+        content: impl FnOnce(&mut Frame, Rect),
+    ) -> Rect {
+        let scale_factor = frame.scale_factor();
+        let scale = scale_factor as f32;
+        let rect = self.place(area, scale);
+        // Every popup's header: its height, strip, title, line, and close
+        // button the frame's, as a picker's and a floating panel's are.
+        let title = frame_title(&self.title, theme);
+        let header_height = frame_header_height(&MeasureCx::new(frame, theme)).min(rect.height);
+        let parts = PopupFrame::default().parts(rect, &theme.shape, scale_factor, header_height);
+        let close = parts.close.filter(|_| self.closable);
+        let parts = FrameParts { close, ..parts };
+        let strip = parts.strip;
+        let header = Rect::new(rect.x, rect.y, rect.width, strip.y + strip.height - rect.y);
+        let body = Rect::new(
+            rect.x,
+            header.y + header.height,
+            rect.width,
+            (rect.height - header.height).max(0.0),
+        );
+        let open = frame.open_box(rect, &Popup::style(theme, scale_factor));
+        let mut frame_header = FrameHeader::new(frame, theme, &title);
+        frame_header.close_lit = self.hovered_close;
+        draw_frame_header(frame, theme, &parts, &frame_header);
+        content(frame, body);
+        frame.close_box(open);
+        if self.close_label != theme.strings.close {
+            self.close_label = theme.strings.close.to_string();
+        }
+        self.layout = Some(PanelLayout {
+            area,
+            close,
+            header,
+            rect,
+            scale_factor: scale,
+        });
+        body
     }
 
     /// Describes the panel to screen readers as `id`: a pane named by its
@@ -417,43 +467,11 @@ impl Widget for FloatingWindow {
     }
 
     /// Draws the panel inside `area` (the part of the window it floats
-    /// in): its floating box, its header with the title and close button
-    /// inside it, and returns the rect below the header for the content,
-    /// which the box does not clip: keep it clear of the bottom corners.
+    /// in), with nothing in it, and returns the rect below the header for
+    /// the content; draw that with [`FloatingWindow::draw_with`] instead, to
+    /// keep it inside the box's border and corners.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) -> Rect {
-        let scale_factor = frame.scale_factor();
-        let scale = scale_factor as f32;
-        let rect = self.place(area, scale);
-        // Every popup's header: its height, strip, title, line, and close
-        // button the frame's, as a picker's and a floating panel's are.
-        let title = frame_title(&self.title, theme);
-        let header_height = frame_header_height(&MeasureCx::new(frame, theme)).min(rect.height);
-        let parts = PopupFrame::default().parts(rect, &theme.shape, scale_factor, header_height);
-        let close = parts.close.filter(|_| self.closable);
-        let parts = FrameParts { close, ..parts };
-        let strip = parts.strip;
-        let header = Rect::new(rect.x, rect.y, rect.width, strip.y + strip.height - rect.y);
-        let open = frame.open_box(rect, &Popup::style(theme, scale_factor));
-        let mut frame_header = FrameHeader::new(frame, theme, &title);
-        frame_header.close_lit = self.hovered_close;
-        draw_frame_header(frame, theme, &parts, &frame_header);
-        frame.close_box(open);
-        if self.close_label != theme.strings.close {
-            self.close_label = theme.strings.close.to_string();
-        }
-        self.layout = Some(PanelLayout {
-            area,
-            close,
-            header,
-            rect,
-            scale_factor: scale,
-        });
-        Rect::new(
-            rect.x,
-            header.y + header.height,
-            rect.width,
-            (rect.height - header.height).max(0.0),
-        )
+        self.draw_with(frame, area, theme, |_, _| {})
     }
 
     /// Tells it whether it has the keyboard: it takes Alt and the arrows
@@ -573,6 +591,33 @@ mod tests {
         window.feed(panel, &Input::PointerMoved(to));
         draw(window, panel);
         window.feed(panel, &release(to))
+    }
+
+    #[test]
+    fn test_content_drawn_with_the_panel_stays_inside_its_border_and_corners() {
+        let theme = Theme {
+            shape: crate::base::theme::Shape::MODERN,
+            ..Theme::dark()
+        };
+        let mut panel = FloatingWindow::new("Panel", 200.0, 120.0);
+        let Some(snapshot) = crate::app::offscreen::render(400, 300, |frame| {
+            frame.clear(crate::base::color::Rgba::from(theme.background));
+            panel.draw_with(frame, AREA, &theme, |frame, body| {
+                frame.fill_rect(body, theme.accent);
+            });
+        }) else {
+            return;
+        };
+        let rect = drawn(&panel).rect;
+        let bottom = rect.y + rect.height - 1.0;
+        let middle = rect.x + rect.width / 2.0;
+        snapshot.assert_pixel(middle, bottom - 10.0, theme.accent, "the content");
+        snapshot.assert_pixel(middle, bottom, theme.border, "the border over it");
+        assert_ne!(
+            snapshot.pixel(rect.x, bottom),
+            theme.accent,
+            "the content rounded off at the corner"
+        );
     }
 
     #[test]

@@ -20,7 +20,9 @@ use wgpu::{MultisampleState, RenderPass, TextureFormat};
 use super::super::base::geometry::Rect;
 use super::super::base::styled::FontFamily;
 use super::app_fonts::{self, Synced};
-use super::draw::{Face, InlineMetrics, SegmentAlign, TextRun, TextSegment, WrapBits, Wrapping};
+use super::draw::{
+    Face, InlineMetrics, RoundClip, SegmentAlign, TextRun, TextSegment, WrapBits, Wrapping,
+};
 use super::font::{CellMetrics, FaceWeights, Font};
 use super::gpu::GpuContext;
 use super::inline_font;
@@ -435,18 +437,23 @@ impl TextLayer {
                     .iter()
                     .zip(&slots[start..end])
                     .filter_map(|(segment, slot)| Some((segment, cache.value(*slot)?)))
-                    .map(|(segment, shaped)| {
+                    .flat_map(|(segment, shaped)| {
                         let placed =
                             place_segment(segment, shaped.line_width, font.metrics.baseline);
-                        TextArea {
-                            bounds: segment.clip.map_or_else(TextBounds::default, bounds_of),
-                            buffer: &shaped.buffer,
-                            custom_glyphs: &[],
-                            default_color: Color::rgb(0, 0, 0),
-                            left: placed.x,
-                            scale: placed.scale,
-                            top: placed.y,
-                        }
+                        // One area for each band the segment is cut to, all
+                        // drawing its one shaped buffer.
+                        text_bounds(segment.clip, segment.round_clip)
+                            .into_iter()
+                            .flatten()
+                            .map(move |bounds| TextArea {
+                                bounds,
+                                buffer: &shaped.buffer,
+                                custom_glyphs: &[],
+                                default_color: Color::rgb(0, 0, 0),
+                                left: placed.x,
+                                scale: placed.scale,
+                                top: placed.y,
+                            })
                     });
                 renderer.prepare(
                     &gpu.device,
@@ -824,6 +831,56 @@ fn is_private_use(c: char) -> bool {
     matches!(u32::from(c), 0xE000..=0xF8FF | 0xF_0000..=0xF_FFFD | 0x10_0000..=0x10_FFFD)
 }
 
+/// The bounds glyphon cuts a segment's glyphs to: its `clip` (the whole
+/// window for none); or, where a rounded clip `round` reaches into it, that
+/// clip cut into up to three bands that leave out the rounded clip's corner
+/// squares, so no glyph shows past the curve. The bands do not overlap, so
+/// no glyph is drawn twice.
+fn text_bounds(clip: Option<Rect>, round: Option<RoundClip>) -> [Option<TextBounds>; 3] {
+    let whole = clip.map_or_else(TextBounds::default, bounds_of);
+    let Some(RoundClip { radius, rect }) = round.filter(|round| round.radius > 0.0) else {
+        return [Some(whole), None, None];
+    };
+    let outer = bounds_of(rect);
+    let r = radius.ceil() as i32;
+    let (left, right) = (outer.left + r, outer.right - r);
+    let (top, bottom) = (outer.top + r, outer.bottom - r);
+    let in_corner = whole.left < left || whole.right > right;
+    let in_band = whole.top < top || whole.bottom > bottom;
+    if !(in_corner && in_band) {
+        return [Some(whole), None, None];
+    }
+    let cut = |band: TextBounds| {
+        let bounds = TextBounds {
+            bottom: band.bottom.min(whole.bottom),
+            left: band.left.max(whole.left),
+            right: band.right.min(whole.right),
+            top: band.top.max(whole.top),
+        };
+        (bounds.left < bounds.right && bounds.top < bounds.bottom).then_some(bounds)
+    };
+    [
+        cut(TextBounds {
+            bottom: top,
+            left,
+            right,
+            top: outer.top,
+        }),
+        cut(TextBounds {
+            bottom,
+            left: outer.left,
+            right: outer.right,
+            top,
+        }),
+        cut(TextBounds {
+            bottom: outer.bottom,
+            left,
+            right,
+            top: bottom,
+        }),
+    ]
+}
+
 /// The text bounds of `clip`, widened to whole pixels so a glyph on the
 /// clip's edge is cut there and not a pixel early.
 fn bounds_of(clip: Rect) -> TextBounds {
@@ -924,6 +981,33 @@ mod tests {
             }
             Some(false) | None => true,
         }
+    }
+
+    #[test]
+    fn test_text_near_a_rounded_clip_s_corner_is_cut_into_bands_that_skip_its_squares() {
+        let round = RoundClip {
+            radius: 8.0,
+            rect: Rect::new(0.0, 0.0, 100.0, 50.0),
+        };
+        let bands = text_bounds(Some(Rect::new(0.0, 0.0, 100.0, 20.0)), Some(round));
+        let bands: Vec<(i32, i32, i32, i32)> = bands
+            .into_iter()
+            .flatten()
+            .map(|band| (band.left, band.top, band.right, band.bottom))
+            .collect();
+        assert_eq!(
+            bands,
+            [(8, 0, 92, 8), (0, 8, 100, 20)],
+            "the top corners' squares left out"
+        );
+        let middle = Rect::new(0.0, 20.0, 100.0, 10.0);
+        let [whole, rest @ ..] = text_bounds(Some(middle), Some(round));
+        assert_eq!(
+            whole.map(|band| (band.top, band.bottom)),
+            Some((20, 30)),
+            "clear of corners"
+        );
+        assert!(rest.iter().all(Option::is_none));
     }
 
     #[test]
@@ -1086,6 +1170,7 @@ mod tests {
         TextSegment {
             align,
             clip: None,
+            round_clip: None,
             origin: Point::new(10.0, 40.0),
             runs: Vec::new(),
             transform: None,
