@@ -1,6 +1,7 @@
 // Rectangles, one instance each, drawn as a four-vertex strip and shaded by
 // each pixel's distance to the edge: plain, or with rounded corners, a
-// border along the inside of the edge, or the edge faded over a blur.
+// border along the inside of the edge, or the edge faded over a blur. Put
+// after `shape.wgsl`, whose helpers it uses.
 
 struct Viewport {
     // The target's size in physical pixels.
@@ -65,34 +66,6 @@ fn vs_main(@builtin(vertex_index) vertex: u32, instance: Instance) -> VertexOutp
     out.clip = instance.clip;
     out.round_clip = instance.round_clip;
     return out;
-}
-
-// The signed distance from `p` to the edge of a box centered at the origin
-// with half size `half` and corners rounded by `radius`: negative inside.
-fn rounded_box_distance(p: vec2<f32>, half: vec2<f32>, radius: f32) -> f32 {
-    let q = abs(p) - (half - vec2<f32>(radius));
-    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - radius;
-}
-
-// How much of the pixel at `distance` from an edge is inside it: a pixel
-// wide ramp when `soft`, all or nothing at the pixel's center otherwise.
-fn coverage(distance: f32, soft: bool) -> f32 {
-    if soft {
-        return clamp(0.5 - distance, 0.0, 1.0);
-    }
-    return select(0.0, 1.0, distance <= 0.0);
-}
-
-// How much of the pixel at window position `p` lies inside the area `area`
-// with its corners rounded by `radius`, antialiased along the curve: all of
-// it when `radius` is 0, for a quad in no rounded clip.
-fn round_clip_coverage(p: vec2<f32>, area: vec4<f32>, radius: f32) -> f32 {
-    if radius <= 0.0 {
-        return 1.0;
-    }
-    let half = area.zw * 0.5;
-    let rounding = min(radius, min(half.x, half.y));
-    return coverage(rounded_box_distance(p - (area.xy + half), half, rounding), true);
 }
 
 fn premultiply(color: vec4<f32>) -> vec4<f32> {

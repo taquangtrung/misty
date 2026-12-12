@@ -191,9 +191,9 @@ pub(crate) struct Quad {
     pub(crate) transform: Option<Transformed>,
 }
 
-/// A rectangle with rounded corners in window pixels, outside which a quad
-/// is not drawn: cut along the curve, antialiased, so nothing square pokes
-/// out past a rounded box drawn around it.
+/// A rectangle with rounded corners in window pixels, outside which a quad,
+/// a path, or a picture is not drawn: cut along the curve, antialiased, so
+/// nothing square pokes out past a rounded box drawn around it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RoundClip {
     /// The radius of the corners' rounding, in pixels.
@@ -245,6 +245,8 @@ pub(crate) struct PathDraw {
     pub(crate) opacity: f32,
     /// The color or gradient.
     pub(crate) paint: Paint,
+    /// The rounded area outside which nothing is drawn; `None` for none.
+    pub(crate) round_clip: Option<RoundClip>,
     /// The triangles' corners.
     pub(crate) vertices: Vec<PathVertex>,
 }
@@ -272,6 +274,9 @@ pub(crate) struct PictureDraw {
     /// Where it is drawn: stretched over it for an image; for an SVG, the
     /// box it is rasterized into, keeping its shape.
     pub(crate) rect: Rect,
+    /// The rounded area in window pixels outside which nothing is drawn;
+    /// `None` for none.
+    pub(crate) round_clip: Option<RoundClip>,
     /// What is drawn.
     pub(crate) source: PictureSource,
     /// How an image is turned, mirrored, and sampled.
@@ -409,6 +414,20 @@ impl SolidFill {
 }
 
 // ========================================================================
+// RoundClip Implementations
+// ========================================================================
+
+impl RoundClip {
+    /// The clip moved right by `dx` and down by `dy` in the window.
+    fn translated(self, dx: f32, dy: f32) -> Self {
+        Self {
+            rect: offset(self.rect, dx, dy),
+            ..self
+        }
+    }
+}
+
+// ========================================================================
 // Quad Implementations
 // ========================================================================
 
@@ -448,10 +467,7 @@ impl Quad {
     /// The quad moved right by `dx` and down by `dy` in the window, its
     /// clips with it.
     fn translated(self, dx: f32, dy: f32) -> Self {
-        let round_clip = self.round_clip.map(|round| RoundClip {
-            rect: offset(round.rect, dx, dy),
-            ..round
-        });
+        let round_clip = self.round_clip.map(|round| round.translated(dx, dy));
         if let Some(transform) = self.transform {
             return Self {
                 round_clip,
@@ -757,10 +773,11 @@ impl DrawList {
 
     /// Keeps what was drawn since `marks` inside `clip` with its corners
     /// rounded by `radius` pixels: everything is clipped to `clip` as
-    /// [`DrawList::clip_since`] clips it, and fills and decorations are cut
-    /// along the corners' curve too. A quad already inside a rounded clip
-    /// keeps that inner one. Inside a transform that turns, only the
-    /// rectangle clips.
+    /// [`DrawList::clip_since`] clips it, and fills, decorations, paths,
+    /// and pictures are cut along the corners' curve too; text, which
+    /// glyphon draws, only to the rectangle. A draw already inside a
+    /// rounded clip keeps that inner one. Inside a transform that turns,
+    /// only the rectangle clips.
     pub(crate) fn round_clip_since(&mut self, marks: DrawMarks, clip: Rect, radius: f32) {
         self.clip_since(marks, clip);
         let round = match self.transform {
@@ -775,9 +792,21 @@ impl DrawList {
             return;
         }
         let start = marks.fills.min(self.fills.len());
-        round_quads(&mut self.fills[start..], round);
+        for quad in &mut self.fills[start..] {
+            quad.round_clip.get_or_insert(round);
+        }
         let start = marks.decorations.min(self.decorations.len());
-        round_quads(&mut self.decorations[start..], round);
+        for quad in &mut self.decorations[start..] {
+            quad.round_clip.get_or_insert(round);
+        }
+        let start = marks.paths.min(self.paths.len());
+        for path in &mut self.paths[start..] {
+            path.round_clip.get_or_insert(round);
+        }
+        let start = marks.pictures.min(self.pictures.len());
+        for picture in &mut self.pictures[start..] {
+            picture.round_clip.get_or_insert(round);
+        }
     }
 
     /// Multiplies the alpha of everything drawn since `marks` by
@@ -827,6 +856,7 @@ impl DrawList {
         for path in &mut self.paths[start..] {
             path.bounds = offset(path.bounds, dx, dy);
             path.clip = path.clip.map(|clip| offset(clip, dx, dy));
+            path.round_clip = path.round_clip.map(|round| round.translated(dx, dy));
             for vertex in &mut path.vertices {
                 vertex.position = Point::new(vertex.position.x + dx, vertex.position.y + dy);
             }
@@ -923,6 +953,7 @@ impl PictureDraw {
     /// Moves the picture right by `dx` and down by `dy` in the window, its
     /// crop or window clip with it.
     fn translate(&mut self, dx: f32, dy: f32) {
+        self.round_clip = self.round_clip.map(|round| round.translated(dx, dy));
         if let Some(transform) = self.transform {
             self.transform = Some(transform.translated(dx, dy));
             return;
@@ -1122,13 +1153,6 @@ fn cut_of(clip: Rect, space: Option<Transform>, matrix: Option<Transform>) -> Cu
     }
 }
 
-/// Puts each of `quads` not already inside a rounded clip inside `round`.
-fn round_quads(quads: &mut [Quad], round: RoundClip) {
-    for quad in quads {
-        quad.round_clip.get_or_insert(round);
-    }
-}
-
 /// `path` with its triangles cut to the convex quadrilateral `corners`,
 /// given in order around it either way: each triangle is cut along every
 /// edge, and what is left inside split back into triangles, their
@@ -1322,6 +1346,7 @@ mod tests {
             indices: Vec::new(),
             opacity: 1.0,
             paint: Paint::Solid(Rgba::BLACK),
+            round_clip: None,
             vertices: Vec::new(),
         }
     }

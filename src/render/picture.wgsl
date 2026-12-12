@@ -1,4 +1,5 @@
-// Pictures, one textured instance each, drawn as a four-vertex strip.
+// Pictures, one textured instance each, drawn as a four-vertex strip. Put
+// after `shape.wgsl`, whose helpers it uses.
 
 struct Viewport {
     // The target's size in physical pixels.
@@ -21,6 +22,11 @@ struct Instance {
     // The part of the texture shown in rect: left, top, width, height, as
     // fractions of the texture; all of it unless a clip cut the picture.
     @location(3) part: vec4<f32>,
+    // Left, top, width, height in window pixels of the rounded area outside
+    // which nothing is drawn, its corners rounded by `round_radius` (0 for
+    // none).
+    @location(4) round_clip: vec4<f32>,
+    @location(5) round_radius: f32,
 }
 
 struct VertexOutput {
@@ -30,6 +36,8 @@ struct VertexOutput {
     @location(2) tinted: f32,
     @location(3) opacity: f32,
     @location(4) orientation: vec2<f32>,
+    @location(5) @interpolate(flat) round_clip: vec4<f32>,
+    @location(6) @interpolate(flat) round_radius: f32,
 }
 
 @group(0) @binding(0)
@@ -57,6 +65,8 @@ fn vs_main(@builtin(vertex_index) vertex: u32, instance: Instance) -> VertexOutp
     out.tinted = instance.mode.x;
     out.opacity = instance.mode.y;
     out.orientation = instance.mode.zw;
+    out.round_clip = instance.round_clip;
+    out.round_radius = instance.round_radius;
     return out;
 }
 
@@ -109,7 +119,9 @@ fn picture_color(
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    return picture_color(in.uv, in.orientation, in.tint, in.tinted, in.opacity);
+    let color = picture_color(in.uv, in.orientation, in.tint, in.tinted, in.opacity);
+    let rounded = round_clip_coverage(in.position.xy, in.round_clip, in.round_radius);
+    return vec4<f32>(color.rgb, color.a * rounded);
 }
 
 // A picture drawn inside a transform: its rect and part are in coordinates
@@ -118,13 +130,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 struct Placement {
     // The matrix's a, b, c, d: how the picture's x and y add to the
     // window's.
-    @location(4) matrix: vec4<f32>,
+    @location(6) matrix: vec4<f32>,
     // The matrix's e and f, what is added; window pixels per unit of the
     // picture's own; and 1 when the matrix turns rectangles off the axes.
-    @location(5) shift: vec4<f32>,
+    @location(7) shift: vec4<f32>,
     // Left, top, width, height of the window area outside which nothing is
     // drawn.
-    @location(6) window_clip: vec4<f32>,
+    @location(8) window_clip: vec4<f32>,
 }
 
 struct PlacedOutput {
@@ -140,6 +152,8 @@ struct PlacedOutput {
     @location(7) @interpolate(flat) window_clip: vec4<f32>,
     // Window pixels per unit, and 1 when turned.
     @location(8) @interpolate(flat) scale_turned: vec2<f32>,
+    @location(9) @interpolate(flat) round_clip: vec4<f32>,
+    @location(10) @interpolate(flat) round_radius: f32,
 }
 
 @vertex
@@ -175,6 +189,8 @@ fn vs_placed(
     out.rect = instance.rect;
     out.window_clip = placement.window_clip;
     out.scale_turned = vec2<f32>(scale, placement.shift.w);
+    out.round_clip = instance.round_clip;
+    out.round_radius = instance.round_radius;
     return out;
 }
 
@@ -182,11 +198,13 @@ fn vs_placed(
 fn fs_placed(in: PlacedOutput) -> @location(0) vec4<f32> {
     // Sampled first, while every pixel of the strip still runs.
     let uv = clamp(in.uv, vec2<f32>(0.0), vec2<f32>(1.0));
-    let color = picture_color(uv, in.orientation, in.tint, in.tinted, in.opacity);
+    let sampled = picture_color(uv, in.orientation, in.tint, in.tinted, in.opacity);
     let window = in.position.xy;
     if any(window < in.window_clip.xy) || any(window >= in.window_clip.xy + in.window_clip.zw) {
         discard;
     }
+    let rounded = round_clip_coverage(window, in.round_clip, in.round_radius);
+    let color = vec4<f32>(sampled.rgb, sampled.a * rounded);
     if in.scale_turned.y < 0.5 {
         return color;
     }

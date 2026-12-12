@@ -15,14 +15,14 @@ use wgpu::{
     BufferDescriptor, BufferUsages, ColorTargetState, ColorWrites, FragmentState, MultisampleState,
     PipelineCompilationOptions, PipelineLayoutDescriptor, PrimitiveState, PrimitiveTopology,
     RenderPass, RenderPipeline, RenderPipelineDescriptor, ShaderStages, TextureFormat,
-    VertexAttribute, VertexBufferLayout, VertexFormat, VertexState, VertexStepMode, include_wgsl,
+    VertexAttribute, VertexBufferLayout, VertexFormat, VertexState, VertexStepMode,
 };
 
 use super::super::base::geometry::Rect;
 use super::super::base::transform::Transform;
-use super::color_for_target;
 use super::draw::{Quad, Transformed};
 use super::gpu::GpuContext;
+use super::{color_for_target, round_clip_floats, shader_with_shapes};
 
 // ========================================================================
 // Constants
@@ -193,17 +193,15 @@ impl QuadPipeline {
                 None => (NO_BORDER, 0.0),
             };
             floats.extend(border_color);
-            let (round_rect, round_radius) = match quad.round_clip {
-                Some(round) => (round.rect, round.radius),
-                None => (whole, 0.0),
-            };
+            let [round_x, round_y, round_width, round_height, round_radius] =
+                round_clip_floats(quad.round_clip);
             floats.extend([quad.radius, border_width, quad.blur, round_radius]);
             let unclipped = match quad.transform {
                 Some(_) => UNCLIPPED,
                 None => whole,
             };
             floats.extend(rect_floats(quad.clip.unwrap_or(unclipped)));
-            floats.extend(rect_floats(round_rect));
+            floats.extend([round_x, round_y, round_width, round_height]);
         }
         if !floats.is_empty() {
             gpu.queue
@@ -307,7 +305,7 @@ fn create_pipeline(
     placed: bool,
 ) -> RenderPipeline {
     let device = &gpu.device;
-    let shader = device.create_shader_module(include_wgsl!("quad.wgsl"));
+    let shader = shader_with_shapes(device, LABEL, include_str!("quad.wgsl"));
     let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
         bind_group_layouts: &[Some(layout)],
         label: Some(LABEL),

@@ -247,6 +247,7 @@ impl Mesh {
             indices: self.indices,
             opacity,
             paint,
+            round_clip: None,
             vertices,
         })
     }

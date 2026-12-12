@@ -1,7 +1,8 @@
 // Vector paths, tessellated on the CPU into triangles whose corners carry
 // how much of a pixel the path covers there (1 inside, fading to 0 across
 // a pixel wide fringe at the edge), drawn in one color or a gradient read
-// from a ramp texture, one row per gradient.
+// from a ramp texture, one row per gradient. Put after `shape.wgsl`, whose
+// helpers it uses.
 
 struct Viewport {
     // The target's size in physical pixels.
@@ -20,6 +21,10 @@ struct Vertex {
     @location(2) clip: vec4<f32>,
     // The gradient's row in the ramp texture, or below 0 for one color.
     @location(3) ramp: f32,
+    // Left, top, width, height of the rounded area outside which nothing is
+    // drawn, its corners rounded by `round_radius` (0 for none).
+    @location(4) round_clip: vec4<f32>,
+    @location(5) round_radius: f32,
 }
 
 struct VertexOutput {
@@ -29,6 +34,8 @@ struct VertexOutput {
     @location(2) @interpolate(flat) color: vec4<f32>,
     @location(3) @interpolate(flat) clip: vec4<f32>,
     @location(4) @interpolate(flat) ramp: f32,
+    @location(5) @interpolate(flat) round_clip: vec4<f32>,
+    @location(6) @interpolate(flat) round_radius: f32,
 }
 
 @group(0) @binding(0)
@@ -52,6 +59,8 @@ fn vs_main(vertex: Vertex) -> VertexOutput {
     out.color = vertex.color;
     out.clip = vertex.clip;
     out.ramp = vertex.ramp;
+    out.round_clip = vertex.round_clip;
+    out.round_radius = vertex.round_radius;
     return out;
 }
 
@@ -77,7 +86,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if in.ramp >= 0.0 {
         color = color * ramp_color(i32(in.ramp + 0.5), in.gradient);
     }
-    let alpha = color.a * clamp(in.coverage, 0.0, 1.0);
+    let alpha = color.a * clamp(in.coverage, 0.0, 1.0)
+        * round_clip_coverage(p, in.round_clip, in.round_radius);
     if alpha <= 0.0 {
         discard;
     }

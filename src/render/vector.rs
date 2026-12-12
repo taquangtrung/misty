@@ -18,7 +18,7 @@ use wgpu::{
     RenderPipelineDescriptor, ShaderStages, TexelCopyBufferLayout, Texture, TextureDescriptor,
     TextureDimension, TextureFormat, TextureSampleType, TextureUsages, TextureViewDescriptor,
     TextureViewDimension, VertexAttribute, VertexBufferLayout, VertexFormat, VertexState,
-    VertexStepMode, include_wgsl,
+    VertexStepMode,
 };
 
 use super::super::base::color::Rgba;
@@ -27,7 +27,9 @@ use super::super::base::paint::Paint;
 use super::draw::PathDraw;
 use super::gpu::GpuContext;
 use super::quad::float_bytes;
-use super::{LAYERS, color_for_target};
+use super::{
+    FLOATS_PER_ROUND_CLIP, LAYERS, color_for_target, round_clip_floats, shader_with_shapes,
+};
 
 // ========================================================================
 // Constants
@@ -37,8 +39,8 @@ use super::{LAYERS, color_for_target};
 const LABEL: &str = "misty vectors";
 
 /// The floats each vertex holds: position, coverage, and gradient offset;
-/// color; clip; and ramp row.
-const FLOATS_PER_VERTEX: usize = 13;
+/// color; clip; ramp row; and rounded clip.
+const FLOATS_PER_VERTEX: usize = 13 + FLOATS_PER_ROUND_CLIP;
 
 /// The bytes of one vertex.
 const VERTEX_SIZE: BufferAddress = (FLOATS_PER_VERTEX * mem::size_of::<f32>()) as BufferAddress;
@@ -290,6 +292,7 @@ impl Upload {
             Paint::Solid(color) => (with_opacity(*color, path.opacity, srgb), NO_RAMP),
         };
         let clip = path.clip.unwrap_or(whole);
+        let round = round_clip_floats(path.round_clip);
         let base = index_count(self.vertices.len() / FLOATS_PER_VERTEX);
         for vertex in &path.vertices {
             self.vertices.extend([
@@ -302,6 +305,7 @@ impl Upload {
             self.vertices
                 .extend([clip.x, clip.y, clip.width, clip.height]);
             self.vertices.push(ramp);
+            self.vertices.extend(round);
         }
         self.indices
             .extend(path.indices.iter().map(|index| base + index));
@@ -400,12 +404,13 @@ fn create_pipeline(
     layout: &BindGroupLayout,
 ) -> RenderPipeline {
     let device = &gpu.device;
-    let shader = device.create_shader_module(include_wgsl!("vector.wgsl"));
+    let shader = shader_with_shapes(device, LABEL, include_str!("vector.wgsl"));
     let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
         bind_group_layouts: &[Some(layout)],
         label: Some(LABEL),
         ..PipelineLayoutDescriptor::default()
     });
+    let float = mem::size_of::<f32>() as BufferAddress;
     let float4 = mem::size_of::<[f32; 4]>() as BufferAddress;
     let attributes = [
         VertexAttribute {
@@ -427,6 +432,16 @@ fn create_pipeline(
             format: VertexFormat::Float32,
             offset: 3 * float4,
             shader_location: 3,
+        },
+        VertexAttribute {
+            format: VertexFormat::Float32x4,
+            offset: 3 * float4 + float,
+            shader_location: 4,
+        },
+        VertexAttribute {
+            format: VertexFormat::Float32,
+            offset: 4 * float4 + float,
+            shader_location: 5,
         },
     ];
     device.create_render_pipeline(&RenderPipelineDescriptor {

@@ -21,17 +21,17 @@ use wgpu::{
     RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages,
     TexelCopyBufferLayout, Texture, TextureDescriptor, TextureDimension, TextureFormat,
     TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor, TextureViewDimension,
-    VertexAttribute, VertexBufferLayout, VertexFormat, VertexState, VertexStepMode, include_wgsl,
+    VertexAttribute, VertexBufferLayout, VertexFormat, VertexState, VertexStepMode,
 };
 
 use super::super::base::color::Rgba;
 use super::super::base::geometry::Rect;
-use super::color_for_target;
 use super::draw::{PictureDraw, PictureSource};
 use super::gpu::GpuContext;
 use super::image::{BYTES_PER_PIXEL, PictureId, raster_box};
 use super::quad::{FLOATS_PER_PLACEMENT, PLACEMENT_SIZE, float_bytes, placement_floats};
 use super::texture::GpuTexture;
+use super::{FLOATS_PER_ROUND_CLIP, color_for_target, round_clip_floats, shader_with_shapes};
 
 // ========================================================================
 // Constants
@@ -41,8 +41,8 @@ use super::texture::GpuTexture;
 const LABEL: &str = "misty pictures";
 
 /// The floats each picture instance holds: a rect, a tint, a mode and an
-/// opacity, and the part of the texture shown.
-const FLOATS_PER_PICTURE: usize = 16;
+/// opacity, the part of the texture shown, and its rounded clip.
+const FLOATS_PER_PICTURE: usize = 16 + FLOATS_PER_ROUND_CLIP;
 
 /// The bytes of one picture instance.
 const PICTURE_SIZE: BufferAddress = (FLOATS_PER_PICTURE * mem::size_of::<f32>()) as BufferAddress;
@@ -344,6 +344,7 @@ impl PicturePipeline {
                 let flipped = f32::from(u8::from(draw.style.flipped));
                 floats.extend([mode, draw.opacity, turns, flipped]);
                 floats.extend(texture_part(rect, shown));
+                floats.extend(round_clip_floats(draw.round_clip));
             }
         }
         if self.draws.len() > self.capacity {
@@ -701,18 +702,28 @@ fn create_pipeline(
     placed: bool,
 ) -> RenderPipeline {
     let device = &gpu.device;
-    let shader = device.create_shader_module(include_wgsl!("picture.wgsl"));
+    let shader = shader_with_shapes(device, LABEL, include_str!("picture.wgsl"));
     let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
         bind_group_layouts: &[Some(viewport_layout), Some(texture_layout)],
         label: Some(LABEL),
         ..PipelineLayoutDescriptor::default()
     });
     let float4 = mem::size_of::<[f32; 4]>() as BufferAddress;
-    let attributes = [0, 1, 2, 3].map(|location| VertexAttribute {
-        format: VertexFormat::Float32x4,
-        offset: float4 * BufferAddress::from(location),
-        shader_location: location,
-    });
+    let attribute = |format, offset, shader_location| VertexAttribute {
+        format,
+        offset,
+        shader_location,
+    };
+    // The rect, tint, mode, and part, then the rounded clip's rect and
+    // radius.
+    let attributes = [
+        attribute(VertexFormat::Float32x4, 0, 0),
+        attribute(VertexFormat::Float32x4, float4, 1),
+        attribute(VertexFormat::Float32x4, 2 * float4, 2),
+        attribute(VertexFormat::Float32x4, 3 * float4, 3),
+        attribute(VertexFormat::Float32x4, 4 * float4, 4),
+        attribute(VertexFormat::Float32, 5 * float4, 5),
+    ];
     let placement_attributes = [0, 1, 2].map(|index| VertexAttribute {
         format: VertexFormat::Float32x4,
         offset: float4 * BufferAddress::from(index),

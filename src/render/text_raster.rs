@@ -190,6 +190,7 @@ impl TextRasters {
             crop,
             opacity: 1.0,
             rect,
+            round_clip: None,
             source: PictureSource::Image(raster.image.clone()),
             style: ImageDraw::default(),
             tint: None,

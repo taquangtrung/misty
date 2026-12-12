@@ -822,10 +822,10 @@ impl Frame {
     }
 
     /// Runs `draw` as [`Frame::clipped`] does, with the clip's corners
-    /// rounded by `radius` pixels: fills and boxes are cut along the curve,
-    /// antialiased, so nothing square shows past a rounded box drawn around
-    /// them. Text, paths, and pictures are kept inside the clip's
-    /// rectangle only. A clip inside a turned transform is not rounded.
+    /// rounded by `radius` pixels: fills, boxes, paths, and pictures are cut
+    /// along the curve, antialiased, so nothing square shows past a rounded
+    /// box drawn around them. Text is kept inside the clip's rectangle
+    /// only. A clip inside a turned transform is not rounded.
     pub fn clipped_rounded(&mut self, clip: Rect, radius: f32, draw: impl FnOnce(&mut Frame)) {
         self.then_since(draw, |layer, marks| {
             layer.round_clip_since(marks, clip, radius);
@@ -1120,6 +1120,7 @@ fn picture_of(source: PictureSource, rect: Rect, tint: Option<Rgb>) -> PictureDr
         crop: None,
         opacity: 1.0,
         rect,
+        round_clip: None,
         source,
         style: ImageDraw::default(),
         tint,
@@ -1382,6 +1383,33 @@ mod tests {
         snapshot.assert_pixel(10.5, 60.0, BORDER, "the border over the contents");
         snapshot.assert_pixel(13.0, 13.0, BACKGROUND, "nothing past the rounded corner");
         snapshot.assert_pixel(16.0, 16.0, BORDER, "the border along the curve");
+    }
+
+    #[test]
+    fn test_a_rounded_clip_cuts_fills_paths_and_pictures_along_its_corners() {
+        let white = Image::from_rgba(1, 1, vec![250, 250, 250, 255]).expect("1x1");
+        let clip = Rect::new(10.0, 10.0, 100.0, 100.0);
+        type Draw = fn(&mut Frame, Rect, &Image);
+        let kinds: [(&str, Draw); 3] = [
+            ("a fill", |frame, rect, _| frame.fill_rect(rect, INK)),
+            ("a path", |frame, rect, _| {
+                frame.fill_path(&VectorPath::rect(rect), INK);
+            }),
+            ("a picture", |frame, rect, image| {
+                frame.draw_image(image, rect)
+            }),
+        ];
+        for (what, draw) in kinds {
+            let Some(snapshot) = offscreen::render(SIDE, SIDE, |frame| {
+                frame.clipped_rounded(clip, 20.0, |frame| draw(frame, clip, &white));
+            }) else {
+                return;
+            };
+            snapshot.assert_pixel(60.0, 60.0, INK, what);
+            snapshot.assert_pixel(60.0, 10.0, INK, what);
+            snapshot.assert_pixel(12.0, 12.0, BACKGROUND, what);
+            snapshot.assert_pixel(107.0, 107.0, BACKGROUND, what);
+        }
     }
 
     #[test]

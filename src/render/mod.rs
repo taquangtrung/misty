@@ -41,12 +41,15 @@ mod vector;
 
 use std::array;
 
+use std::borrow::Cow;
+
 use wgpu::{
-    Color, CommandEncoderDescriptor, LoadOp, Operations, RenderPassColorAttachment,
-    RenderPassDescriptor, StoreOp, TextureFormat, TextureView,
+    Color, CommandEncoderDescriptor, Device, LoadOp, Operations, RenderPassColorAttachment,
+    RenderPassDescriptor, ShaderModule, ShaderModuleDescriptor, ShaderSource, StoreOp,
+    TextureFormat, TextureView,
 };
 
-use self::draw::{BatchKind, DrawBatch, DrawList};
+use self::draw::{BatchKind, DrawBatch, DrawList, RoundClip};
 use self::gpu::GpuContext;
 use super::base::color::Rgba;
 
@@ -74,6 +77,13 @@ const FRAME_PASS_LABEL: &str = "misty frame";
 
 /// How many layers a frame draws: the base and the overlay.
 pub(crate) const LAYERS: usize = 2;
+
+/// The shape helpers every pipeline's shader is put after.
+const SHAPE_WGSL: &str = include_str!("shape.wgsl");
+
+/// The floats a draw's rounded clip takes in a vertex or an instance: its
+/// rect's left, top, width, and height, then its radius.
+pub(crate) const FLOATS_PER_ROUND_CLIP: usize = 5;
 
 // ========================================================================
 // Data Structures
@@ -259,6 +269,24 @@ fn color_for_target(color: Rgba, srgb: bool) -> [f32; 4] {
     match srgb {
         true => color.to_linear(),
         false => color.to_normalized(),
+    }
+}
+
+/// The shader module `label` compiled from `source` with `shape.wgsl`'s
+/// helpers before it.
+fn shader_with_shapes(device: &Device, label: &str, source: &str) -> ShaderModule {
+    device.create_shader_module(ShaderModuleDescriptor {
+        label: Some(label),
+        source: ShaderSource::Wgsl(Cow::Owned(format!("{SHAPE_WGSL}\n{source}"))),
+    })
+}
+
+/// The floats of `round`, a draw's rounded clip, for a shader: its rect
+/// and radius, or a radius of 0, which clips nothing, for none.
+fn round_clip_floats(round: Option<RoundClip>) -> [f32; FLOATS_PER_ROUND_CLIP] {
+    match round {
+        Some(RoundClip { radius, rect }) => [rect.x, rect.y, rect.width, rect.height, radius],
+        None => [0.0; FLOATS_PER_ROUND_CLIP],
     }
 }
 
