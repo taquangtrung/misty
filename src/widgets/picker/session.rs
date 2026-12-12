@@ -1018,16 +1018,25 @@ impl<O, P> PickerSession<O, P> {
     /// waiting up to [`ACCEPT_PATIENCE`] for the answer to a query typed
     /// since, so the selection is on the rows the query shows: a query a
     /// source matching by itself has not been fed yet, its typing pause not
-    /// over, is fed now.
+    /// over, is fed now, and its rows waited for as well, until they are
+    /// matched or the source ends with none.
     fn catch_up(&mut self) {
-        if self.due.take().is_some() {
+        let refed = self.due.take().is_some();
+        if refed {
             self.refeed(true);
         }
-        self.take_batches();
         let deadline = Instant::now() + ACCEPT_PATIENCE;
+        // Whether the rows shown are the refed source's, matched.
+        let mut fresh = !refed;
         loop {
-            self.take_matches();
-            if self.awaited.is_none() || self.matcher.is_none() || Instant::now() >= deadline {
+            self.take_batches();
+            if let Some(reply) = self.matcher.as_mut().and_then(Matcher::poll) {
+                let current = reply.current;
+                self.apply(reply);
+                fresh |= current && (!self.shown.is_empty() || self.feed.is_none());
+            }
+            let answered = self.awaited.is_none() && fresh;
+            if answered || self.matcher.is_none() || Instant::now() >= deadline {
                 return;
             }
             std::thread::sleep(SETTLE_POLL);
@@ -1662,6 +1671,30 @@ mod tests {
                 "{then} before the pause"
             );
         }
+    }
+
+    #[test]
+    fn test_enter_right_after_typing_waits_for_a_slow_source_s_rows_for_the_query() {
+        const ANSWER_DELAY: Duration = Duration::from_millis(40);
+        let source = FakeSource::rows(&["apple", "banana"]).answering_late(ANSWER_DELAY);
+        let mut picker = open_threaded(source);
+        picker.settle(Duration::from_secs(5));
+        picker.tick(Instant::now());
+        assert_eq!(selected(&picker).as_deref(), Some("apple"));
+        let mut window = TestWindow::new(400, 300);
+        let now = Instant::now();
+        for c in "ban".chars() {
+            picker.key(plain(KeyCode::Char(c)), &mut window.cx(), now);
+        }
+        let picked = Picked {
+            action: PICK,
+            row: RowKey(1),
+        };
+        assert_eq!(
+            picker.act(PickerAct::Accept, 10, now),
+            Reply::Run(FakeOutcome::Picked(picked)),
+            "the row the query matches, not the one shown before it"
+        );
     }
 
     #[test]

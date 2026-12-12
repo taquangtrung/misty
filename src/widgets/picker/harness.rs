@@ -42,6 +42,9 @@ pub struct FakeSource {
     /// The rows of a fixed list, or the batches of a stream sent through
     /// the feed handed back by `stream`.
     fixed: Option<Vec<Row>>,
+    /// How long a feed takes to answer, on a thread of its own, with the
+    /// fixed rows whose labels hold the query; `None` for at once, with all.
+    late: Option<Duration>,
     /// What it was asked.
     log: Arc<Mutex<FakeLog>>,
     /// How its rows meet the query.
@@ -121,6 +124,17 @@ impl FakeSource {
         Self { matching, ..self }
     }
 
+    /// The same source matching by itself, as a search does: each feed
+    /// answers after `delay`, from a thread, with the rows whose labels
+    /// hold the query.
+    pub fn answering_late(self, delay: Duration) -> Self {
+        Self {
+            late: Some(delay),
+            matching: Matching::BySource(MatchOn::LABEL),
+            ..self
+        }
+    }
+
     /// The same source, resumed as `resume` says.
     pub fn resume(self, resume: Resume) -> Self {
         Self { resume, ..self }
@@ -169,6 +183,7 @@ impl FakeSource {
             }],
             exports: false,
             fixed,
+            late: None,
             log: Arc::default(),
             matching: Matching::Words(MatchOn::LABEL),
             preview: PreviewKind::None,
@@ -209,6 +224,24 @@ impl Source<FakeOutcome, String> for FakeSource {
 
     fn feed(&mut self, query: &str) -> Feed {
         self.lock().fed.push(query.to_string());
+        if let (Some(delay), Some(rows)) = (self.late, &self.fixed) {
+            let matched: Vec<Row> = rows
+                .iter()
+                .filter(|row| row.label.contains(query))
+                .cloned()
+                .collect();
+            let (send, receive) = mpsc::channel();
+            std::thread::spawn(move || {
+                std::thread::sleep(delay);
+                // A picker gone has nothing to take the rows.
+                let _ = send.send(Batch {
+                    done: true,
+                    rows: matched,
+                    ..Batch::default()
+                });
+            });
+            return Feed::Stream(receive);
+        }
         match (&self.fixed, self.stream.take()) {
             (_, Some(stream)) => Feed::Stream(stream),
             (Some(rows), None) => Feed::Fixed(rows.clone()),
