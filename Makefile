@@ -1,5 +1,8 @@
 # Day-to-day targets. CI runs `make check` and `make test-render` on Linux.
-.PHONY: build test test-render bench lint fmt check layers check-cross doc release-checks pre-publish publish clean
+.PHONY: build test test-render bench lint fmt check layers check-cross downstream doc release-checks pre-publish publish clean
+
+# Machine-local settings, kept out of git: DOWNSTREAM below.
+-include local.mk
 
 build:
 	cargo build
@@ -36,6 +39,21 @@ check:
 	cargo fmt --all --check
 	$(MAKE) lint
 	$(MAKE) layers
+
+# Checks every app built on this checkout, so an API change that breaks
+# one shows the day it is made. DOWNSTREAM lists their folders, set in
+# local.mk; an app with a `.cargo/local.toml` is checked with it, as such
+# apps need it to build against the sibling checkout.
+DOWNSTREAM ?=
+
+downstream:
+	@test -n "$(DOWNSTREAM)" || { echo "set DOWNSTREAM in local.mk to the apps' folders"; exit 2; }
+	@failed=; for app in $(DOWNSTREAM); do \
+		echo "== $$app"; \
+		config=; test -f "$$app/.cargo/local.toml" && config="--config .cargo/local.toml"; \
+		(cd "$$app" && cargo check --workspace --all-targets $$config) || failed="$$failed $$app"; \
+	done; \
+	test -z "$$failed" || { echo "broken:$$failed"; exit 1; }
 
 # The module layering rules of tests/layers.rs: no module
 # imports from a layer above its own, winit stays in the lower layers and
