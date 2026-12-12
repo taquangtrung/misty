@@ -426,9 +426,11 @@ impl TabSizes {
                 trail: false,
                 extra_cells: 0.0,
             },
+            // Without a close button to share its square with, a busy,
+            // waiting, or badged tab makes a square of its own.
             false => Marks {
                 lead: tab.icon.is_some(),
-                trail: tab.busy && self.close == 0.0,
+                trail: self.close == 0.0 && (tab.busy || tab.attention || tab.badge.is_some()),
                 extra_cells: tab.badge.as_ref().map_or(0.0, TabBadge::extra_cells),
             },
         }

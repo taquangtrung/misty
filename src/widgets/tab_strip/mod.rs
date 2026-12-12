@@ -43,7 +43,12 @@
 //! window's title bar does. An app drawing a border along the strip's top
 //! can have the accent line take it over across the active tab, with
 //! [`TabStrip::set_accent_overhang`], and leave out of the border the
-//! stretch [`TabStrip::accent_rect`] reports.
+//! stretch [`TabStrip::accent_rect`] reports. A strip of
+//! [`TabStyle::Underlined`] tabs marks the active one along its bottom
+//! instead, for a switcher over content it does not join.
+//!
+//! A strip without close buttons ([`TabClose::Never`]) still makes room
+//! after a tab's title for its spinner, its badge, or its accent dot.
 //!
 //! Tabs never shrink below a legible width. When they do not all fit, the
 //! strip scrolls by whole tabs (the wheel scrolls it, and activating a tab
@@ -265,6 +270,12 @@ pub enum TabStyle {
     /// under the pointer, with a faint line between two of them side by
     /// side, so each tab reads as a tab.
     Filled,
+    /// On the strip itself as [`TabStyle::Flat`] draws them, the active tab
+    /// too: it is marked by its accent line along its bottom, over the
+    /// strip's border, which runs on under it. A short line follows every
+    /// tab. For a switcher whose tabs do not join what is under them, such
+    /// as a popup's header.
+    Underlined,
 }
 
 /// How wide the tabs of a [`TabStrip`] are.
@@ -867,9 +878,16 @@ impl TabStrip {
     // Drawing
     // --------------------------------------------------------------------
 
-    /// Draws a faint line between each two quiet tabs side by side (neither
-    /// active nor under the pointer), so filled tabs part from each other.
-    fn draw_separators(&self, frame: &mut Frame, theme: &Theme, layout: &TabStripLayout) {
+    /// Draws a short faint line between each two quiet tabs side by side
+    /// (neither active nor under the pointer), so filled tabs part from each
+    /// other; or after every tab, `every`, for underlined ones.
+    fn draw_separators(
+        &self,
+        frame: &mut Frame,
+        theme: &Theme,
+        layout: &TabStripLayout,
+        every: bool,
+    ) {
         let quiet = |slot: &TabSlot| {
             let id = self.tabs[slot.index].id;
             self.active != Some(slot.index)
@@ -880,19 +898,22 @@ impl TabStrip {
         };
         let stroke = logical(STROKE, layout.scale_factor);
         let color = theme.surface.mix(theme.foreground, SEPARATOR_SHARE);
+        let right_end = layout.bar.x + layout.bar.width;
+        let short = |body: Rect, x: f32| {
+            let inset = (body.height / 4.0).round();
+            Rect::new(x.round(), body.y + inset, stroke, body.height - 2.0 * inset)
+        };
         for pair in layout.slots.windows(2) {
             if let [left, right] = pair
-                && quiet(left)
-                && quiet(right)
+                && (every || (quiet(left) && quiet(right)))
             {
-                let inset = (right.body.height / 4.0).round();
-                let line = Rect::new(
-                    right.body.x,
-                    right.body.y + inset,
-                    stroke,
-                    right.body.height - 2.0 * inset,
-                );
-                frame.fill_rect(line, color);
+                frame.fill_rect(short(right.body, right.body.x), color);
+            }
+        }
+        if let Some(last) = layout.slots.last().filter(|_| every) {
+            let x = last.body.x + last.body.width;
+            if x + stroke <= right_end {
+                frame.fill_rect(short(last.body, x), color);
             }
         }
     }
@@ -948,12 +969,10 @@ impl TabStrip {
             self.hovered,
             Some(TabStripHit::Tab(id) | TabStripHit::Close(id)) if id == tab.id
         );
-        if is_active {
+        let underlined = self.options.style == TabStyle::Underlined;
+        if is_active && !underlined {
             let accent = self.accent_line(slot, scale_factor);
-            let accent_color = match self.unfocused || self.window_inactive {
-                true => theme.accent.mix(theme.background, INACTIVE_ACCENT_SHARE),
-                false => theme.accent,
-            };
+            let accent_color = self.accent_color(theme);
             match self.active_radius > 0.0 {
                 true => self.draw_rounded_active(frame, theme, slot, layout, accent, accent_color),
                 false => {
@@ -964,8 +983,8 @@ impl TabStrip {
                 }
             }
         } else {
-            // An inactive tab is an item: lit under the pointer, and while
-            // its close button is.
+            // An inactive tab is an item, as an underlined active one is: lit
+            // under the pointer, and while its close button is.
             let state = Interaction {
                 holds_hover: self.hovered == Some(TabStripHit::Close(tab.id)),
                 hover: f32::from(u8::from(self.hovered == Some(TabStripHit::Tab(tab.id)))),
@@ -973,7 +992,7 @@ impl TabStrip {
             };
             let mut look = theme.look(Role::Item, state, scale_factor);
             match self.options.style {
-                TabStyle::Flat => {
+                TabStyle::Flat | TabStyle::Underlined => {
                     look.corner_radius = 0.0;
                     frame.draw_look(slot.body, &look);
                 }
@@ -1047,9 +1066,13 @@ impl TabStrip {
                 self.spinner_epoch.map(|epoch| (epoch, slot.title_origin.y)),
             );
         }
-        // A strip that shows no close buttons made no room for one, nor
-        // for the dot that stands in for it.
+        // A strip that shows no close buttons made room after the title
+        // for a waiting tab's dot, which shows there; a modified one has no
+        // dot without a close button to stand in for.
         if !can_close {
+            if tab.attention && !icon_only {
+                draw_dot(frame, slot.mark, theme.accent);
+            }
             return;
         }
         let dot_color = match (tab.attention, tab.modified && tab.badge.is_none()) {
@@ -1058,20 +1081,7 @@ impl TabStrip {
             (false, false) => None,
         };
         if let (Some(color), false) = (dot_color, is_hovered) {
-            let side = (slot.close.width * MODIFIED_DOT_SHARE).round().max(1.0);
-            let dot = Rect::new(
-                (slot.close.x + (slot.close.width - side) / 2.0).round(),
-                (slot.close.y + (slot.close.height - side) / 2.0).round(),
-                side,
-                side,
-            );
-            let style = BoxStyle {
-                border: None,
-                corner_radius: side / 2.0,
-                fill: Rgba::from(color),
-                shadow: None,
-            };
-            frame.draw_box(dot, &style);
+            draw_dot(frame, slot.close, color);
             return;
         }
         if !show_close {
@@ -1265,11 +1275,24 @@ impl TabStrip {
     }
 
     /// Draws the line along the strip's bottom, open under the active tab
-    /// so it joins the content below.
+    /// so it joins the content below; or whole under underlined tabs, the
+    /// active one's accent line over it.
     fn draw_border(&self, frame: &mut Frame, theme: &Theme, layout: &TabStripLayout) {
         let bar = layout.bar;
         let stroke = logical(STROKE, layout.scale_factor);
         let y = bar.y + bar.height - stroke;
+        if self.options.style == TabStyle::Underlined {
+            frame.fill_rect_over_text(Rect::new(bar.x, y, bar.width, stroke), theme.border);
+            let active = layout
+                .slots
+                .iter()
+                .find(|slot| self.active == Some(slot.index));
+            if let Some(line) = active.and_then(|slot| self.accent_line(slot, layout.scale_factor))
+            {
+                frame.fill_rect_over_text(line, self.accent_color(theme));
+            }
+            return;
+        }
         let gap = layout
             .slots
             .iter()
@@ -1323,12 +1346,25 @@ impl TabStrip {
     }
 
     /// The accent line along the top of the active tab in `slot`, reaching
-    /// [`Self::accent_overhang`] above it.
+    /// [`Self::accent_overhang`] above it; along its bottom, over the
+    /// strip's border, for underlined tabs.
     fn accent_line(&self, slot: &TabSlot, scale_factor: f64) -> Option<Rect> {
         let accent = logical(ACCENT_THICKNESS, scale_factor);
-        let top = slot.body.y - self.accent_overhang;
+        let top = match self.options.style {
+            TabStyle::Underlined => slot.body.y + slot.body.height - accent,
+            TabStyle::Flat | TabStyle::Filled => slot.body.y - self.accent_overhang,
+        };
         let line = Rect::new(slot.body.x, top, slot.body.width, accent);
         Some(line)
+    }
+
+    /// The accent line's color: dimmed while the strip's pane or the window
+    /// has lost the focus.
+    fn accent_color(&self, theme: &Theme) -> Rgb {
+        match self.unfocused || self.window_inactive {
+            true => theme.accent.mix(theme.background, INACTIVE_ACCENT_SHARE),
+            false => theme.accent,
+        }
     }
 
     // --------------------------------------------------------------------
@@ -1763,12 +1799,11 @@ impl Widget for TabStrip {
                 false => self.draw_tab(frame, theme, slot, &layout),
             }
         }
-        match self.borderless {
-            false => self.draw_tab_borders(frame, theme, &layout),
-            true if self.options.style == TabStyle::Filled => {
-                self.draw_separators(frame, theme, &layout);
-            }
-            true => {}
+        match (self.options.style, self.borderless) {
+            (TabStyle::Underlined, _) => self.draw_separators(frame, theme, &layout, true),
+            (_, false) => self.draw_tab_borders(frame, theme, &layout),
+            (TabStyle::Filled, true) => self.draw_separators(frame, theme, &layout, false),
+            (TabStyle::Flat, true) => {}
         }
         self.draw_buttons(frame, theme, &layout);
         self.draw_border(frame, theme, &layout);
@@ -1965,6 +2000,25 @@ fn index_for_gap(from: usize, gap: usize) -> usize {
         true => gap - 1,
         false => gap,
     }
+}
+
+/// Draws a round dot in `color` centered in `square`, a share of its side
+/// across: a tab's modified or waiting mark.
+fn draw_dot(frame: &mut Frame, square: Rect, color: Rgb) {
+    let side = (square.height * MODIFIED_DOT_SHARE).round().max(1.0);
+    let dot = Rect::new(
+        (square.x + (square.width - side) / 2.0).round(),
+        (square.y + (square.height - side) / 2.0).round(),
+        side,
+        side,
+    );
+    let style = BoxStyle {
+        border: None,
+        corner_radius: side / 2.0,
+        fill: Rgba::from(color),
+        shadow: None,
+    };
+    frame.draw_box(dot, &style);
 }
 
 /// Fades the `side` end of `body`, a tab shown in part, into `color`, the
@@ -2446,6 +2500,67 @@ mod tests {
         snapshot.assert_pixel(right, middle, edge, "the right edge");
         snapshot.assert_pixel(active.x, bottom, edge, "square at the bottom");
         snapshot.assert_pixel(center, bottom, theme.background, "the gap");
+    }
+
+    #[test]
+    fn test_an_underlined_strip_marks_the_active_tab_along_its_bottom_over_a_whole_border() {
+        let theme = Theme::dark();
+        let (strip, [a, b, c]) = strip();
+        let mut strip = strip.with_tab_style(TabStyle::Underlined);
+        strip.activate(b);
+        let area = Rect::new(0.0, 0.0, 480.0, 80.0);
+        let Some(snapshot) = offscreen::render(480, 80, |frame| {
+            strip.draw(frame, area, &theme);
+        }) else {
+            return;
+        };
+        let active = strip.tab_rect(b).expect("drawn");
+        let accent = strip.accent_rect().expect("an active tab");
+        let bottom = active.y + active.height;
+        assert_eq!(accent.y + accent.height, bottom, "along its bottom");
+        let center = active.x + active.width / 2.0;
+        snapshot.assert_pixel(center, bottom - 1.0, theme.accent, "the accent line");
+        snapshot.assert_pixel(center, active.y + 1.0, theme.surface, "on the strip");
+        let first = strip.tab_rect(a).expect("drawn");
+        snapshot.assert_pixel(
+            first.x + 1.0,
+            bottom - 1.0,
+            theme.border,
+            "the border runs on",
+        );
+        let divider = theme.surface.mix(theme.foreground, SEPARATOR_SHARE);
+        let middle = active.y + active.height / 2.0;
+        for id in [a, b, c] {
+            let tab = strip.tab_rect(id).expect("drawn");
+            let x = tab.x + tab.width;
+            snapshot.assert_pixel(x, middle, divider, "a line after every tab");
+            snapshot.assert_pixel(x, active.y + 1.0, theme.surface, "short of the top");
+        }
+    }
+
+    #[test]
+    fn test_a_strip_without_close_buttons_still_shows_a_waiting_tab_s_dot_and_a_badge() {
+        let theme = Theme::dark();
+        let (strip, [a, b, _]) = strip();
+        let mut strip = strip.with_close_buttons(TabClose::Never);
+        strip.set_attention(a, true);
+        strip.set_badge(b, Some(square_badge(ThemeToken::Busy, 1)));
+        let area = Rect::new(0.0, 0.0, 480.0, 80.0);
+        let Some(snapshot) = offscreen::render(480, 80, |frame| {
+            strip.draw(frame, area, &theme);
+        }) else {
+            return;
+        };
+        let slots = &strip.layout.as_ref().expect("drawn").slots;
+        let center = |mark: Rect| (mark.x + mark.width / 2.0, mark.y + mark.height / 2.0);
+        assert!(
+            slots[0].mark.width > 0.0 && slots[1].mark.width > 0.0,
+            "room made"
+        );
+        let (x, y) = center(slots[0].mark);
+        snapshot.assert_pixel(x, y, theme.accent, "the accent dot");
+        let (x, y) = center(slots[1].mark);
+        snapshot.assert_pixel(x, y, theme.color(ThemeToken::Busy), "the badge's symbol");
     }
 
     #[test]
