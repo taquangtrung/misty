@@ -320,18 +320,6 @@ impl IconGrid {
         }
     }
 
-    /// This grid in the proportional font, as it is unless
-    /// [`IconGrid::with_monospace_font`] puts it on the cell grid.
-    #[deprecated(
-        note = "the proportional font is the default; drop the call, or use `with_monospace_font` for the cell grid"
-    )]
-    pub fn with_proportional_font(self) -> Self {
-        Self {
-            font: RowFont::Proportional,
-            ..self
-        }
-    }
-
     /// The index of the item at the cursor.
     pub fn cursor(&self) -> usize {
         self.cursor

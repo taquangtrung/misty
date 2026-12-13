@@ -729,18 +729,6 @@ impl Table {
         }
     }
 
-    /// This table in the proportional font, as it is unless
-    /// [`Table::with_monospace_font`] puts it on the cell grid.
-    #[deprecated(
-        note = "the proportional font is the default; drop the call, or use `with_monospace_font` for the cell grid"
-    )]
-    pub fn with_proportional_font(self) -> Self {
-        Self {
-            font: RowFont::Proportional,
-            ..self
-        }
-    }
-
     /// This table keeping its first `rows` rows and `columns` columns in
     /// place while the others scroll under them, as a spreadsheet freezes
     /// its panes; `0, 0` (the default) for none.

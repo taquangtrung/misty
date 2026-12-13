@@ -374,18 +374,6 @@ impl TextField {
         }
     }
 
-    /// This field in the proportional font, as it is unless
-    /// [`TextField::with_monospace_font`] puts it on the cell grid.
-    #[deprecated(
-        note = "the proportional font is the default; drop the call, or use `with_monospace_font` for the cell grid"
-    )]
-    pub fn with_proportional_font(self) -> Self {
-        Self {
-            monospace: false,
-            ..self
-        }
-    }
-
     /// This field masking its text, as a password field does: each
     /// character is drawn as a dot, the text is never copied or cut to the
     /// clipboard nor written to the primary selection (pasting still

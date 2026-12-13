@@ -37,7 +37,7 @@ use super::super::base::key::{Key, KeyCode, Mods, vim_arrow};
 use super::super::base::scroll::SmoothScroll;
 use super::super::base::scrollbar::ScrollbarShow;
 use super::super::base::theme::Theme;
-use super::super::input::event::{Input, WheelDelta, WheelInput};
+use super::super::input::event::{Input, WheelDelta, WheelInput, wheel_lines};
 use super::super::render::icon::logical;
 use super::scrollbar::{ScrollMetrics, Scrollbar, ScrollbarResponse};
 
@@ -48,9 +48,6 @@ use super::scrollbar::{ScrollMetrics, Scrollbar, ScrollbarResponse};
 /// How wide a scrollbar's track is, the strip taken from the viewport, in
 /// logical pixels.
 pub(crate) const TRACK_WIDTH: f32 = Scrollbar::TRACK_WIDTH;
-
-/// The lines one notch of a mouse wheel scrolls.
-const WHEEL_LINES: f32 = 3.0;
 
 /// The key that, pressed twice, goes to the top, as in lists.
 const GO_PREFIX: char = 'g';
@@ -340,7 +337,7 @@ impl ScrollView {
             WheelDelta::Pixels(pixels) => (pixels, false),
         };
         let scale = match wheel.delta {
-            WheelDelta::Lines(_) => WHEEL_LINES * layout.line,
+            WheelDelta::Lines(_) => wheel_lines() * layout.line,
             WheelDelta::Pixels(_) => 1.0,
         };
         let (x, y) = match wheel.mods.contains(Mods::SHIFT) {
@@ -789,7 +786,7 @@ mod tests {
         let line = window.frame().cell_metrics().height;
         assert_eq!(
             view.offset(),
-            Point::new((WHEEL_LINES * line).round(), 30.0)
+            Point::new((wheel_lines() * line).round(), 30.0)
         );
         let outside = WheelInput::new(notch, Point::new(300.0, 50.0));
         assert_eq!(

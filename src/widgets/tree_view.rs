@@ -425,18 +425,6 @@ impl<K: Clone + Eq + Hash> TreeView<K> {
         }
     }
 
-    /// This tree in the proportional font, as it is unless
-    /// [`TreeView::with_monospace_font`] puts it on the cell grid.
-    #[deprecated(
-        note = "the proportional font is the default; drop the call, or use `with_monospace_font` for the cell grid"
-    )]
-    pub fn with_proportional_font(self) -> Self {
-        Self {
-            font: RowFont::Proportional,
-            ..self
-        }
-    }
-
     /// This tree letting an item be dragged onto another, the item under
     /// the pointer marked as the drop target, the drop answered as
     /// [`TreeViewResponse::Dropped`] for the app to move or file it.

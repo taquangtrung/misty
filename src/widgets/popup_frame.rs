@@ -37,6 +37,15 @@ use super::popup::{
 // ========================================================================
 
 /// How far down the window a popup sized by its content sits, as a share
+/// How wide a popup placed in the window is unless the app says otherwise,
+/// in text units: a picker's list, a paged popup.
+pub(crate) const WINDOW_POPUP_WIDTH_SPACES: f32 = 72.0;
+
+/// How many lines of rows a picker placed in the window shows unless the
+/// app says otherwise; a paged popup's page is as tall as they and the
+/// query take.
+pub(crate) const WINDOW_POPUP_ROWS: usize = 12;
+
 /// of the window's height: near the top, where its rows grow down from.
 const TOP_SHARE: f32 = 0.12;
 

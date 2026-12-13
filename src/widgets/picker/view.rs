@@ -46,21 +46,22 @@ use super::super::super::base::spinner;
 use super::super::super::base::styled::{Span, StyledText, TextColor, TextSize};
 use super::super::super::base::text;
 use super::super::super::base::theme::{LabelFont, POPUP_TITLE_SCALE, Theme, ThemeToken};
-use super::super::super::input::event::{Input, PointerButton, WheelDelta};
+use super::super::super::input::event::{Input, PointerButton, WheelDelta, wheel_lines};
 use super::super::super::platform::waker::Waker;
 use super::super::super::render::icon::logical;
 use super::super::super::render::image::IconSet;
+use super::super::super::render::layout::{Extent, Length, TextUnit};
 use super::super::super::render::paragraph::Paragraph;
 use super::super::command::CommandRegistry;
 use super::super::label::{
-    draw_styled_label, draw_styled_label_in, styled_label_width, styled_label_width_in,
+    draw_styled_label, draw_styled_label_in, label_space, styled_label_width, styled_label_width_in,
 };
 use super::super::popup::{
     FIELD_TOP, Popup, PopupSide, draw_backdrop, field_gap, popup_title_inset,
 };
 use super::super::popup_frame::{
-    FrameHeader, FrameParts, PopupFrame, PopupPlacement, draw_frame_header, frame_header_height,
-    frame_title,
+    FrameHeader, FrameParts, PopupFrame, PopupPlacement, WINDOW_POPUP_ROWS,
+    WINDOW_POPUP_WIDTH_SPACES, draw_frame_header, frame_header_height, frame_title,
 };
 use super::super::text_field::{
     PLACEHOLDER_INDENT_SPACES, TextFieldResponse, draw_frame, framed_height,
@@ -75,29 +76,28 @@ use super::{
 // Constants
 // ========================================================================
 
-/// How many lines of rows the picker shows, always; at most this many for
-/// one hung from an anchor.
-const VISIBLE_LINES: usize = 12;
+/// How many lines of rows the picker shows unless told otherwise
+/// ([`Picker::with_rows`]); at most this many for one hung from an anchor.
+const VISIBLE_LINES: usize = WINDOW_POPUP_ROWS;
 
-/// The widest the list is, in cells.
-const MAX_COLS: usize = 72;
+/// How wide the list is unless told otherwise ([`Picker::with_width`]), in
+/// text units.
+const WIDTH_SPACES: f32 = WINDOW_POPUP_WIDTH_SPACES;
 
-/// How wide the side panel is beside the list, in cells, and how many lines
-/// it takes under the list where the window has no room beside it.
+/// How wide the side panel is beside the list, in cells, since it previews
+/// code on the grid, and how many lines it takes under the list where the
+/// window has no room beside it.
 const PANEL_COLS: usize = 60;
 const PANEL_LINES: usize = 10;
 
-/// The widest the action menu is, in cells.
-const MENU_MAX_COLS: usize = 40;
+/// The widest the action menu is, in text units.
+const MENU_WIDTH_SPACES: f32 = 40.0;
 
 /// The fewest lines of rows a picker resized by the user keeps.
 const MIN_LINES: usize = 3;
 
 /// The narrowest a picker resized by the user gets, in cells.
 const MIN_COLS: usize = 20;
-
-/// The rows a wheel notch moves the selection.
-const WHEEL_ROWS: usize = 3;
 
 /// The room between a label and its hint, its columns, or a spinner, and
 /// between columns: in cells for rows on the cell grid, in logical pixels
@@ -225,6 +225,10 @@ pub struct Picker<O, P = ()> {
     placement: PickerPlacement,
     /// How the query line is drawn.
     query_style: QueryStyle,
+    /// How many lines of rows it shows, as the app asked.
+    rows: usize,
+    /// How wide its list is, as the app asked.
+    width: Extent,
     /// The shares of the window's width and height a picker placed in the
     /// window takes, or `None` for the size its rows need.
     window_share: Option<(f32, f32)>,
@@ -373,17 +377,42 @@ impl<O, P> Picker<O, P> {
             picker,
             placement: PickerPlacement::default(),
             query_style: QueryStyle::default(),
+            rows: VISIBLE_LINES,
             size: None,
             tooltip: Tooltip::new(),
+            width: Extent::Text(WIDTH_SPACES),
             window_share: None,
         }
+    }
+
+    /// This picker showing `rows` lines of rows (one at least), rather than
+    /// twelve: one hung from an anchor shows as many as it has, up to it.
+    /// A picker given a share of the window ([`Picker::with_window_share`])
+    /// shows what fits that instead.
+    pub fn with_rows(mut self, rows: usize) -> Self {
+        let rows = rows.max(1);
+        self.picker.set_lines(rows);
+        Self {
+            lines: rows,
+            rows,
+            ..self
+        }
+    }
+
+    /// This picker's list `width` wide, rather than 72 text units, short of
+    /// the window: one hung from an anchor as wide as its text, up to it.
+    /// [`Extent::Fraction`] is a share of the area it is drawn over;
+    /// [`Extent::Auto`] spans it. A picker given a share of the window
+    /// ([`Picker::with_window_share`]) takes that instead.
+    pub fn with_width(self, width: Extent) -> Self {
+        Self { width, ..self }
     }
 
     /// This picker hung from `anchor` as a menu filtered as it is typed:
     /// a row's actions under the row, the choices at the cursor under its
     /// cell. It opens under `anchor`, or above it where only there it fits,
-    /// as tall as its rows need (at most twelve lines) and as wide as its
-    /// widest, with no backdrop.
+    /// as tall as its rows need (at most [`Picker::with_rows`]) and as wide
+    /// as its widest (at most [`Picker::with_width`]), with no backdrop.
     pub fn with_anchor(self, anchor: Rect) -> Self {
         Self {
             anchor: Some(anchor),
@@ -619,7 +648,7 @@ impl<O, P> Picker<O, P> {
                     true => PickerAct::Next,
                     false => PickerAct::Previous,
                 };
-                for _ in 0..WHEEL_ROWS {
+                for _ in 0..wheel_lines().round() as usize {
                     self.act(act);
                 }
                 Reply::Consumed
@@ -800,7 +829,15 @@ impl<O, P> Picker<O, P> {
         let column = metrics.width;
         let panel_width = PANEL_COLS as f32 * column;
         let room = (area.width - margins).max(0.0);
-        let most = MAX_COLS as f32 * column;
+        let unit = TextUnit {
+            across: label_space(frame, theme),
+            down: units.label_line,
+        };
+        let most = match self.width.length(true, unit, scale_factor) {
+            Length::Fixed(pixels) => pixels,
+            Length::Percent(share) => share * area.width,
+            Length::Auto | Length::Flex(_) => room,
+        };
         let natural = match self.anchor {
             Some(_) => anchored_width(frame, theme, units, view, self.icon_column(view)).min(most),
             None => most,
@@ -820,9 +857,7 @@ impl<O, P> Picker<O, P> {
         // As many rows as fill the lines every picker shows, so a picker of
         // taller rows is no taller; one hung from an anchor as many as all
         // its rows, up to that, so filtering never shrinks it.
-        let most_rows = ((VISIBLE_LINES as f32 * slot) / row_height)
-            .floor()
-            .max(1.0) as usize;
+        let most_rows = ((self.rows as f32 * slot) / row_height).floor().max(1.0) as usize;
         let natural_rows = match self.anchor {
             Some(_) => view.total.clamp(1, most_rows),
             None => most_rows,
@@ -1772,7 +1807,7 @@ fn draw_menu(
         styled_label_width(frame, theme, &title).ceil()
     });
     let filter = (text::width(PROMPT) + text::width(&menu.filter) + 1) as f32 * metrics.width;
-    let most = MENU_MAX_COLS as f32 * metrics.width;
+    let most = MENU_WIDTH_SPACES * label_space(frame, theme);
     let text_room = widest.fold(filter, f32::max).min(most);
     let width = (text_room + 2.0 * (padding + inset)).ceil();
     let entries_height = menu.actions.len().max(1) as f32 * entry_line;
@@ -2471,6 +2506,29 @@ mod tests {
         }
         let shown = pick.picker().view();
         assert_eq!(shown.selected, Some(lines - 1), "on the last row drawn");
+    }
+
+    #[test]
+    fn test_the_app_sets_how_many_rows_a_picker_shows_and_how_wide_it_is() {
+        let labels: Vec<String> = (0..60).map(|at| format!("row {at}")).collect();
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let mut frame = offscreen::plain_frame(1200, 900);
+        let mut default = view(&labels);
+        draw(&mut default, &mut frame);
+        let mut taller = view(&labels).with_rows(20);
+        draw(&mut taller, &mut frame);
+        assert_eq!(default.lines, VISIBLE_LINES);
+        assert_eq!(taller.lines, 20, "the rows asked");
+        let width = |pick: &Picker<u64>| pick.layout.as_ref().expect("drawn").popup.width;
+        let mut half = view(&labels).with_width(Extent::Fraction(0.5));
+        draw(&mut half, &mut frame);
+        assert!(
+            width(&half) < width(&default),
+            "{} under {}",
+            width(&half),
+            width(&default)
+        );
+        assert!(width(&half) >= 600.0, "half the window, its padding beside");
     }
 
     #[test]

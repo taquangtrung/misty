@@ -65,7 +65,7 @@ use super::super::base::motion::Blink;
 use super::super::base::styled::{Span, StyledText};
 use super::super::base::text;
 use super::super::base::theme::Theme;
-use super::super::input::event::{ImeInput, Input, PointerButton, WheelDelta};
+use super::super::input::event::{ImeInput, Input, PointerButton, WheelDelta, wheel_lines};
 use super::super::platform::clipboard::{ClipboardKind, HAS_PRIMARY_SELECTION, SystemClipboard};
 use super::super::render::font::CellMetrics;
 use super::super::render::icon::logical;
@@ -84,9 +84,6 @@ use wrap::Row;
 // ========================================================================
 // Constants
 // ========================================================================
-
-/// The rows a notch of the wheel scrolls.
-const WHEEL_ROWS: f32 = 3.0;
 
 /// What ends a line of the text.
 const LINE_FEED: char = '\n';
@@ -315,18 +312,6 @@ impl TextArea {
     pub fn with_monospace_font(self) -> Self {
         Self {
             proportional: false,
-            ..self
-        }
-    }
-
-    /// This area in the proportional font, as it is unless
-    /// [`TextArea::with_monospace_font`] puts it on the cell grid.
-    #[deprecated(
-        note = "the proportional font is the default; drop the call, or use `with_monospace_font` for the cell grid"
-    )]
-    pub fn with_proportional_font(self) -> Self {
-        Self {
-            proportional: true,
             ..self
         }
     }
@@ -664,14 +649,14 @@ impl TextArea {
         response
     }
 
-    /// Scrolls by the wheel's `delta`: [`WHEEL_ROWS`] rows a notch, or a
+    /// Scrolls by the wheel's `delta`: [`wheel_lines`](crate::wheel_lines) rows a notch, or a
     /// row per row height of pixels, leaving the caret where it is.
     fn scroll_by(&mut self, delta: WheelDelta) -> TextAreaResponse {
         let Some(layout) = self.layout else {
             return TextAreaResponse::Ignored;
         };
         let rows = match delta {
-            WheelDelta::Lines(lines) => (-lines.y * WHEEL_ROWS).round(),
+            WheelDelta::Lines(lines) => (-lines.y * wheel_lines()).round(),
             WheelDelta::Pixels(pixels) => {
                 self.scroll_rest -= pixels.y;
                 let row_height = layout.metrics.height.max(1.0);

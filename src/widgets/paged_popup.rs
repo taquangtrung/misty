@@ -32,23 +32,22 @@ use super::super::base::styled::{StyledText, TextColor};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton, WheelDelta};
 use super::super::render::icon::{Icon, logical};
+use super::super::render::layout::{Extent, Length, TextUnit};
 use super::checkbox::{LABEL_GAP_SPACES, MARK_SHARE, draw_check_box};
 use super::label::{draw_styled_label, styled_label_width};
 use super::popup::{Popup, draw_backdrop};
 use super::popup_frame::{
-    FrameHeader, PopupFrame, draw_frame_header, frame_header_height, frame_title,
+    FrameHeader, PopupFrame, WINDOW_POPUP_ROWS, WINDOW_POPUP_WIDTH_SPACES, draw_frame_header,
+    frame_header_height, frame_title,
 };
 
 // ========================================================================
 // Constants
 // ========================================================================
 
-/// How wide the box is, in cells: a picker's width.
-const WIDTH_COLS: f32 = 72.0;
-
-/// How many rows of entries a page has: as many as a picker's query and
-/// rows take.
-const BODY_ROWS: usize = 14;
+/// How many rows of entries a page has unless told otherwise
+/// ([`PagedPopup::with_rows`]): as many as a picker's query and rows take.
+const BODY_ROWS: usize = WINDOW_POPUP_ROWS + 2;
 
 /// The space inside the body's left and right edges, in [`label_space`]
 /// units.
@@ -103,8 +102,13 @@ pub struct PagedPopup {
     /// The theme's words, as the last frame was drawn in, for screen
     /// readers.
     strings: Strings,
+    /// How many rows of entries a page has, as the app asked; `None` for
+    /// [`BODY_ROWS`].
+    rows: Option<usize>,
     /// The header's title.
     title: String,
+    /// How wide it is, as the app asked; `None` for a picker's width.
+    width: Option<Extent>,
     /// Its shares of the window across and down, or `None` for a picker's
     /// natural size.
     window_share: Option<(f32, f32)>,
@@ -183,6 +187,26 @@ impl PagedPopup {
     /// An empty popup on its first page.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// This popup with `rows` rows of entries a page (one at least), rather
+    /// than as many as a picker's query and rows take.
+    pub fn with_rows(self, rows: usize) -> Self {
+        Self {
+            rows: Some(rows.max(1)),
+            ..self
+        }
+    }
+
+    /// This popup `width` wide, rather than a picker's 72 text units, short
+    /// of the window. [`Extent::Fraction`] is a share of the window;
+    /// [`Extent::Auto`] spans it. A share of the window
+    /// ([`PagedPopup::with_window_share`]) takes the place of both.
+    pub fn with_width(self, width: Extent) -> Self {
+        Self {
+            width: Some(width),
+            ..self
+        }
     }
 
     /// This popup taking `width` and `height` (0.1 to 1) of the window,
@@ -526,7 +550,6 @@ impl Widget for PagedPopup {
         if self.strings != theme.strings {
             self.strings = theme.strings.clone();
         }
-        let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
         let cx = MeasureCx::new(frame, theme);
         let inset = Popup::inset(&theme.shape, scale_factor);
@@ -535,9 +558,22 @@ impl Widget for PagedPopup {
         let row_height = cx.label_line + 2.0 * row_pad;
         let header_height = frame_header_height(&cx);
         let footer_height = row_height + logical(FOOTER_LINE, scale_factor);
+        let unit = TextUnit {
+            across: cx.label_space,
+            down: cx.label_line,
+        };
+        let asked = self
+            .width
+            .unwrap_or(Extent::Text(WINDOW_POPUP_WIDTH_SPACES));
+        let width = match asked.length(true, unit, scale_factor) {
+            Length::Fixed(pixels) => pixels,
+            Length::Percent(share) => share * area.width,
+            Length::Auto | Length::Flex(_) => area.width,
+        };
+        let rows = self.rows.unwrap_or(BODY_ROWS);
         let natural = (
-            (WIDTH_COLS * metrics.width + 2.0 * (inset + pad)).ceil(),
-            (header_height + BODY_ROWS as f32 * row_height + footer_height + 2.0 * inset).ceil(),
+            (width + 2.0 * (inset + pad)).ceil().min(area.width),
+            (header_height + rows as f32 * row_height + footer_height + 2.0 * inset).ceil(),
         );
         let placing = PopupFrame {
             share: self.window_share,
@@ -822,6 +858,29 @@ mod tests {
         let rect = popup.drawn.as_ref().expect("drawn").rect;
         assert_eq!((rect.width, rect.height), (700.0, 480.0));
         assert_eq!((rect.x, rect.y), (150.0, 160.0), "in the middle");
+    }
+
+    #[test]
+    fn test_the_app_sets_how_many_rows_a_page_has_and_how_wide_it_is() {
+        let entries = |count: usize| {
+            (0..count)
+                .map(|at| PagedEntry::new(format!("k{at}"), "run"))
+                .collect::<Vec<_>>()
+        };
+        let drawn_with = |popup: PagedPopup| {
+            let mut popup = popup;
+            popup.set_entries("Keys", entries(300));
+            let mut frame = offscreen::plain_frame(1200, 800);
+            let bounds = frame.bounds();
+            popup.draw(&mut frame, bounds, &Theme::dark());
+            let rect = popup.drawn.as_ref().expect("drawn").rect;
+            (popup.per_page, rect.width)
+        };
+        let (per_page, width) = drawn_with(PagedPopup::new());
+        let (fewer, _) = drawn_with(PagedPopup::new().with_rows(4));
+        assert!(fewer < per_page && fewer > 0, "{fewer} under {per_page}");
+        let (_, half) = drawn_with(PagedPopup::new().with_width(Extent::Fraction(0.5)));
+        assert!(half > 600.0 && half < width.max(700.0) + 1.0, "{half}");
     }
 
     #[test]

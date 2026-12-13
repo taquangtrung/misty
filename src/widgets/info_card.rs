@@ -7,9 +7,11 @@
 //! inside [`Frame::with_label_font`] for the cell grid, or keeps its code
 //! in spans of the monospace family.
 //!
-//! A line wider than [`MAX_LINE_SPACES`] spaces is wrapped (on the grid,
+//! A line wider than the card's widest, 90 text units unless
+//! [`InfoCard::with_max_width`] says otherwise, is wrapped (on the grid,
 //! folded at a space, or at the limit where it has none), and a card longer
-//! than [`MAX_LINES`] lines is cut there, ending in an ellipsis. What kind of thing the card is about
+//! than its most lines, 18 unless [`InfoCard::with_max_lines`] says
+//! otherwise, is cut there, ending in an ellipsis. What kind of thing the card is about
 //! (a problem's kind and what found it) can sit apart at its foot, dimmed,
 //! under a hairline: [`InfoCard::with_footer`].
 //!
@@ -17,6 +19,7 @@
 //! word, or while the cursor is in it, and drops it after.
 
 use super::super::app::context::EventCx;
+use super::super::app::control::MeasureCx;
 use super::super::app::frame::Frame;
 use super::super::app::widget::Widget;
 use super::super::base::geometry::{Point, Rect};
@@ -25,6 +28,7 @@ use super::super::base::text::{self, ELLIPSIS};
 use super::super::base::theme::{LabelFont, Theme, ThemeToken};
 use super::super::input::event::Input;
 use super::super::render::icon::logical;
+use super::super::render::layout::{Extent, Length, TextUnit};
 use super::super::render::paragraph::Paragraph;
 use super::label::{label_space, styled_paragraph};
 use super::popup::{Popup, PopupSide};
@@ -33,12 +37,14 @@ use super::popup::{Popup, PopupSide};
 // Constants
 // ========================================================================
 
-/// The most lines a card shows; past them it ends in an ellipsis.
+/// The most lines a card shows unless told otherwise
+/// ([`InfoCard::with_max_lines`]); past them it ends in an ellipsis.
 const MAX_LINES: usize = 18;
 
-/// The widest a line is drawn before it is folded, in
-/// [`label_space`] units: cells on the grid.
-const MAX_LINE_SPACES: usize = 90;
+/// The widest a line is drawn before it is folded unless told otherwise
+/// ([`InfoCard::with_max_width`]), in [`label_space`] units: cells on the
+/// grid.
+const MAX_LINE_SPACES: f32 = 90.0;
 
 /// The space above and below the body and the foot, in logical pixels.
 const PADDING_Y: f32 = 5.0;
@@ -85,6 +91,12 @@ pub struct InfoCard {
     footer: Option<String>,
     /// What it says, one entry per line.
     lines: Vec<StyledText>,
+    /// The most lines it shows, as the app asked; `None` for
+    /// [`MAX_LINES`].
+    max_lines: Option<usize>,
+    /// The widest a line is drawn, as the app asked; `None` for
+    /// [`MAX_LINE_SPACES`] text units.
+    max_width: Option<Extent>,
 }
 
 // ========================================================================
@@ -99,6 +111,28 @@ impl InfoCard {
             anchor,
             footer: None,
             lines,
+            max_lines: None,
+            max_width: None,
+        }
+    }
+
+    /// This card showing `lines` lines at most (one at least), rather than
+    /// 18, ending in an ellipsis past them.
+    pub fn with_max_lines(self, lines: usize) -> Self {
+        Self {
+            max_lines: Some(lines.max(1)),
+            ..self
+        }
+    }
+
+    /// This card folding its lines at `width`, rather than 90 text units,
+    /// and narrower where they are short or the window is.
+    /// [`Extent::Fraction`] is a share of the area it is drawn over;
+    /// [`Extent::Auto`] lets a line run across it.
+    pub fn with_max_width(self, width: Extent) -> Self {
+        Self {
+            max_width: Some(width),
+            ..self
         }
     }
 
@@ -126,6 +160,21 @@ impl InfoCard {
     pub fn set_anchor(&mut self, anchor: Rect) {
         self.anchor = anchor;
     }
+
+    /// The widest a line is drawn over `area`, in pixels.
+    fn widest(&self, frame: &Frame, theme: &Theme, area: Rect) -> f32 {
+        let measure = MeasureCx::new(frame, theme);
+        let unit = TextUnit {
+            across: measure.label_space,
+            down: measure.label_line,
+        };
+        let width = self.max_width.unwrap_or(Extent::Text(MAX_LINE_SPACES));
+        match width.length(true, unit, measure.scale_factor) {
+            Length::Fixed(pixels) => pixels,
+            Length::Percent(share) => share * area.width,
+            Length::Auto | Length::Flex(_) => area.width,
+        }
+    }
 }
 
 impl Widget for InfoCard {
@@ -143,7 +192,8 @@ impl Widget for InfoCard {
         let padding_y = logical(PADDING_Y, scale_factor);
         let divider = logical(DIVIDER, scale_factor);
         let inset = Popup::inset(&theme.shape, scale_factor);
-        let room = area.width - 2.0 * (padding + inset);
+        let room = (area.width - 2.0 * (padding + inset)).min(self.widest(frame, theme, area));
+        let max_lines = self.max_lines.unwrap_or(MAX_LINES);
         let muted = TextColor::Token(ThemeToken::Muted);
         let footer: Vec<StyledText> = self
             .footer
@@ -152,8 +202,10 @@ impl Widget for InfoCard {
             .map(|line| StyledText::plain(line, muted))
             .collect();
         let laid = match frame.label_font(theme) {
-            LabelFont::Cells => lay_out_cells(frame, &self.lines, &footer, room),
-            LabelFont::Proportional => lay_out_paragraphs(frame, &self.lines, &footer, room),
+            LabelFont::Cells => lay_out_cells(frame, (&self.lines, &footer), room, max_lines),
+            LabelFont::Proportional => {
+                lay_out_paragraphs(frame, (&self.lines, &footer), room, max_lines)
+            }
         };
         if laid.body.is_empty() {
             return;
@@ -200,15 +252,21 @@ impl Widget for InfoCard {
 // ========================================================================
 
 /// `body` and `footer` laid out on the cell grid, `room` pixels wide at
-/// most: each line folded to fit, as [`card_lines`] does the body.
-fn lay_out_cells(frame: &Frame, body: &[StyledText], footer: &[StyledText], room: f32) -> Laid {
+/// most: each line folded to fit, as [`card_lines`] does the body, cut
+/// after `max_lines`.
+fn lay_out_cells(
+    frame: &Frame,
+    (body, footer): (&[StyledText], &[StyledText]),
+    room: f32,
+    max_lines: usize,
+) -> Laid {
     let metrics = frame.cell_metrics();
-    let cells = MAX_LINE_SPACES.min(metrics.cols_in(room)).max(1);
+    let cells = metrics.cols_in(room).max(1);
     let placed = |line: StyledText| Placed {
         height: metrics.height,
         shown: Shown::Cells(line),
     };
-    let body = card_lines(body, cells);
+    let body = card_lines(body, cells, max_lines);
     let footer: Vec<StyledText> = footer.iter().flat_map(|line| fold(line, cells)).collect();
     let widest = body.iter().chain(&footer).map(StyledText::width).max();
     Laid {
@@ -219,19 +277,17 @@ fn lay_out_cells(frame: &Frame, body: &[StyledText], footer: &[StyledText], room
 }
 
 /// `body` and `footer` laid out in the proportional font, as wide as the
-/// widest line but no wider than [`MAX_LINE_SPACES`] spaces or `room`: each
-/// line a paragraph wrapped to that, blank lines at the body's end dropped,
-/// and the body cut after [`MAX_LINES`] lines, ending in an ellipsis.
+/// widest line but no wider than `room`: each line a paragraph wrapped to
+/// that, blank lines at the body's end dropped, and the body cut after
+/// `max_lines` lines, ending in an ellipsis.
 fn lay_out_paragraphs(
     frame: &Frame,
-    body: &[StyledText],
-    footer: &[StyledText],
+    (body, footer): (&[StyledText], &[StyledText]),
     room: f32,
+    max_lines: usize,
 ) -> Laid {
     let line = frame.ui_line_height();
-    let widest = (MAX_LINE_SPACES as f32 * frame.label_space_in(LabelFont::Proportional))
-        .min(room)
-        .max(1.0);
+    let widest = room.max(1.0);
     let mut body = body.to_vec();
     while body.last().is_some_and(|line| line.width() == 0) {
         body.pop();
@@ -249,7 +305,7 @@ fn lay_out_paragraphs(
             shown: Shown::Paragraph(paragraph),
         }
     };
-    let limit = MAX_LINES as f32 * line;
+    let limit = max_lines as f32 * line;
     let mut used = 0.0;
     let mut kept = Vec::new();
     for text in &body {
@@ -299,15 +355,15 @@ fn draw_lines(frame: &mut Frame, lines: &[Placed], origin: Point, clip: Rect, th
 }
 
 /// `lines` as a card draws them: each folded to `cells`, blank lines at the
-/// end dropped, and the whole cut to [`MAX_LINES`], ending in an ellipsis
+/// end dropped, and the whole cut to `max_lines`, ending in an ellipsis
 /// line in the style of the last line kept.
-fn card_lines(lines: &[StyledText], cells: usize) -> Vec<StyledText> {
+fn card_lines(lines: &[StyledText], cells: usize, max_lines: usize) -> Vec<StyledText> {
     let mut folded: Vec<StyledText> = lines.iter().flat_map(|line| fold(line, cells)).collect();
     while folded.last().is_some_and(|line| line.width() == 0) {
         folded.pop();
     }
-    if folded.len() > MAX_LINES {
-        folded.truncate(MAX_LINES);
+    if folded.len() > max_lines {
+        folded.truncate(max_lines);
         let more = folded
             .last()
             .and_then(|line| line.spans().first())
@@ -423,14 +479,14 @@ mod tests {
     #[test]
     fn test_a_long_card_is_cut_to_the_most_lines_and_ends_in_an_ellipsis() {
         let lines: Vec<StyledText> = (0..30).map(|n| plain(&n.to_string())).collect();
-        let card = card_lines(&lines, MAX_LINE_SPACES);
+        let card = card_lines(&lines, 90, MAX_LINES);
         assert_eq!(card.len(), MAX_LINES + 1);
         assert_eq!(texts(&card).last().map(String::as_str), Some("\u{2026}"));
     }
 
     #[test]
     fn test_blank_lines_at_the_end_are_dropped() {
-        let card = card_lines(&[plain("docs"), plain(""), plain("  ")], MAX_LINE_SPACES);
+        let card = card_lines(&[plain("docs"), plain(""), plain("  ")], 90, MAX_LINES);
         assert_eq!(texts(&card), ["docs"]);
     }
 
@@ -462,17 +518,35 @@ mod tests {
     fn test_a_long_line_wraps_in_the_proportional_font_and_a_long_card_is_cut() {
         let frame = offscreen::plain_frame(300, 200);
         let words = StyledText::plain("word ".repeat(60), TextColor::Token(ThemeToken::Foreground));
-        let laid = lay_out_paragraphs(&frame, &[words], &[], 300.0);
+        let laid = lay_out_paragraphs(&frame, (&[words], &[]), 300.0, MAX_LINES);
         let line = frame.ui_line_height();
         assert!(laid.width <= 300.0, "no wider than the room");
         assert!(laid.body[0].height > line, "wrapped onto more lines");
         let many = vec![StyledText::plain("line", TextColor::Token(ThemeToken::Foreground)); 40];
-        let laid = lay_out_paragraphs(&frame, &many, &[], 300.0);
+        let laid = lay_out_paragraphs(&frame, (&many, &[]), 300.0, MAX_LINES);
         assert_eq!(
             laid.body.len(),
             MAX_LINES + 1,
             "the lines kept and the ellipsis"
         );
+        let laid = lay_out_paragraphs(&frame, (&many, &[]), 300.0, 5);
+        assert_eq!(laid.body.len(), 6, "the app's most lines");
+    }
+
+    #[test]
+    fn test_the_app_sets_how_wide_a_card_folds_its_lines() {
+        let frame = offscreen::plain_frame(1200, 200);
+        let theme = Theme::dark();
+        let area = frame.bounds();
+        let card = InfoCard::plain("docs", Rect::default());
+        let space = label_space(&frame, &theme);
+        assert!((card.widest(&frame, &theme, area) - MAX_LINE_SPACES * space).abs() < 0.5);
+        let half = card.clone().with_max_width(Extent::Fraction(0.5));
+        assert!((half.widest(&frame, &theme, area) - 600.0).abs() < 0.5);
+        let narrow = card.with_max_width(Extent::Text(20.0));
+        assert!((narrow.widest(&frame, &theme, area) - 20.0 * space).abs() < 0.5);
+        let folded = card_lines(&[plain(&"word ".repeat(10))], 20, MAX_LINES);
+        assert!(folded.iter().all(|line| line.width() <= 20));
     }
 
     #[test]

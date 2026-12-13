@@ -62,16 +62,13 @@ use super::super::base::list::ListState;
 use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::theme::Theme;
 use super::super::input::click::is_double_click;
-use super::super::input::event::{ButtonInput, Input, PointerButton, WheelDelta};
+use super::super::input::event::{ButtonInput, Input, PointerButton, WheelDelta, wheel_lines};
 use super::super::render::icon::logical;
 use super::list_keys::{CountedKey, ListKey, ListKeys, Motion, Read};
 
 // ========================================================================
 // Constants
 // ========================================================================
-
-/// The lines of text one notch of a mouse wheel scrolls.
-const WHEEL_LINES: f32 = 3.0;
 
 /// The rows of the old screen `C-f` and `C-b` keep in sight, at the
 /// average row height.
@@ -547,7 +544,7 @@ impl FlowList {
                     .as_ref()
                     .map_or(MIN_ROW_HEIGHT, |layout| layout.line_height);
                 let delta = match wheel.delta {
-                    WheelDelta::Lines(lines) => -lines.y * WHEEL_LINES * line,
+                    WheelDelta::Lines(lines) => -lines.y * wheel_lines() * line,
                     WheelDelta::Pixels(pixels) => -pixels.y,
                 };
                 if self.scroll_by(delta) {

@@ -17,6 +17,7 @@
 //! a redraw) are the runtime's: it resizes the surface and redraws.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
@@ -27,6 +28,21 @@ use super::super::base::geometry::Point;
 use super::super::base::key::{Key, Mods, PhysicalKey};
 use super::click::ClickCounter;
 use super::winit_keys;
+
+// ========================================================================
+// Constants
+// ========================================================================
+
+/// How many lines a notch of the wheel scrolls unless the app says
+/// otherwise ([`set_wheel_lines`]).
+const DEFAULT_WHEEL_LINES: f32 = 3.0;
+
+/// The fewest and most lines a notch may scroll.
+const WHEEL_LINES_RANGE: (f32, f32) = (1.0, 100.0);
+
+/// How many lines a notch of the wheel scrolls, as the bits of an `f32`:
+/// one for the whole program, as the desktop's own setting is.
+static WHEEL_LINES: AtomicU32 = AtomicU32::new(DEFAULT_WHEEL_LINES.to_bits());
 
 // ========================================================================
 // Data Structures
@@ -467,6 +483,29 @@ impl InputReader {
 // Functions
 // ========================================================================
 
+/// Has every widget scroll `lines` lines (or rows, or menu items) a notch
+/// of the wheel, rather than three, as the user's setting says: one to a
+/// hundred, a value past them held to them. A touchpad's pixels scroll as
+/// they are. Grids of tiles step a row a notch whatever this says.
+pub fn set_wheel_lines(lines: f32) {
+    WHEEL_LINES.store(wheel_lines_from(lines).to_bits(), Ordering::Relaxed);
+}
+
+/// How many lines a notch of the wheel scrolls: three, or what
+/// [`set_wheel_lines`] set.
+pub fn wheel_lines() -> f32 {
+    f32::from_bits(WHEEL_LINES.load(Ordering::Relaxed))
+}
+
+/// `lines` held to [`WHEEL_LINES_RANGE`], the default for a value that is
+/// not a number.
+fn wheel_lines_from(lines: f32) -> f32 {
+    match lines.is_nan() {
+        true => DEFAULT_WHEEL_LINES,
+        false => lines.clamp(WHEEL_LINES_RANGE.0, WHEEL_LINES_RANGE.1),
+    }
+}
+
 /// The misty button `button` is.
 fn button_of(button: MouseButton) -> PointerButton {
     match button {
@@ -513,6 +552,24 @@ mod tests {
     use winit::keyboard::ModifiersState;
 
     use super::*;
+
+    #[test]
+    fn test_the_wheel_s_lines_a_notch_stay_in_their_range() {
+        assert_eq!(
+            wheel_lines(),
+            DEFAULT_WHEEL_LINES,
+            "three until the app says"
+        );
+        assert_eq!(wheel_lines_from(5.0), 5.0);
+        assert_eq!(
+            wheel_lines_from(0.0),
+            1.0,
+            "a notch scrolls a line at least"
+        );
+        assert_eq!(wheel_lines_from(-3.0), 1.0);
+        assert_eq!(wheel_lines_from(1e9), 100.0);
+        assert_eq!(wheel_lines_from(f32::NAN), DEFAULT_WHEEL_LINES);
+    }
 
     fn moved(x: f64, y: f64) -> WindowEvent {
         WindowEvent::CursorMoved {

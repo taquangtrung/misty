@@ -9,7 +9,8 @@
 //!
 //! The list shows what the app gives it and the match the app selects (an
 //! editor's own completion keys move the selection), scrolling to keep the
-//! selected one in sight, at most [`MAX_ROWS`] rows at a time. A click on a
+//! selected one in sight, at most ten rows at a time
+//! ([`CompletionList::with_rows`]). A click on a
 //! row chooses that match, which [`Widget::handle`] returns.
 //!
 //! Use a `CompletionList` for matches offered while the user types: it
@@ -41,7 +42,8 @@ use super::popup::{Popup, PopupSide};
 /// short matches sit in a readable box.
 const MIN_WIDTH_SPACES: f32 = 28.0;
 
-/// The most rows shown at once; more scroll.
+/// The most rows shown at once unless told otherwise
+/// ([`CompletionList::with_rows`]); more scroll.
 const MAX_ROWS: usize = 10;
 
 /// The widest a label is shown, in [`label_space`] units; a longer one
@@ -107,6 +109,9 @@ pub struct CompletionList {
     hovered: Option<usize>,
     /// The matches, in order.
     items: Vec<CompletionRow>,
+    /// The most rows shown at once, as the app asked; `None` for
+    /// [`MAX_ROWS`].
+    rows: Option<usize>,
     /// The first row in sight.
     scroll: usize,
     /// The match lit, if any.
@@ -178,12 +183,26 @@ impl CompletionList {
         }
     }
 
+    /// This list showing `rows` matches at once (one at least), rather than
+    /// ten; more scroll.
+    pub fn with_rows(self, rows: usize) -> Self {
+        Self {
+            rows: Some(rows.max(1)),
+            ..self
+        }
+    }
+
+    /// The most rows shown at once.
+    fn rows(&self) -> usize {
+        self.rows.unwrap_or(MAX_ROWS)
+    }
+
     /// Lights the match at `selected`, or none, scrolling to keep it in
     /// sight.
     pub fn set_selected(&mut self, selected: Option<usize>) {
         self.selected = selected.filter(|index| *index < self.items.len());
         if let Some(index) = self.selected {
-            self.scroll = scroll_to_show(self.scroll, index, MAX_ROWS);
+            self.scroll = scroll_to_show(self.scroll, index, self.rows());
         }
     }
 
@@ -232,7 +251,7 @@ impl CompletionList {
 
     /// The rows in sight: their indices.
     fn visible(&self) -> std::ops::Range<usize> {
-        self.scroll..(self.scroll + MAX_ROWS).min(self.items.len())
+        self.scroll..(self.scroll + self.rows()).min(self.items.len())
     }
     /// The match drawn under `point`, as last drawn; `None` off the list.
     fn row_at(&self, point: Point) -> Option<usize> {
@@ -760,6 +779,15 @@ mod tests {
         assert_eq!(list.visible(), 2..12, "the selected one first");
         list.set_selected(Some(99));
         assert_eq!(list.selected(), None, "past the end lights none");
+    }
+
+    #[test]
+    fn test_the_app_sets_how_many_rows_show_at_once() {
+        let items = (0..25).map(|n| row(&n.to_string(), None)).collect();
+        let mut list = CompletionList::new(items, Rect::default()).with_rows(4);
+        assert_eq!(list.visible(), 0..4);
+        list.set_selected(Some(9));
+        assert_eq!(list.visible(), 6..10, "scrolled by its own rows");
     }
 
     #[test]

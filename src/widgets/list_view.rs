@@ -68,7 +68,7 @@ use super::super::base::list::ListState;
 use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::theme::Theme;
 use super::super::input::click::is_double_click;
-use super::super::input::event::{ButtonInput, Input, PointerButton, WheelDelta};
+use super::super::input::event::{ButtonInput, Input, PointerButton, WheelDelta, wheel_lines};
 use super::super::render::icon::logical;
 use super::super::render::paragraph::TextAlign;
 use super::band::{RubberBand, band_rect, draw_band};
@@ -80,9 +80,6 @@ use super::row_content::{RowContent, RowFont, draw_content_in};
 // ========================================================================
 // Constants
 // ========================================================================
-
-/// The rows one notch of a mouse wheel scrolls.
-const WHEEL_ROWS: f32 = 3.0;
 
 /// The width of the accent bar marking the cursor's row, and the
 /// thickness of the line marking where a dragged row would land, in
@@ -288,18 +285,6 @@ impl List {
     pub fn with_monospace_font(self) -> Self {
         Self {
             font: RowFont::Cells,
-            ..self
-        }
-    }
-
-    /// This list in the proportional font, as it is unless
-    /// [`List::with_monospace_font`] puts it on the cell grid.
-    #[deprecated(
-        note = "the proportional font is the default; drop the call, or use `with_monospace_font` for the cell grid"
-    )]
-    pub fn with_proportional_font(self) -> Self {
-        Self {
-            font: RowFont::Proportional,
             ..self
         }
     }
@@ -983,14 +968,14 @@ impl List {
         ListResponse::CursorMoved(row)
     }
 
-    /// Scrolls by the wheel's `delta`: [`WHEEL_ROWS`] rows a notch, or a
+    /// Scrolls by the wheel's `delta`: [`wheel_lines`](crate::wheel_lines) rows a notch, or a
     /// row per row height of pixels.
     fn scroll(&mut self, cx: &mut EventCx<'_>, delta: WheelDelta) {
         let Some(layout) = self.layout else {
             return;
         };
         let rows = match delta {
-            WheelDelta::Lines(lines) => (-lines.y * WHEEL_ROWS).round(),
+            WheelDelta::Lines(lines) => (-lines.y * wheel_lines()).round(),
             WheelDelta::Pixels(pixels) => {
                 self.scroll_rest -= pixels.y;
                 let row_height = layout.row_height.max(1.0);

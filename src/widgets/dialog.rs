@@ -47,7 +47,7 @@ use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::notice::Severity;
 use super::super::base::styled::{Span, TextColor, TextSize};
 use super::super::base::theme::{ControlSize, POPUP_TITLE_SCALE, Theme, ThemeToken};
-use super::super::input::event::{Input, PointerButton, WheelDelta};
+use super::super::input::event::{Input, PointerButton, WheelDelta, wheel_lines};
 use super::super::render::layout::{
     Align, Edges, Element, Extent, Justify, Length, Style, TextUnit,
 };
@@ -68,10 +68,6 @@ const PARAGRAPH_NODES: u64 = 1 << 32;
 /// in [`label_space`] units: a question reads as a short column, not a
 /// line across the window.
 const WIDTH_SPACES: f32 = 46.0;
-
-/// How many lines a notch of the wheel scrolls a body taller than the
-/// window.
-const WHEEL_LINES: f32 = 3.0;
 
 /// The fewest lines of body a dialog keeps in sight, however short the
 /// window: below it the dialog runs past the window rather than hide the
@@ -462,7 +458,7 @@ impl<T: Clone> Dialog<T> {
             Input::Wheel(wheel) => {
                 let line = self.layout.as_ref().map_or(0.0, |layout| layout.line);
                 let pixels = match wheel.delta {
-                    WheelDelta::Lines(lines) => -lines.y * WHEEL_LINES * line,
+                    WheelDelta::Lines(lines) => -lines.y * wheel_lines() * line,
                     WheelDelta::Pixels(pixels) => -pixels.y,
                 };
                 if matches!(self.scroll_by(pixels), DialogResponse::Handled) {

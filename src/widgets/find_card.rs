@@ -23,6 +23,7 @@ use super::super::base::styled::{Span, StyledText, TextColor};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::Input;
 use super::super::render::icon::logical;
+use super::super::render::layout::{Extent, Length, TextUnit};
 use super::label::{draw_styled_label, styled_label_width};
 use super::popup::{Popup, PopupSide};
 
@@ -30,7 +31,8 @@ use super::popup::{Popup, PopupSide};
 // Constants
 // ========================================================================
 
-/// How wide the card is, in [`label_space`](super::label::label_space) units, and the least it
+/// How wide the card is unless told otherwise ([`FindCard::with_width`]),
+/// in [`label_space`](super::label::label_space) units, and the least it
 /// shrinks to in a narrow area before the area clips it instead.
 const WIDTH_SPACES: f32 = 34.0;
 const MIN_WIDTH_SPACES: f32 = 14.0;
@@ -70,6 +72,9 @@ pub struct FindCard {
     label: String,
     /// What has been typed.
     query: String,
+    /// How wide it is, as the app asked; `None` for [`WIDTH_SPACES`] text
+    /// units.
+    width: Option<Extent>,
 }
 
 /// What became of an input offered to a [`FindCard`].
@@ -92,6 +97,16 @@ impl FindCard {
         Self {
             label: label.into(),
             ..Self::default()
+        }
+    }
+
+    /// This card `width` wide, rather than 34 text units: narrower only
+    /// where the area is, down to a least width. [`Extent::Fraction`] is a
+    /// share of the area being searched; [`Extent::Auto`] spans it.
+    pub fn with_width(self, width: Extent) -> Self {
+        Self {
+            width: Some(width),
+            ..self
         }
     }
 
@@ -166,7 +181,17 @@ impl Widget for FindCard {
         let pad = (PAD_SPACES * space).round();
         let inset = Popup::inset(&theme.shape, scale_factor);
         let room = (area.width - 2.0 * gap).max(MIN_WIDTH_SPACES * space);
-        let width = (WIDTH_SPACES * space).min(room).floor();
+        let unit = TextUnit {
+            across: space,
+            down: line,
+        };
+        let asked = self.width.unwrap_or(Extent::Text(WIDTH_SPACES));
+        let asked = match asked.length(true, unit, scale_factor) {
+            Length::Fixed(pixels) => pixels,
+            Length::Percent(share) => share * area.width,
+            Length::Auto | Length::Flex(_) => room,
+        };
+        let width = asked.min(room).max(MIN_WIDTH_SPACES * space).floor();
         let height = (line + 2.0 * (pad + inset)).ceil();
         let anchor = Rect::new(area.x + area.width - gap - width, area.y + gap, width, 0.0);
         let popup = Popup::new(anchor, width, height, PopupSide::Below, frame.bounds());
@@ -261,6 +286,7 @@ mod tests {
     use crate::app::offscreen;
     use crate::input::event::{ButtonInput, PointerButton};
     use crate::testing::{TestWindow, drawn_text};
+    use crate::widgets::label_space;
 
     /// The card over an 800 by 600 area showing `query`, the caret at its
     /// end, and where its text segments landed.
@@ -285,6 +311,28 @@ mod tests {
         let text = drawn_text(&frame);
         assert!(text.iter().any(|shown| shown == "needle"), "{text:?}");
         assert!(text.iter().any(|shown| shown == "/"), "{text:?}");
+    }
+
+    #[test]
+    fn test_the_card_is_as_wide_as_the_app_asks_down_to_its_least() {
+        let theme = Theme::dark();
+        let width = |card: FindCard| {
+            let mut card = card;
+            let mut frame = offscreen::plain_frame(800, 600);
+            let bounds = frame.bounds();
+            card.draw(&mut frame, bounds, &theme);
+            card.rect().expect("drawn").width
+        };
+        let space = label_space(&offscreen::plain_frame(800, 600), &theme);
+        let inset = 2.0 * space;
+        let default = width(FindCard::new("/"));
+        let wide = width(FindCard::new("/").with_width(Extent::Text(60.0)));
+        assert!(wide > default + 20.0 * space, "{wide} past {default}");
+        let tiny = width(FindCard::new("/").with_width(Extent::Hairline));
+        assert!(
+            tiny >= MIN_WIDTH_SPACES * space - inset,
+            "{tiny}: its least"
+        );
     }
 
     #[test]

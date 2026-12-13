@@ -239,6 +239,7 @@ pub use base::theme_file::{InvalidColor, ThemeFileError};
 pub use base::transform::Transform;
 pub use input::event::{
     ButtonInput, Composition, FileInput, ImeInput, Input, PointerButton, WheelDelta, WheelInput,
+    set_wheel_lines, wheel_lines,
 };
 pub use platform::clipboard::{ClipboardError, ClipboardKind, FileOperation, SystemClipboard};
 pub use platform::deadlines::Deadlines;

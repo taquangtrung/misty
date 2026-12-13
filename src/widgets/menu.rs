@@ -54,7 +54,7 @@ use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::styled::{Span, StyledText, TextColor};
 use super::super::base::theme::{Shape, Theme, ThemeToken};
-use super::super::input::event::{Input, PointerButton, WheelDelta, WheelInput};
+use super::super::input::event::{Input, PointerButton, WheelDelta, WheelInput, wheel_lines};
 use super::super::render::icon::logical;
 use super::label::{draw_label, draw_styled_label, label_width};
 use super::popup::{Popup, PopupSide};
@@ -99,9 +99,6 @@ const SUBMENU_DELAY: Duration = Duration::from_millis(300);
 
 /// The child index, under a submenu item's node, of its submenu's node.
 const SUBMENU_NODE: u64 = 0;
-
-/// The items a notch of the wheel scrolls a menu taller than the window.
-const WHEEL_ITEMS: f32 = 3.0;
 
 // ========================================================================
 // Data Structures
@@ -869,7 +866,7 @@ impl<I: Copy> Menu<I> {
             return;
         };
         let delta = match wheel.delta {
-            WheelDelta::Lines(lines) => -lines.y * WHEEL_ITEMS * layout.item_height,
+            WheelDelta::Lines(lines) => -lines.y * wheel_lines() * layout.item_height,
             WheelDelta::Pixels(pixels) => -pixels.y,
         };
         let scroll = (self.scroll + delta).clamp(0.0, layout.overflow);
@@ -1949,7 +1946,7 @@ mod tests {
         window.send(&wheel(-1.0, inside), |input, cx| menu.handle(input, cx));
         redraw(&window, &mut menu);
         let scrolled = menu.layout.clone().expect("drawn");
-        let by = WHEEL_ITEMS * layout.item_height;
+        let by = wheel_lines() * layout.item_height;
         assert_eq!(scrolled.scroll, by);
         assert_eq!(scrolled.rows[0].y, first.y - by, "the rows moved up");
         let outside = Point::new(700.0, 300.0);
