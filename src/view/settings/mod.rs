@@ -373,6 +373,10 @@ impl<'a, A: 'static> SettingsPage<'a, A> {
     /// keyboard ([`ViewHost::focus`](super::ViewHost::focus)).
     pub const FILTER_ID: &'static str = "misty.settings.filter";
 
+    /// The id of the page's scrolling content, for an app's own keys to
+    /// scroll it ([`ViewHost::scroll`](super::ViewHost::scroll)).
+    pub const SCROLL_ID: &'static str = "misty.settings.scroll";
+
     /// What a card's id starts with, its place in the sidebar after it.
     const CARD_ID: &'static str = "misty.settings.card";
 
@@ -643,6 +647,7 @@ impl<'a, A: 'static> From<SettingsPage<'a, A>> for Element<'a, A> {
         };
         shown
             .scrolling(super::element::column(settings.cards()))
+            .scroll_id(SettingsPage::<A>::SCROLL_ID)
             .into()
     }
 }
