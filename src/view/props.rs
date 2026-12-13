@@ -26,35 +26,15 @@ use super::super::base::key::Mods;
 use super::super::base::look::Role;
 use super::super::base::theme::{ControlSize, Spacing, ThemeToken};
 use super::super::input::event::{PointerButton, WheelInput};
-use super::super::render::layout::{Align, Edges, Justify, Length};
+pub use super::super::render::layout::Extent;
+pub(crate) use super::super::render::layout::TextUnit;
+use super::super::render::layout::{Align, Edges, Justify};
 use super::super::widgets::drag::FileDropped;
 use super::controls::Callback;
 
 // ========================================================================
 // Data Structures
 // ========================================================================
-
-/// A width or a height an element is held to: set with
-/// [`Element::width`](crate::Element::width) and the like.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Extent {
-    /// As large as its content, or stretched across its container: what
-    /// an element is without one.
-    Auto,
-    /// This many text units: a [`label_space`](crate::widgets::label_space)
-    /// across, a line of the label font down, so it follows the font the
-    /// words are set in (a cell on the grid). The unit to use by default.
-    Text(f32),
-    /// This share (0 to 1) of its container.
-    Fraction(f32),
-    /// One physical pixel, whatever the display's scale, its fill drawn on
-    /// whole pixels: the thickness of a rule between parts, crisp where a
-    /// logical pixel would blur across two.
-    Hairline,
-    /// This many logical pixels, scaled by the display's scale factor, for
-    /// what is drawn rather than written.
-    Px(f32),
-}
 
 /// A space between or around elements: set with
 /// [`Element::gap`](crate::Element::gap) and
@@ -197,16 +177,6 @@ pub(crate) struct Extras<'a, A> {
     pub(crate) surface: Surface,
 }
 
-/// One text unit, in physical pixels, for the font words are set in where
-/// an element lays out: what [`Extent::Text`] and [`Space::Text`] count.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct TextUnit {
-    /// A [`label_space`](crate::widgets::label_space).
-    pub(crate) across: f32,
-    /// A line of the label font.
-    pub(crate) down: f32,
-}
-
 /// How an element is sized and spaced, beyond what its place gives it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Sizing {
@@ -325,24 +295,6 @@ impl ElementSize {
 }
 
 // ========================================================================
-// Extent Implementations
-// ========================================================================
-
-impl Extent {
-    /// This extent as a layout length across (`across`) or down, with text
-    /// units of `unit` pixels (across, down) and `scale`.
-    pub(crate) fn length(self, across: bool, unit: TextUnit, scale: f64) -> Length {
-        match self {
-            Self::Auto => Length::Auto,
-            Self::Text(units) => Length::Fixed(units * unit.along(across)),
-            Self::Fraction(share) => Length::Percent(share),
-            Self::Hairline => Length::Fixed(1.0),
-            Self::Px(pixels) => Length::Fixed(pixels * scale as f32),
-        }
-    }
-}
-
-// ========================================================================
 // Space Implementations
 // ========================================================================
 
@@ -353,20 +305,6 @@ impl Space {
         match self {
             Self::Text(units) => units * unit.along(across),
             Self::Px(pixels) => pixels * scale as f32,
-        }
-    }
-}
-
-// ========================================================================
-// TextUnit Implementations
-// ========================================================================
-
-impl TextUnit {
-    /// The unit across (`across`) or down.
-    fn along(self, across: bool) -> f32 {
-        match across {
-            true => self.across,
-            false => self.down,
         }
     }
 }

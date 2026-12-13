@@ -44,7 +44,9 @@ use super::super::base::notice::Severity;
 use super::super::base::styled::{Span, TextColor, TextSize};
 use super::super::base::theme::{ControlSize, POPUP_TITLE_SCALE, Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
-use super::super::render::layout::{Align, Edges, Element, Justify, Length, Style};
+use super::super::render::layout::{
+    Align, Edges, Element, Extent, Justify, Length, Style, TextUnit,
+};
 use super::super::render::paragraph::{Paragraph, ParagraphLayout};
 use super::button::{ButtonFace, ButtonVariant};
 use super::label::{label_space, label_width};
@@ -58,13 +60,10 @@ use super::popup::{Popup, draw_backdrop};
 /// buttons' count from 0.
 const PARAGRAPH_NODES: u64 = 1 << 32;
 
-/// The widest the dialog grows, in [`label_space`] units: a question
+/// The widest the dialog grows unless told otherwise
+/// ([`Dialog::with_max_width`]), in [`label_space`] units: a question
 /// reads as a short column, not a line across the window.
 const MAX_WIDTH_SPACES: f32 = 46.0;
-
-/// The widest a [`Dialog::wide`] dialog grows, in [`label_space`] units:
-/// room for a report whose details run longer than a question.
-const WIDE_MAX_WIDTH_SPACES: f32 = 72.0;
 
 /// The margin kept between the dialog and the window's edges, in
 /// [`label_space`] units.
@@ -123,9 +122,8 @@ pub struct Dialog<T> {
     severity: Option<Severity>,
     /// The heading.
     title: String,
-    /// Whether it grows to [`WIDE_MAX_WIDTH_SPACES`] rather than
-    /// [`MAX_WIDTH_SPACES`].
-    wide: bool,
+    /// The widest it grows, short of the window's margins.
+    max_width: Extent,
 }
 
 /// One button of a [`Dialog`].
@@ -243,14 +241,18 @@ impl<T: Clone> Dialog<T> {
             pointer: None,
             severity: None,
             title: title.into(),
-            wide: false,
+            max_width: Extent::Text(MAX_WIDTH_SPACES),
         }
     }
 
-    /// This dialog drawn wider, as wide as a report reads well: for an
-    /// error with its details, or a body longer than a question.
-    pub fn wide(self) -> Self {
-        Self { wide: true, ..self }
+    /// This dialog growing to `width` at most, rather than the short
+    /// column a question takes; it still keeps a margin from the window's
+    /// edges. [`Extent::Auto`] lets it span the window.
+    pub fn with_max_width(self, width: Extent) -> Self {
+        Self {
+            max_width: width,
+            ..self
+        }
     }
 
     /// This dialog marked as `severity`: its glyph, in its color, leading
@@ -646,14 +648,17 @@ impl<T: Clone> Widget for Dialog<T> {
         let (space, row) = (label_space(frame, theme), metrics.height);
         let inset = Popup::inset(&theme.shape, scale_factor);
         let margin = WINDOW_MARGIN_SPACES * space;
-        let most = match self.wide {
-            true => WIDE_MAX_WIDTH_SPACES,
-            false => MAX_WIDTH_SPACES,
+        let room = window.width - 2.0 * margin;
+        let unit = TextUnit {
+            across: space,
+            down: row,
         };
-        let width = (window.width - 2.0 * margin)
-            .min(most * space)
-            .max(0.0)
-            .floor();
+        let most = match self.max_width.length(true, unit, scale_factor) {
+            Length::Fixed(pixels) => pixels,
+            Length::Percent(share) => share * window.width,
+            Length::Auto | Length::Flex(_) => room,
+        };
+        let width = room.min(most).max(0.0).floor();
         let padding = (PADDING_SPACES * space).round() + inset;
         let button_height = MeasureCx::new(frame, theme).control_height(ControlSize::Regular);
         let buttons = self
@@ -930,7 +935,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_wide_dialog_grows_past_a_question_s_width_and_stays_in_the_window() {
+    fn test_a_dialog_grows_to_the_width_asked_and_stays_in_the_window() {
         let theme = Theme::dark();
         let drawn_width = |dialog: &mut Dialog<&str>, width: u32| {
             offscreen::render(width, 400, |frame| {
@@ -942,11 +947,15 @@ mod tests {
         let Some(question) = drawn_width(&mut dialog(), 1200) else {
             return;
         };
-        let wide = drawn_width(&mut dialog().wide(), 1200).expect("drawn");
+        let wide = drawn_width(&mut dialog().with_max_width(Extent::Text(72.0)), 1200);
+        let wide = wide.expect("drawn");
         let space = label_space(&offscreen::plain_frame(1200, 400), &theme);
         assert!((question - MAX_WIDTH_SPACES * space).abs() <= 1.0);
-        assert!((wide - WIDE_MAX_WIDTH_SPACES * space).abs() <= 1.0);
-        let narrow = drawn_width(&mut dialog().wide(), 400).expect("drawn");
+        assert!((wide - 72.0 * space).abs() <= 1.0);
+        let half = drawn_width(&mut dialog().with_max_width(Extent::Fraction(0.5)), 1200);
+        assert!((half.expect("drawn") - 600.0).abs() <= 1.0);
+        let narrow = drawn_width(&mut dialog().with_max_width(Extent::Auto), 400);
+        let narrow = narrow.expect("drawn");
         assert!(narrow <= 400.0 - 2.0 * WINDOW_MARGIN_SPACES * space + 1.0);
     }
 
