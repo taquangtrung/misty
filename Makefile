@@ -1,5 +1,5 @@
 # Day-to-day targets. CI runs `make check` and `make test-render` on Linux.
-.PHONY: build test test-render bench lint fmt check layers check-cross downstream doc release-checks pre-publish publish clean
+.PHONY: build test test-render bench lint fmt check layers check-cross downstream doc bump release-checks pre-publish publish clean
 
 # Machine-local settings, kept out of git: DOWNSTREAM below.
 -include local.mk
@@ -90,6 +90,20 @@ doc:
 # The version being released, read from Cargo.toml.
 VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 
+# Moves VERSION to the next one: the patch by default, or the minor or
+# major part (`make bump PART=minor`). `cargo set-version`, from cargo-edit
+# (`cargo install cargo-edit`), writes it to Cargo.toml and Cargo.lock.
+# The CHANGELOG section for it is yours to write, which release-checks
+# asks for. Nothing is committed.
+PART ?= patch
+
+bump:
+	@cargo set-version --help >/dev/null 2>&1 || \
+		{ echo "bump: install cargo-edit first: cargo install cargo-edit"; exit 1; }
+	@cargo set-version --bump $(PART)
+	@new=$$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1); \
+	echo "bump: $(VERSION) -> $$new; add a '## [$$new]' section to CHANGELOG.md, commit, then make publish"
+
 # What both pre-publish and publish check first: a clean tree, a CHANGELOG
 # section for VERSION, no tag for it yet, the checks, the tests (render
 # tests included, failing without an adapter), the Windows and macOS
@@ -100,7 +114,7 @@ release-checks:
 	@grep -q '^## \[$(VERSION)\]' CHANGELOG.md || \
 		{ echo "release: add a '## [$(VERSION)]' section to CHANGELOG.md"; exit 1; }
 	@! git rev-parse -q --verify "refs/tags/v$(VERSION)" >/dev/null || \
-		{ echo "release: tag v$(VERSION) exists; bump the version in Cargo.toml"; exit 1; }
+		{ echo "release: tag v$(VERSION) exists; run make bump first"; exit 1; }
 	$(MAKE) check
 	$(MAKE) test-render
 	$(MAKE) check-cross

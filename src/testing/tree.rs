@@ -853,11 +853,7 @@ mod tests {
         window.window().set_physical_key(Some(place));
         window.press("S-/");
         let last = window.app().placed.last().copied();
-        assert_eq!(
-            last,
-            Some((key("/"), Some(place))),
-            "the test's own place"
-        );
+        assert_eq!(last, Some((key("/"), Some(place))), "the test's own place");
     }
 
     #[test]
