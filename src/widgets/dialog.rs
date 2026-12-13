@@ -62,6 +62,10 @@ const PARAGRAPH_NODES: u64 = 1 << 32;
 /// reads as a short column, not a line across the window.
 const MAX_WIDTH_SPACES: f32 = 46.0;
 
+/// The widest a [`Dialog::wide`] dialog grows, in [`label_space`] units:
+/// room for a report whose details run longer than a question.
+const WIDE_MAX_WIDTH_SPACES: f32 = 72.0;
+
 /// The margin kept between the dialog and the window's edges, in
 /// [`label_space`] units.
 const WINDOW_MARGIN_SPACES: f32 = 2.0;
@@ -119,6 +123,9 @@ pub struct Dialog<T> {
     severity: Option<Severity>,
     /// The heading.
     title: String,
+    /// Whether it grows to [`WIDE_MAX_WIDTH_SPACES`] rather than
+    /// [`MAX_WIDTH_SPACES`].
+    wide: bool,
 }
 
 /// One button of a [`Dialog`].
@@ -236,7 +243,14 @@ impl<T: Clone> Dialog<T> {
             pointer: None,
             severity: None,
             title: title.into(),
+            wide: false,
         }
+    }
+
+    /// This dialog drawn wider, as wide as a report reads well: for an
+    /// error with its details, or a body longer than a question.
+    pub fn wide(self) -> Self {
+        Self { wide: true, ..self }
     }
 
     /// This dialog marked as `severity`: its glyph, in its color, leading
@@ -632,8 +646,12 @@ impl<T: Clone> Widget for Dialog<T> {
         let (space, row) = (label_space(frame, theme), metrics.height);
         let inset = Popup::inset(&theme.shape, scale_factor);
         let margin = WINDOW_MARGIN_SPACES * space;
+        let most = match self.wide {
+            true => WIDE_MAX_WIDTH_SPACES,
+            false => MAX_WIDTH_SPACES,
+        };
         let width = (window.width - 2.0 * margin)
-            .min(MAX_WIDTH_SPACES * space)
+            .min(most * space)
             .max(0.0)
             .floor();
         let padding = (PADDING_SPACES * space).round() + inset;
@@ -909,6 +927,27 @@ mod tests {
             theme.control,
             "no ring",
         );
+    }
+
+    #[test]
+    fn test_a_wide_dialog_grows_past_a_question_s_width_and_stays_in_the_window() {
+        let theme = Theme::dark();
+        let drawn_width = |dialog: &mut Dialog<&str>, width: u32| {
+            offscreen::render(width, 400, |frame| {
+                let bounds = frame.bounds();
+                dialog.draw(frame, bounds, &theme);
+            })?;
+            dialog.layout.as_ref().map(|layout| layout.page.width)
+        };
+        let Some(question) = drawn_width(&mut dialog(), 1200) else {
+            return;
+        };
+        let wide = drawn_width(&mut dialog().wide(), 1200).expect("drawn");
+        let space = label_space(&offscreen::plain_frame(1200, 400), &theme);
+        assert!((question - MAX_WIDTH_SPACES * space).abs() <= 1.0);
+        assert!((wide - WIDE_MAX_WIDTH_SPACES * space).abs() <= 1.0);
+        let narrow = drawn_width(&mut dialog().wide(), 400).expect("drawn");
+        assert!(narrow <= 400.0 - 2.0 * WINDOW_MARGIN_SPACES * space + 1.0);
     }
 
     #[test]
