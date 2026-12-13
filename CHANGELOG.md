@@ -4,6 +4,10 @@ Notable changes to misty are recorded here from 0.1.0 on, in the format of [Keep
 
 Before 0.1.0 the API changes freely and changes are not listed; the git history records them. A major version bump of `wgpu` or `accesskit`, which misty re-exports, is a misty breaking change.
 
+## [0.0.3]
+
+A pre-release; see the git history.
+
 ## [0.0.2]
 
 A pre-release; see the git history.
