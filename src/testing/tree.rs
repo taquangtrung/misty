@@ -842,7 +842,7 @@ mod tests {
         assert_eq!(
             window.app().placed,
             [
-                (key("<space>"), at(KeyCode::Char(' '), Mods::SHIFT)),
+                (key("S-<space>"), None),
                 (key("<space>"), None),
                 (key("G"), at(KeyCode::Char('g'), Mods::SHIFT)),
                 (key("/"), at(KeyCode::Char('/'), Mods::SHIFT)),
@@ -851,11 +851,11 @@ mod tests {
         );
         let place = PhysicalKey::new(KeyCode::Char('x'), Mods::NONE);
         window.window().set_physical_key(Some(place));
-        window.press("S-<space>");
+        window.press("S-/");
         let last = window.app().placed.last().copied();
         assert_eq!(
             last,
-            Some((key("<space>"), Some(place))),
+            Some((key("/"), Some(place))),
             "the test's own place"
         );
     }

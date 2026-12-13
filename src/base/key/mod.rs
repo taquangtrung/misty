@@ -158,7 +158,8 @@ impl Key {
     ///   reported `f` with Shift or `F`.
     /// - Any other character drops Shift, since the character already says
     ///   what Shift did: Alt+Shift+/ is `M-?`.
-    /// - Every other key keeps its modifiers as given: Shift+Tab is `S-<tab>`.
+    /// - Space, which Shift does not change, keeps its modifiers as given, as
+    ///   every other key does: Shift+Space is `S-SPC`, Shift+Tab `S-<tab>`.
     ///
     /// Only ASCII letters change case; any other character is taken as typed.
     pub fn new(code: KeyCode, mods: Mods) -> Self {
@@ -170,6 +171,12 @@ impl Key {
 
     /// The character `c` with `mods` held, normalized as [`Key::new`] describes.
     fn normalized_char(c: char, mods: Mods) -> Self {
+        if c == ' ' {
+            return Self {
+                code: KeyCode::Char(c),
+                mods,
+            };
+        }
         let unshifted = mods.without(Mods::SHIFT);
         if !c.is_ascii_alphabetic() {
             return Self {
@@ -348,6 +355,14 @@ mod tests {
                 .mods
                 .contains(Mods::SHIFT)
         );
+    }
+
+    #[test]
+    fn test_space_keeps_shift_as_a_key_shift_does_not_change() {
+        assert_eq!(char_key(' ', Mods::SHIFT).mods, Mods::SHIFT);
+        assert_ne!(char_key(' ', Mods::SHIFT), char_key(' ', Mods::NONE));
+        let ctrl_shift = Mods::CTRL | Mods::SHIFT;
+        assert_eq!(char_key(' ', ctrl_shift).mods, ctrl_shift, "C-S-SPC");
     }
 
     #[test]
