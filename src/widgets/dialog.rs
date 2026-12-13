@@ -9,6 +9,10 @@
 //! on a link in the body hands back its target; a click elsewhere does
 //! nothing, so a stray click never answers a question.
 //!
+//! A body taller than the window leaves it room for scrolls under the
+//! title, the buttons kept in sight: the wheel, Up and Down, Page Up and
+//! Page Down, and Home and End move through it.
+//!
 //! [`Dialog::confirm`] makes the standard dialog for a [`Confirmation`]:
 //! its yes, pressed by its first letter or `y`, and Cancel, by `c` or `n`,
 //! the yes focused and, for a destructive one, drawn in the danger color
@@ -43,7 +47,7 @@ use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::notice::Severity;
 use super::super::base::styled::{Span, TextColor, TextSize};
 use super::super::base::theme::{ControlSize, POPUP_TITLE_SCALE, Theme, ThemeToken};
-use super::super::input::event::{Input, PointerButton};
+use super::super::input::event::{Input, PointerButton, WheelDelta};
 use super::super::render::layout::{
     Align, Edges, Element, Extent, Justify, Length, Style, TextUnit,
 };
@@ -60,10 +64,19 @@ use super::popup::{Popup, draw_backdrop};
 /// buttons' count from 0.
 const PARAGRAPH_NODES: u64 = 1 << 32;
 
-/// The widest the dialog grows unless told otherwise
-/// ([`Dialog::with_max_width`]), in [`label_space`] units: a question
-/// reads as a short column, not a line across the window.
-const MAX_WIDTH_SPACES: f32 = 46.0;
+/// How wide the dialog is unless told otherwise ([`Dialog::with_width`]),
+/// in [`label_space`] units: a question reads as a short column, not a
+/// line across the window.
+const WIDTH_SPACES: f32 = 46.0;
+
+/// How many lines a notch of the wheel scrolls a body taller than the
+/// window.
+const WHEEL_LINES: f32 = 3.0;
+
+/// The fewest lines of body a dialog keeps in sight, however short the
+/// window: below it the dialog runs past the window rather than hide the
+/// whole body.
+const MIN_BODY_LINES: f32 = 2.0;
 
 /// The margin kept between the dialog and the window's edges, in
 /// [`label_space`] units.
@@ -122,8 +135,11 @@ pub struct Dialog<T> {
     severity: Option<Severity>,
     /// The heading.
     title: String,
-    /// The widest it grows, short of the window's margins.
-    max_width: Extent,
+    /// How far the body is scrolled, in physical pixels, when it is taller
+    /// than the window leaves it room for.
+    scroll: f32,
+    /// How wide it is, short of the window's margins.
+    width: Extent,
 }
 
 /// One button of a [`Dialog`].
@@ -166,8 +182,13 @@ pub enum DialogResponse<T> {
 /// Where a dialog's parts were drawn.
 #[derive(Clone, Debug, PartialEq)]
 struct DialogLayout {
+    /// Where the body shows, when it is taller than the window leaves it
+    /// room for and scrolls; `None` while it shows whole.
+    body: Option<Rect>,
     /// Each button.
     buttons: Vec<Rect>,
+    /// A line of the label font, the step the arrow keys scroll by.
+    line: f32,
     /// The room kept for the app's content, in a dialog with content.
     content: Option<Rect>,
     /// The whole dialog.
@@ -176,6 +197,8 @@ struct DialogLayout {
     paragraph_rects: Vec<Rect>,
     /// Where each body paragraph's text and links landed.
     paragraphs: Vec<ParagraphLayout>,
+    /// How far the body scrolls at most; 0 while it shows whole.
+    scroll_max: f32,
 }
 
 /// The parts of a dialog's layout tree.
@@ -241,18 +264,18 @@ impl<T: Clone> Dialog<T> {
             pointer: None,
             severity: None,
             title: title.into(),
-            max_width: Extent::Text(MAX_WIDTH_SPACES),
+            scroll: 0.0,
+            width: Extent::Text(WIDTH_SPACES),
         }
     }
 
-    /// This dialog growing to `width` at most, rather than the short
-    /// column a question takes; it still keeps a margin from the window's
-    /// edges. [`Extent::Auto`] lets it span the window.
-    pub fn with_max_width(self, width: Extent) -> Self {
-        Self {
-            max_width: width,
-            ..self
-        }
+    /// This dialog `width` wide, rather than the short column a question
+    /// takes: narrower only where the window is (it keeps a margin from
+    /// the window's edges), and never narrower than its buttons need, so
+    /// no width draws it broken. [`Extent::Fraction`] is a share of the
+    /// area it is drawn over; [`Extent::Auto`] spans it.
+    pub fn with_width(self, width: Extent) -> Self {
+        Self { width, ..self }
     }
 
     /// This dialog marked as `severity`: its glyph, in its color, leading
@@ -349,6 +372,12 @@ impl<T: Clone> Dialog<T> {
         {
             return DialogResponse::Activated(button.value.clone());
         }
+        if plain && let Some(step) = self.scroll_step(key.code) {
+            let scrolled = self.scroll_by(step);
+            if !matches!(scrolled, DialogResponse::Ignored) {
+                return scrolled;
+            }
+        }
         match key.code {
             KeyCode::Esc if plain => DialogResponse::Closed,
             KeyCode::Enter | KeyCode::Char(' ') if plain => match self.focused() {
@@ -430,7 +459,18 @@ impl<T: Clone> Dialog<T> {
                     false => DialogResponse::Handled,
                 }
             }
-            Input::PointerButton(_) | Input::Wheel(_) => DialogResponse::Handled,
+            Input::Wheel(wheel) => {
+                let line = self.layout.as_ref().map_or(0.0, |layout| layout.line);
+                let pixels = match wheel.delta {
+                    WheelDelta::Lines(lines) => -lines.y * WHEEL_LINES * line,
+                    WheelDelta::Pixels(pixels) => -pixels.y,
+                };
+                if matches!(self.scroll_by(pixels), DialogResponse::Handled) {
+                    cx.request_redraw();
+                }
+                DialogResponse::Handled
+            }
+            Input::PointerButton(_) => DialogResponse::Handled,
             Input::KeyReleased(_)
             | Input::AppearanceChanged(_)
             | Input::CloseRequested
@@ -576,11 +616,69 @@ impl<T: Clone> Dialog<T> {
     /// The target of the body link under the pointer, as last drawn.
     fn link_at_pointer(&self) -> Option<&str> {
         let point = self.pointer?;
-        self.layout
-            .as_ref()?
+        let layout = self.layout.as_ref()?;
+        if layout.body.is_some_and(|body| !body.contains(point)) {
+            return None;
+        }
+        layout
             .paragraphs
             .iter()
             .find_map(|paragraph| paragraph.link_at(point))
+    }
+
+    /// Scrolls a body taller than the window by `pixels`, toward its end
+    /// for a positive count. Handled when the body scrolls, scrolled to its
+    /// end or not; ignored while it shows whole.
+    fn scroll_by(&mut self, pixels: f32) -> DialogResponse<T> {
+        let Some(max) = self.layout.as_ref().map(|layout| layout.scroll_max) else {
+            return DialogResponse::Ignored;
+        };
+        if max <= 0.0 {
+            return DialogResponse::Ignored;
+        }
+        self.scroll = (self.scroll + pixels).clamp(0.0, max);
+        DialogResponse::Handled
+    }
+
+    /// How wide the dialog is drawn over `window`: its width, short of
+    /// the window's `margin` on each side, and never narrower than `least`,
+    /// what its buttons need, nor wider than the window.
+    fn width_in(&self, window: Rect, margin: f32, least: f32, measure: &MeasureCx) -> f32 {
+        let room = window.width - 2.0 * margin;
+        let unit = TextUnit {
+            across: measure.label_space,
+            down: measure.label_line,
+        };
+        let asked = match self.width.length(true, unit, measure.scale_factor) {
+            Length::Fixed(pixels) => pixels,
+            Length::Percent(share) => share * window.width,
+            Length::Auto | Length::Flex(_) => room,
+        };
+        asked
+            .min(room)
+            .max(least)
+            .min(window.width)
+            .max(0.0)
+            .floor()
+    }
+
+    /// The step the key `code` scrolls a body taller than the window by,
+    /// as `(line, page)` steps it takes; `None` for any other key.
+    fn scroll_step(&self, code: KeyCode) -> Option<f32> {
+        let layout = self.layout.as_ref()?;
+        let page = layout
+            .body
+            .map_or(0.0, |body| body.height - layout.line)
+            .max(layout.line);
+        match code {
+            KeyCode::Up => Some(-layout.line),
+            KeyCode::Down => Some(layout.line),
+            KeyCode::PageUp => Some(-page),
+            KeyCode::PageDown => Some(page),
+            KeyCode::Home => Some(-layout.scroll_max),
+            KeyCode::End => Some(layout.scroll_max),
+            _ => None,
+        }
     }
 
     /// The button whose shortcut is `typed`, matched without regard to
@@ -648,28 +746,26 @@ impl<T: Clone> Widget for Dialog<T> {
         let (space, row) = (label_space(frame, theme), metrics.height);
         let inset = Popup::inset(&theme.shape, scale_factor);
         let margin = WINDOW_MARGIN_SPACES * space;
-        let room = window.width - 2.0 * margin;
-        let unit = TextUnit {
-            across: space,
-            down: row,
-        };
-        let most = match self.max_width.length(true, unit, scale_factor) {
-            Length::Fixed(pixels) => pixels,
-            Length::Percent(share) => share * window.width,
-            Length::Auto | Length::Flex(_) => room,
-        };
-        let width = room.min(most).max(0.0).floor();
+        let measure = MeasureCx::new(frame, theme);
         let padding = (PADDING_SPACES * space).round() + inset;
-        let button_height = MeasureCx::new(frame, theme).control_height(ControlSize::Regular);
-        let buttons = self
+        let button_widths: Vec<f32> = self
             .buttons
             .iter()
-            .enumerate()
-            .map(|(index, button)| {
+            .map(|button| {
                 let padding = 2.0 * BUTTON_PADDING_SPACES * space;
-                let width = (label_width(frame, theme, &button.label) + padding)
+                (label_width(frame, theme, &button.label) + padding)
                     .max(BUTTON_MIN_SPACES * space)
-                    .ceil();
+                    .ceil()
+            })
+            .collect();
+        let gaps = button_widths.len().saturating_sub(1) as f32 * space;
+        let least = button_widths.iter().sum::<f32>() + gaps + 2.0 * padding;
+        let width = self.width_in(window, margin, least, &measure);
+        let button_height = measure.control_height(ControlSize::Regular);
+        let buttons = button_widths
+            .iter()
+            .enumerate()
+            .map(|(index, &width)| {
                 let style = Style::new()
                     .with_width(Length::Fixed(width))
                     .with_height(Length::Fixed(button_height));
@@ -681,7 +777,7 @@ impl<T: Clone> Widget for Dialog<T> {
             .content_rows
             .map(|rows| Element::leaf(line(rows as f32)).with_key(Part::Content));
         let heading = self.heading(theme);
-        let (page, title, paragraphs, button_rects, content_rect) = {
+        let (page, title, paragraphs, button_rects, content_rect, viewport, cut) = {
             let measurer: &Frame = frame;
             let heading = &heading;
             let measure_heading = move |width| measurer.measure_paragraph(heading, width);
@@ -721,31 +817,64 @@ impl<T: Clone> Widget for Dialog<T> {
             let probe = tree.compute(window);
             let size = probe.rect(&Part::Page).unwrap_or_default();
             let x = (window.x + (window.width - size.width) / 2.0).round();
-            let y = (window.y + (window.height - size.height).max(0.0) / 2.0).round();
-            let layout = tree.compute(Rect::new(x, y, size.width, window.height));
+            let layout = tree.compute(Rect::new(x, window.y, size.width, window.height));
             let rect = |part| layout.rect(&part).unwrap_or_default();
-            let paragraphs: Vec<Rect> = (0..self.body.len())
+            let mut paragraphs: Vec<Rect> = (0..self.body.len())
                 .map(|index| rect(Part::Paragraph(index)))
                 .collect();
+            // A body taller than the window leaves it room for scrolls
+            // under the title, the buttons kept in sight below it.
+            let body = paragraphs
+                .first()
+                .zip(paragraphs.last())
+                .map(|(first, last)| (first.y, last.y + last.height - first.y));
+            let room = (window.height - 2.0 * margin).max(0.0);
+            let cut = match body {
+                Some((_, height)) => (size.height - room)
+                    .max(0.0)
+                    .min((height - MIN_BODY_LINES * measure.label_line).max(0.0)),
+                None => 0.0,
+            };
+            let page_height = size.height - cut;
+            let y = (window.y + (window.height - page_height).max(0.0) / 2.0).round();
+            let down = y - window.y;
+            self.scroll = self.scroll.clamp(0.0, cut);
+            let viewport = body
+                .filter(|_| cut > 0.0)
+                .map(|(top, height)| Rect::new(x, top + down, size.width, height - cut));
+            for paragraph in &mut paragraphs {
+                paragraph.y += down - self.scroll;
+            }
+            let below = |part| {
+                let at = rect(part);
+                Rect::new(at.x, at.y + down - cut, at.width, at.height)
+            };
             let buttons: Vec<Rect> = (0..self.buttons.len())
-                .map(|index| rect(Part::Button(index)))
+                .map(|index| below(Part::Button(index)))
                 .collect();
-            let content = self.content_rows.map(|_| rect(Part::Content));
-            (
-                rect(Part::Page),
-                rect(Part::Title),
-                paragraphs,
-                buttons,
-                content,
-            )
+            let content = self.content_rows.map(|_| below(Part::Content));
+            let title = rect(Part::Title);
+            let page = Rect::new(x, y, size.width, page_height);
+            let title = Rect::new(title.x, title.y + down, title.width, title.height);
+            (page, title, paragraphs, buttons, content, viewport, cut)
         };
         draw_backdrop(frame, window, theme);
         let open = Popup::with_rect(page).open(frame, theme);
         let mut drawn = Vec::with_capacity(self.body.len());
         frame.overlay(|frame| {
             frame.draw_paragraph(&heading, title, theme);
-            for (paragraph, rect) in self.body.iter().zip(&paragraphs) {
-                drawn.push(frame.draw_paragraph(paragraph, *rect, theme));
+            let body = self.body.iter().zip(&paragraphs);
+            match viewport {
+                Some(viewport) => frame.clipped(viewport, |frame| {
+                    for (paragraph, rect) in body {
+                        drawn.push(frame.draw_paragraph(paragraph, *rect, theme));
+                    }
+                }),
+                None => {
+                    for (paragraph, rect) in body {
+                        drawn.push(frame.draw_paragraph(paragraph, *rect, theme));
+                    }
+                }
             }
             for (index, rect) in button_rects.iter().enumerate() {
                 self.draw_button(frame, index, *rect, theme);
@@ -753,11 +882,14 @@ impl<T: Clone> Widget for Dialog<T> {
         });
         frame.close_box(open);
         self.layout = Some(DialogLayout {
+            body: viewport,
             buttons: button_rects,
             content: content_rect,
+            line: measure.label_line,
             page,
             paragraph_rects: paragraphs,
             paragraphs: drawn,
+            scroll_max: cut,
         });
         page
     }
@@ -908,7 +1040,7 @@ mod tests {
         let [discard, cancel, save] = [buttons[0], buttons[1], buttons[2]];
         assert!(discard.x < cancel.x && cancel.x < save.x, "left to right");
         let space = label_space(&offscreen::plain_frame(width, height), &theme);
-        let page_right = (width as f32 + MAX_WIDTH_SPACES * space) / 2.0;
+        let page_right = (width as f32 + WIDTH_SPACES * space) / 2.0;
         let padding = (PADDING_SPACES + 1.0) * space;
         assert!(save.x + save.width <= page_right && save.x + save.width > page_right - padding);
         snapshot.assert_pixel(
@@ -934,29 +1066,100 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_a_dialog_grows_to_the_width_asked_and_stays_in_the_window() {
+    /// The page `dialog` is drawn as over a window `width` by `height`;
+    /// `None` where no GPU renders offscreen.
+    fn drawn_page(dialog: &mut Dialog<&'static str>, width: u32, height: u32) -> Option<Rect> {
         let theme = Theme::dark();
-        let drawn_width = |dialog: &mut Dialog<&str>, width: u32| {
-            offscreen::render(width, 400, |frame| {
-                let bounds = frame.bounds();
-                dialog.draw(frame, bounds, &theme);
-            })?;
-            dialog.layout.as_ref().map(|layout| layout.page.width)
+        offscreen::render(width, height, |frame| {
+            let bounds = frame.bounds();
+            dialog.draw(frame, bounds, &theme);
+        })?;
+        dialog.layout.as_ref().map(|layout| layout.page)
+    }
+
+    #[test]
+    fn test_a_dialog_is_as_wide_as_asked_within_the_window() {
+        let theme = Theme::dark();
+        let frame = offscreen::plain_frame(1200, 400);
+        let (space, scale) = (label_space(&frame, &theme), frame.scale_factor() as f32);
+        let width = |dialog: Dialog<&'static str>, window: u32| {
+            drawn_page(&mut dialog.clone(), window, 400).map(|page| page.width)
         };
-        let Some(question) = drawn_width(&mut dialog(), 1200) else {
+        let Some(question) = width(dialog(), 1200) else {
             return;
         };
-        let wide = drawn_width(&mut dialog().with_max_width(Extent::Text(72.0)), 1200);
-        let wide = wide.expect("drawn");
-        let space = label_space(&offscreen::plain_frame(1200, 400), &theme);
-        assert!((question - MAX_WIDTH_SPACES * space).abs() <= 1.0);
-        assert!((wide - 72.0 * space).abs() <= 1.0);
-        let half = drawn_width(&mut dialog().with_max_width(Extent::Fraction(0.5)), 1200);
-        assert!((half.expect("drawn") - 600.0).abs() <= 1.0);
-        let narrow = drawn_width(&mut dialog().with_max_width(Extent::Auto), 400);
-        let narrow = narrow.expect("drawn");
-        assert!(narrow <= 400.0 - 2.0 * WINDOW_MARGIN_SPACES * space + 1.0);
+        assert!(
+            (question - WIDTH_SPACES * space).abs() <= 1.0,
+            "the default"
+        );
+        let text = width(dialog().with_width(Extent::Text(72.0)), 1200).expect("drawn");
+        assert!((text - 72.0 * space).abs() <= 1.0);
+        let px = width(dialog().with_width(Extent::Px(500.0)), 1200).expect("drawn");
+        assert!((px - 500.0 * scale).abs() <= 1.0, "logical pixels, scaled");
+        let half = width(dialog().with_width(Extent::Fraction(0.5)), 1200).expect("drawn");
+        assert!((half - 600.0).abs() <= 1.0, "a share of the area");
+        let auto = width(dialog().with_width(Extent::Auto), 400).expect("drawn");
+        assert!(
+            auto <= 400.0 - 2.0 * WINDOW_MARGIN_SPACES * space + 1.0,
+            "in the margins"
+        );
+    }
+
+    #[test]
+    fn test_no_width_draws_the_dialog_narrower_than_its_buttons() {
+        for asked in [Extent::Hairline, Extent::Fraction(0.0), Extent::Text(-5.0)] {
+            let mut shown = dialog().with_width(asked);
+            let Some(page) = drawn_page(&mut shown, 1200, 400) else {
+                return;
+            };
+            let layout = shown.layout.as_ref().expect("drawn");
+            for button in &layout.buttons {
+                assert!(
+                    button.x >= page.x && button.x + button.width <= page.x + page.width,
+                    "{asked:?}: every button inside the dialog"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_a_body_taller_than_the_window_scrolls_with_its_buttons_in_sight() {
+        let lines: Vec<Paragraph> = (0..80)
+            .map(|line| Paragraph::plain(format!("line {line}"), ThemeToken::Foreground.into()))
+            .collect();
+        let mut tall =
+            Dialog::new("Build failed", lines).with_button(DialogButton::new("ok", "OK").primary());
+        let Some(page) = drawn_page(&mut tall, 800, 400) else {
+            return;
+        };
+        assert!(
+            page.y >= 0.0 && page.y + page.height <= 400.0,
+            "in the window"
+        );
+        let layout = tall.layout.clone().expect("drawn");
+        let ok = layout.buttons[0];
+        assert!(ok.y + ok.height <= page.y + page.height, "OK in sight");
+        let body = layout.body.expect("the body scrolls");
+        assert!(layout.scroll_max > 0.0);
+
+        assert_eq!(press(&mut tall, "<down>"), DialogResponse::Handled);
+        assert!((tall.scroll - layout.line).abs() < 0.5, "a line down");
+        press(&mut tall, "<end>");
+        assert_eq!(tall.scroll, layout.scroll_max, "to the end");
+        press(&mut tall, "<pagedown>");
+        assert_eq!(tall.scroll, layout.scroll_max, "never past it");
+        press(&mut tall, "<home>");
+        assert_eq!(tall.scroll, 0.0);
+        assert_eq!(press(&mut tall, "<cr>"), DialogResponse::Activated("ok"));
+        assert!(body.height >= MIN_BODY_LINES * layout.line - 0.5);
+
+        let mut short = dialog();
+        drawn_page(&mut short, 800, 400).expect("drawn");
+        assert!(
+            short.layout.as_ref().expect("drawn").body.is_none(),
+            "whole"
+        );
+        assert_eq!(press(&mut short, "<down>"), DialogResponse::Ignored);
     }
 
     #[test]
