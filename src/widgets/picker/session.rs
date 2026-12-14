@@ -421,6 +421,14 @@ impl<O, P> PickerSession<O, P> {
         self.selected_key
     }
 
+    /// The selected row's actions, as its action menu lists them: none when
+    /// no row is selected.
+    pub fn selected_actions(&self) -> Vec<Action> {
+        self.selected_key
+            .map(|row| self.source.actions(row))
+            .unwrap_or_default()
+    }
+
     // --------------------------------------------------------------------
     // Keys
     // --------------------------------------------------------------------
