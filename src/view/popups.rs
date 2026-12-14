@@ -151,6 +151,8 @@ pub struct Toasts<'a, A> {
 
 /// The text field of a [`Dialog`].
 struct DialogField<'a, A> {
+    /// Whether it shows a mask for each character, for a password.
+    masked: bool,
     /// What typing runs.
     on_change: Callback<A, String>,
     /// What it shows while empty.
@@ -212,8 +214,9 @@ pub(crate) struct DialogProps<'a> {
     body: &'a [Paragraph],
     /// Each button's label and look.
     buttons: Vec<(&'a str, ChoiceLook)>,
-    /// The text field's text and placeholder, for a dialog with one.
-    field: Option<(&'a str, &'a str)>,
+    /// The text field's text, placeholder, and whether it is masked, for a
+    /// dialog with one.
+    field: Option<(&'a str, &'a str, bool)>,
     /// The button focused as it opens.
     focus: Option<usize>,
     /// What kind of message it is.
@@ -405,6 +408,7 @@ impl<'a, A> Dialog<'a, A> {
     /// first primary button, and Esc runs [`Dialog::on_close`].
     pub fn field(self, text: &'a str, apply: impl Fn(&mut A, String) + 'static) -> Self {
         let field = DialogField {
+            masked: false,
             on_change: Rc::new(apply),
             placeholder: "",
             text,
@@ -431,6 +435,16 @@ impl<'a, A> Dialog<'a, A> {
             width: Some(width),
             ..self
         }
+    }
+
+    /// This dialog's text field ([`Dialog::field`]) showing a mask for each
+    /// character, refusing copy and cut, for a password; nothing without a
+    /// field.
+    pub fn masked(mut self) -> Self {
+        if let Some(field) = &mut self.field {
+            field.masked = true;
+        }
+        self
     }
 
     /// This dialog's text field ([`Dialog::field`]) showing `placeholder`
@@ -473,7 +487,7 @@ impl<A: 'static> Spec<A> for Dialog<'_, A> {
             field: self
                 .field
                 .as_ref()
-                .map(|field| (field.text, field.placeholder)),
+                .map(|field| (field.text, field.placeholder, field.masked)),
             focus: self.focus,
             severity: self.severity,
             title: self.title,
@@ -612,7 +626,10 @@ impl Control for DialogBox {
             && self.buttons.iter().zip(&props.buttons).all(
                 |((label, look), (new_label, new_look))| label == new_label && look == new_look,
             );
-        if let (Some((field, given)), Some((text, placeholder))) = (&mut self.field, props.field) {
+        if let (Some((field, given)), Some((text, placeholder, masked))) =
+            (&mut self.field, props.field)
+        {
+            field.set_masked(masked);
             if given != text {
                 text.clone_into(given);
             }
@@ -633,8 +650,9 @@ impl Control for DialogBox {
         {
             return;
         }
-        self.field = props.field.map(|(text, placeholder)| {
+        self.field = props.field.map(|(text, placeholder, masked)| {
             let mut field = text_field::TextField::new();
+            field.set_masked(masked);
             field.sync(TextFieldProps {
                 label: Some(props.title),
                 placeholder,

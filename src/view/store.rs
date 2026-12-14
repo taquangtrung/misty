@@ -4568,6 +4568,27 @@ mod tests {
     }
 
     #[test]
+    fn test_a_dialogs_masked_field_hands_the_app_its_text_but_draws_only_dots() {
+        let mut window = window(200, |probe| {
+            let asking = dialog("Password", Vec::new())
+                .field(&probe.name, |probe: &mut Probe, name| probe.name = name)
+                .masked();
+            column([value_slider(probe)]).overlay_if(probe.extra, asking)
+        });
+        window.update(|probe| probe.extra = true);
+        window.type_text("hunter2");
+        assert_eq!(window.app().name, "hunter2");
+        assert!(
+            window
+                .drawn_text()
+                .iter()
+                .all(|shown| !shown.contains("hunter")),
+            "{:?}",
+            window.drawn_text()
+        );
+    }
+
+    #[test]
     fn test_a_form_sets_its_labels_in_the_label_font_unless_asked_for_the_grid() {
         let in_label_font = window(200, |probe| {
             column([form([field("Name", name_field(probe))])])
