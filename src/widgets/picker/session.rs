@@ -108,6 +108,10 @@ pub struct PickerSession<O, P = ()> {
     moved: bool,
     /// Whether the side panel is shown.
     panel: bool,
+    /// Whether the user placed the view, moving the selection, so rows
+    /// coming in never move it; one the picker placed (on its best match,
+    /// on a row preselected) scrolls back to fill its room.
+    placed: bool,
     /// When the selected row is previewed, and the row last previewed.
     preview_due: Option<Instant>,
     previewed: Option<RowKey>,
@@ -349,6 +353,7 @@ impl<O, P> PickerSession<O, P> {
             matcher: new_matcher(source.matching(), wake),
             menu: None,
             moved: false,
+            placed: false,
             panel: memory.panel,
             preview_due: None,
             previewed: None,
@@ -832,11 +837,20 @@ impl<O, P> PickerSession<O, P> {
         self.shown = reply.rows;
         self.selected = self.selected.min(self.matched.saturating_sub(1));
         self.first = self.first.min(self.selected);
-        // Back no further than the rows held, which the view draws from.
+        // Back no further than the rows held, which the view draws from;
+        // in a view the picker placed, those above them that would fill the
+        // room are asked for, to scroll back to once they come. Rows coming
+        // in above a view the user placed never move it.
         let first = self.first;
         self.fill_room();
+        let wanted = self.first;
         self.first = self.first.max(self.held.min(first));
         self.selected_key = self.held_row(self.selected).map(|shown| shown.row.key);
+        if !self.placed && wanted < self.first {
+            self.first = wanted;
+            self.request_rows();
+            self.first = self.first.max(self.held.min(first));
+        }
     }
 
     /// The rows asked to be saved, once the matcher handed them over: as
@@ -884,6 +898,7 @@ impl<O, P> PickerSession<O, P> {
     /// The query changed: match it, or wait for the pause to feed it.
     fn query_changed(&mut self, now: Instant) {
         self.moved = false;
+        self.placed = false;
         self.accept_held = false;
         let query = self.query().to_string();
         self.pin_query_row();
@@ -1000,6 +1015,7 @@ impl<O, P> PickerSession<O, P> {
     /// among; a row past them is found by the matcher.
     fn select(&mut self, to: usize) {
         self.moved = true;
+        self.placed = true;
         self.accept_held = false;
         self.selected = to;
         self.selected_key = self.held_row(to).map(|shown| shown.row.key);
@@ -1103,6 +1119,7 @@ impl<O, P> PickerSession<O, P> {
             SourceKey::Reset => {
                 self.field.set_text("");
                 self.moved = false;
+                self.placed = false;
                 if let Some(matcher) = &mut self.matcher {
                     matcher.set_query("");
                 }
@@ -2038,6 +2055,26 @@ mod tests {
             .collect();
         assert_eq!(shown, ["a", "b", "c", "d"], "no empty room under d");
         assert_eq!(selected(&picker).as_deref(), Some("d"));
+    }
+
+    #[test]
+    fn test_a_picker_that_knew_its_room_and_starts_on_its_last_row_fills_it() {
+        let labels: Vec<String> = (0..200).map(|n| n.to_string()).collect();
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let mut picker = open(FakeSource::rows(&labels));
+        picker.set_lines(10);
+        picker.preselect(RowKey(199));
+        for _ in 0..4 {
+            picker.tick(Instant::now());
+        }
+        let shown: Vec<String> = picker
+            .view()
+            .rows
+            .iter()
+            .map(|shown| shown.row.label.clone())
+            .collect();
+        assert_eq!(shown.first().map(String::as_str), Some("190"), "{shown:?}");
+        assert_eq!(selected(&picker).as_deref(), Some("199"));
     }
 
     #[test]
