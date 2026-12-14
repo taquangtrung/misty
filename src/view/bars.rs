@@ -25,8 +25,9 @@ use super::super::base::key::{KeyCode, Mods};
 use super::super::base::notice::Notifier;
 use super::super::base::spinner;
 use super::super::base::split::{Axis, SplitId, SplitTree};
-use super::super::base::theme::Theme;
+use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
+use super::super::render::font::Font;
 use super::super::render::icon::{logical, outline};
 use super::super::render::image::IconSet;
 use super::super::widgets::drag::Dropped;
@@ -166,6 +167,12 @@ pub struct Split<'a, A> {
 /// [`StatusLine`] and the messages and tasks of its notifier. Made by
 /// [`status_bar`].
 pub struct StatusBar<'a, A> {
+    /// What the bar is filled with, or `None` for the bar's own.
+    background: Option<ThemeToken>,
+    /// The font its words are set in, or `None` for the frame's.
+    font: Option<&'a Font>,
+    /// The icons its segments name, if they name any.
+    icons: Option<&'a IconSet>,
     /// What the bar shows.
     line: StatusLine,
     /// The notifier whose newest message and tasks the bar shows, if any.
@@ -174,6 +181,16 @@ pub struct StatusBar<'a, A> {
     on_click: Option<Callback<A, &'static str>>,
     /// What a click on the tasks' item runs.
     on_progress: Option<Callback<A, ()>>,
+    /// The tooltip of each part, by its id.
+    tips: Vec<(&'static str, String)>,
+}
+
+/// What the app's state says a [`StatusBox`] draws with.
+pub(crate) struct StatusProps<'a> {
+    /// The font its words are set in, or `None` for the frame's.
+    font: Option<&'a Font>,
+    /// The icons its segments name.
+    icons: Option<&'a IconSet>,
 }
 
 /// The widget kept for a [`TitleBar`]: misty's bar, what it was built
@@ -312,6 +329,10 @@ pub(crate) struct StatusBox {
     bar: status_bar::StatusBar,
     /// The notifier a bar the app gave none shows: always empty.
     empty: Notifier,
+    /// The font its words are set in, or `None` for the frame's.
+    font: Option<Font>,
+    /// Whether the bar has taken the app's icons, which it does once.
+    has_icons: bool,
     /// When the oldest task shown last started, or `None` while none ran.
     task_started: Option<Instant>,
 }
@@ -1305,6 +1326,42 @@ impl Widget for SplitBox {
 // ========================================================================
 
 impl<'a, A> StatusBar<'a, A> {
+    /// This bar filled with `background` rather than its own color, as
+    /// when it reads as part of the content above it.
+    pub fn background(self, background: ThemeToken) -> Self {
+        Self {
+            background: Some(background),
+            ..self
+        }
+    }
+
+    /// This bar setting its words in `font` rather than the frame's, as a
+    /// step smaller to read as a bar rather than content; its height follows.
+    pub fn font(self, font: &'a Font) -> Self {
+        Self {
+            font: Some(font),
+            ..self
+        }
+    }
+
+    /// This bar drawing the icons its segments name
+    /// ([`StatusSegment::with_icon`](crate::widgets::StatusSegment::with_icon))
+    /// from `icons`, taken the first time the bar is drawn.
+    pub fn icons(self, icons: &'a IconSet) -> Self {
+        Self {
+            icons: Some(icons),
+            ..self
+        }
+    }
+
+    /// This bar showing `help` as the tooltip of its part `id`: a segment
+    /// given that id or name, the mode badge, or the tasks' item
+    /// ([`StatusSegment::PROGRESS_ID`](crate::widgets::StatusSegment::PROGRESS_ID)).
+    pub fn tip(mut self, id: &'static str, help: impl Into<String>) -> Self {
+        self.tips.push((id, help.into()));
+        self
+    }
+
     /// This bar showing `notifier`'s newest message in place of its primary
     /// text while it lasts, and its tasks under way at the right.
     pub fn notifier(self, notifier: &'a Notifier) -> Self {
@@ -1339,14 +1396,25 @@ impl<A: 'static> Spec<A> for StatusBar<'_, A> {
     const KIND: &'static str = "status bar";
 
     fn create(&self) -> StatusBox {
+        let bar = status_bar::StatusBar::new();
         StatusBox {
-            bar: status_bar::StatusBar::new(),
+            bar: match self.background {
+                Some(background) => bar.with_background(background),
+                None => bar,
+            },
             empty: Notifier::new(),
+            font: None,
+            has_icons: false,
             task_started: None,
         }
     }
 
-    fn props<'b>(&'b self, _name: Option<&'b str>) {}
+    fn props<'b>(&'b self, _name: Option<&'b str>) -> StatusProps<'b> {
+        StatusProps {
+            font: self.font,
+            icons: self.icons,
+        }
+    }
 
     fn call(&self, response: StatusBarResponse) -> Option<Call<A>> {
         match response {
@@ -1359,15 +1427,27 @@ impl<A: 'static> Spec<A> for StatusBar<'_, A> {
     fn draw(&self, widget: &mut StatusBox, frame: &mut Frame, rect: Rect, theme: &Theme) -> Drawn {
         let notifier = self.notifier.unwrap_or(&widget.empty);
         widget.task_started = notifier.tasks().first().map(|task| task.started);
-        widget
-            .bar
-            .lend(&self.line, notifier)
-            .draw(frame, rect, theme);
+        let mut lent = widget.bar.lend(&self.line, notifier);
+        match &widget.font {
+            Some(font) => frame.with_font(font, |frame| {
+                lent.draw(frame, rect, theme);
+            }),
+            None => {
+                lent.draw(frame, rect, theme);
+            }
+        }
         rect.into()
     }
 
     /// Nothing: the bar describes nothing to screen readers yet.
     fn describe(&self, _widget: &StatusBox, _frame: &mut Frame, _id: FocusId) {}
+
+    fn tips(&self, widget: &StatusBox) -> Vec<(Rect, String)> {
+        self.tips
+            .iter()
+            .filter_map(|(id, help)| Some((widget.bar.segment_rect(id)?, help.clone())))
+            .collect()
+    }
 
     fn act(
         &self,
@@ -1434,14 +1514,27 @@ impl Widget for StatusBox {
 }
 
 impl Control for StatusBox {
-    type Props<'a> = ();
+    type Props<'a> = StatusProps<'a>;
     type Value = StatusBarResponse;
 
-    /// Nothing: the line and the notifier are lent at each draw.
-    fn sync(&mut self, (): ()) {}
+    /// Takes the font, and the icons the first time; the line and the
+    /// notifier are lent at each draw.
+    fn sync(&mut self, props: StatusProps<'_>) {
+        if self.font.as_ref() != props.font {
+            self.font = props.font.cloned();
+        }
+        if let Some(icons) = props.icons.filter(|_| !self.has_icons) {
+            *self.bar.icons_mut() = icons.clone();
+            self.has_icons = true;
+        }
+    }
 
     fn measure(&self, _width: f32, cx: &MeasureCx) -> f32 {
-        status_bar::StatusBar::height(cx.cell, cx.scale_factor)
+        let cell = match &self.font {
+            Some(font) => font.cell_metrics(cx.scale_factor),
+            None => cx.cell,
+        };
+        status_bar::StatusBar::height(cell, cx.scale_factor)
     }
 
     fn changed(&self, response: StatusBarResponse) -> Option<StatusBarResponse> {
@@ -1549,10 +1642,14 @@ pub fn split<'a, A>(
 /// [`StatusBar::notifier`] shows the app's messages and tasks in it.
 pub fn status_bar<'a, A>(line: StatusLine) -> StatusBar<'a, A> {
     StatusBar {
+        background: None,
+        font: None,
+        icons: None,
         line,
         notifier: None,
         on_click: None,
         on_progress: None,
+        tips: Vec::new(),
     }
 }
 
@@ -1562,6 +1659,8 @@ pub fn status_bar<'a, A>(line: StatusLine) -> StatusBar<'a, A> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use accesskit::Role;
 
     use super::*;
@@ -1585,6 +1684,12 @@ mod tests {
     /// The window's title.
     const TITLE: &str = "bars";
 
+    /// The frame's font size, which the test windows draw in.
+    const FRAME_FONT_SIZE: f32 = 15.0;
+
+    /// A font size a step smaller than the frame's.
+    const SMALL_FONT_SIZE: f32 = 10.0;
+
     /// The menubar's titles.
     const MENUS: [&str; 2] = ["File", "Edit"];
 
@@ -1592,6 +1697,8 @@ mod tests {
     struct Probe {
         /// The key of the tab shown.
         active: Option<u32>,
+        /// A font a step smaller than the frame's, for a bar set apart.
+        small: Font,
         /// What reached the app, in order.
         log: Vec<String>,
         /// The tabs, left to right: key and title.
@@ -1619,6 +1726,7 @@ mod tests {
         let probe = Probe {
             active: Some(1),
             log: Vec::new(),
+            small: Font::new(SMALL_FONT_SIZE),
             tabs: vec![(1, "one"), (2, "two"), (3, "three")],
             theme: Theme::dark(),
             ratio: 0.5,
@@ -2059,6 +2167,35 @@ mod tests {
         let at = Point::new(segment.x + 2.0, segment.y + segment.height / 2.0);
         window.click_at(at, PointerButton::Left);
         assert_eq!(window.app().log, ["encoding"]);
+    }
+
+    #[test]
+    fn test_a_status_part_shows_its_own_tooltip_and_the_bar_follows_its_font() {
+        let mut window = window(|probe| {
+            let line = StatusLine::new(plain("ready"))
+                .with_segment(StatusSegment::new(plain("UTF-8")).with_id("encoding"));
+            column([
+                text("content").monospace().into(),
+                status_bar(line)
+                    .font(&probe.small)
+                    .tip("encoding", "Saved as UTF-8")
+                    .into(),
+            ])
+        });
+        let status = window.store().widget::<StatusBox>().expect("the bar");
+        let segment = status.bar.segment_rect("encoding").expect("drawn");
+        let large =
+            status_bar::StatusBar::height(Font::new(FRAME_FONT_SIZE).cell_metrics(1.0), 1.0);
+        assert!(
+            segment.height < large,
+            "{} against {large}: set in its own, smaller font",
+            segment.height
+        );
+        let at = Point::new(segment.x + 2.0, segment.y + segment.height / 2.0);
+        window.send(&Input::PointerMoved(at));
+        window.advance(Duration::from_secs(1));
+        let shown = window.ui_text();
+        assert!(shown.contains("Tooltip \"Saved as UTF-8\""), "{shown}");
     }
 
     #[test]
