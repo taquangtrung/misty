@@ -27,7 +27,7 @@ use super::super::render::draw::{
 };
 use super::super::render::font::{CellMetrics, FaceWeights, Font};
 use super::super::render::grid::lay_out_cells;
-use super::super::render::image::{IconSet, Image, ImageDraw, Svg};
+use super::super::render::image::{Blend, IconSet, Image, ImageDraw, Svg};
 use super::super::render::measurer::ParagraphMeasurer;
 use super::super::render::paragraph::{self, Paragraph, ParagraphFont, ParagraphLayout};
 use super::super::render::tessellate;
@@ -888,6 +888,14 @@ impl Frame {
         self.then_since(draw, |layer, marks| layer.fade_since(marks, opacity));
     }
 
+    /// Runs `draw` with the pictures it draws in the current layer (images,
+    /// SVGs, textures) meeting what is under them by `blend`, as a
+    /// highlight multiplied into a page keeps the text under it dark. Boxes,
+    /// paths, and text are laid over as ever. The innermost call wins.
+    pub fn with_blend(&mut self, blend: Blend, draw: impl FnOnce(&mut Frame)) {
+        self.then_since(draw, |layer, marks| layer.blend_since(marks, blend));
+    }
+
     /// Runs `draw` with everything it draws in the current layer moved by
     /// `offset` pixels (right and down), clips included, for a panel
     /// sliding in or a page turning. Only what is drawn moves: a widget
@@ -1180,6 +1188,7 @@ impl Drop for OpenBox {
 /// and unfaded.
 fn picture_of(source: PictureSource, rect: Rect, tint: Option<Rgb>) -> PictureDraw {
     PictureDraw {
+        blend: Blend::Over,
         crop: None,
         opacity: 1.0,
         rect,

@@ -22,7 +22,7 @@ use super::super::base::geometry::{Point, Rect};
 use super::super::base::paint::Paint;
 use super::super::base::styled::FontFamily;
 use super::super::base::transform::Transform;
-use super::image::{Image, ImageDraw, Svg};
+use super::image::{Blend, Image, ImageDraw, Svg};
 use super::paragraph::TextAlign;
 use super::texture::GpuTexture;
 
@@ -266,6 +266,8 @@ pub(crate) struct PathVertex {
 /// A picture drawn over a rectangle.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PictureDraw {
+    /// How it meets what is under it.
+    pub(crate) blend: Blend,
     /// The part of `rect` shown, cut by a clip; `None` for all of it.
     pub(crate) crop: Option<Rect>,
     /// What multiplies every pixel's alpha: 1 for the picture as it is,
@@ -846,6 +848,15 @@ impl DrawList {
         {
             let alpha = f32::from(run.style.alpha.unwrap_or(u8::MAX)) * opacity;
             run.style.alpha = Some(alpha.round() as u8);
+        }
+    }
+
+    /// Blends every picture drawn since `marks` with what is under it by
+    /// `blend`.
+    pub(crate) fn blend_since(&mut self, marks: DrawMarks, blend: Blend) {
+        let start = marks.pictures.min(self.pictures.len());
+        for picture in &mut self.pictures[start..] {
+            picture.blend = blend;
         }
     }
 

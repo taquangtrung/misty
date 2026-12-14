@@ -70,6 +70,38 @@ pub struct ImageDraw {
     pub quarter_turns: u8,
 }
 
+/// How a picture drawn inside [`Frame::with_blend`](crate::Frame::with_blend)
+/// meets what is under it. Its alpha weighs each, as it does in the
+/// default.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum Blend {
+    /// Darkens what is under it by its colors: white leaves it as it is and
+    /// black stays black, so a highlight over dark text on a light page
+    /// tints the page and keeps the text.
+    Multiply,
+    /// Laid over what is under it, hiding it as far as it is opaque.
+    #[default]
+    Over,
+    /// Lightens what is under it by its colors, the inverse of
+    /// [`Blend::Multiply`]: black leaves it as it is and white stays white,
+    /// for a highlight over light text on a dark page.
+    Screen,
+}
+
+impl Blend {
+    /// Every blend, in the order the picture pipelines are kept.
+    pub(crate) const ALL: [Blend; 3] = [Blend::Over, Blend::Multiply, Blend::Screen];
+
+    /// Where its pipelines are kept in [`Blend::ALL`].
+    pub(crate) fn index(self) -> usize {
+        match self {
+            Blend::Over => 0,
+            Blend::Multiply => 1,
+            Blend::Screen => 2,
+        }
+    }
+}
+
 /// Every frame of an animated GIF or WebP, each with how long it shows.
 /// Draw [`AnimatedImage::frames`] one after another with
 /// [`Frame::draw_image`](crate::Frame::draw_image), asking for the next

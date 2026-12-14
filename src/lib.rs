@@ -255,7 +255,7 @@ pub use render::gpu::Gpu;
 #[cfg(feature = "icon-theme")]
 pub use render::icon_theme::{IconTheme, ThemeIcon};
 pub use render::image::{
-    AnimatedImage, AnimationFrame, IconSet, Image, ImageDraw, ImageError, Svg,
+    AnimatedImage, AnimationFrame, Blend, IconSet, Image, ImageDraw, ImageError, Svg,
 };
 pub use render::layout;
 pub use render::measurer::ParagraphMeasurer;

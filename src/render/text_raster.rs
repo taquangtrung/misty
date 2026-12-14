@@ -15,7 +15,7 @@ use super::draw::{
     PictureDraw, PictureSource, SegmentAlign, TextRun, TextSegment, WrapBits, Wrapping,
 };
 use super::font::FaceWeights;
-use super::image::{BYTES_PER_PIXEL, Image, ImageDraw};
+use super::image::{BYTES_PER_PIXEL, Blend, Image, ImageDraw};
 use super::shape_cache::ShapeCache;
 use super::text::{Fonts, ShapingFont, place_segment, shape_text};
 
@@ -187,6 +187,7 @@ impl TextRasters {
             None => None,
         };
         Some(PictureDraw {
+            blend: Blend::Over,
             crop,
             opacity: 1.0,
             rect,

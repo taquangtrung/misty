@@ -119,9 +119,22 @@ fn picture_color(
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    return main_color(in);
+}
+
+// A picture's color at a pixel, in straight alpha.
+fn main_color(in: VertexOutput) -> vec4<f32> {
     let color = picture_color(in.uv, in.orientation, in.tint, in.tinted, in.opacity);
     let rounded = round_clip_coverage(in.position.xy, in.round_clip, in.round_radius);
     return vec4<f32>(color.rgb, color.a * rounded);
+}
+
+// The same, its colors multiplied by its alpha, for the pipelines that
+// multiply it into or screen it over what is under it.
+@fragment
+fn fs_main_premultiplied(in: VertexOutput) -> @location(0) vec4<f32> {
+    let color = main_color(in);
+    return vec4<f32>(color.rgb * color.a, color.a);
 }
 
 // A picture drawn inside a transform: its rect and part are in coordinates
@@ -196,6 +209,11 @@ fn vs_placed(
 
 @fragment
 fn fs_placed(in: PlacedOutput) -> @location(0) vec4<f32> {
+    return placed_color(in);
+}
+
+// A transformed picture's color at a pixel, in straight alpha.
+fn placed_color(in: PlacedOutput) -> vec4<f32> {
     // Sampled first, while every pixel of the strip still runs.
     let uv = clamp(in.uv, vec2<f32>(0.0), vec2<f32>(1.0));
     let sampled = picture_color(uv, in.orientation, in.tint, in.tinted, in.opacity);
@@ -215,4 +233,12 @@ fn fs_placed(in: PlacedOutput) -> @location(0) vec4<f32> {
     let distance = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0);
     let cover = clamp(0.5 - distance * in.scale_turned.x, 0.0, 1.0);
     return vec4<f32>(color.rgb, color.a * cover);
+}
+
+// A transformed picture, its colors multiplied by its alpha (see
+// `fs_main_premultiplied`).
+@fragment
+fn fs_placed_premultiplied(in: PlacedOutput) -> @location(0) vec4<f32> {
+    let color = placed_color(in);
+    return vec4<f32>(color.rgb * color.a, color.a);
 }

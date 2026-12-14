@@ -14,21 +14,22 @@ use std::ops::Range;
 
 use wgpu::{
     AddressMode, BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout,
-    BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingResource, BindingType, BlendState,
-    Buffer, BufferAddress, BufferBindingType, BufferDescriptor, BufferUsages, ColorTargetState,
-    ColorWrites, Extent3d, FilterMode, FragmentState, MultisampleState, PipelineCompilationOptions,
-    PipelineLayoutDescriptor, PrimitiveState, PrimitiveTopology, RenderPass, RenderPipeline,
-    RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages,
-    TexelCopyBufferLayout, Texture, TextureDescriptor, TextureDimension, TextureFormat,
-    TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor, TextureViewDimension,
-    VertexAttribute, VertexBufferLayout, VertexFormat, VertexState, VertexStepMode,
+    BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingResource, BindingType, BlendComponent,
+    BlendFactor, BlendOperation, BlendState, Buffer, BufferAddress, BufferBindingType,
+    BufferDescriptor, BufferUsages, ColorTargetState, ColorWrites, Extent3d, FilterMode,
+    FragmentState, MultisampleState, PipelineCompilationOptions, PipelineLayoutDescriptor,
+    PrimitiveState, PrimitiveTopology, RenderPass, RenderPipeline, RenderPipelineDescriptor,
+    Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages, TexelCopyBufferLayout, Texture,
+    TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType, TextureUsages,
+    TextureView, TextureViewDescriptor, TextureViewDimension, VertexAttribute, VertexBufferLayout,
+    VertexFormat, VertexState, VertexStepMode,
 };
 
 use super::super::base::color::Rgba;
 use super::super::base::geometry::Rect;
 use super::draw::{PictureDraw, PictureSource};
 use super::gpu::GpuContext;
-use super::image::{BYTES_PER_PIXEL, PictureId, raster_box};
+use super::image::{BYTES_PER_PIXEL, Blend, PictureId, raster_box};
 use super::quad::{FLOATS_PER_PLACEMENT, PLACEMENT_SIZE, float_bytes, placement_floats};
 use super::texture::GpuTexture;
 use super::{FLOATS_PER_ROUND_CLIP, color_for_target, round_clip_floats, shader_with_shapes};
@@ -89,21 +90,20 @@ pub(crate) struct PicturePipeline {
     cache: TextureCache<GpuPicture>,
     /// How many pictures `instances` has room for.
     capacity: usize,
-    /// The texture of each uploaded instance, in order, and whether it is
-    /// sampled nearest; `None` for a picture whose texture could not be
-    /// made, which keeps its place but is not drawn.
-    draws: Vec<Option<(TextureKey, bool)>>,
+    /// How each uploaded instance is drawn, in order; `None` for a picture
+    /// whose texture could not be made, which keeps its place but is not
+    /// drawn.
+    draws: Vec<Option<Drawn>>,
     /// The pictures of the frame being drawn.
     instances: Buffer,
     /// Where each layer's instances start.
     layers: Vec<usize>,
-    /// The pipeline itself.
-    pipeline: RenderPipeline,
+    /// The pipelines, each blend's at its [`Blend::index`]: the first for
+    /// pictures drawn as they are, the second for transformed ones.
+    pipelines: [[RenderPipeline; 2]; 3],
     /// Whether each uploaded picture is transformed, in order; empty when
     /// none of the frame's is.
     placed: Vec<bool>,
-    /// The pipeline drawing transformed pictures.
-    placed_pipeline: RenderPipeline,
     /// How many placements `placements` has room for.
     placement_capacity: usize,
     /// Each uploaded picture's placement, when any is transformed.
@@ -121,6 +121,17 @@ pub(crate) struct PicturePipeline {
     viewport: Buffer,
     /// Binds the viewport uniform.
     viewport_group: BindGroup,
+}
+
+/// How one uploaded picture is drawn.
+#[derive(Clone, Copy)]
+struct Drawn {
+    /// How it meets what is under it.
+    blend: Blend,
+    /// Its texture.
+    key: TextureKey,
+    /// Whether it is sampled nearest.
+    nearest: bool,
 }
 
 /// One picture's texture on the GPU.
@@ -266,9 +277,19 @@ impl PicturePipeline {
             draws: Vec::new(),
             instances: create_instance_buffer(gpu, INITIAL_CAPACITY, PICTURE_SIZE),
             layers: Vec::new(),
-            pipeline: create_pipeline(gpu, format, &viewport_layout, &texture_layout, false),
+            pipelines: Blend::ALL.map(|blend| {
+                [false, true].map(|placed| {
+                    create_pipeline(
+                        gpu,
+                        format,
+                        &viewport_layout,
+                        &texture_layout,
+                        placed,
+                        blend,
+                    )
+                })
+            }),
             placed: Vec::new(),
-            placed_pipeline: create_pipeline(gpu, format, &viewport_layout, &texture_layout, true),
             placement_capacity: INITIAL_CAPACITY,
             placements: create_instance_buffer(gpu, INITIAL_CAPACITY, PLACEMENT_SIZE),
             sampler,
@@ -330,7 +351,11 @@ impl PicturePipeline {
                     floats.extend([0.0; FLOATS_PER_PICTURE]);
                     continue;
                 }
-                self.draws.push(Some((key, draw.style.nearest)));
+                self.draws.push(Some(Drawn {
+                    blend: draw.blend,
+                    key,
+                    nearest: draw.style.nearest,
+                }));
                 let shown = draw.crop.unwrap_or(rect);
                 floats.extend([shown.x, shown.y, shown.width, shown.height]);
                 let decoded = self.srgb && matches!(draw.source, PictureSource::Texture(_));
@@ -378,31 +403,26 @@ impl PicturePipeline {
         if range.is_empty() {
             return;
         }
-        pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.viewport_group, &[]);
         pass.set_vertex_buffer(0, self.instances.slice(..));
         if !self.placed.is_empty() {
             pass.set_vertex_buffer(1, self.placements.slice(..));
         }
-        let mut was_placed = false;
+        let mut bound = None;
         for index in range {
-            let Some((key, nearest)) = self.draws[index] else {
+            let Some(drawn) = self.draws[index] else {
                 continue;
             };
-            let Some(picture) = self.cache.get(key) else {
+            let Some(picture) = self.cache.get(drawn.key) else {
                 continue;
             };
             let placed = self.placed.get(index).copied().unwrap_or(false);
-            if placed != was_placed {
-                let pipeline = match placed {
-                    true => &self.placed_pipeline,
-                    false => &self.pipeline,
-                };
-                pass.set_pipeline(pipeline);
-                was_placed = placed;
+            if bound != Some((placed, drawn.blend)) {
+                pass.set_pipeline(&self.pipelines[drawn.blend.index()][usize::from(placed)]);
+                bound = Some((placed, drawn.blend));
             }
             let index = instance_index(index);
-            let group = match nearest {
+            let group = match drawn.nearest {
                 true => &picture.bind_group_nearest,
                 false => &picture.bind_group,
             };
@@ -700,6 +720,7 @@ fn create_pipeline(
     viewport_layout: &BindGroupLayout,
     texture_layout: &BindGroupLayout,
     placed: bool,
+    blend: Blend,
 ) -> RenderPipeline {
     let device = &gpu.device;
     let shader = shader_with_shapes(device, LABEL, include_str!("picture.wgsl"));
@@ -741,9 +762,15 @@ fn create_pipeline(
             step_mode: VertexStepMode::Instance,
         }),
     ];
-    let (buffers, vertex_entry, fragment_entry) = match placed {
-        true => (&both[..], "vs_placed", "fs_placed"),
-        false => (&both[..1], "vs_main", "fs_main"),
+    let (buffers, vertex_entry) = match placed {
+        true => (&both[..], "vs_placed"),
+        false => (&both[..1], "vs_main"),
+    };
+    let fragment_entry = match (blend, placed) {
+        (Blend::Over, false) => "fs_main",
+        (Blend::Over, true) => "fs_placed",
+        (Blend::Multiply | Blend::Screen, false) => "fs_main_premultiplied",
+        (Blend::Multiply | Blend::Screen, true) => "fs_placed_premultiplied",
     };
     device.create_render_pipeline(&RenderPipelineDescriptor {
         cache: None,
@@ -753,7 +780,7 @@ fn create_pipeline(
             entry_point: Some(fragment_entry),
             module: &shader,
             targets: &[Some(ColorTargetState {
-                blend: Some(BlendState::ALPHA_BLENDING),
+                blend: Some(blend_state(blend)),
                 format,
                 write_mask: ColorWrites::ALL,
             })],
@@ -773,6 +800,30 @@ fn create_pipeline(
             module: &shader,
         },
     })
+}
+
+/// How a pipeline drawing by `blend` meets the target. Multiplying and
+/// screening draw a picture of color `c` and alpha `a` as `s = a * c`, and
+/// make `d * (1 - a) + d * s` of what is under it, `d`, multiplied, and
+/// `s + d * (1 - s)` screened, keeping the target's own alpha.
+fn blend_state(blend: Blend) -> BlendState {
+    let (src_factor, dst_factor) = match blend {
+        Blend::Multiply => (BlendFactor::Dst, BlendFactor::OneMinusSrcAlpha),
+        Blend::Over => return BlendState::ALPHA_BLENDING,
+        Blend::Screen => (BlendFactor::One, BlendFactor::OneMinusSrc),
+    };
+    BlendState {
+        alpha: BlendComponent {
+            dst_factor: BlendFactor::One,
+            operation: BlendOperation::Add,
+            src_factor: BlendFactor::Zero,
+        },
+        color: BlendComponent {
+            dst_factor,
+            operation: BlendOperation::Add,
+            src_factor,
+        },
+    }
 }
 
 // ========================================================================
@@ -998,6 +1049,37 @@ mod tests {
         assert!(
             image_pixel.r.abs_diff(box_pixel.r) <= 1,
             "faded the same way, but for rounding: {image_pixel:?} {box_pixel:?}"
+        );
+    }
+
+    #[test]
+    fn test_a_multiplied_highlight_keeps_black_black_and_a_screened_one_white_white() {
+        let (black, white) = (Rgb::new(0, 0, 0), Rgb::new(255, 255, 255));
+        // Yellow, two thirds opaque, as a search match's highlight.
+        let highlight = Image::from_rgba(1, 1, vec![255, 213, 79, 170]).expect("an image");
+        let Some(snapshot) = offscreen::render(100, 100, |frame| {
+            frame.clear(Rgba::BLACK);
+            frame.fill_rect(Rect::new(0.0, 0.0, 50.0, 100.0), white);
+            frame.with_blend(Blend::Multiply, |frame| {
+                frame.draw_image(&highlight, Rect::new(0.0, 0.0, 100.0, 50.0));
+            });
+            frame.with_blend(Blend::Screen, |frame| {
+                frame.draw_image(&highlight, Rect::new(0.0, 50.0, 100.0, 50.0));
+            });
+        }) else {
+            return;
+        };
+        snapshot.assert_pixel(75.0, 25.0, black, "black text under a multiplied highlight");
+        snapshot.assert_pixel(25.0, 75.0, white, "white text under a screened one");
+        let paper = snapshot.pixel(25.0, 25.0);
+        assert!(
+            paper.r == u8::MAX && paper.b < 200,
+            "the light page tinted yellow: {paper:?}"
+        );
+        let dark = snapshot.pixel(75.0, 75.0);
+        assert!(
+            dark.r > 100 && dark.b < dark.r,
+            "the dark page lit yellow: {dark:?}"
         );
     }
 
