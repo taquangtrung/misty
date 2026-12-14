@@ -344,6 +344,8 @@ struct Layer<A> {
     modal: bool,
     /// What it does with the keys its elements leave.
     on_key: Option<LayerKeys<A>>,
+    /// The element it is laid out over, when not the whole window.
+    over: Option<usize>,
     /// The index of its root element.
     root: usize,
 }
@@ -613,12 +615,17 @@ impl Store {
         self.measure_widths(flat, frame, theme);
         let bounds = area;
         let mut rects = Rects(vec![None; 2 * flat.len()]);
-        let roots = [0]
-            .into_iter()
-            .chain(tree.layers.iter().map(|layer| layer.root));
-        for root in roots {
-            let layout = self.layout_of(flat, root, Place::Root, room);
-            rects.take(&layout.compute(bounds), flat.len(), None);
+        rects.take(
+            &self.layout_of(flat, 0, Place::Root, room).compute(bounds),
+            flat.len(),
+            None,
+        );
+        // A layer is laid out after the element it is given to, which an
+        // earlier root placed: over that element, or the whole window.
+        for layer in &tree.layers {
+            let over = layer.over.map_or(bounds, |element| rects.get(element));
+            let layout = self.layout_of(flat, layer.root, Place::Root, room);
+            rects.take(&layout.compute(over), flat.len(), None);
         }
         self.focus.begin_frame();
         self.caret = None;
@@ -2729,6 +2736,7 @@ fn flatten<'a, A>(
             keys_to_app: layer.keys_to_app && layer.modal,
             modal: layer.modal,
             on_key: layer.on_key.filter(|_| layer.modal),
+            over: layer.over_element.then_some(anchor),
             root,
         });
     }
@@ -4083,6 +4091,50 @@ mod tests {
             .values_mut()
             .filter_map(|entry| downcast_scroll(&mut *entry.widget).map(|scroll| scroll.offset().y))
             .collect()
+    }
+
+    #[test]
+    fn test_a_layer_over_its_element_is_laid_out_inside_it_not_over_the_window() {
+        // The controls' rectangles in reading order: the element given the
+        // layer, then the layer's button.
+        let rects = |window: &mut TreeWindow<Probe>| -> Vec<Rect> {
+            window.store().hits.iter().map(|(_, rect)| *rect).collect()
+        };
+        let mut over = window(240, |_| {
+            column([
+                text("above").into(),
+                text("above").into(),
+                Element::from(button("Owner")).overlay(overlay(button("Inside")).over_element()),
+            ])
+        });
+        let mut window_wide = window(240, |_| {
+            column([
+                text("above").into(),
+                text("above").into(),
+                Element::from(button("Owner")).overlay(overlay(button("Inside"))),
+            ])
+        });
+        let laid = rects(&mut over);
+        let [owner, inside] = laid[..] else {
+            panic!("two controls: {laid:?}");
+        };
+        assert!(owner.y > 0.0, "the owner sits below the text: {owner:?}");
+        assert!(
+            inside.x >= owner.x && inside.y >= owner.y,
+            "inside {inside:?}, owner {owner:?}"
+        );
+        assert!(
+            inside.y + inside.height <= owner.y + owner.height + 0.5,
+            "inside {inside:?}, owner {owner:?}"
+        );
+        let [_, loose] = rects(&mut window_wide)[..] else {
+            panic!("two controls");
+        };
+        let within = loose.y >= owner.y && loose.y + loose.height <= owner.y + owner.height + 0.5;
+        assert!(
+            !within,
+            "a plain layer is placed over the window: {loose:?}, owner {owner:?}"
+        );
     }
 
     #[test]

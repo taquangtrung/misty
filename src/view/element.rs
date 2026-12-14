@@ -93,6 +93,9 @@ pub struct Overlay<'a, A> {
     /// What it does with the keys its elements leave while it is the
     /// innermost trap, before the app is offered them.
     pub(crate) on_key: Option<LayerKeys<A>>,
+    /// Whether it is laid out over the element it is given to rather than
+    /// the whole window.
+    pub(crate) over_element: bool,
 }
 
 /// What a modal layer does with a key its elements left, given the area
@@ -825,6 +828,18 @@ impl<'a, A> Overlay<'a, A> {
         }
     }
 
+    /// This layer laid out over the element it is given to, rather than
+    /// the whole window: what it shows is placed in that element's
+    /// rectangle, centred, docked at its foot, or filling it, as its own
+    /// content aligns. A layer given to an element inside such a layer is
+    /// placed over that element in turn.
+    pub fn over_element(self) -> Self {
+        Self {
+            over_element: true,
+            ..self
+        }
+    }
+
     /// This modal layer handing the keys its elements leave to
     /// [`App::key`](crate::App::key), as the window does without a
     /// modal layer, so the app's Esc closes it and its chords still work:
@@ -1023,6 +1038,7 @@ pub fn overlay<'a, A>(content: impl Into<Element<'a, A>>) -> Overlay<'a, A> {
         content: content.into(),
         keys_to_app: false,
         modal: false,
+        over_element: false,
         on_key: None,
     }
 }
