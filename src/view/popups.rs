@@ -27,6 +27,7 @@ use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::notice::{Notifier, ProgressId, Severity, ToastId};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::Input;
+use super::super::render::layout::Extent;
 use super::super::render::paragraph::Paragraph;
 use super::super::widgets::button::{self, ButtonProps, ButtonResponse, ButtonVariant};
 use super::super::widgets::dialog::{self, DialogButton, DialogResponse};
@@ -63,6 +64,9 @@ pub struct Dialog<'a, A> {
     buttons: Vec<Choice<'a, A>>,
     /// The text field under the body, if it has one.
     field: Option<DialogField<'a, A>>,
+    /// The button that has the keyboard as it opens, by its index; `None`
+    /// for its first primary one.
+    focus: Option<usize>,
     /// What Esc runs.
     on_close: Option<Callback<A, ()>>,
     /// What a click on a link in the body runs, with its target.
@@ -71,6 +75,8 @@ pub struct Dialog<'a, A> {
     severity: Option<Severity>,
     /// The heading.
     title: &'a str,
+    /// How wide it is, when not the theme's width for a dialog.
+    width: Option<Extent>,
 }
 
 /// A button that opens a menu of commands with ids of type `I` under it,
@@ -190,10 +196,14 @@ pub(crate) struct DialogBox {
     field: Option<(text_field::TextField, String)>,
     /// Whether the dialog has the keyboard.
     focused: bool,
+    /// The button focused as it was made.
+    focus: Option<usize>,
     /// The severity it was made with.
     severity: Option<Severity>,
     /// The title it was made with.
     title: String,
+    /// The width it was made with.
+    width: Option<Extent>,
 }
 
 /// What the app's state says a [`DialogBox`] shows.
@@ -204,10 +214,14 @@ pub(crate) struct DialogProps<'a> {
     buttons: Vec<(&'a str, ChoiceLook)>,
     /// The text field's text and placeholder, for a dialog with one.
     field: Option<(&'a str, &'a str)>,
+    /// The button focused as it opens.
+    focus: Option<usize>,
     /// What kind of message it is.
     severity: Option<Severity>,
     /// The title.
     title: &'a str,
+    /// How wide it is.
+    width: Option<Extent>,
 }
 
 /// What the user did with a dialog.
@@ -401,6 +415,24 @@ impl<'a, A> Dialog<'a, A> {
         }
     }
 
+    /// This dialog with the button at `index` (counted as added, from 0)
+    /// having the keyboard as it opens, rather than its first primary one.
+    pub fn focus(self, index: usize) -> Self {
+        Self {
+            focus: Some(index),
+            ..self
+        }
+    }
+
+    /// This dialog `width` wide rather than the theme's width for one, as
+    /// a report with a command's output in it wants.
+    pub fn width(self, width: Extent) -> Self {
+        Self {
+            width: Some(width),
+            ..self
+        }
+    }
+
     /// This dialog's text field ([`Dialog::field`]) showing `placeholder`
     /// while it is empty; nothing without a field.
     pub fn field_placeholder(mut self, placeholder: &'a str) -> Self {
@@ -422,9 +454,11 @@ impl<A: 'static> Spec<A> for Dialog<'_, A> {
             buttons: Vec::new(),
             dialog: dialog::Dialog::new("", Vec::new()),
             field: None,
+            focus: None,
             focused: false,
             severity: None,
             title: String::new(),
+            width: None,
         }
     }
 
@@ -440,8 +474,10 @@ impl<A: 'static> Spec<A> for Dialog<'_, A> {
                 .field
                 .as_ref()
                 .map(|field| (field.text, field.placeholder)),
+            focus: self.focus,
             severity: self.severity,
             title: self.title,
+            width: self.width,
         }
     }
 
@@ -592,6 +628,8 @@ impl Control for DialogBox {
             && self.title == props.title
             && self.body == props.body
             && self.severity == props.severity
+            && self.focus == props.focus
+            && self.width == props.width
         {
             return;
         }
@@ -607,6 +645,8 @@ impl Control for DialogBox {
         self.title = props.title.to_owned();
         self.body = props.body.to_vec();
         self.severity = props.severity;
+        self.focus = props.focus;
+        self.width = props.width;
         self.buttons = props
             .buttons
             .iter()
@@ -620,6 +660,10 @@ impl Control for DialogBox {
         let made = match self.field.is_some() {
             true => made.with_content(1),
             false => made,
+        };
+        let made = match props.width {
+            Some(width) => made.with_width(width),
+            None => made,
         };
         self.dialog =
             self.buttons
@@ -641,6 +685,9 @@ impl Control for DialogBox {
                         (false, false) => button,
                     })
                 });
+        if let Some(index) = props.focus {
+            self.dialog.set_focus(index);
+        }
     }
 
     /// Nothing: a dialog floats over the window rather than taking room in
@@ -1495,10 +1542,12 @@ pub fn dialog<'a, A>(title: &'a str, body: Vec<Paragraph>) -> Dialog<'a, A> {
         body,
         buttons: Vec::new(),
         field: None,
+        focus: None,
         on_close: None,
         on_link: None,
         severity: None,
         title,
+        width: None,
     }
 }
 

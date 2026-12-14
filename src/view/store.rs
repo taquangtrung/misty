@@ -4492,6 +4492,24 @@ mod tests {
     }
 
     #[test]
+    fn test_a_dialog_opens_with_the_keyboard_on_the_button_it_names() {
+        let mut window = window(200, |probe| {
+            let asking = dialog("Unsaved changes", Vec::new())
+                .button("Keep", |probe: &mut Probe| probe.chosen = Some(0))
+                .primary("Discard", |probe: &mut Probe| probe.chosen = Some(1))
+                .focus(0);
+            column([value_slider(probe)]).overlay_if(probe.extra, asking)
+        });
+        window.update(|probe| probe.extra = true);
+        window.press("<space>");
+        assert_eq!(
+            window.app().chosen,
+            Some(0),
+            "Keep had the keyboard, not Discard"
+        );
+    }
+
+    #[test]
     fn test_a_confirmation_answers_to_its_letters_and_esc_cancels_it() {
         static ASKED: std::sync::LazyLock<Confirmation> = std::sync::LazyLock::new(|| {
             Confirmation::destructive("Discard Changes?", "Lost for good.", "Discard")
