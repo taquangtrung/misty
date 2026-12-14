@@ -93,9 +93,20 @@ pub struct Overlay<'a, A> {
     /// What it does with the keys its elements leave while it is the
     /// innermost trap, before the app is offered them.
     pub(crate) on_key: Option<LayerKeys<A>>,
+    /// What runs when the user puts it away, with how.
+    pub(crate) on_dismiss: Option<Callback<A, Dismissal>>,
     /// Whether it is laid out over the element it is given to rather than
     /// the whole window.
     pub(crate) over_element: bool,
+}
+
+/// How the user put a modal layer away, as [`Overlay::on_dismiss`] hears.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Dismissal {
+    /// Esc, which none of its elements took.
+    Escape,
+    /// A press outside what it shows.
+    PressOutside,
 }
 
 /// What a modal layer does with a key its elements left, given the area
@@ -828,6 +839,17 @@ impl<'a, A> Overlay<'a, A> {
         }
     }
 
+    /// What runs when the user puts this modal layer away: Esc that none of
+    /// its elements took, or a press outside what it shows, which goes no
+    /// further. It hears which, to stop showing the layer and answer what
+    /// waited on it.
+    pub fn on_dismiss(self, apply: impl Fn(&mut A, Dismissal) + 'static) -> Self {
+        Self {
+            on_dismiss: Some(Rc::new(apply)),
+            ..self
+        }
+    }
+
     /// This layer laid out over the element it is given to, rather than
     /// the whole window: what it shows is placed in that element's
     /// rectangle, centred, docked at its foot, or filling it, as its own
@@ -1038,6 +1060,7 @@ pub fn overlay<'a, A>(content: impl Into<Element<'a, A>>) -> Overlay<'a, A> {
         content: content.into(),
         keys_to_app: false,
         modal: false,
+        on_dismiss: None,
         over_element: false,
         on_key: None,
     }

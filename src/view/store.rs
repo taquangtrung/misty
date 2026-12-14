@@ -83,7 +83,9 @@ use super::super::widgets::tooltip::Tooltip;
 use super::app::{App, AppCx, Asks};
 use super::bars::SplitBox;
 use super::controls::{Callback, call};
-use super::element::{Direction, Element, Kind, LayerKeys, Lazy, MenuRequest, Overlay, Text};
+use super::element::{
+    Direction, Dismissal, Element, Kind, LayerKeys, Lazy, MenuRequest, Overlay, Text,
+};
 use super::embed::ScrollStep;
 use super::host::{Host, WindowHost};
 use super::node::{Call, ControlDrag, MovingDrag, Node, Stored, layer_id, over_id};
@@ -219,6 +221,9 @@ pub(crate) struct Store {
     /// The size each element with an `on_size_change` was laid out at in
     /// the last frame, by id.
     laid_out: HashMap<FocusId, ElementSize>,
+    /// What each layer showed in the last frame, by its root's id: where
+    /// its controls and its boxed containers were drawn.
+    layer_areas: Vec<(FocusId, Vec<Rect>)>,
     /// Whether the input method is on, and where.
     ime: ImeFocus,
     /// The regions controls took the pointer over above everything else
@@ -344,6 +349,8 @@ struct Layer<A> {
     modal: bool,
     /// What it does with the keys its elements leave.
     on_key: Option<LayerKeys<A>>,
+    /// What runs when the user puts it away.
+    on_dismiss: Option<Callback<A, Dismissal>>,
     /// The element it is laid out over, when not the whole window.
     over: Option<usize>,
     /// The index of its root element.
@@ -651,6 +658,7 @@ impl Store {
         self.kept = None;
         let mut reveal = None;
         self.paint(flat, 0, &mut rects, frame, theme, room, None, &mut reveal);
+        self.layer_areas.clear();
         for layer in &tree.layers {
             let root = &flat[layer.root];
             // A modal layer of elements is a trap of its own, over a
@@ -670,6 +678,7 @@ impl Store {
             if backdrop {
                 draw_backdrop(frame, bounds, theme);
             }
+            let hits_before = self.hits.len();
             frame.overlay_layer(|frame| {
                 if entered {
                     self.focus.enter(root.id, bounds);
@@ -688,6 +697,16 @@ impl Store {
                     self.focus.leave();
                 }
             });
+            let mut shown: Vec<Rect> = self.hits[hits_before..]
+                .iter()
+                .map(|(_, rect)| *rect)
+                .collect();
+            shown.extend(
+                (layer.root..layer.end)
+                    .filter(|&index| is_boxed(&flat[index]))
+                    .map(|index| rects.get(index)),
+            );
+            self.layer_areas.push((root.id, shown));
         }
         for (id, rect) in &self.overs {
             self.focus.register_hit(over_id(*id), *rect);
@@ -1030,6 +1049,11 @@ impl Store {
                 })
             {
                 calls.push(apply);
+                took_key = true;
+            }
+            // The innermost modal layer the user puts away hears how.
+            if !took_key && let Some(dismissal) = self.dismissal(&tree, input, route) {
+                calls.push(dismissal);
                 took_key = true;
             }
             if let Some((index, request)) = request {
@@ -1735,6 +1759,38 @@ impl Store {
             };
             entry.widget.set_focused(focused);
         }
+    }
+
+    /// What putting the innermost modal layer away runs, when `input`,
+    /// which `route` took this far, does: Esc that none of its elements
+    /// took, or a press outside where its root was drawn.
+    fn dismissal<A: 'static>(
+        &self,
+        tree: &Tree<'_, A>,
+        input: &Input,
+        route: Route,
+    ) -> Option<Call<A>> {
+        let trap = self.traps.last()?;
+        let layer = tree
+            .layers
+            .iter()
+            .find(|layer| tree.flat[layer.root].id == *trap)?;
+        let how = match input {
+            Input::Key(key)
+                if route == Route::Trapped && *key == Key::new(KeyCode::Esc, Mods::NONE) =>
+            {
+                Dismissal::Escape
+            }
+            Input::PointerButton(button) if button.pressed => {
+                let (_, shown) = self.layer_areas.iter().find(|(id, _)| id == trap)?;
+                if shown.iter().any(|rect| rect.contains(button.position)) {
+                    return None;
+                }
+                Dismissal::PressOutside
+            }
+            _ => return None,
+        };
+        call(layer.on_dismiss.as_ref(), how)
     }
 
     /// Closes the open traps not in `seen`, innermost first, which gives
@@ -2687,6 +2743,14 @@ impl Rects {
 // Functions
 // ========================================================================
 
+/// Whether `node` draws a box (a background or a border) a press inside
+/// lands on, as a card's does.
+fn is_boxed<A>(node: &Flat<'_, A>) -> bool {
+    node.extras.as_ref().is_some_and(|extras| {
+        extras.surface.background.is_some() || extras.surface.border.is_some()
+    })
+}
+
 /// The elements of the tree `root`, in reading order, each with its id,
 /// and then each layer's, a layer's own layers after it.
 fn flatten<'a, A>(
@@ -2736,6 +2800,7 @@ fn flatten<'a, A>(
             keys_to_app: layer.keys_to_app && layer.modal,
             modal: layer.modal,
             on_key: layer.on_key.filter(|_| layer.modal),
+            on_dismiss: layer.on_dismiss.filter(|_| layer.modal),
             over: layer.over_element.then_some(anchor),
             root,
         });
@@ -4234,6 +4299,50 @@ mod tests {
         window.update(|probe| probe.extra = false);
         assert!(window.store().traps.is_empty());
         assert!(focused(&window).starts_with("Slider"), "the focus is back");
+    }
+
+    #[test]
+    fn test_a_modal_layer_the_user_puts_away_hears_how_and_a_press_inside_keeps_it() {
+        let mut window = window(240, |probe| {
+            let layer = overlay(button("Inside"))
+                .modal()
+                .on_dismiss(|probe: &mut Probe, how| {
+                    probe.extra = false;
+                    probe.name = format!("{how:?}");
+                });
+            column([value_slider(probe)]).overlay_if(probe.extra, layer)
+        });
+        window.update(|probe| probe.extra = true);
+        window.press("<esc>");
+        assert_eq!(window.app().name, "Escape");
+        assert!(window.store().traps.is_empty(), "the layer went");
+
+        window.update(|probe| probe.extra = true);
+        let (_, inside) = *window.store().hits.last().expect("the layer's button");
+        let centre = Point::new(
+            inside.x + inside.width / 2.0,
+            inside.y + inside.height / 2.0,
+        );
+        window.send(&Input::PointerButton(ButtonInput::press(
+            PointerButton::Left,
+            centre,
+        )));
+        window.send(&Input::PointerButton(ButtonInput::release(
+            PointerButton::Left,
+            centre,
+        )));
+        assert!(window.app().extra, "a press inside keeps it");
+
+        let outside = Point::new(
+            inside.x + inside.width + 20.0,
+            inside.y + inside.height + 20.0,
+        );
+        window.send(&Input::PointerButton(ButtonInput::press(
+            PointerButton::Left,
+            outside,
+        )));
+        assert_eq!(window.app().name, "PressOutside");
+        assert!(!window.app().extra);
     }
 
     #[test]
