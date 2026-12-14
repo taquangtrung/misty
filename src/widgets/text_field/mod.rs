@@ -9,7 +9,14 @@
 //!   `C-k`, `C-t`, `C-u`, `C-w`, `C-y`, `M-b`, `M-f`, `M-d`, and `M-y`,
 //!   kills kept on a kill ring apart from the clipboard: kills in a row
 //!   join into one, `C-y` yanks the newest, and `M-y` right after a yank
-//!   puts the next older one in its place;
+//!   puts the next older one in its place, one kill ring for every field
+//!   of the thread;
+//! - more of Emacs's: `M-t` transposes words, `M-u`, `M-l`, and `M-c`
+//!   change the case to the end of the word, `M-m` goes to the first
+//!   non-blank, `M-<` and `M->` to the ends, `M-SPC` leaves one space,
+//!   `C-/` and `C-_` undo; `C-SPC` sets the mark, the motions growing the
+//!   region from it, `M-w` copies it, `C-w` kills it, `C-x C-x` swaps its
+//!   ends, and `C-g` drops it; `M-` and digits give the next key a count;
 //! - copy, cut, paste, undo, and redo on the primary modifier (Ctrl, or
 //!   Cmd on macOS) with C, X, V, Z, and Shift+Z, plus Ctrl+Insert and
 //!   Shift+Insert, through a [`SystemClipboard`]; Cmd+A selects all on
@@ -79,7 +86,7 @@ use super::super::render::paragraph::{Paragraph, ParagraphLayout};
 use super::label::{draw_label, fit_proportional, label_space, label_width, styled_paragraph};
 use crate::base::cursor::CursorIcon;
 
-use line::{Edit, LineEdit};
+use line::{Case, Edit, LineEdit};
 
 // ========================================================================
 // Constants
@@ -96,6 +103,9 @@ pub(super) const PADDING_Y: f32 = 3.0;
 
 /// The space between a frame and the text, in [`label_space`](super::label::label_space) units.
 const PADDING_SPACES: f32 = 1.0;
+
+/// The radix of a count's digits.
+const DIGIT_RADIX: u32 = 10;
 
 /// What a masked field draws for each character of its text.
 const MASK: char = '\u{2022}';
@@ -1245,9 +1255,69 @@ impl ShownLine {
 
 /// Carries out `key` on `line` as every text field does (typing, deleting,
 /// the motions along a line, copy, cut, paste, undo, and redo through
-/// `clipboard`, and the Emacs keys where `emacs`), or `None` when it is no
+/// `clipboard`, and the Emacs keys where `emacs`, a count from `M-` and
+/// digits running the next key that many times), or `None` when it is no
 /// such key.
 pub(super) fn edit_by_key(
+    line: &mut LineEdit,
+    key: Key,
+    emacs: bool,
+    clipboard: &mut SystemClipboard,
+) -> Option<Edit> {
+    if !emacs {
+        return edit_once(line, key, emacs, clipboard);
+    }
+    if let Some(edit) = emacs_state_key(line, key, clipboard) {
+        return Some(edit);
+    }
+    let mut done = None;
+    for _ in 0..line.take_count() {
+        let edit = edit_once(line, key, emacs, clipboard)?;
+        done = Some(match (done, edit) {
+            (Some(Edit::Changed), _) | (_, Edit::Changed) => Edit::Changed,
+            _ => Edit::Moved,
+        });
+    }
+    done
+}
+
+/// Carries out `key` when it is one of the Emacs keys that change how the
+/// next keys act rather than the text: a count's digit (`M-1`), the mark
+/// (`C-SPC`), `C-g` dropping them, `C-x C-x`, and `M-w` copying the
+/// region; `None` for any other key.
+fn emacs_state_key(line: &mut LineEdit, key: Key, clipboard: &mut SystemClipboard) -> Option<Edit> {
+    let ctrl = key.mods == Mods::CTRL;
+    let alt = key.mods == Mods::ALT;
+    if line.take_prefix() && ctrl && key.code == KeyCode::Char('x') {
+        return Some(line.exchange_mark());
+    }
+    match key.code {
+        KeyCode::Char(digit) if alt && digit.is_ascii_digit() => {
+            line.add_count_digit(digit.to_digit(DIGIT_RADIX).unwrap_or(0));
+            Some(Edit::Moved)
+        }
+        KeyCode::Char(' ') if ctrl => Some(line.set_mark()),
+        KeyCode::Char('g') if ctrl => line.drop_region().then_some(Edit::Moved),
+        // With the region active, `C-x` waits for `C-x`; otherwise it is
+        // the platform's cut.
+        KeyCode::Char('x') if ctrl && line.is_marking() => {
+            line.start_prefix();
+            Some(Edit::Moved)
+        }
+        KeyCode::Char('w') if alt => {
+            if let Some(copied) = line.copy_region() {
+                // Kept in the process when the system refuses it.
+                let _ = clipboard.write_text(ClipboardKind::Clipboard, &copied);
+            }
+            Some(Edit::Moved)
+        }
+        _ => None,
+    }
+}
+
+/// Carries out `key` once on `line`, as [`edit_by_key`] does, the motions
+/// growing the selection while the region is active.
+fn edit_once(
     line: &mut LineEdit,
     key: Key,
     emacs: bool,
@@ -1262,25 +1332,39 @@ pub(super) fn edit_by_key(
     let emacs_ctrl = emacs && ctrl;
     let emacs_alt = emacs && alt;
     let primary = mods == Mods::PRIMARY;
+    // A shifted punctuation key may come with Shift held or not.
+    let emacs_alt_char = emacs && (alt || mods == Mods::ALT | Mods::SHIFT);
+    let emacs_ctrl_char = emacs && (ctrl || mods == Mods::CTRL | Mods::SHIFT);
+    let marking = line.is_marking();
+    let grow = shift || marking;
     let edit = match key.code {
         KeyCode::Char(c) if plain => line.type_char(c),
         // The Emacs keys first: on Linux and Windows the primary
         // modifier is Ctrl, and these win where the app takes them.
-        KeyCode::Char('a') if emacs_ctrl => line.move_to(0, false),
-        KeyCode::Char('b') if emacs_ctrl => line.move_left(false),
+        KeyCode::Char('a') if emacs_ctrl => line.move_to(0, marking),
+        KeyCode::Char('b') if emacs_ctrl => line.move_left(marking),
         KeyCode::Char('d') if emacs_ctrl => line.delete_forward(),
-        KeyCode::Char('e') if emacs_ctrl => line.move_to(line.text().len(), false),
-        KeyCode::Char('f') if emacs_ctrl => line.move_right(false),
+        KeyCode::Char('e') if emacs_ctrl => line.move_to(line.text().len(), marking),
+        KeyCode::Char('f') if emacs_ctrl => line.move_right(marking),
         KeyCode::Char('h') if emacs_ctrl => line.delete_backward(),
         KeyCode::Char('k') if emacs_ctrl => line.kill_to_end(),
         KeyCode::Char('t') if emacs_ctrl => line.transpose_chars(),
         KeyCode::Char('u') if emacs_ctrl => line.kill_to_start(),
         KeyCode::Char('w') if emacs_ctrl => line.kill_word_backward(),
         KeyCode::Char('y') if emacs_ctrl => line.yank(),
-        KeyCode::Char('b') if emacs_alt => line.move_word_left(false),
+        KeyCode::Char('b') if emacs_alt => line.move_word_left(marking),
         KeyCode::Char('d') if emacs_alt => line.kill_word_forward(),
-        KeyCode::Char('f') if emacs_alt => line.move_word_right(false),
+        KeyCode::Char('f') if emacs_alt => line.move_word_right(marking),
         KeyCode::Char('y') if emacs_alt => line.yank_pop(),
+        KeyCode::Char('t') if emacs_alt => line.transpose_words(),
+        KeyCode::Char('u') if emacs_alt => line.change_case(Case::Upper),
+        KeyCode::Char('l') if emacs_alt => line.change_case(Case::Lower),
+        KeyCode::Char('c') if emacs_alt => line.change_case(Case::Capitalize),
+        KeyCode::Char('m') if emacs_alt => line.move_to_indentation(marking),
+        KeyCode::Char('<') if emacs_alt_char => line.move_to(0, marking),
+        KeyCode::Char('>') if emacs_alt_char => line.move_to(line.text().len(), marking),
+        KeyCode::Char(' ') if emacs_alt => line.just_one_space(),
+        KeyCode::Char('/' | '_') if emacs_ctrl_char => line.undo(),
         KeyCode::Char('a') if primary => line.select_all(),
         KeyCode::Char('c') if primary => copy(line, clipboard),
         KeyCode::Char('v') if primary => paste(line, clipboard),
@@ -1292,10 +1376,10 @@ pub(super) fn edit_by_key(
         KeyCode::Backspace if plain => line.delete_backward(),
         KeyCode::Backspace if ctrl || alt => line.kill_word_backward(),
         KeyCode::Delete if plain => line.delete_forward(),
-        KeyCode::Home if plain || shift => line.move_to(0, shift),
-        KeyCode::End if plain || shift => line.move_to(line.text().len(), shift),
-        KeyCode::Left if plain || shift => line.move_left(shift),
-        KeyCode::Right if plain || shift => line.move_right(shift),
+        KeyCode::Home if plain || shift => line.move_to(0, grow),
+        KeyCode::End if plain || shift => line.move_to(line.text().len(), grow),
+        KeyCode::Left if plain || shift => line.move_left(grow),
+        KeyCode::Right if plain || shift => line.move_right(grow),
         KeyCode::Left if is_word_motion(mods) => line.move_word_left(mods.contains(Mods::SHIFT)),
         KeyCode::Right if is_word_motion(mods) => line.move_word_right(mods.contains(Mods::SHIFT)),
         KeyCode::Backspace
@@ -1674,6 +1758,91 @@ mod tests {
         keys(&mut field, &mut window, &["C-a", "C-f", "C-t"]);
         assert_eq!(field.text(), "wto ");
         assert_eq!(field.caret(), 2, "past the swapped pair");
+    }
+
+    #[test]
+    fn test_emacs_word_keys_transpose_change_case_and_space() {
+        let mut window = TestWindow::keyboard_first(400, 300);
+        let mut field = TextField::with_text("one two");
+        keys(&mut field, &mut window, &["C-a", "M-t"]);
+        assert_eq!(
+            field.text(),
+            "two one",
+            "M-t swaps the words around the caret"
+        );
+        keys(&mut field, &mut window, &["C-a", "M-u"]);
+        assert_eq!(field.text(), "TWO one");
+        keys(&mut field, &mut window, &["M-c"]);
+        assert_eq!(field.text(), "TWO One");
+        keys(&mut field, &mut window, &["C-a", "M-l"]);
+        assert_eq!(field.text(), "two One");
+        let mut spaced = TextField::with_text("a    b");
+        keys(
+            &mut spaced,
+            &mut window,
+            &["C-a", "C-f", "C-f", "M-<space>"],
+        );
+        assert_eq!(spaced.text(), "a b", "a run of blanks becomes one space");
+        let mut indented = TextField::with_text("   x");
+        keys(&mut indented, &mut window, &["M-m"]);
+        assert_eq!(indented.caret(), 3, "M-m goes to the first non-blank");
+    }
+
+    #[test]
+    fn test_the_region_grows_with_motions_and_is_copied_killed_or_dropped() {
+        let mut window = TestWindow::keyboard_first(400, 300);
+        let mut field = TextField::with_text("one two three");
+        keys(&mut field, &mut window, &["C-a", "C-<space>", "M-f", "M-f"]);
+        assert_eq!(field.line.selected_text(), Some("one two"));
+        keys(&mut field, &mut window, &["C-x", "C-x"]);
+        assert_eq!(field.caret(), 0, "C-x C-x swaps the caret and the mark");
+        assert_eq!(field.line.selected_text(), Some("one two"));
+        keys(&mut field, &mut window, &["M-w"]);
+        assert_eq!(field.line.selected_text(), None, "M-w leaves the region");
+        assert_eq!(window.cx().clipboard().take_copied(), ["one two"]);
+        keys(&mut field, &mut window, &["C-e", "C-y"]);
+        assert_eq!(
+            field.text(),
+            "one two threeone two",
+            "M-w kept it for a yank"
+        );
+        keys(&mut field, &mut window, &["C-<space>", "C-b"]);
+        assert_eq!(
+            field.handle_key(parse_key("C-g").expect("a key"), &mut window.cx()),
+            TextFieldResponse::Handled
+        );
+        assert_eq!(field.line.selected_text(), None, "C-g drops the region");
+        assert_eq!(
+            field.handle_key(parse_key("C-g").expect("a key"), &mut window.cx()),
+            TextFieldResponse::Ignored,
+            "with nothing to drop, C-g is the app's"
+        );
+    }
+
+    #[test]
+    fn test_a_count_runs_the_next_key_that_many_times_and_undo_has_emacs_keys() {
+        let mut window = TestWindow::keyboard_first(400, 300);
+        let mut field = TextField::with_text("abcdef");
+        keys(&mut field, &mut window, &["C-a", "M-3", "C-d"]);
+        assert_eq!(field.text(), "def");
+        keys(&mut field, &mut window, &["M-2", "x"]);
+        assert_eq!(field.text(), "xxdef");
+        keys(&mut field, &mut window, &["C-/"]);
+        assert_eq!(field.text(), "def", "C-/ undoes the typing");
+    }
+
+    #[test]
+    fn test_every_field_of_the_thread_shares_one_kill_ring() {
+        let mut window = TestWindow::keyboard_first(400, 300);
+        let mut first = TextField::with_text("kept");
+        keys(&mut first, &mut window, &["C-u"]);
+        let mut second = TextField::with_text("");
+        keys(&mut second, &mut window, &["C-y"]);
+        assert_eq!(
+            second.text(),
+            "kept",
+            "C-u killed to the start, readline's way"
+        );
     }
 
     #[test]

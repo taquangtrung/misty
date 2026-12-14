@@ -1,12 +1,13 @@
 //! The text of a field, [`LineEdit`]: text, a caret, and a selection
 //! between the caret and an anchor, changed by the edits every text field
-//! makes, with undo and a kill ring. One line for a
+//! makes, with undo and a kill ring every field of the thread shares, as
+//! Emacs's is one for all its buffers. One line for a
 //! [`TextField`](super::TextField), or several, split by line feeds, for a
 //! [`TextArea`](super::super::text_area::TextArea). No keys, clipboard, or
 //! drawing: the widget around it brings those.
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::mem;
 use std::ops::Range;
 
 use super::super::super::base::text;
@@ -21,8 +22,25 @@ const MAX_UNDO: usize = 100;
 /// What ends a line of a multiline text.
 const LINE_FEED: &str = "\n";
 
+/// The radix of a count's digits.
+const DECIMAL: usize = 10;
+
+/// The largest count a command runs with, so a long run of digits cannot
+/// stall the window.
+const MAX_COUNT: usize = 1000;
+
 /// The most kills the kill ring keeps; older ones are forgotten.
 const MAX_KILLS: usize = 16;
+
+// ========================================================================
+// Statics
+// ========================================================================
+
+thread_local! {
+    /// The texts kills took, the newest first, for a yank and a yank pop:
+    /// one ring for every field of the thread.
+    static KILLS: RefCell<VecDeque<String>> = const { RefCell::new(VecDeque::new()) };
+}
 
 // ========================================================================
 // Data Structures
@@ -36,14 +54,20 @@ pub(crate) struct LineEdit {
     anchor: Option<usize>,
     /// The caret, as a byte offset into `text` on a char boundary.
     caret: usize,
-    /// The texts kills took, the newest first, for a yank and a yank pop.
-    kills: VecDeque<String>,
+    /// How many times the next command runs, as `M-` and digits gave it.
+    count: Option<usize>,
     /// What the last change was, so typed characters undo together, kills
     /// in a row join into one, and a yank pop follows only a yank. Any
     /// motion clears it.
     last: Option<ChangeKind>,
+    /// Whether the region is active: the mark set (`C-SPC`), the motions
+    /// grow the selection from it until an edit or `C-g`.
+    marking: bool,
     /// Whether the text keeps line feeds; one line leaves them out.
     multiline: bool,
+    /// Whether `C-x` was pressed with the region active, for the key after
+    /// it.
+    prefix: bool,
     /// Lines to go back to with redo, the newest last.
     redo: Vec<Snapshot>,
     /// The text.
@@ -86,6 +110,17 @@ struct Snapshot {
     caret: usize,
     /// The text.
     text: String,
+}
+
+/// How [`LineEdit::change_case`] changes a word.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Case {
+    /// The first letter or digit upper case, the rest lower.
+    Capitalize,
+    /// All lower case.
+    Lower,
+    /// All upper case.
+    Upper,
 }
 
 /// What kind of character, for words and double clicks.
@@ -264,11 +299,7 @@ impl LineEdit {
     /// Replaces the whole text with `text` (control characters left out,
     /// line feeds too on one line), the caret at its end; forgets undo.
     pub(crate) fn set_text(&mut self, text: &str) {
-        let kills = mem::take(&mut self.kills);
-        *self = Self {
-            kills,
-            ..Self::from_text(text, self.multiline)
-        };
+        *self = Self::from_text(text, self.multiline);
     }
 
     /// Types `c` at the caret, over the selection.
@@ -324,16 +355,17 @@ impl LineEdit {
             return Edit::Moved;
         }
         let killed = &self.text[range.clone()];
-        match (self.last, self.kills.front_mut()) {
-            (Some(ChangeKind::Kill), Some(newest)) if range.start >= self.caret => {
+        let (last, caret) = (self.last, self.caret);
+        with_kills(|kills| match (last, kills.front_mut()) {
+            (Some(ChangeKind::Kill), Some(newest)) if range.start >= caret => {
                 newest.push_str(killed);
             }
             (Some(ChangeKind::Kill), Some(newest)) => newest.insert_str(0, killed),
             _ => {
-                self.kills.push_front(killed.to_owned());
-                self.kills.truncate(MAX_KILLS);
+                kills.push_front(killed.to_owned());
+                kills.truncate(MAX_KILLS);
             }
-        }
+        });
         self.delete(range, ChangeKind::Kill)
     }
 
@@ -367,7 +399,7 @@ impl LineEdit {
 
     /// Inserts the newest kill at the caret, over the selection.
     pub(crate) fn yank(&mut self) -> Edit {
-        let Some(killed) = self.kills.front().cloned() else {
+        let Some(killed) = with_kills(|kills| kills.front().cloned()) else {
             return Edit::Moved;
         };
         let start = self.selection().map_or(self.caret, |range| range.start);
@@ -380,11 +412,13 @@ impl LineEdit {
     /// of what it inserted, cycling through the kill ring, as readline's
     /// `M-y` does; nothing otherwise.
     pub(crate) fn yank_pop(&mut self) -> Edit {
-        if self.last != Some(ChangeKind::Yank) || self.kills.len() < 2 {
+        if self.last != Some(ChangeKind::Yank) || with_kills(|kills| kills.len()) < 2 {
             return Edit::Moved;
         }
-        self.kills.rotate_left(1);
-        let Some(killed) = self.kills.front().cloned() else {
+        let Some(killed) = with_kills(|kills| {
+            kills.rotate_left(1);
+            kills.front().cloned()
+        }) else {
             return Edit::Moved;
         };
         let range = self.yanked.clone();
@@ -415,6 +449,187 @@ impl LineEdit {
         let swapped = [&self.text[middle..end], &self.text[start..middle]].concat();
         self.remember();
         self.splice(start..end, &swapped, ChangeKind::Other)
+    }
+
+    /// Swaps the word before the caret with the word after it, from inside
+    /// a word that word with the next, and moves past both, as Emacs's
+    /// `M-t` does; before the first word, the first two, and after the
+    /// last, the last two.
+    pub(crate) fn transpose_words(&mut self) -> Edit {
+        let inside = |at: usize| {
+            let before = self.text[..at].chars().next_back();
+            let after = self.text[at..].chars().next();
+            before.zip(after).is_some_and(|(before, after)| {
+                CharClass::of(before).is_word() && CharClass::of(after).is_word()
+            })
+        };
+        let from = match inside(self.caret) {
+            true => self.word_end_after(self.caret),
+            false => self.caret,
+        };
+        let pair = match (self.word_before(from), self.word_after(from)) {
+            (Some(first), Some(second)) => Some((first, second)),
+            (None, Some(first)) => self.word_after(first.end).map(|second| (first, second)),
+            (Some(second), None) => self.word_before(second.start).map(|first| (first, second)),
+            (None, None) => None,
+        };
+        let Some((first, second)) = pair else {
+            return Edit::Moved;
+        };
+        let swapped = [
+            &self.text[second.clone()],
+            &self.text[first.end..second.start],
+            &self.text[first.clone()],
+        ]
+        .concat();
+        self.remember();
+        self.splice(first.start..second.end, &swapped, ChangeKind::Other)
+    }
+
+    /// The word ending at or before `at`, if any.
+    fn word_before(&self, at: usize) -> Option<Range<usize>> {
+        let start = self.word_start_before(at);
+        let end = self.word_end_after(start);
+        let is_word = self.text[start..]
+            .chars()
+            .next()
+            .is_some_and(|c| CharClass::of(c).is_word());
+        (is_word && end <= at && start < end).then_some(start..end)
+    }
+
+    /// The word starting at or after `at`, if any.
+    fn word_after(&self, at: usize) -> Option<Range<usize>> {
+        let end = self.word_end_after(at);
+        let start = self.word_start_before(end);
+        (end > at && start >= at && start < end).then_some(start..end)
+    }
+
+    /// Changes the case of the text from the caret to the end of the next
+    /// word as `case` says, and moves there, as Emacs's `M-u`, `M-l`, and
+    /// `M-c` do.
+    pub(crate) fn change_case(&mut self, case: Case) -> Edit {
+        let end = self.word_end_after(self.caret);
+        let range = self.caret..end;
+        let before = &self.text[range.clone()];
+        let changed = match case {
+            Case::Capitalize => capitalized(before),
+            Case::Lower => before.to_lowercase(),
+            Case::Upper => before.to_uppercase(),
+        };
+        if changed == before {
+            return self.move_to(end, false);
+        }
+        self.remember();
+        self.splice(range, &changed, ChangeKind::Other)
+    }
+
+    /// Moves to the first character of the caret's line that is not a
+    /// blank, as Emacs's `M-m` does.
+    pub(crate) fn move_to_indentation(&mut self, extend: bool) -> Edit {
+        let start = self.line_start(self.caret);
+        let blanks = self.text[start..self.line_end(self.caret)]
+            .chars()
+            .take_while(|c| is_blank(*c))
+            .map(char::len_utf8)
+            .sum::<usize>();
+        self.move_to(start + blanks, extend)
+    }
+
+    /// Leaves one space where the caret is among blanks, the caret after
+    /// it, as Emacs's `M-SPC` does: a run of blanks becomes one space, a
+    /// lone space goes, and where there are none a space is typed.
+    pub(crate) fn just_one_space(&mut self) -> Edit {
+        let start = self.caret
+            - self.text[..self.caret]
+                .chars()
+                .rev()
+                .take_while(|c| is_blank(*c))
+                .map(char::len_utf8)
+                .sum::<usize>();
+        let end = self.caret
+            + self.text[self.caret..]
+                .chars()
+                .take_while(|c| is_blank(*c))
+                .map(char::len_utf8)
+                .sum::<usize>();
+        let spaced = match &self.text[start..end] {
+            " " => "",
+            _ => " ",
+        };
+        self.remember();
+        self.splice(start..end, spaced, ChangeKind::Other)
+    }
+
+    /// Sets the mark at the caret and activates the region, as Emacs's
+    /// `C-SPC` does: the motions grow the selection from here until an
+    /// edit or [`LineEdit::drop_region`].
+    pub(crate) fn set_mark(&mut self) -> Edit {
+        self.move_to(self.caret, false);
+        self.marking = true;
+        Edit::Moved
+    }
+
+    /// Whether the region is active.
+    pub(crate) fn is_marking(&self) -> bool {
+        self.marking
+    }
+
+    /// Leaves the region and the count, as Emacs's `C-g` does: whether
+    /// there was either to drop.
+    pub(crate) fn drop_region(&mut self) -> bool {
+        let dropped = self.marking || self.count.is_some() || self.prefix;
+        self.marking = false;
+        self.count = None;
+        self.prefix = false;
+        if self.anchor.is_some() {
+            self.move_to(self.caret, false);
+        }
+        dropped
+    }
+
+    /// Swaps the caret and the mark, as Emacs's `C-x C-x` does.
+    pub(crate) fn exchange_mark(&mut self) -> Edit {
+        if let Some(anchor) = self.anchor {
+            self.anchor = Some(self.caret);
+            self.caret = anchor;
+        }
+        self.last = None;
+        Edit::Moved
+    }
+
+    /// Keeps the selection on the kill ring, as Emacs's `M-w` does, leaving
+    /// the region: the text copied, for the clipboard too.
+    pub(crate) fn copy_region(&mut self) -> Option<String> {
+        let copied = self.selected_text()?.to_owned();
+        with_kills(|kills| {
+            kills.push_front(copied.clone());
+            kills.truncate(MAX_KILLS);
+        });
+        self.drop_region();
+        Some(copied)
+    }
+
+    /// Whether `C-x` waits for the key after it.
+    pub(crate) fn take_prefix(&mut self) -> bool {
+        std::mem::take(&mut self.prefix)
+    }
+
+    /// Makes `C-x` wait for the key after it.
+    pub(crate) fn start_prefix(&mut self) {
+        self.prefix = true;
+    }
+
+    /// Adds `digit` to the count the next command runs with, as `M-1` and
+    /// the rest do.
+    pub(crate) fn add_count_digit(&mut self, digit: u32) {
+        let count = self.count.unwrap_or(0) * DECIMAL + digit as usize;
+        self.count = Some(count.min(MAX_COUNT));
+    }
+
+    /// How many times the next command runs, the count spent: one when none
+    /// was given.
+    pub(crate) fn take_count(&mut self) -> usize {
+        self.count.take().unwrap_or(1).max(1)
     }
 
     /// Takes the text and caret back to before the last change.
@@ -465,6 +680,7 @@ impl LineEdit {
         self.text.replace_range(range.clone(), text);
         self.caret = range.start + text.len();
         self.anchor = None;
+        self.marking = false;
         self.last = Some(kind);
         Edit::Changed
     }
@@ -492,6 +708,7 @@ impl LineEdit {
         self.text = snapshot.text;
         self.caret = snapshot.caret;
         self.anchor = None;
+        self.marking = false;
         self.last = None;
         Edit::Changed
     }
@@ -591,6 +808,32 @@ impl CharClass {
 // ========================================================================
 // Functions
 // ========================================================================
+
+/// Runs `apply` on the thread's kill ring, which every field shares.
+fn with_kills<R>(apply: impl FnOnce(&mut VecDeque<String>) -> R) -> R {
+    KILLS.with(|kills| apply(&mut kills.borrow_mut()))
+}
+
+/// Whether `c` is a blank: a space or a tab.
+fn is_blank(c: char) -> bool {
+    c == ' ' || c == '\t'
+}
+
+/// `text` with its first letter or digit upper case and the rest lower.
+fn capitalized(text: &str) -> String {
+    let mut seen = false;
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match (seen, c.is_alphanumeric()) {
+            (false, true) => {
+                seen = true;
+                out.extend(c.to_uppercase());
+            }
+            _ => out.extend(c.to_lowercase()),
+        }
+    }
+    out
+}
 
 /// `text` without control characters, keeping line feeds when
 /// `multiline`.
@@ -765,6 +1008,37 @@ mod tests {
         lines.move_to(4, false);
         assert_eq!(lines.transpose_chars(), Edit::Moved, "never across a line");
         assert_eq!(LineEdit::with_text("a").transpose_chars(), Edit::Moved);
+    }
+
+    #[test]
+    fn test_word_transposition_takes_the_words_around_the_caret_or_the_nearest_two() {
+        let cases = [
+            ("one two three", 1, "two one three", 7),
+            ("one two three", 4, "two one three", 7),
+            ("one two three", 13, "one three two", 13),
+            ("one, two", 3, "two, one", 8),
+        ];
+        for (text, caret, swapped, after) in cases {
+            let mut line = LineEdit::with_text(text);
+            line.move_to(caret, false);
+            assert_eq!(line.transpose_words(), Edit::Changed, "{text} at {caret}");
+            assert_eq!(
+                (line.text(), line.caret()),
+                (swapped, after),
+                "{text} at {caret}"
+            );
+        }
+        assert_eq!(LineEdit::with_text("one").transpose_words(), Edit::Moved);
+    }
+
+    #[test]
+    fn test_case_changes_run_to_the_end_of_the_next_word() {
+        let mut line = LineEdit::with_text("hELLO wORLD");
+        line.move_to(0, false);
+        line.change_case(Case::Capitalize);
+        assert_eq!((line.text(), line.caret()), ("Hello wORLD", 5));
+        line.change_case(Case::Upper);
+        assert_eq!(line.text(), "Hello WORLD", "from the caret, past the space");
     }
 
     #[test]

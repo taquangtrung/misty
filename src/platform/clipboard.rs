@@ -41,6 +41,10 @@ use thiserror::Error;
 // Constants
 // ========================================================================
 
+/// The most copies [`SystemClipboard::take_copied`] holds for the app
+/// before it asks; older ones are forgotten.
+const MAX_COPIED: usize = 32;
+
 /// Whether the platform has a primary selection (X11 and Wayland), which
 /// text fields write a selection to and paste on a middle click.
 pub(crate) const HAS_PRIMARY_SELECTION: bool = cfg!(all(
@@ -63,6 +67,9 @@ pub struct SystemClipboard {
     backend: Option<Box<dyn ClipboardBackend>>,
     /// The text last written to the clipboard, kept in the process.
     clipboard: Option<String>,
+    /// The texts written to the clipboard since the app last asked, the
+    /// oldest first.
+    copied: Vec<String>,
     /// The files last written to the clipboard and how, kept in the
     /// process.
     files: Option<(Vec<PathBuf>, FileOperation)>,
@@ -147,6 +154,13 @@ impl SystemClipboard {
         Self::with_backend(backend)
     }
 
+    /// The texts written to the clipboard (not the primary selection) since
+    /// the last call, the oldest first: what a text field copied, cut, or
+    /// copied from its region, for an app that keeps a clipboard history.
+    pub fn take_copied(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.copied)
+    }
+
     /// Whether the system clipboard was opened, rather than only the
     /// in-process copy.
     pub fn is_system(&self) -> bool {
@@ -168,6 +182,9 @@ impl SystemClipboard {
     /// reads it back even when the system refused it, as the error says.
     pub fn write_text(&mut self, kind: ClipboardKind, text: &str) -> Result<(), ClipboardError> {
         *self.slot(kind) = Some(text.to_owned());
+        if kind == ClipboardKind::Clipboard {
+            self.note_copied(text);
+        }
         let Some(backend) = self.backend.as_mut() else {
             return Err(ClipboardError::Unavailable);
         };
@@ -179,6 +196,7 @@ impl SystemClipboard {
     /// back even when the system refused it, as the error says.
     pub fn write_html(&mut self, html: &str, text: &str) -> Result<(), ClipboardError> {
         self.clipboard = Some(text.to_owned());
+        self.note_copied(text);
         let Some(backend) = self.backend.as_mut() else {
             return Err(ClipboardError::Unavailable);
         };
@@ -236,9 +254,19 @@ impl SystemClipboard {
         Self {
             backend,
             clipboard: None,
+            copied: Vec::new(),
             files: None,
             primary: None,
         }
+    }
+
+    /// Keeps `text`, just written to the clipboard, for
+    /// [`SystemClipboard::take_copied`].
+    fn note_copied(&mut self, text: &str) {
+        if self.copied.len() == MAX_COPIED {
+            self.copied.remove(0);
+        }
+        self.copied.push(text.to_owned());
     }
 
     /// The in-process copy of `kind`.

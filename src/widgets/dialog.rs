@@ -711,6 +711,12 @@ impl<T: Clone> Widget for Dialog<T> {
     /// press is its own. Asks for a redraw whenever it used the input.
     fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> DialogResponse<T> {
         let response = match input {
+            // `C-g` closes it as Esc does, for an app taking the Emacs keys.
+            Input::Key(key)
+                if cx.key_scheme().emacs && *key == Key::new(KeyCode::Char('g'), Mods::CTRL) =>
+            {
+                DialogResponse::Closed
+            }
             Input::Key(key) => self.handle_key(*key),
             Input::KeyReleased(_)
             | Input::AppearanceChanged(_)
@@ -977,6 +983,21 @@ mod tests {
         .with_button(DialogButton::new("discard", "Don't Save"))
         .with_button(DialogButton::new("cancel", "Cancel"))
         .with_button(DialogButton::new("save", "Save").primary())
+    }
+
+    #[test]
+    fn test_c_g_closes_a_dialog_only_for_an_app_taking_the_emacs_keys() {
+        let key = Input::Key(parse_key("C-g").expect("a valid key"));
+        let mut emacs = TestWindow::keyboard_first(800, 600);
+        assert!(matches!(
+            dialog().handle(&key, &mut emacs.cx()),
+            DialogResponse::Closed
+        ));
+        let mut plain = TestWindow::new(800, 600);
+        assert!(!matches!(
+            dialog().handle(&key, &mut plain.cx()),
+            DialogResponse::Closed
+        ));
     }
 
     fn press(dialog: &mut Dialog<&'static str>, spec: &str) -> DialogResponse<&'static str> {
