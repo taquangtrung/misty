@@ -90,7 +90,8 @@ const WIDTH_SPACES: f32 = WINDOW_POPUP_WIDTH_SPACES;
 const PANEL_COLS: usize = 60;
 const PANEL_LINES: usize = 10;
 
-/// The widest the action menu is, in text units.
+/// The narrowest and the widest the action menu is, in text units.
+const MENU_MIN_WIDTH_SPACES: f32 = 28.0;
 const MENU_WIDTH_SPACES: f32 = 40.0;
 
 /// The fewest lines of rows a picker resized by the user keeps.
@@ -1784,10 +1785,10 @@ fn draw_hints(frame: &mut Frame, view: &SessionView, line: Rect, keys: HintKeys,
     draw_styled_label(frame, theme, &hints, Point::new(line.x, line.y), line);
 }
 
-/// Draws `menu`, the action menu, hung from `row`, the selected row, inside
-/// `area`, measured in `units`; where its box and entries were drawn. Its
-/// filter line is on the cell grid, as a prompt line is; its entries are
-/// labels.
+/// Draws `menu`, the action menu, hung under `row`, the selected row, at
+/// its right end, inside `area`, measured in `units`; where its box and
+/// entries were drawn. Its entries are as tall as the rows. Its filter line
+/// is on the cell grid, as a prompt line is; its entries are labels.
 fn draw_menu(
     frame: &mut Frame,
     menu: &MenuView,
@@ -1798,7 +1799,7 @@ fn draw_menu(
     let metrics = frame.cell_metrics();
     let scale_factor = frame.scale_factor();
     let padding = units.pad;
-    let entry_line = units.label_line;
+    let entry_line = row.height.max(units.label_line);
     let inset = Popup::inset(&theme.shape, scale_factor);
     let stroke = logical(SEPARATOR_STROKE, scale_factor);
     // The titles are labels, measured as they are drawn below.
@@ -1807,12 +1808,15 @@ fn draw_menu(
         styled_label_width(frame, theme, &title).ceil()
     });
     let filter = (text::width(PROMPT) + text::width(&menu.filter) + 1) as f32 * metrics.width;
-    let most = MENU_WIDTH_SPACES * label_space(frame, theme);
-    let text_room = widest.fold(filter, f32::max).min(most);
+    let space = label_space(frame, theme);
+    let text_room = widest
+        .fold(filter, f32::max)
+        .clamp(MENU_MIN_WIDTH_SPACES * space, MENU_WIDTH_SPACES * space);
     let width = (text_room + 2.0 * (padding + inset)).ceil();
     let entries_height = menu.actions.len().max(1) as f32 * entry_line;
     let height = metrics.height + entries_height + stroke + 2.0 * inset;
-    let anchor = Rect::new(row.x + 2.0 * padding, row.y, row.width, row.height);
+    let right = row.x + row.width - padding;
+    let anchor = Rect::new(right - width, row.y, width, row.height);
     let popup = Popup::new(anchor, width, height, PopupSide::Below, area);
     let style = theme
         .shape
@@ -2313,6 +2317,33 @@ mod tests {
             send(&mut pick, &[press(kill.x + 2.0, kill.y + 2.0)]),
             [Reply::Run(1)]
         );
+    }
+
+    #[test]
+    fn test_the_action_menu_hangs_at_the_row_s_right_end_with_entries_as_tall_as_rows() {
+        let mut frame = offscreen::plain_frame(800, 600);
+        let mut pick = view(&["apple"]);
+        send(&mut pick, &keys("<f4>"));
+        draw(&mut pick, &mut frame);
+        let layout = pick.layout.clone().expect("drawn");
+        let (row, menu) = (layout.rows[0], layout.menu.expect("open"));
+        assert!(
+            menu.y >= row.y + row.height,
+            "under the row: {menu:?} {row:?}"
+        );
+        assert!(
+            menu.x + menu.width <= row.x + row.width
+                && menu.x + menu.width > row.x + row.width / 2.0,
+            "at the row's right end: {menu:?} {row:?}"
+        );
+        let space = label_space(&frame, &Theme::dark());
+        assert!(
+            menu.width >= MENU_MIN_WIDTH_SPACES * space,
+            "never narrower than the least"
+        );
+        for entry in &layout.menu_rows {
+            assert!(entry.height >= row.height, "as tall as a row");
+        }
     }
 
     #[test]
