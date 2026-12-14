@@ -138,6 +138,9 @@ pub struct KeyHint<'a, A> {
 pub struct Toasts<'a, A> {
     /// The corner the stack grows from.
     corner: Corner,
+    /// What makes the cards widget, the first time the element is seen,
+    /// when the app set its icons and marks; else a plain one.
+    make: Option<Box<dyn Fn() -> toast::Toasts + 'a>>,
     /// The notifier whose toasts and tasks the cards show.
     notifier: &'a Notifier,
     /// The same notifier in the app's state, where misty holds, dismisses,
@@ -1346,6 +1349,17 @@ impl<'a, A> Toasts<'a, A> {
         Self { corner, ..self }
     }
 
+    /// These cards made by `make` the first time they show, for the icons
+    /// and marks the app gives them ([`toast::Toasts::with_icon`],
+    /// [`toast::Toasts::with_severity_mark`]); [`Toasts::corner`] still
+    /// says where they stack.
+    pub fn cards(self, make: impl Fn() -> toast::Toasts + 'a) -> Self {
+        Self {
+            make: Some(Box::new(make)),
+            ..self
+        }
+    }
+
     /// What runs, with the toast, when the user clicks a toast outside its
     /// close button: show more of it.
     pub fn on_open(self, apply: impl Fn(&mut A, ToastId) + 'static) -> Self {
@@ -1371,8 +1385,12 @@ impl<A: 'static> Spec<A> for Toasts<'_, A> {
     const KIND: &'static str = "toasts";
 
     fn create(&self) -> ToastCards {
+        let cards = self
+            .make
+            .as_ref()
+            .map_or_else(toast::Toasts::new, |make| make());
         ToastCards {
-            cards: toast::Toasts::new().with_corner(self.corner),
+            cards: cards.with_corner(self.corner),
             corner: self.corner,
         }
     }
@@ -1483,13 +1501,13 @@ impl Control for ToastCards {
     type Props<'a> = Corner;
     type Value = CardsAnswer;
 
-    /// Stacks the cards from another corner when it changed.
+    /// Stacks the cards from another corner when it changed, keeping their
+    /// icons and marks.
     fn sync(&mut self, corner: Corner) {
         if corner != self.corner {
-            *self = Self {
-                cards: toast::Toasts::new().with_corner(corner),
-                corner,
-            };
+            let cards = std::mem::take(&mut self.cards);
+            self.cards = cards.with_corner(corner);
+            self.corner = corner;
         }
     }
 
@@ -1731,6 +1749,7 @@ pub fn toasts<'a, A>(
 ) -> Toasts<'a, A> {
     Toasts {
         corner: Corner::BottomRight,
+        make: None,
         notifier,
         notifier_mut,
         on_cancel: None,
@@ -1773,5 +1792,17 @@ mod tests {
         assert!(!ticking(&notifier), "no toast, nothing to step");
         notifier.notify(Notice::info("copied"));
         assert!(ticking(&notifier), "a toast to expire");
+    }
+
+    #[test]
+    fn test_the_cards_the_app_makes_are_the_ones_shown() {
+        let notifier = Notifier::new();
+        let made = std::cell::Cell::new(0);
+        let cards = toasts(&notifier, |app: &mut App| &mut app.notifier).cards(|| {
+            made.set(made.get() + 1);
+            toast::Toasts::new()
+        });
+        Spec::<App>::create(&cards);
+        assert_eq!(made.get(), 1, "made by the app's maker");
     }
 }
