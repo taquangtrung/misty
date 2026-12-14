@@ -651,7 +651,7 @@ impl Control for DialogBox {
             return;
         }
         self.field = props.field.map(|(text, placeholder, masked)| {
-            let mut field = text_field::TextField::new();
+            let mut field = text_field::TextField::new().with_frame();
             field.set_masked(masked);
             field.sync(TextFieldProps {
                 label: Some(props.title),
@@ -676,7 +676,7 @@ impl Control for DialogBox {
             None => made,
         };
         let made = match self.field.is_some() {
-            true => made.with_content(1),
+            true => made.with_field(),
             false => made,
         };
         let made = match props.width {

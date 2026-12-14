@@ -55,6 +55,7 @@ use super::super::render::paragraph::{Paragraph, ParagraphLayout};
 use super::button::{ButtonFace, ButtonVariant};
 use super::label::{label_space, label_width};
 use super::popup::{Popup, draw_backdrop};
+use super::text_field::framed_height;
 
 // ========================================================================
 // Constants
@@ -108,6 +109,15 @@ const BODY_COLOR: ThemeToken = ThemeToken::Muted;
 // Data Structures
 // ========================================================================
 
+/// The room a [`Dialog`] keeps under its body for the app's content.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Room {
+    /// A framed text field's height.
+    Field,
+    /// This many rows.
+    Rows(usize),
+}
+
 /// A modal dialog whose buttons hand back values of type `T`.
 #[derive(Clone, Debug)]
 pub struct Dialog<T> {
@@ -115,9 +125,9 @@ pub struct Dialog<T> {
     body: Vec<Paragraph>,
     /// The buttons, left to right.
     buttons: Vec<DialogButton<T>>,
-    /// How many rows of room the app's content takes under the body, or
-    /// `None` for a dialog with no content.
-    content_rows: Option<usize>,
+    /// The room the app's content takes under the body, or `None` for a
+    /// dialog with no content.
+    content_rows: Option<Room>,
     /// Whether the content, rather than a button, has the focus.
     content_focused: bool,
     /// The index of the focused button.
@@ -300,7 +310,18 @@ impl<T: Clone> Dialog<T> {
     /// drawing it and routing its input.
     pub fn with_content(self, rows: usize) -> Self {
         Self {
-            content_rows: Some(rows),
+            content_rows: Some(Room::Rows(rows)),
+            content_focused: true,
+            ..self
+        }
+    }
+
+    /// This dialog with room under its body for a framed text field
+    /// (see [`TextField::with_frame`](super::text_field::TextField::with_frame)),
+    /// as tall as one, which has the focus when the dialog opens.
+    pub fn with_field(self) -> Self {
+        Self {
+            content_rows: Some(Room::Field),
             content_focused: true,
             ..self
         }
@@ -777,7 +798,13 @@ impl<T: Clone> Widget for Dialog<T> {
         let line = |rows: f32| Style::new().with_height(Length::Fixed(rows * row));
         let content = self
             .content_rows
-            .map(|rows| Element::leaf(line(rows as f32)).with_key(Part::Content));
+            .map(|room| match room {
+                Room::Field => {
+                    Style::new().with_height(Length::Fixed(framed_height(row, scale_factor)))
+                }
+                Room::Rows(rows) => line(rows as f32),
+            })
+            .map(|style| Element::leaf(style).with_key(Part::Content));
         let heading = self.heading(theme);
         let (page, title, paragraphs, button_rects, content_rect, viewport, cut) = {
             let measurer: &Frame = frame;
