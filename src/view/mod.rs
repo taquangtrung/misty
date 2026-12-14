@@ -123,7 +123,7 @@ pub use controls::{
     Button, Checkbox, Number, Progress, Radio, Select, TextArea, TextField, button, checkbox,
     icon_button, progress, radio, select, select_owned, slider, stepper, text_area, text_field,
 };
-pub use custom::{Canvas, Custom, canvas, custom};
+pub use custom::{Canvas, Custom, Held, canvas, custom, held};
 pub use data::{Cells, Grid, List, Table, Tree, cells, icon_grid, list, table, tree_view};
 pub use element::{
     Dismissal, Field, MenuRequest, Overlay, Text, bar, column, field, form, heading, overlay, row,

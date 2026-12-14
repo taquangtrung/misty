@@ -2,7 +2,9 @@
 //! do not: [`custom`], which embeds any hand-driven [`Widget`] in a tree,
 //! the store keeping the widget across rebuilds as it keeps a control's;
 //! and [`canvas`], which paints with a closure and, given keys, takes the
-//! keyboard. The pointer over either comes through the properties every
+//! keyboard; and [`held`], which draws and drives a widget the app keeps
+//! itself, for state the app reads and keeps after the element goes. The
+//! pointer over any of them comes through the properties every
 //! element takes ([`Element::on_press`], [`Element::on_pointer_drag`],
 //! [`Element::on_hover`], [`Element::on_scroll`]), which report points
 //! from the element's top left.
@@ -12,8 +14,8 @@
 //! the app's closures, still has the widget at hand, and kept in the
 //! widget's box until the store asks for it.
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
 use std::time::Instant;
 
 use accesskit::{Action, Node as AccessNode, Role};
@@ -61,6 +63,19 @@ pub struct Custom<'a, A, W: Widget> {
     sync: Option<SyncWidget<'a, W>>,
 }
 
+/// A hand-driven widget the app keeps, drawn and driven in a tree. Made
+/// by [`held`].
+pub struct Held<'a, A, W: Widget> {
+    /// The name screen readers call it by.
+    name: Option<&'a str>,
+    /// What the widget's responses run on the app's state.
+    respond: Option<Respond<'a, A, W>>,
+    /// Whether the store steps the widget between events.
+    steps: bool,
+    /// The widget, the app's.
+    widget: &'a Rc<RefCell<W>>,
+}
+
 /// A painting element. Made by [`canvas`].
 pub struct Canvas<'a, A> {
     /// What paints it.
@@ -88,6 +103,21 @@ pub(crate) struct Embedded<A, W> {
     rect: Rect,
     /// The widget.
     widget: W,
+}
+
+/// What the store keeps for a [`held`] element: the app's widget, where it
+/// was drawn last, and the call its last response makes.
+pub(crate) struct HeldBox<A, W> {
+    /// The call the widget's last response makes, until the store takes
+    /// it.
+    pending: Cell<Option<Call<A>>>,
+    /// Where it was drawn last.
+    rect: Rect,
+    /// Whether the store steps the widget between events.
+    steps: bool,
+    /// The app's widget, as the element last handed it, held weakly so
+    /// the app can take it back whole.
+    widget: Weak<RefCell<W>>,
 }
 
 /// What the store keeps for a [`canvas`]: whether it has the keyboard,
@@ -382,6 +412,172 @@ impl<A, W: Widget> Control for Embedded<A, W> {
 }
 
 // ========================================================================
+// Held Implementations
+// ========================================================================
+
+impl<'a, A, W: Widget + 'static> Held<'a, A, W> {
+    /// What runs on the app's state when the widget answers an input, as
+    /// [`Custom::on_response`] says.
+    pub fn on_response<V: 'static>(
+        mut self,
+        read: impl Fn(&W, W::Response) -> Option<V> + 'a,
+        apply: impl Fn(&mut A, V) + 'static,
+    ) -> Self
+    where
+        A: 'static,
+    {
+        let apply = Rc::new(apply);
+        self.respond = Some(Box::new(move |widget: &W, response| {
+            let value = read(widget, response)?;
+            let apply = Rc::clone(&apply);
+            Some(Box::new(move |app: &mut A| apply(app, value)) as Call<A>)
+        }));
+        self
+    }
+
+    /// The name screen readers call it by.
+    pub fn name(mut self, name: &'a str) -> Self {
+        self.name = Some(name);
+        self
+    }
+
+    /// This widget stepped by the app between events, never by the store:
+    /// its [`Widget::about_to_wait`] is the app's to call, for a widget
+    /// whose step hands back what the app acts on.
+    pub fn stepped_by_app(mut self) -> Self {
+        self.steps = false;
+        self
+    }
+}
+
+impl<A: 'static, W: Widget + 'static> Spec<A> for Held<'_, A, W> {
+    type Widget = HeldBox<A, W>;
+
+    const KIND: &'static str = "held";
+
+    fn create(&self) -> HeldBox<A, W> {
+        HeldBox {
+            pending: Cell::new(None),
+            rect: Rect::default(),
+            steps: self.steps,
+            widget: Rc::downgrade(self.widget),
+        }
+    }
+
+    fn props<'b>(&'b self, _name: Option<&'b str>) -> (&'b Rc<RefCell<W>>, bool) {
+        (self.widget, self.steps)
+    }
+
+    fn call(&self, value: Call<A>) -> Option<Call<A>> {
+        Some(value)
+    }
+
+    fn draw(
+        &self,
+        widget: &mut HeldBox<A, W>,
+        frame: &mut Frame,
+        rect: Rect,
+        theme: &Theme,
+    ) -> Drawn {
+        widget.rect = rect;
+        frame.clipped(rect, |frame| {
+            self.widget.borrow_mut().draw(frame, rect, theme);
+        });
+        rect.into()
+    }
+
+    fn describe(&self, widget: &HeldBox<A, W>, frame: &mut Frame, id: FocusId) {
+        describe_as(frame, id, widget.rect, Role::Group, self.name);
+    }
+
+    fn act(
+        &self,
+        _widget: &mut HeldBox<A, W>,
+        _id: FocusId,
+        _action: AccessAction,
+    ) -> Option<Used> {
+        None
+    }
+
+    fn handle(&self, widget: &mut HeldBox<A, W>, input: &Input, cx: &mut EventCx<'_>) -> Used {
+        let response = self.widget.borrow_mut().handle(input, cx);
+        let used = !response.is_ignored();
+        if let Some(respond) = &self.respond {
+            widget.pending.set(respond(&self.widget.borrow(), response));
+        }
+        Used(used)
+    }
+
+    /// Never: the app's keymap drives it, its keys going on to the app.
+    fn is_focusable(&self) -> bool {
+        false
+    }
+
+    fn takes_pointer(&self) -> bool {
+        true
+    }
+}
+
+impl<'a, A: 'static, W: Widget + 'static> From<Held<'a, A, W>> for Element<'a, A> {
+    fn from(held: Held<'a, A, W>) -> Self {
+        Element::new(Kind::Control(Box::new(held)))
+    }
+}
+
+// ========================================================================
+// HeldBox Implementations
+// ========================================================================
+
+impl<A, W: Widget> Widget for HeldBox<A, W> {
+    type Output = ();
+    type Response = Used;
+
+    fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
+        self.widget.upgrade()?.borrow().cursor_at(point)
+    }
+
+    /// Uses nothing: the held element hands the widget its inputs itself.
+    fn handle(&mut self, _input: &Input, _cx: &mut EventCx<'_>) -> Used {
+        Used(false)
+    }
+
+    /// Draws nothing: the held element draws the widget.
+    fn draw(&mut self, _frame: &mut Frame, _area: Rect, _theme: &Theme) {}
+
+    fn about_to_wait(&mut self, cx: &mut EventCx<'_>) -> Option<Instant> {
+        if !self.steps {
+            return None;
+        }
+        self.widget.upgrade()?.borrow_mut().about_to_wait(cx)
+    }
+}
+
+impl<A, W: Widget> Control for HeldBox<A, W> {
+    type Props<'b>
+        = (&'b Rc<RefCell<W>>, bool)
+    where
+        Self: 'b;
+    type Value = Call<A>;
+
+    /// Takes the widget the app holds now, if it is another.
+    fn sync(&mut self, (widget, steps): (&Rc<RefCell<W>>, bool)) {
+        self.steps = steps;
+        if !std::ptr::eq(self.widget.as_ptr(), Rc::as_ptr(widget)) {
+            self.widget = Rc::downgrade(widget);
+        }
+    }
+
+    /// Never asked: a held element takes the room its column leaves.
+    fn measure(&self, _width: f32, _cx: &MeasureCx) -> f32 {
+        0.0
+    }
+
+    fn changed(&self, _response: Used) -> Option<Call<A>> {
+        self.pending.take()
+    }
+}
+
+// ========================================================================
 // Canvas Implementations
 // ========================================================================
 
@@ -576,6 +772,21 @@ impl Response for Used {
 // ========================================================================
 // Functions
 // ========================================================================
+
+/// An element drawing and driving `widget`, a hand-driven widget the app
+/// keeps rather than the store: the app reads it and changes it between
+/// frames, and it outlives the element. The store holds it only weakly,
+/// so the app can take it back whole once it stops showing it. It takes the room its column
+/// leaves and the pointer over it; it never takes the keyboard, so the
+/// app's keymap drives it. [`Held::on_response`] brings its answers back.
+pub fn held<'a, A, W: Widget + 'static>(widget: &'a Rc<RefCell<W>>) -> Held<'a, A, W> {
+    Held {
+        name: None,
+        respond: None,
+        steps: true,
+        widget,
+    }
+}
 
 /// An element embedding the hand-driven widget `create` makes, the first
 /// time the element is seen under its id; the store keeps it from then on,
@@ -1054,5 +1265,104 @@ mod tests {
             actions.contains(&WindowAction::SetImeAllowed(false)),
             "{actions:?}"
         );
+    }
+
+    /// A widget the app keeps, counting the presses it is handed and the
+    /// steps it is asked to take.
+    struct Presses(usize, usize);
+
+    impl Widget for Presses {
+        type Output = ();
+        type Response = Used;
+
+        fn handle(&mut self, input: &Input, _cx: &mut EventCx<'_>) -> Used {
+            let pressed = matches!(input, Input::PointerButton(button) if button.pressed);
+            self.0 += usize::from(pressed);
+            Used(pressed)
+        }
+
+        fn draw(&mut self, _frame: &mut Frame, _area: Rect, _theme: &Theme) {}
+
+        fn about_to_wait(&mut self, _cx: &mut EventCx<'_>) -> Option<Instant> {
+            self.1 += 1;
+            None
+        }
+    }
+
+    /// An app keeping a [`Presses`] it shows through a held element.
+    struct Holder {
+        /// The keys no element took.
+        keys: Vec<Key>,
+        /// The count the widget's last response reported.
+        reported: Option<usize>,
+        /// Whether the app steps the widget itself.
+        steps_it: bool,
+        /// The colors it is drawn in.
+        theme: Theme,
+        /// The app's widget.
+        widget: Rc<RefCell<Presses>>,
+    }
+
+    impl App for Holder {
+        fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            let widget = held(&self.widget).on_response(
+                |widget: &Presses, _| Some(widget.0),
+                |holder: &mut Holder, count| holder.reported = Some(count),
+            );
+            match self.steps_it {
+                true => widget.stepped_by_app().into(),
+                false => widget.into(),
+            }
+        }
+
+        fn key(&mut self, key: Key, _cx: &mut AppCx<'_>) -> bool {
+            self.keys.push(key);
+            true
+        }
+
+        fn theme(&self) -> &Theme {
+            &self.theme
+        }
+    }
+
+    /// A window 200 by 200 pixels showing a [`Holder`].
+    fn holder_window(steps_it: bool) -> TreeWindow<Holder> {
+        let holder = Holder {
+            keys: Vec::new(),
+            reported: None,
+            steps_it,
+            theme: Theme::dark(),
+            widget: Rc::new(RefCell::new(Presses(0, 0))),
+        };
+        TreeWindow::new(holder, "t", 200, 200)
+    }
+
+    #[test]
+    fn test_a_held_widget_stays_the_apps_takes_the_pointer_and_leaves_the_keys() {
+        let mut window = holder_window(false);
+        window.click_at(Point::new(50.0, 50.0), PointerButton::Left);
+        assert_eq!(window.app().widget.borrow().0, 1, "the app's own widget");
+        assert_eq!(window.app().reported, Some(1));
+        // A widget the app swaps in is the one handed the next press.
+        window.update(|holder| holder.widget = Rc::new(RefCell::new(Presses(10, 0))));
+        window.click_at(Point::new(50.0, 50.0), PointerButton::Left);
+        assert_eq!(window.app().reported, Some(11));
+        window.press("a");
+        assert_eq!(window.app().keys.len(), 1, "its keys are the app's");
+        assert_eq!(
+            Rc::strong_count(&window.app().widget),
+            1,
+            "the app can take it back whole"
+        );
+    }
+
+    #[test]
+    fn test_a_held_widget_the_app_steps_is_never_stepped_by_the_store() {
+        let mut window = holder_window(false);
+        window.about_to_wait();
+        assert!(window.app().widget.borrow().1 > 0, "stepped by the store");
+        let mut window = holder_window(true);
+        window.about_to_wait();
+        assert_eq!(window.app().widget.borrow().1, 0, "the app's to step");
     }
 }
