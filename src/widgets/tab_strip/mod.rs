@@ -313,6 +313,9 @@ struct Tab {
     icon: Option<String>,
     /// What the app knows the tab by.
     id: TabId,
+    /// The color of a line of its own where the accent line goes, drawn
+    /// whether it is active or not, or `None` for the accent line alone.
+    line: Option<ThemeToken>,
     /// Whether it holds unsaved changes, which shows a dot.
     modified: bool,
     /// The text shown on the tab.
@@ -746,6 +749,15 @@ impl TabStrip {
         found
     }
 
+    /// Gives tab `id` a line of its own in `color` where the accent line
+    /// goes, whether it is active or not, or takes it away with `None`: a
+    /// state the app marks every tab in it by, such as a file opened as
+    /// root. It dims as the accent line does. Returns whether the tab
+    /// exists.
+    pub fn set_line(&mut self, id: TabId, color: Option<ThemeToken>) -> bool {
+        self.update_tab(id, |tab| tab.line = color)
+    }
+
     /// Says whether the strip's window has the focus: while it does not,
     /// the active tab's accent line is dimmed. Ask for a redraw after.
     pub fn set_window_active(&mut self, active: bool) {
@@ -972,7 +984,7 @@ impl TabStrip {
         let underlined = self.options.style == TabStyle::Underlined;
         if is_active && !underlined {
             let accent = self.accent_line(slot, scale_factor);
-            let accent_color = self.accent_color(theme);
+            let accent_color = self.line_color(theme, tab);
             match self.active_radius > 0.0 {
                 true => self.draw_rounded_active(frame, theme, slot, layout, accent, accent_color),
                 false => {
@@ -1001,6 +1013,12 @@ impl TabStrip {
                     let pill = theme.shape.tab_pill(slot.body, scale_factor);
                     frame.draw_look(pill, &look);
                 }
+            }
+            // A line of its own shows on an inactive tab too.
+            if tab.line.is_some()
+                && let Some(line) = self.accent_line(slot, scale_factor)
+            {
+                frame.fill_rect_over_text(line, self.line_color(theme, tab));
             }
         }
         // The pointer lights the title with the tab, so the tab it would
@@ -1287,9 +1305,10 @@ impl TabStrip {
                 .slots
                 .iter()
                 .find(|slot| self.active == Some(slot.index));
-            if let Some(line) = active.and_then(|slot| self.accent_line(slot, layout.scale_factor))
+            if let Some(slot) = active
+                && let Some(line) = self.accent_line(slot, layout.scale_factor)
             {
-                frame.fill_rect_over_text(line, self.accent_color(theme));
+                frame.fill_rect_over_text(line, self.line_color(theme, &self.tabs[slot.index]));
             }
             return;
         }
@@ -1358,12 +1377,13 @@ impl TabStrip {
         Some(line)
     }
 
-    /// The accent line's color: dimmed while the strip's pane or the window
-    /// has lost the focus.
-    fn accent_color(&self, theme: &Theme) -> Rgb {
+    /// The color of `tab`'s line along its top: its own, else the accent;
+    /// dimmed while the strip's pane or the window has lost the focus.
+    fn line_color(&self, theme: &Theme, tab: &Tab) -> Rgb {
+        let color = tab.line.map_or(theme.accent, |token| theme.color(token));
         match self.unfocused || self.window_inactive {
-            true => theme.accent.mix(theme.background, INACTIVE_ACCENT_SHARE),
-            false => theme.accent,
+            true => color.mix(theme.background, INACTIVE_ACCENT_SHARE),
+            false => color,
         }
     }
 
@@ -1983,6 +2003,7 @@ impl Tab {
             closable: true,
             icon: None,
             id,
+            line: None,
             modified: false,
             title,
         }
@@ -2686,6 +2707,51 @@ mod tests {
         );
         assert!(strip.set_modified(b, false));
         assert!(!strip.set_modified(TabId(99), true), "no such tab");
+    }
+
+    #[test]
+    fn test_a_tab_s_own_line_shows_whether_active_or_not_in_its_color() {
+        let theme = Theme::dark();
+        let (mut strip, [a, _, c]) = strip();
+        assert!(strip.set_line(a, Some(ThemeToken::Danger)));
+        assert!(
+            !strip.set_line(TabId(99), Some(ThemeToken::Danger)),
+            "no such tab"
+        );
+        let area = Rect::new(0.0, 0.0, 480.0, 80.0);
+        let line_at = |strip: &TabStrip, index: usize| {
+            let slot = &strip.layout.as_ref().expect("drawn").slots[index];
+            let line = strip.accent_line(slot, 1.0).expect("a line");
+            (line.x + line.width / 2.0, line.y + line.height / 2.0)
+        };
+        let Some(drawn) = offscreen::render(480, 80, |frame| {
+            strip.draw(frame, area, &theme);
+        }) else {
+            return;
+        };
+        let (x, y) = line_at(&strip, 0);
+        drawn.assert_pixel(
+            x,
+            y,
+            theme.color(ThemeToken::Danger),
+            "an inactive tab's own line",
+        );
+        let (x, y) = line_at(&strip, 2);
+        drawn.assert_pixel(x, y, theme.accent, "the active tab's accent, having none");
+
+        strip.set_line(c, Some(ThemeToken::Danger));
+        let Some(drawn) = offscreen::render(480, 80, |frame| {
+            strip.draw(frame, area, &theme);
+        }) else {
+            return;
+        };
+        let (x, y) = line_at(&strip, 2);
+        drawn.assert_pixel(
+            x,
+            y,
+            theme.color(ThemeToken::Danger),
+            "its own in the accent's place",
+        );
     }
 
     #[test]
