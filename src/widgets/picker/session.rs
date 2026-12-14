@@ -448,6 +448,7 @@ impl<O, P> PickerSession<O, P> {
         let lines = lines.max(1);
         if lines != self.lines {
             self.lines = lines;
+            self.fill_room();
             self.request_rows();
         }
     }
@@ -831,6 +832,10 @@ impl<O, P> PickerSession<O, P> {
         self.shown = reply.rows;
         self.selected = self.selected.min(self.matched.saturating_sub(1));
         self.first = self.first.min(self.selected);
+        // Back no further than the rows held, which the view draws from.
+        let first = self.first;
+        self.fill_room();
+        self.first = self.first.max(self.held.min(first));
         self.selected_key = self.held_row(self.selected).map(|shown| shown.row.key);
     }
 
@@ -937,6 +942,14 @@ impl<O, P> PickerSession<O, P> {
     }
 
     /// How many rows fit: the list's lines, over the lines each row takes.
+    /// Scroll back as far as the room below the last row allows, so the
+    /// list never shows empty room under its last row while rows above
+    /// its first are out of sight: as when it opened on its last row
+    /// before it knew how many lines it shows. The selection stays in view.
+    fn fill_room(&mut self) {
+        self.first = self.first.min(self.matched.saturating_sub(self.fit()));
+    }
+
     fn fit(&self) -> usize {
         let row_lines = self
             .shown
@@ -2006,6 +2019,25 @@ mod tests {
         picker.preselect(RowKey(2));
         picker.tick(Instant::now());
         assert_eq!(selected(&picker).as_deref(), Some("c"));
+    }
+
+    #[test]
+    fn test_a_picker_opened_on_its_last_row_shows_the_rows_above_once_it_has_room() {
+        let mut picker = open(FakeSource::rows(&["a", "b", "c", "d"]));
+        picker.set_lines(1);
+        picker.preselect(RowKey(3));
+        picker.tick(Instant::now());
+        assert_eq!(selected(&picker).as_deref(), Some("d"));
+        picker.set_lines(10);
+        picker.tick(Instant::now());
+        let shown: Vec<String> = picker
+            .view()
+            .rows
+            .iter()
+            .map(|shown| shown.row.label.clone())
+            .collect();
+        assert_eq!(shown, ["a", "b", "c", "d"], "no empty room under d");
+        assert_eq!(selected(&picker).as_deref(), Some("d"));
     }
 
     #[test]
