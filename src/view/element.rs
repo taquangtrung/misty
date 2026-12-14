@@ -95,9 +95,20 @@ pub struct Overlay<'a, A> {
     pub(crate) on_key: Option<LayerKeys<A>>,
     /// What runs when the user puts it away, with how.
     pub(crate) on_dismiss: Option<Callback<A, Dismissal>>,
-    /// Whether it is laid out over the element it is given to rather than
-    /// the whole window.
-    pub(crate) over_element: bool,
+    /// Where it is laid out.
+    pub(crate) area: LayerArea,
+}
+
+/// Where a layer is laid out.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum LayerArea {
+    /// Over the element it is given to.
+    Element,
+    /// Over a rectangle of the window the app gives.
+    Rect(Rect),
+    /// Over the whole window.
+    #[default]
+    Window,
 }
 
 /// How the user put a modal layer away, as [`Overlay::on_dismiss`] hears.
@@ -857,7 +868,19 @@ impl<'a, A> Overlay<'a, A> {
     /// placed over that element in turn.
     pub fn over_element(self) -> Self {
         Self {
-            over_element: true,
+            area: LayerArea::Element,
+            ..self
+        }
+    }
+
+    /// This layer laid out over `rect`, in the frame's pixels as
+    /// [`Frame::bounds`](crate::Frame::bounds) gives them, rather than the
+    /// whole window: for an app that lays out part of its window itself
+    /// (panes it draws by hand) to put an element where that part is, and
+    /// give it layers of its own with [`Overlay::over_element`].
+    pub fn over_rect(self, rect: Rect) -> Self {
+        Self {
+            area: LayerArea::Rect(rect),
             ..self
         }
     }
@@ -1061,7 +1084,7 @@ pub fn overlay<'a, A>(content: impl Into<Element<'a, A>>) -> Overlay<'a, A> {
         keys_to_app: false,
         modal: false,
         on_dismiss: None,
-        over_element: false,
+        area: LayerArea::Window,
         on_key: None,
     }
 }

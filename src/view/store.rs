@@ -84,7 +84,7 @@ use super::app::{App, AppCx, Asks};
 use super::bars::SplitBox;
 use super::controls::{Callback, call};
 use super::element::{
-    Direction, Dismissal, Element, Kind, LayerKeys, Lazy, MenuRequest, Overlay, Text,
+    Direction, Dismissal, Element, Kind, LayerArea, LayerKeys, Lazy, MenuRequest, Overlay, Text,
 };
 use super::embed::ScrollStep;
 use super::host::{Host, WindowHost};
@@ -351,8 +351,9 @@ struct Layer<A> {
     on_key: Option<LayerKeys<A>>,
     /// What runs when the user puts it away.
     on_dismiss: Option<Callback<A, Dismissal>>,
-    /// The element it is laid out over, when not the whole window.
-    over: Option<usize>,
+    /// Where it is laid out: over the element at this index, over a
+    /// rectangle, or over the whole window.
+    area: (LayerArea, usize),
     /// The index of its root element.
     root: usize,
 }
@@ -630,7 +631,11 @@ impl Store {
         // A layer is laid out after the element it is given to, which an
         // earlier root placed: over that element, or the whole window.
         for layer in &tree.layers {
-            let over = layer.over.map_or(bounds, |element| rects.get(element));
+            let over = match layer.area {
+                (LayerArea::Element, element) => rects.get(element),
+                (LayerArea::Rect(rect), _) => rect,
+                (LayerArea::Window, _) => bounds,
+            };
             let layout = self.layout_of(flat, layer.root, Place::Root, room);
             rects.take(&layout.compute(over), flat.len(), None);
         }
@@ -2801,7 +2806,7 @@ fn flatten<'a, A>(
             modal: layer.modal,
             on_key: layer.on_key.filter(|_| layer.modal),
             on_dismiss: layer.on_dismiss.filter(|_| layer.modal),
-            over: layer.over_element.then_some(anchor),
+            area: (layer.area, anchor),
             root,
         });
     }
@@ -4299,6 +4304,52 @@ mod tests {
         window.update(|probe| probe.extra = false);
         assert!(window.store().traps.is_empty());
         assert!(focused(&window).starts_with("Slider"), "the focus is back");
+    }
+
+    #[test]
+    fn test_a_layer_over_an_anchor_placed_at_a_rectangle_lands_in_it_and_the_anchor_takes_no_press()
+    {
+        const AREA: Rect = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 300.0,
+            height: 200.0,
+        };
+        let mut window = window(240, |_| {
+            let anchor = column(Vec::new()).overlay(overlay(button("Popup")).over_element());
+            column([button("Base")
+                .on_click(|probe: &mut Probe| probe.opened = true)
+                .into()])
+            .overlay(overlay(anchor).over_rect(AREA))
+        });
+        let hits: Vec<Rect> = window.store().hits.iter().map(|(_, rect)| *rect).collect();
+        let [base, popup] = hits[..] else {
+            panic!("the base button and the popup: {hits:?}");
+        };
+        assert!(
+            popup.x >= AREA.x
+                && popup.y >= AREA.y
+                && popup.x + popup.width <= AREA.x + AREA.width + 0.5
+                && popup.y + popup.height <= AREA.y + AREA.height + 0.5,
+            "the popup {popup:?} is inside {AREA:?}"
+        );
+        let centre = Point::new(base.x + base.width / 2.0, base.y + base.height / 2.0);
+        assert!(
+            AREA.contains(centre) && !popup.contains(centre),
+            "the anchor lies over the base button {base:?}, the popup {popup:?} beside it"
+        );
+        window.send(&Input::PointerButton(ButtonInput::press(
+            PointerButton::Left,
+            centre,
+        )));
+        window.send(&Input::PointerButton(ButtonInput::release(
+            PointerButton::Left,
+            centre,
+        )));
+        assert!(
+            window.app().opened,
+            "the empty anchor let the press through"
+        );
     }
 
     #[test]
