@@ -66,6 +66,8 @@ pub struct Custom<'a, A, W: Widget> {
 /// A hand-driven widget the app keeps, drawn and driven in a tree. Made
 /// by [`held`].
 pub struct Held<'a, A, W: Widget> {
+    /// How it is described to screen readers, if not as a group.
+    access: Option<Describe<'a, W>>,
     /// The name screen readers call it by.
     name: Option<&'a str>,
     /// What the widget's responses run on the app's state.
@@ -435,6 +437,13 @@ impl<'a, A, W: Widget + 'static> Held<'a, A, W> {
         self
     }
 
+    /// How the widget describes itself to screen readers, rather than as
+    /// a group named [`Held::name`].
+    pub fn access(mut self, describe: impl Fn(&W, &mut Frame, FocusId) + 'a) -> Self {
+        self.access = Some(Box::new(describe));
+        self
+    }
+
     /// The name screen readers call it by.
     pub fn name(mut self, name: &'a str) -> Self {
         self.name = Some(name);
@@ -487,7 +496,10 @@ impl<A: 'static, W: Widget + 'static> Spec<A> for Held<'_, A, W> {
     }
 
     fn describe(&self, widget: &HeldBox<A, W>, frame: &mut Frame, id: FocusId) {
-        describe_as(frame, id, widget.rect, Role::Group, self.name);
+        match &self.access {
+            Some(describe) => describe(&self.widget.borrow(), frame, id),
+            None => describe_as(frame, id, widget.rect, Role::Group, self.name),
+        }
     }
 
     fn act(
@@ -506,6 +518,11 @@ impl<A: 'static, W: Widget + 'static> Spec<A> for Held<'_, A, W> {
             widget.pending.set(respond(&self.widget.borrow(), response));
         }
         Used(used)
+    }
+
+    /// The room its column leaves, as its documentation says.
+    fn grows(&self) -> bool {
+        true
     }
 
     /// Never: the app's keymap drives it, its keys going on to the app.
@@ -781,6 +798,7 @@ impl Response for Used {
 /// app's keymap drives it. [`Held::on_response`] brings its answers back.
 pub fn held<'a, A, W: Widget + 'static>(widget: &'a Rc<RefCell<W>>) -> Held<'a, A, W> {
     Held {
+        access: None,
         name: None,
         respond: None,
         steps: true,
@@ -982,7 +1000,7 @@ mod tests {
     }
 
     /// Where the node of `role` was described, the first if several.
-    fn bounds(window: &TreeWindow<Probe>, role: Role) -> Rect {
+    fn bounds<A: App>(window: &TreeWindow<A>, role: Role) -> Rect {
         let tree = access_tree(window.frame(), "t");
         let (_, node) = tree
             .nodes
@@ -1305,14 +1323,25 @@ mod tests {
 
     impl App for Holder {
         fn view(&self, _window: WindowId) -> Element<'_, Self> {
-            let widget = held(&self.widget).on_response(
-                |widget: &Presses, _| Some(widget.0),
-                |holder: &mut Holder, count| holder.reported = Some(count),
-            );
-            match self.steps_it {
+            let widget = held(&self.widget)
+                .on_response(
+                    |widget: &Presses, _| Some(widget.0),
+                    |holder: &mut Holder, count| holder.reported = Some(count),
+                )
+                .access(|_, frame, id| {
+                    describe_as(
+                        frame,
+                        id,
+                        Rect::new(0.0, 0.0, 10.0, 10.0),
+                        Role::Button,
+                        None,
+                    );
+                });
+            // In a column, which gives it the room it leaves.
+            column([match self.steps_it {
                 true => widget.stepped_by_app().into(),
                 false => widget.into(),
-            }
+            }])
         }
 
         fn key(&mut self, key: Key, _cx: &mut AppCx<'_>) -> bool {
@@ -1340,6 +1369,10 @@ mod tests {
     #[test]
     fn test_a_held_widget_stays_the_apps_takes_the_pointer_and_leaves_the_keys() {
         let mut window = holder_window(false);
+        assert!(
+            bounds(&window, Role::Button).width > 0.0,
+            "as it describes itself"
+        );
         window.click_at(Point::new(50.0, 50.0), PointerButton::Left);
         assert_eq!(window.app().widget.borrow().0, 1, "the app's own widget");
         assert_eq!(window.app().reported, Some(1));
