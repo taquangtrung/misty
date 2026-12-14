@@ -224,6 +224,9 @@ pub(crate) struct Store {
     /// What each layer showed in the last frame, by its root's id: where
     /// its controls and its boxed containers were drawn.
     layer_areas: Vec<(FocusId, Vec<Rect>)>,
+    /// The app's parts ([`Element::app_region`]) the last frame drew, in
+    /// the order drawn, and where; those under a modal layer left out.
+    app_regions: Vec<(u32, Rect)>,
     /// Whether the input method is on, and where.
     ime: ImeFocus,
     /// The regions controls took the pointer over above everything else
@@ -647,6 +650,7 @@ impl Store {
         self.drops_covered = 0;
         self.file_targets.clear();
         self.hits.clear();
+        self.app_regions.clear();
         self.shapes.clear();
         self.access_covered = 0;
         self.laid_out.clear();
@@ -674,6 +678,8 @@ impl Store {
             let scrolls = matches!(&root.kind, FlatKind::Container(shape) if shape.scroll);
             let entered = backdrop && !scrolls;
             if layer.modal {
+                // A modal layer takes the input from every part under it.
+                self.app_regions.clear();
                 self.tips_covered = self.tips.len();
                 self.lights_covered = self.lights.len();
                 self.access_covered = frame.access_len();
@@ -1179,6 +1185,20 @@ impl Store {
             hints: false,
         };
         (asks, used)
+    }
+
+    /// The app's parts the last frame drew, top first: those over `point`,
+    /// or every one for `None` (a key), none under a modal layer, each
+    /// named once.
+    pub(crate) fn app_regions_at(&self, point: Option<Point>) -> Vec<u32> {
+        let mut keys: Vec<u32> = Vec::new();
+        for (key, rect) in self.app_regions.iter().rev() {
+            let over = point.is_none_or(|point| rect.contains(point));
+            if over && !keys.contains(key) {
+                keys.push(*key);
+            }
+        }
+        keys
     }
 
     /// The pointer's shape over `point`, as last drawn: that of a drag
@@ -2552,6 +2572,9 @@ impl Store {
         let Some(extras) = &node.extras else {
             return;
         };
+        if let Some(key) = extras.app_region {
+            self.app_regions.push((key, rect));
+        }
         if extras.keep_in_view
             && let Some(scroll) = scroll
         {

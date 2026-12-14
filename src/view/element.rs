@@ -678,6 +678,17 @@ impl<'a, A> Element<'a, A> {
         self
     }
 
+    /// This element standing for the app's own part `key`, which draws and
+    /// takes input by itself (a canvas the app answers the pointer for).
+    /// [`ViewHost::app_regions_at`](crate::ViewHost::app_regions_at) names
+    /// the parts under a point as the last frame stacked them, top first,
+    /// none under a modal layer, so the app offers them the input misty's
+    /// elements leave in the order they are drawn.
+    pub fn app_region(mut self, key: u32) -> Self {
+        self.extras().app_region = Some(key);
+        self
+    }
+
     /// This element kept in view by the scrolling container around it:
     /// scrolled into view each time another element takes this mark, as
     /// the row an app's own cursor is on (moved by its keymap rather than

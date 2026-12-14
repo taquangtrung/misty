@@ -194,6 +194,15 @@ impl<S: HostedView> ViewHost<S> {
         self.store.cursor_at(point)
     }
 
+    /// The app's parts ([`Element::app_region`](crate::Element::app_region))
+    /// the view last drew, top first: those over `point`, or every one for
+    /// `None`, as for a key. A modal layer leaves out every part under it.
+    /// The app offers them, in this order, the input
+    /// [`ViewHost::handle`] left.
+    pub fn app_regions_at(&self, point: Option<Point>) -> Vec<u32> {
+        self.store.app_regions_at(point)
+    }
+
     /// Moves the keyboard `delta` tab stops on (back for a negative
     /// `delta`), as Tab and Shift+Tab do: for the app's own keys (`j` and
     /// `k` down a page's rows).
@@ -428,5 +437,57 @@ mod tests {
         assert!(page.on, "Space flips the focused checkbox");
         assert!(!host.handle(&mut page, &key(KeyCode::Char('q')), &mut window.cx()));
         assert_eq!(page.left, 1, "offered to the state first");
+    }
+
+    /// Two app parts side by side, overlapping in the middle, a third over
+    /// a modal layer while `modal`.
+    struct Parts {
+        modal: bool,
+    }
+
+    impl HostedView for Parts {
+        fn view(&self) -> Element<'_, Self> {
+            let part = |key, x| {
+                super::super::element::overlay(column(Vec::new()).app_region(key))
+                    .over_rect(Rect::new(x, 0.0, 200.0, 300.0))
+            };
+            let mut root = column(Vec::new())
+                .overlay(part(1, 0.0))
+                .overlay(part(2, 100.0));
+            if self.modal {
+                let card = super::super::element::text("A question");
+                root = root.overlay(super::super::element::overlay(card).modal());
+                root = root.overlay(part(3, 0.0));
+            }
+            root
+        }
+    }
+
+    #[test]
+    fn test_the_app_s_parts_come_top_first_and_none_from_under_a_modal_layer() {
+        let mut window = TestWindow::new(400, 300);
+        let mut host = ViewHost::new(FocusId::new("test.parts"));
+        let draw = |host: &mut ViewHost<Parts>, parts: &Parts, window: &mut TestWindow| {
+            let mut frame = window.frame();
+            let bounds = frame.bounds();
+            host.draw(parts, &mut frame, bounds, &Theme::dark());
+        };
+        let mut parts = Parts { modal: false };
+        draw(&mut host, &parts, &mut window);
+        assert_eq!(host.app_regions_at(Some(Point::new(150.0, 10.0))), [2, 1]);
+        assert_eq!(host.app_regions_at(Some(Point::new(50.0, 10.0))), [1]);
+        assert_eq!(
+            host.app_regions_at(Some(Point::new(350.0, 10.0))),
+            [] as [u32; 0]
+        );
+        assert_eq!(host.app_regions_at(None), [2, 1], "every part for a key");
+        parts.modal = true;
+        draw(&mut host, &parts, &mut window);
+        assert_eq!(host.app_regions_at(Some(Point::new(150.0, 10.0))), [3]);
+        assert_eq!(
+            host.app_regions_at(None),
+            [3],
+            "the modal layer takes the rest"
+        );
     }
 }

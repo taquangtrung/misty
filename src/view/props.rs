@@ -140,6 +140,9 @@ pub struct PointerDrag {
 pub(crate) struct Extras<'a, A> {
     /// The name screen readers call it by, when it is pressable.
     pub(crate) access_name: Option<&'a str>,
+    /// The app's part it stands for, which the app hands the input
+    /// misty's elements leave over it.
+    pub(crate) app_region: Option<u32>,
     /// The pointer's shape over it and while it is dragged, if not the
     /// arrow.
     pub(crate) cursor: Option<CursorIcon>,
@@ -353,6 +356,7 @@ impl<A> Default for Extras<'_, A> {
     fn default() -> Self {
         Self {
             access_name: None,
+            app_region: None,
             cursor: None,
             drag: None,
             drop: None,
