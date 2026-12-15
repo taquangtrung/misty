@@ -12,6 +12,11 @@
 //! line up however many lines each tile has: a tile with fewer leaves
 //! room, and one with more shows the first that fit.
 //!
+//! [`TileGrid::with_icon_view`] lays the tiles out as a file manager lays
+//! out icons instead: each tile's icon large at its top, its title and
+//! lines centered under it, a state symbol badge on the icon's corner,
+//! and no card but the light under the pointer and the cursor's outline.
+//!
 //! Keys, through the lent [`Widget::handle`](crate::Widget::handle), are
 //! an [`IconGrid`](crate::widgets::IconGrid)'s: Up and Down (`k`, `j`,
 //! `C-p`, `C-n`) and the paging, scrolling, and screen keys move over
@@ -57,7 +62,7 @@ use super::super::render::paragraph::TextAlign;
 use super::glide::RowGlide;
 use super::icon_grid::{GridAt, step_in_grid};
 use super::list_keys::{CountedKey, ListKey, ListKeys, Motion, Read};
-use super::row_content::{Badge, RowContent, RowFont, RowIcon, draw_content_in};
+use super::row_content::{Badge, RowContent, RowFont, RowIcon, draw_content_in, draw_row_icon};
 
 // ========================================================================
 // Constants
@@ -72,6 +77,18 @@ const DEFAULT_LINES: usize = 2;
 
 /// The room between a tile's edge and what it shows, in logical pixels.
 const TILE_PADDING: f32 = 10.0;
+
+/// The room between an icon view tile's edge and what it shows, in
+/// logical pixels: less than a card's, as it draws no card at rest.
+const ICON_PADDING: f32 = 6.0;
+
+/// The share of a line's height a state symbol on an icon's corner
+/// reaches past the icon's edge.
+const EMBLEM_OVERHANG: f32 = 0.25;
+
+/// The fill of the cursor's outline in the icon view, which leaves the
+/// tile under it showing.
+const CLEAR: Rgba = Rgba::new(0, 0, 0, 0);
 
 /// The room between two tiles, and around them all, in logical pixels.
 pub(crate) const TILE_GAP: f32 = 8.0;
@@ -118,6 +135,9 @@ pub struct TileGrid {
     cursor: usize,
     /// The scroll as drawn, in rows, gliding to `scroll`.
     glide: RowGlide,
+    /// The side of each tile's icon in the icon view, in logical pixels,
+    /// or `None` for cards.
+    icon_side: Option<f32>,
     /// The count and prefix typed toward a motion.
     keys: ListKeys,
     /// When and where the last press on a tile was, for double clicks.
@@ -249,12 +269,17 @@ pub struct TileBadge {
 }
 
 /// How a tile is drawn besides what it shows.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct TileLook {
     /// Whether the cursor is on it.
     cursor: bool,
     /// Whether the pointer is over it.
     hovered: bool,
+    /// The side of its icon in the icon view, in physical pixels, or
+    /// `None` for a card.
+    icon_side: Option<f32>,
+    /// How many of its lines show under the title.
+    lines: usize,
 }
 
 // ========================================================================
@@ -412,9 +437,11 @@ impl Tile {
             .join(", ")
     }
 
-    /// The title line as drawn: the icon, the title stressed as `theme`
-    /// stresses words, and the badge at its end.
-    fn title_line(&self, theme: &Theme) -> RowContent {
+    /// The title line as drawn: the title stressed as `theme` stresses
+    /// words; on a card (`card`) the icon before it, and the badge at its
+    /// end, which an icon view tile draws on its icon's corner unless it
+    /// is words or a dot.
+    fn title_line(&self, theme: &Theme, card: bool) -> RowContent {
         let title = self
             .title
             .spans()
@@ -423,10 +450,12 @@ impl Tile {
                 title.with(span.clone().emphasized(theme.emphasis))
             });
         let mut line = RowContent::styled(title);
-        if let Some(icon) = &self.icon {
+        if card && let Some(icon) = &self.icon {
             line = line.with_icon(icon.clone());
         }
-        if let Some(badge) = &self.badge {
+        if let Some(badge) = &self.badge
+            && (card || !matches!(badge.mark, Badge::Icon(_)))
+        {
             line = line.with_badge(badge.mark.clone());
         }
         line
@@ -463,6 +492,7 @@ impl TileGrid {
             count: 0,
             cursor: 0,
             glide: RowGlide::default(),
+            icon_side: None,
             keys: ListKeys::default(),
             last_press: None,
             layout: None,
@@ -488,6 +518,24 @@ impl TileGrid {
     pub fn with_lines(mut self, lines: usize) -> Self {
         self.set_lines(lines);
         self
+    }
+
+    /// This grid's tiles laid out as icons `side` logical pixels square,
+    /// as the module documentation tells. Without it, cards.
+    pub fn with_icon_view(mut self, side: f32) -> Self {
+        self.set_icon_view(Some(side));
+        self
+    }
+
+    /// Lays the tiles out as icons `side` logical pixels square from the
+    /// next frame on, or as cards with `None`.
+    pub fn set_icon_view(&mut self, side: Option<f32>) {
+        let side = side.map(|side| side.max(1.0));
+        if side != self.icon_side {
+            // Rows of another height: the drawn scroll means nothing now.
+            self.glide.jump_next_frame();
+        }
+        self.icon_side = side;
     }
 
     /// Makes the tiles at least `width` logical pixels wide from the next
@@ -761,13 +809,20 @@ impl TileGrid {
         let scale_factor = frame.scale_factor();
         self.count = source.tile_count();
         self.cursor = self.cursor.min(self.count.saturating_sub(1));
-        let padding = logical(TILE_PADDING, scale_factor);
         let lines = self.lines as f32;
         let line_gap = match self.lines {
             0 => 0.0,
             _ => logical(LINE_GAP, scale_factor),
         };
-        let tile_height = 2.0 * padding + (1.0 + lines) * metrics.height + line_gap;
+        let icon_side = self.icon_side.map(|side| logical(side, scale_factor));
+        let text_height = (1.0 + lines) * metrics.height + line_gap;
+        let tile_height = match icon_side {
+            Some(side) => {
+                let padding = logical(ICON_PADDING, scale_factor);
+                2.0 * padding + side + logical(LINE_GAP, scale_factor) + text_height
+            }
+            None => 2.0 * logical(TILE_PADDING, scale_factor) + text_height,
+        };
         let mut layout = TileLayout::new(
             area,
             logical(self.min_tile_width, scale_factor),
@@ -815,9 +870,14 @@ impl TileGrid {
                 let look = TileLook {
                     cursor: index == self.cursor,
                     hovered: hovered == Some(index),
+                    icon_side,
+                    lines: self.lines,
                 };
                 let rect = layout.tile_rect(index);
-                draw_tile(frame, &tile, rect, look, self.lines, font, theme, epoch);
+                match look.icon_side {
+                    Some(_) => draw_icon_tile(frame, &tile, rect, look, font, theme, epoch),
+                    None => draw_tile(frame, &tile, rect, look, font, theme, epoch),
+                }
             }
         });
         self.busy = busy;
@@ -1194,15 +1254,13 @@ impl TileLayout {
 // Functions
 // ========================================================================
 
-/// Draws `tile` in `rect` as `look` says, `lines` of its lines under the
-/// title in `font`, a busy tile's spinner counted from `epoch`.
-#[allow(clippy::too_many_arguments)]
+/// Draws `tile` in `rect` as a card, as `look` says, the lines it allows
+/// under the title in `font`, a busy tile's spinner counted from `epoch`.
 fn draw_tile(
     frame: &mut Frame,
     tile: &Tile,
     rect: Rect,
     look: TileLook,
-    lines: usize,
     font: RowFont,
     theme: &Theme,
     epoch: Instant,
@@ -1229,18 +1287,92 @@ fn draw_tile(
         title_width = (title_width - line - (padding / 2.0).round()).max(0.0);
     }
     let title = Rect::new(inner.x, inner.y, title_width, line);
-    draw_content_in(
-        frame,
-        &tile.title_line(theme),
-        title,
-        TextAlign::Start,
-        theme,
-        font,
-    );
+    let content = tile.title_line(theme, true);
+    draw_content_in(frame, &content, title, TextAlign::Start, theme, font);
     let mut top = inner.y + line + logical(LINE_GAP, scale_factor);
-    for content in tile.lines.iter().take(lines) {
+    for content in tile.lines.iter().take(look.lines) {
         let rect = Rect::new(inner.x, top, inner.width, line);
         draw_content_in(frame, content, rect, TextAlign::Start, theme, font);
+        top += line;
+    }
+}
+
+/// Draws `tile` in `rect` as an icon, as `look` says: lit under the
+/// pointer and outlined at the cursor, else bare; its icon centered at the
+/// top with a state symbol on its lower right corner, a busy tile's spinner
+/// on its upper right counted from `epoch`, and the title and the lines it
+/// allows centered under it in `font`.
+fn draw_icon_tile(
+    frame: &mut Frame,
+    tile: &Tile,
+    rect: Rect,
+    look: TileLook,
+    font: RowFont,
+    theme: &Theme,
+    epoch: Instant,
+) {
+    let scale_factor = frame.scale_factor();
+    let line = frame.cell_metrics().height;
+    let state = Interaction {
+        hover: f32::from(u8::from(look.hovered)),
+        ..Interaction::default()
+    };
+    let lit = theme.look(LookRole::Item, state, scale_factor);
+    frame.draw_look(rect, &lit);
+    if look.cursor {
+        let outline = BoxStyle {
+            border: Some(Border {
+                color: Rgba::from(theme.accent),
+                width: logical(STROKE, scale_factor),
+            }),
+            corner_radius: lit.corner_radius,
+            fill: CLEAR,
+            shadow: None,
+        };
+        frame.draw_box(rect, &outline);
+    }
+    let padding = logical(ICON_PADDING, scale_factor);
+    let side = look.icon_side.unwrap_or(line);
+    let square = Rect::new(
+        (rect.x + (rect.width - side) / 2.0).round(),
+        rect.y + padding,
+        side,
+        side,
+    );
+    if let Some(icon) = &tile.icon {
+        draw_row_icon(frame, icon, square, theme);
+    }
+    let overhang = (line * EMBLEM_OVERHANG).round();
+    let corner = |top: f32| Rect::new(square.x + side - line + overhang, top, line, line);
+    if let Some(TileBadge {
+        mark: Badge::Icon(symbol),
+        ..
+    }) = &tile.badge
+    {
+        draw_row_icon(
+            frame,
+            symbol,
+            corner(square.y + side - line + overhang),
+            theme,
+        );
+    }
+    if tile.busy {
+        let spot = corner(square.y - overhang);
+        let color = theme.color(tile.spinner);
+        match tile.calm {
+            true => frame.draw_calm_spinner(epoch, spot, spot.y, color),
+            false => frame.draw_spinner(epoch, spot, spot.y, color),
+        }
+    }
+    let width = (rect.width - 2.0 * padding).max(0.0);
+    let mut top = square.y + side + logical(LINE_GAP, scale_factor);
+    let title = Rect::new(rect.x + padding, top, width, line);
+    let content = tile.title_line(theme, false);
+    draw_content_in(frame, &content, title, TextAlign::Center, theme, font);
+    top += line + logical(LINE_GAP, scale_factor);
+    for content in tile.lines.iter().take(look.lines) {
+        let rect = Rect::new(rect.x + padding, top, width, line);
+        draw_content_in(frame, content, rect, TextAlign::Center, theme, font);
         top += line;
     }
 }
@@ -1494,6 +1626,81 @@ mod tests {
     }
 
     #[test]
+    fn test_the_icon_view_makes_room_for_the_icon_and_badges_it_on_the_corner() {
+        let mut frame = offscreen::plain_frame(800, 600);
+        let area = frame.bounds();
+        let source = projects(3);
+        let mut cards = TileGrid::new();
+        cards.lend(&source).draw(&mut frame, area, &Theme::dark());
+        let mut icons = TileGrid::new().with_icon_view(48.0);
+        icons.lend(&source).draw(&mut frame, area, &Theme::dark());
+        let card = cards.tile_rect(0).expect("drawn").height;
+        let icon = icons.tile_rect(0).expect("drawn").height;
+        assert_eq!(
+            icon - card,
+            48.0 + LINE_GAP + 2.0 * (ICON_PADDING - TILE_PADDING),
+            "the icon's side over the title"
+        );
+        icons.set_icon_view(None);
+        icons.lend(&source).draw(&mut frame, area, &Theme::dark());
+        assert_eq!(
+            icons.tile_rect(0).expect("drawn").height,
+            card,
+            "cards again"
+        );
+
+        let square = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8"/></svg>"#;
+        let svg = crate::render::image::Svg::parse(square).expect("a valid svg");
+        let symbol = RowIcon::tinted(svg, ThemeToken::Busy);
+        let theme = Theme::dark();
+        let marked = Tile::new("agent").with_badge_icon(symbol, "Working");
+        let bare = Tile::new("agent");
+        assert_ne!(
+            marked.title_line(&theme, true),
+            bare.title_line(&theme, true),
+            "on a card's title"
+        );
+        assert_eq!(
+            marked.title_line(&theme, false),
+            bare.title_line(&theme, false),
+            "on the icon's corner, not the title"
+        );
+        let words = Tile::new("agent").with_badge("waiting", ThemeToken::Warning);
+        assert_ne!(
+            words.title_line(&theme, false),
+            bare.title_line(&theme, false),
+            "words stay on the title"
+        );
+    }
+
+    #[test]
+    fn test_every_icon_view_tile_is_named_and_lights_under_the_pointer() {
+        let source = projects(5);
+        let mut state = (
+            TestWindow::new(800, 400),
+            TileGrid::new().with_icon_view(48.0),
+        );
+        let draw = |(window, grid): &mut (TestWindow, TileGrid)| {
+            let mut frame = offscreen::plain_frame(800, 400);
+            let area = frame.bounds();
+            grid.lend(&source).draw(&mut frame, area, &Theme::dark());
+            grid.access(&mut frame, FocusId::new("tiles"), &source);
+            let _ = window;
+            frame
+        };
+        let frame = draw(&mut state);
+        assert!(crate::testing::unnamed_controls(&frame).is_empty());
+        let unlit = crate::testing::unlit_controls(
+            &mut state,
+            |(window, grid), input| {
+                grid.lend(&source).handle(input, &mut window.cx());
+            },
+            draw,
+        );
+        assert!(unlit.is_empty(), "unlit: {unlit:?}");
+    }
+
+    #[test]
     fn test_every_tile_is_named_and_lights_under_the_pointer() {
         let source = projects(5);
         let mut state = (TestWindow::new(800, 400), TileGrid::new());
@@ -1523,6 +1730,8 @@ mod tests {
         let look = TileLook {
             cursor: true,
             hovered: false,
+            icon_side: None,
+            lines: DEFAULT_LINES,
         };
         let style = tile_style(&theme, look, 2.0);
         assert_eq!(

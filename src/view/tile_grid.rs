@@ -36,6 +36,9 @@ use super::node::{Call, Drawn, Spec};
 pub struct TileGridElement<'a, A, S: ?Sized> {
     /// The tile the app's cursor is on.
     cursor: usize,
+    /// The side of the icon each tile is laid out under, in logical
+    /// pixels, if the app asked for icons in place of cards.
+    icon_side: Option<f32>,
     /// How many lines under its title a tile's height holds, if the app
     /// said.
     lines: Option<usize>,
@@ -59,6 +62,9 @@ pub(crate) struct TileProps {
     pub(crate) count: usize,
     /// The tile the app's cursor is on.
     pub(crate) cursor: usize,
+    /// The side of the icon each tile is laid out under, if the app asked
+    /// for icons in place of cards.
+    pub(crate) icon_side: Option<f32>,
     /// How many lines under its title a tile's height holds, if the app
     /// said.
     pub(crate) lines: Option<usize>,
@@ -127,6 +133,17 @@ impl<A, S: TileSource + ?Sized> TileGridElement<'_, A, S> {
         }
     }
 
+    /// This grid's tiles laid out as a file manager lays out icons: each
+    /// tile's icon `side` logical pixels square at its top, its title and
+    /// lines centered under it, its state symbol on the icon's corner, and
+    /// no card but under the pointer and at the cursor. Without it, cards.
+    pub fn icon_view(self, side: f32) -> Self {
+        Self {
+            icon_side: Some(side),
+            ..self
+        }
+    }
+
     /// This grid's tiles tall enough for `lines` lines under the title,
     /// whatever each tile has. Without it, 2.
     pub fn lines(self, lines: usize) -> Self {
@@ -141,6 +158,7 @@ impl<A, S: TileSource + ?Sized> TileGridElement<'_, A, S> {
         TileProps {
             count: self.tiles.tile_count(),
             cursor: self.cursor,
+            icon_side: self.icon_side,
             lines: self.lines,
             min_tile_width: self.min_tile_width,
         }
@@ -258,6 +276,7 @@ impl TileProps {
         if let Some(lines) = self.lines {
             grid.set_lines(lines);
         }
+        grid.set_icon_view(self.icon_side);
     }
 }
 
@@ -358,6 +377,7 @@ pub fn tile_grid<'a, A, S: TileSource + ?Sized>(
 ) -> TileGridElement<'a, A, S> {
     TileGridElement {
         cursor,
+        icon_side: None,
         lines: None,
         min_tile_width: None,
         on_activate: None,
