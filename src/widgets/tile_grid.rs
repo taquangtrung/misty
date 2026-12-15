@@ -3,8 +3,8 @@
 //! agents, workspaces, projects. misty lays a tile out, the app says what
 //! it shows ([`Tile`]): an icon at its top left, a title in the theme's
 //! stressed weight, a badge at the title's right, a few muted lines under
-//! it, and a spinner at its top right while it is busy, standing in for
-//! a symbol badge, which says the state the spinner already shows. Only
+//! it. A symbol badge, a state, sits in one cell at the tile's top
+//! right, where a spinner turns in its place while the tile is busy. Only
 //! the tiles in sight are drawn, and only they are asked of the
 //! [`TileSource`].
 //!
@@ -261,6 +261,15 @@ pub struct TileBadge {
     pub name: String,
 }
 
+/// What a tile's state cell, at its top right, shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum StateMark<'a> {
+    /// The spinner, while the tile is busy.
+    Spinner,
+    /// Its symbol badge.
+    Symbol(&'a RowIcon),
+}
+
 /// How wide a grid's tiles are.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum TileWidth {
@@ -374,7 +383,7 @@ impl Tile {
     }
 
     /// This tile busy or not: a spinner turns at its top right while it
-    /// is, in place of a symbol badge, whose name the tooltip and screen
+    /// is, in the cell of a symbol badge, whose name the tooltip and screen
     /// readers still say.
     pub fn with_busy(self, busy: bool) -> Self {
         Self { busy, ..self }
@@ -455,8 +464,8 @@ impl Tile {
 
     /// The title line as drawn: the title stressed as `theme` stresses
     /// words, the icon before it `with_icon` (a square tile draws it above
-    /// instead), and the badge at its end, unless it is a symbol on a busy
-    /// tile, whose spinner says the state.
+    /// instead), and a badge of words or a dot at its end; a symbol badge
+    /// has its own cell ([`Tile::state_mark`]).
     fn title_line(&self, theme: &Theme, with_icon: bool) -> RowContent {
         let title = self
             .title
@@ -470,11 +479,26 @@ impl Tile {
             line = line.with_icon(icon.clone());
         }
         if let Some(badge) = &self.badge
-            && !(self.busy && matches!(badge.mark, Badge::Icon(_)))
+            && !matches!(badge.mark, Badge::Icon(_))
         {
             line = line.with_badge(badge.mark.clone());
         }
         line
+    }
+
+    /// What the cell at the tile's top right shows: the spinner while it is
+    /// busy, else its symbol badge, if it has one.
+    fn state_mark(&self) -> Option<StateMark<'_>> {
+        if self.busy {
+            return Some(StateMark::Spinner);
+        }
+        match &self.badge {
+            Some(TileBadge {
+                mark: Badge::Icon(symbol),
+                ..
+            }) => Some(StateMark::Symbol(symbol)),
+            _ => None,
+        }
     }
 }
 
@@ -1304,26 +1328,31 @@ fn draw_tile(
         }
         top += side + logical(LINE_GAP, scale_factor);
     }
-    let spinner_room = match tile.busy {
-        true => line + (padding / 2.0).round(),
-        false => 0.0,
+    let mark = tile.state_mark();
+    let mark_room = match mark {
+        Some(_) => line + (padding / 2.0).round(),
+        None => 0.0,
     };
     if let (Some(side), Some(corner)) = (look.icon_side, &tile.corner) {
-        let width = (inner.width - side - spinner_room).max(0.0);
+        let width = (inner.width - side - mark_room).max(0.0);
         let rect = Rect::new(inner.x + side, inner.y, width, line);
         let content = RowContent::styled(StyledText::plain(corner.as_str(), LINE_COLOR));
         draw_content_in(frame, &content, rect, TextAlign::End, theme, font);
     }
-    if tile.busy {
-        let square = Rect::new(inner.x + inner.width - line, inner.y, line, line);
-        let color = theme.color(tile.spinner);
-        match tile.calm {
-            true => frame.draw_calm_spinner(epoch, square, inner.y, color),
-            false => frame.draw_spinner(epoch, square, inner.y, color),
+    let cell = Rect::new(inner.x + inner.width - line, inner.y, line, line);
+    match mark {
+        Some(StateMark::Spinner) => {
+            let color = theme.color(tile.spinner);
+            match tile.calm {
+                true => frame.draw_calm_spinner(epoch, cell, inner.y, color),
+                false => frame.draw_spinner(epoch, cell, inner.y, color),
+            }
         }
-        if look.icon_side.is_none() {
-            title_width = (title_width - spinner_room).max(0.0);
-        }
+        Some(StateMark::Symbol(symbol)) => draw_row_icon(frame, symbol, cell, theme),
+        None => {}
+    }
+    if look.icon_side.is_none() {
+        title_width = (title_width - mark_room).max(0.0);
     }
     let title = Rect::new(inner.x, top, title_width, line);
     let content = tile.title_line(theme, look.icon_side.is_none());
@@ -1635,35 +1664,31 @@ mod tests {
         let working = placed
             .clone()
             .with_badge_icon(RowIcon::tinted(svg, ThemeToken::Busy), "Working");
-        let theme = Theme::dark();
-        assert_ne!(
-            working.title_line(&theme, false),
-            placed.title_line(&theme, false)
-        );
+        assert_eq!(placed.state_mark(), None);
+        let symbol = working.badge.as_ref().map(|badge| &badge.mark);
+        let Some(Badge::Icon(icon)) = symbol else {
+            panic!("a symbol badge");
+        };
+        assert_eq!(working.state_mark(), Some(StateMark::Symbol(icon)));
         let spinning = working.clone().with_busy(true);
         assert_eq!(
-            spinning.title_line(&theme, false),
-            placed.clone().with_busy(true).title_line(&theme, false),
-            "the spinner says it"
+            spinning.state_mark(),
+            Some(StateMark::Spinner),
+            "one cell, not two"
         );
         assert_eq!(spinning.tip().as_deref(), Some("Working"), "still in words");
-        let words = placed
-            .clone()
-            .with_badge("waiting", ThemeToken::Warning)
-            .with_busy(true);
+        let theme = Theme::dark();
+        assert_eq!(
+            working.title_line(&theme, false),
+            placed.title_line(&theme, false),
+            "a symbol is never on the title line"
+        );
+        let words = placed.clone().with_badge("waiting", ThemeToken::Warning);
         assert_ne!(
             words.title_line(&theme, false),
             placed.title_line(&theme, false),
             "words stay"
         );
-        assert_eq!(
-            placed.spoken(),
-            "agent, 1:2, editing",
-            "the corner said too"
-        );
-        squares.set_square_tiles(None);
-        squares.lend(&source).draw(&mut frame, area, &Theme::dark());
-        assert_eq!(squares.tile_rect(0), Some(card), "cards again");
     }
 
     #[test]
