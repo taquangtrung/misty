@@ -9,6 +9,11 @@
 //! is busy. Only the tiles in sight are drawn, and only they are asked of
 //! the [`TileSource`].
 //!
+//! A heading can stand over a section, which starts on a fresh row
+//! ([`TileSource::section_before`]), or over a group within one, which goes
+//! on in the same row, its heading over its first tile
+//! ([`TileSource::group_before`]).
+//!
 //! Tiles stretch to fill each row evenly, no narrower than
 //! [`TileGrid::with_min_tile_width`]. Every tile is as tall as
 //! [`TileGrid::with_lines`] lines under the title make it, so the rows
@@ -195,9 +200,13 @@ pub enum TileGridResponse {
     Ignored,
 }
 
-/// One section heading placed in content space above its section's tiles.
+/// One heading placed in content space above its section's or its group's
+/// tiles.
 #[derive(Clone, Debug, PartialEq)]
 struct SectionHeading {
+    /// The column it starts over: 0 for a section's, which spans the row,
+    /// and a group's first tile's for a group's.
+    column: usize,
     /// What the heading says.
     label: String,
     /// Top edge in content coordinates (relative to `area.y + gap`).
@@ -288,6 +297,15 @@ pub trait TileSource {
     /// Optional section heading drawn above tile `index`. Returning `Some`
     /// starts a new section on a fresh row beneath the heading.
     fn section_before(&self, _index: usize) -> Option<&str> {
+        None
+    }
+
+    /// Optional heading over tile `index` and the tiles after it in its
+    /// group, which goes on in the same row rather than breaking onto a
+    /// fresh one: floating terminals after the docked ones. The row makes
+    /// room above it for the heading, drawn from the tile's column. A
+    /// section's heading wins over a group's on the same tile.
+    fn group_before(&self, _index: usize) -> Option<&str> {
         None
     }
 }
@@ -1005,7 +1023,9 @@ impl TileLayout {
     /// Tiles `tile_height` tall in `area`, as many to a row as fit at
     /// least `min_width` wide with `gap` between them and around them all,
     /// stretched to fill the row; at least one to a row. Optional section
-    /// headings from `source` break onto fresh rows above their tiles.
+    /// headings from `source` break onto fresh rows above their tiles; a
+    /// group's heading sits over its first tile, in a band the row makes
+    /// room for above it.
     fn new<S: TileSource + ?Sized>(
         area: Rect,
         min_width: f32,
@@ -1023,8 +1043,11 @@ impl TileLayout {
         let mut headings = Vec::new();
         let mut placements = Vec::with_capacity(count);
         let mut row_ys = Vec::new();
+        let band = heading_height + section_label_gap;
         let mut y = 0.0;
         let mut column = 0;
+        // Whether the row about to start already has a band above it.
+        let mut banded = false;
         for index in 0..count {
             if let Some(label) = source.section_before(index) {
                 if column > 0 {
@@ -1035,13 +1058,29 @@ impl TileLayout {
                     y += section_top_gap;
                 }
                 headings.push(SectionHeading {
+                    column: 0,
                     label: label.to_string(),
                     y,
                 });
-                y += heading_height + section_label_gap;
+                y += band;
+                banded = true;
             }
             if column == 0 {
+                if !banded && starts_group_in_row(source, index, columns) {
+                    y += band;
+                }
+                banded = false;
                 row_ys.push(y);
+            }
+            let group = source
+                .group_before(index)
+                .filter(|_| source.section_before(index).is_none());
+            if let Some(label) = group {
+                headings.push(SectionHeading {
+                    column,
+                    label: label.to_string(),
+                    y: y - band,
+                });
             }
             let row = row_ys.len().saturating_sub(1);
             placements.push(TilePlacement { column, row, y });
@@ -1135,12 +1174,13 @@ impl TileLayout {
         )
     }
 
-    /// Where `heading` is on screen.
+    /// Where `heading` is on screen: from its column to the row's end.
     fn heading_rect(&self, heading: &SectionHeading) -> Rect {
+        let indent = heading.column as f32 * (self.tile_width + self.gap);
         Rect::new(
-            (self.area.x + self.gap).round(),
+            (self.area.x + self.gap + indent).round(),
             (self.area.y + self.gap + heading.y - self.scroll_y()).round(),
-            (self.area.width - 2.0 * self.gap).max(0.0).round(),
+            (self.area.width - 2.0 * self.gap - indent).max(0.0).round(),
             self.heading_height,
         )
     }
@@ -1242,6 +1282,15 @@ impl TileLayout {
 // ========================================================================
 // Functions
 // ========================================================================
+
+/// Whether a group of `source` starts in the row that begins at tile
+/// `start`, `columns` wide, before the next section breaks it.
+fn starts_group_in_row<S: TileSource + ?Sized>(source: &S, start: usize, columns: usize) -> bool {
+    let end = (start + columns).min(source.tile_count());
+    (start..end)
+        .take_while(|at| *at == start || source.section_before(*at).is_none())
+        .any(|at| source.group_before(at).is_some() && source.section_before(at).is_none())
+}
 
 /// Draws `tile` in `rect` as `look` says, `lines` of its lines under the
 /// title in `font`, a busy tile's spinner counted from `epoch`.
@@ -1390,6 +1439,76 @@ mod tests {
             grid.handle_key(key);
         }
         grid.cursor()
+    }
+
+    /// `count` tiles under one section, a group starting at `group`.
+    struct Grouped {
+        count: usize,
+        group: usize,
+    }
+
+    impl TileSource for Grouped {
+        fn tile_count(&self) -> usize {
+            self.count
+        }
+
+        fn tile(&self, index: usize) -> Tile {
+            Tile::new(format!("tile {index}"))
+        }
+
+        fn section_before(&self, index: usize) -> Option<&str> {
+            (index == 0).then_some("Terminals")
+        }
+
+        fn group_before(&self, index: usize) -> Option<&str> {
+            (index == self.group).then_some("Floating")
+        }
+    }
+
+    #[test]
+    fn test_a_group_goes_on_in_its_row_under_a_heading_from_its_first_tile() {
+        // 4 columns of 100 with a gap of 10, headings 20 tall: a band is 24.
+        let area = Rect::new(0.0, 0.0, 450.0, 400.0);
+        let laid = |group| {
+            let source = Grouped { count: 6, group };
+            TileLayout::new(area, 100.0, 10.0, 50.0, 20.0, 1.0, &source)
+        };
+        let under_the_section = laid(2);
+        let headings: Vec<(usize, &str, f32)> = under_the_section
+            .headings
+            .iter()
+            .map(|heading| (heading.column, heading.label.as_str(), heading.y))
+            .collect();
+        assert_eq!(
+            headings,
+            [(0, "Terminals", 0.0), (2, "Floating", 0.0)],
+            "one band"
+        );
+        assert_eq!(
+            under_the_section.tile_rect(2).y,
+            under_the_section.tile_rect(1).y,
+            "same row"
+        );
+        assert_eq!(
+            under_the_section
+                .heading_rect(&under_the_section.headings[1])
+                .x,
+            230.0
+        );
+        assert_eq!(
+            under_the_section.tile_rect(4).y,
+            10.0 + 24.0 + 60.0,
+            "no band unasked"
+        );
+
+        let on_a_later_row = laid(5);
+        let floating = &on_a_later_row.headings[1];
+        assert_eq!((floating.column, floating.y), (1, 84.0));
+        assert_eq!(
+            on_a_later_row.tile_rect(4).y,
+            10.0 + 84.0 + 24.0,
+            "the row made room"
+        );
     }
 
     #[test]
