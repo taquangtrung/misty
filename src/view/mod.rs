@@ -114,6 +114,7 @@ pub(crate) mod region;
 pub(crate) mod settings;
 pub(crate) mod store;
 pub(crate) mod tile_grid;
+pub(crate) mod treemap;
 
 pub use bars::{
     DraggedTab, Split, StatusBar, Tab, TabStrip, TitleBar, split, status_bar, tab, tab_strip,
@@ -155,3 +156,4 @@ pub use settings::{
     SettingsPage, keybindings_section, setting_row, settings_page, settings_section,
 };
 pub use tile_grid::{TileGridElement, tile_grid};
+pub use treemap::{TreeGroup, TreeTile, Treemap, treemap};
