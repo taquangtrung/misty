@@ -1,9 +1,12 @@
 //! Elements that show numbers as shapes, for a dashboard's cards: a
 //! [`meter`] filled a share of the way in a color that says how it reads,
-//! and a [`sparkline`] tracing a series over time. Each is drawn in the
+//! a [`sparkline`] tracing a load over time from zero, and a [`trendline`]
+//! tracing a series between its own low and high. Each is drawn in the
 //! room its place gives it, a row tall unless the app sets its height.
 
+use super::super::app::frame::Frame;
 use super::super::base::box_style::BoxStyle;
+use super::super::base::color::Rgb;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::paint::Stroke;
 use super::super::base::path::VectorPath;
@@ -24,6 +27,9 @@ const LINE_WIDTH: f32 = 1.5;
 
 /// How strongly a sparkline's area is tinted with its color, of 255.
 const AREA_ALPHA: u8 = 48;
+
+/// Half: where a trendline that never moves runs, of its height.
+const HALF: f32 = 0.5;
 
 /// How many rows tall a sparkline is unless the app says otherwise.
 const SPARKLINE_ROWS: f32 = 3.0;
@@ -71,24 +77,70 @@ pub fn sparkline<'a, A: 'static>(
 ) -> Element<'a, A> {
     let line: Element<'a, A> = canvas(move |frame, area, theme| {
         let points = spark_points(area, values, capacity, ceiling);
-        let (Some(first), Some(last)) = (points.first(), points.last()) else {
-            return;
-        };
-        let color = theme.color(tone);
-        let mut trace = VectorPath::builder().move_to(*first);
-        for point in &points[1..] {
-            trace = trace.line_to(*point);
-        }
-        let mut area_path = trace.clone();
-        area_path = area_path
-            .line_to(Point::new(last.x, area.y + area.height))
-            .line_to(Point::new(first.x, area.y + area.height))
-            .close();
-        frame.fill_path(&area_path.build(), color.with_alpha(AREA_ALPHA));
-        frame.stroke_path(&trace.build(), &Stroke::new(LINE_WIDTH), color);
+        draw_trace(frame, area, &points, theme.color(tone));
     })
     .into();
     line.height(Extent::Text(SPARKLINE_ROWS))
+}
+
+/// A line through `values` in order across its whole width, its lowest
+/// value at the bottom and its highest at the top, in the theme's `tone`
+/// color over a tint of it: a price's recent course on a market card,
+/// where the change matters and zero does not. A series that never moves
+/// runs across the middle. Three rows tall unless its height is set.
+pub fn trendline<'a, A: 'static>(values: &'a [f32], tone: ThemeToken) -> Element<'a, A> {
+    let line: Element<'a, A> = canvas(move |frame, area, theme| {
+        let points = trend_points(area, values);
+        draw_trace(frame, area, &points, theme.color(tone));
+    })
+    .into();
+    line.height(Extent::Text(SPARKLINE_ROWS))
+}
+
+/// Draws a line through `points` in `color`, the part of `area` under it
+/// tinted with the color.
+fn draw_trace(frame: &mut Frame, area: Rect, points: &[Point], color: Rgb) {
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        return;
+    };
+    let mut trace = VectorPath::builder().move_to(*first);
+    for point in &points[1..] {
+        trace = trace.line_to(*point);
+    }
+    let area_path = trace
+        .clone()
+        .line_to(Point::new(last.x, area.y + area.height))
+        .line_to(Point::new(first.x, area.y + area.height))
+        .close();
+    frame.fill_path(&area_path.build(), color.with_alpha(AREA_ALPHA));
+    frame.stroke_path(&trace.build(), &Stroke::new(LINE_WIDTH), color);
+}
+
+/// Where each of `values` falls in `area`: evenly across its width, the
+/// lowest at the bottom and the highest at the top, all in the middle
+/// when they are equal. Values that are not numbers are left out.
+fn trend_points(area: Rect, values: &[f32]) -> Vec<Point> {
+    let finite = || values.iter().copied().filter(|value| value.is_finite());
+    let (Some(low), Some(high)) = (finite().reduce(f32::min), finite().reduce(f32::max)) else {
+        return Vec::new();
+    };
+    let span = high - low;
+    let step = area.width / values.len().saturating_sub(1).max(1) as f32;
+    values
+        .iter()
+        .enumerate()
+        .filter(|(_, value)| value.is_finite())
+        .map(|(at, value)| {
+            let share = match span > 0.0 {
+                true => (value - low) / span,
+                false => HALF,
+            };
+            Point::new(
+                area.x + step * at as f32,
+                area.y + area.height * (1.0 - share),
+            )
+        })
+        .collect()
 }
 
 /// The track of a meter drawn over `area` and its filled part
@@ -159,6 +211,28 @@ mod tests {
             spark_points(area, &[0.0, 0.0], 2, 0.0).is_empty(),
             "nothing to scale"
         );
+    }
+
+    #[test]
+    fn test_a_trendline_spans_its_area_from_its_own_low_to_its_high() {
+        let area = Rect::new(10.0, 0.0, 100.0, 50.0);
+        let points = trend_points(area, &[1600.0, 1700.0, 1650.0]);
+        assert_eq!(
+            points,
+            [
+                Point::new(10.0, 50.0),
+                Point::new(60.0, 0.0),
+                Point::new(110.0, 25.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn test_a_flat_trendline_runs_across_the_middle_and_skips_gaps() {
+        let area = Rect::new(0.0, 0.0, 100.0, 50.0);
+        let points = trend_points(area, &[7.0, f32::NAN, 7.0]);
+        assert_eq!(points, [Point::new(0.0, 25.0), Point::new(100.0, 25.0)]);
+        assert!(trend_points(area, &[]).is_empty());
     }
 
     #[test]

@@ -120,7 +120,7 @@ pub use bars::{
     title_bar,
 };
 pub use breadcrumb::{Breadcrumb, breadcrumb};
-pub use chart::{meter, sparkline};
+pub use chart::{meter, sparkline, trendline};
 pub use controls::{
     Button, Checkbox, Number, Progress, Radio, Select, TextArea, TextField, button, checkbox,
     icon_button, progress, radio, select, select_owned, slider, stepper, text_area, text_field,
