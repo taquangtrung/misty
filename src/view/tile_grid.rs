@@ -36,8 +36,8 @@ use super::node::{Call, Drawn, Spec};
 pub struct TileGridElement<'a, A, S: ?Sized> {
     /// The tile the app's cursor is on.
     cursor: usize,
-    /// The side of the icon each tile is laid out under, in logical
-    /// pixels, if the app asked for icons in place of cards.
+    /// The side of each tile's icon, in logical pixels, if the app asked
+    /// for square tiles.
     icon_side: Option<f32>,
     /// How many lines under its title a tile's height holds, if the app
     /// said.
@@ -62,8 +62,7 @@ pub(crate) struct TileProps {
     pub(crate) count: usize,
     /// The tile the app's cursor is on.
     pub(crate) cursor: usize,
-    /// The side of the icon each tile is laid out under, if the app asked
-    /// for icons in place of cards.
+    /// The side of each tile's icon, if the app asked for square tiles.
     pub(crate) icon_side: Option<f32>,
     /// How many lines under its title a tile's height holds, if the app
     /// said.
@@ -133,11 +132,10 @@ impl<A, S: TileSource + ?Sized> TileGridElement<'_, A, S> {
         }
     }
 
-    /// This grid's tiles laid out as a file manager lays out icons: each
-    /// tile's icon `side` logical pixels square at its top, its title and
-    /// lines centered under it, its state symbol on the icon's corner, and
-    /// no card but under the pointer and at the cursor. Without it, cards.
-    pub fn icon_view(self, side: f32) -> Self {
+    /// This grid's tiles square cards, as many to a row as fit, each with
+    /// its icon `side` logical pixels square at its top left over the
+    /// title. Without it, cards stretched to fill each row.
+    pub fn square_tiles(self, side: f32) -> Self {
         Self {
             icon_side: Some(side),
             ..self
@@ -276,7 +274,7 @@ impl TileProps {
         if let Some(lines) = self.lines {
             grid.set_lines(lines);
         }
-        grid.set_icon_view(self.icon_side);
+        grid.set_square_tiles(self.icon_side);
     }
 }
 
