@@ -33,7 +33,9 @@ use super::super::render::image::IconSet;
 use super::super::widgets::drag::Dropped;
 use super::super::widgets::split_view::{SplitView, SplitViewResponse};
 use super::super::widgets::status_bar::{self, StatusBarResponse, StatusLine};
-use super::super::widgets::tab_strip::{self, TabDrag, TabId, TabStripHit, TabStripResponse};
+use super::super::widgets::tab_strip::{
+    self, TabDrag, TabId, TabStripHit, TabStripResponse, TabStyle,
+};
 use super::super::widgets::title_bar::{
     self, FIRST_APP_BUTTON_NODE, TitleAlign, TitleBarButton, TitleBarResponse, WindowButtons,
 };
@@ -151,6 +153,8 @@ pub struct TabStrip<'a, A, K> {
     /// What dropping a tab dragged off another strip runs, with its key
     /// and the place it lands at.
     on_tab_drop: Option<Callback<A, (K, usize)>>,
+    /// How its tabs are drawn, or `None` for the strip's default.
+    style: Option<TabStyle>,
     /// The tabs, left to right.
     tabs: Vec<Tab<'a, K>>,
 }
@@ -797,6 +801,16 @@ impl<'a, A, K> TabStrip<'a, A, K> {
         }
     }
 
+    /// This strip drawing its tabs as `style` says, taken the first time
+    /// the strip is drawn: [`TabStyle::Underlined`] with tabs that are not
+    /// [`Tab::closable`] makes a switcher between a page's sections.
+    pub fn style(self, style: TabStyle) -> Self {
+        Self {
+            style: Some(style),
+            ..self
+        }
+    }
+
     /// What runs on the app's state, with the tab's key, when the user
     /// clicks a tab: show it. Without one the active tab stays the app's.
     pub fn on_activate(self, apply: impl Fn(&mut A, K) + 'static) -> Self {
@@ -911,13 +925,20 @@ impl<A: 'static, K: Clone + PartialEq + 'static> Spec<A> for TabStrip<'_, A, K> 
 
     const KIND: &'static str = "tab strip";
 
+    /// Builds the strip with its style, and with a new-tab button only
+    /// when the app handles one.
     fn create(&self) -> TabsBox<K> {
+        let strip = tab_strip::TabStrip::new().with_new_tab_button(self.on_new.is_some());
+        let strip = match self.style {
+            Some(style) => strip.with_tab_style(style),
+            None => strip,
+        };
         TabsBox {
             cursor: None,
             focused: false,
             has_icons: false,
             keys: Vec::new(),
-            strip: tab_strip::TabStrip::new(),
+            strip,
         }
     }
 
@@ -1589,7 +1610,8 @@ pub fn tab<K>(key: K, title: &str) -> Tab<'_, K> {
 
 /// A row of `tabs` from the app's state, left to right, the tab `active`
 /// names marked, a close button on it and on the tab under the pointer,
-/// and a new-tab button after the last. Every tab and its order are the
+/// and a new-tab button after the last once [`TabStrip::on_new`] says
+/// what it does. Every tab and its order are the
 /// app's: a click on a tab runs [`TabStrip::on_activate`], a close button
 /// [`TabStrip::on_close`], a tab dragged to a new place
 /// [`TabStrip::on_move`], and the new-tab button [`TabStrip::on_new`], and
@@ -1610,6 +1632,7 @@ pub fn tab_strip<'a, A, K: Clone>(
         on_move: None,
         on_tab_drop: None,
         on_new: None,
+        style: None,
         tabs: tabs.into_iter().collect(),
     }
 }
@@ -1980,6 +2003,27 @@ mod tests {
             "{}",
             window.ui_text()
         );
+    }
+
+    #[test]
+    fn test_a_section_switcher_has_no_new_tab_button_and_switches_by_click() {
+        let mut window = window(|probe| {
+            let tabs = probe
+                .tabs
+                .iter()
+                .map(|(key, title)| tab(*key, title).closable(false));
+            tab_strip(tabs, probe.active.as_ref())
+                .style(TabStyle::Underlined)
+                .on_activate(|probe: &mut Probe, key| probe.active = Some(key))
+                .into()
+        });
+        assert!(
+            !window.ui_text().contains("New Tab"),
+            "no new-tab button without on_new: {}",
+            window.ui_text()
+        );
+        window.click(Role::Tab, "three");
+        assert_eq!(window.app().active, Some(3));
     }
 
     #[test]

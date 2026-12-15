@@ -3630,10 +3630,7 @@ mod tests {
         let mut window = window(200, closable_tabs);
         window.press("M-f");
         let labels = window.store().hint_targets.len();
-        assert!(
-            labels >= 5,
-            "two tabs, two close buttons, new tab: {labels}"
-        );
+        assert!(labels >= 4, "two tabs and two close buttons: {labels}");
         let closed = "asdfjkl".chars().take(labels).any(|letter| {
             window.press("M-f");
             window.press(&letter.to_string());
