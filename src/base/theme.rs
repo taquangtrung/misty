@@ -47,6 +47,33 @@ const RISE_LIGHT: Rgb = Rgb::new(0x40, 0xa0, 0x2b);
 const FALL_DARK: Rgb = Rgb::new(0xf3, 0x8b, 0xa8);
 const FALL_LIGHT: Rgb = Rgb::new(0xd2, 0x0f, 0x39);
 
+/// How many colors a theme has for telling series apart.
+pub const SERIES_COLORS: usize = 8;
+
+/// The series colors of the dark and the light theme: mauve, sky, peach,
+/// pink, teal, blue, yellow, and lavender, leaving out the green and red
+/// a rise and a fall are drawn in.
+const SERIES_DARK: [Rgb; SERIES_COLORS] = [
+    Rgb::new(0xcb, 0xa6, 0xf7),
+    Rgb::new(0x89, 0xdc, 0xeb),
+    Rgb::new(0xfa, 0xb3, 0x87),
+    Rgb::new(0xf5, 0xc2, 0xe7),
+    Rgb::new(0x94, 0xe2, 0xd5),
+    Rgb::new(0x89, 0xb4, 0xfa),
+    Rgb::new(0xf9, 0xe2, 0xaf),
+    Rgb::new(0xb4, 0xbe, 0xfe),
+];
+const SERIES_LIGHT: [Rgb; SERIES_COLORS] = [
+    Rgb::new(0x88, 0x39, 0xef),
+    Rgb::new(0x04, 0xa5, 0xe5),
+    Rgb::new(0xfe, 0x64, 0x0b),
+    Rgb::new(0xea, 0x76, 0xcb),
+    Rgb::new(0x17, 0x92, 0x99),
+    Rgb::new(0x1e, 0x66, 0xf5),
+    Rgb::new(0xdf, 0x8e, 0x1d),
+    Rgb::new(0x72, 0x87, 0xfd),
+];
+
 /// The purple of the heading over a section of a list's rows, in the dark
 /// and the light theme.
 const SECTION_HEADING_DARK: Rgb = Rgb::new(0xc6, 0x78, 0xdd);
@@ -288,6 +315,10 @@ pub struct Theme {
     /// A value that went down (a price below its last close, a loss): red
     /// by default.
     pub fall: Rgb,
+    /// The colors that tell series apart where nothing else does (a chart
+    /// comparing several prices, a legend's entries), in the order they
+    /// are handed out; none is the rise's or the fall's.
+    pub series: [Rgb; SERIES_COLORS],
     /// How each kind of control looks in each state: see
     /// [`Theme::look`](crate::Theme::look).
     pub roles: Roles,
@@ -351,6 +382,8 @@ pub enum ThemeToken {
     Rise,
     /// [`Theme::fall`].
     Fall,
+    /// The `n`th of [`Theme::series`], from 0, starting over past the last.
+    Series(u8),
     /// [`Theme::selected_row`].
     SelectedRow,
     /// [`Theme::selected_border`], else [`Theme::accent`].
@@ -523,6 +556,7 @@ impl Theme {
             subtasks: SUBTASKS_DARK,
             rise: RISE_DARK,
             fall: FALL_DARK,
+            series: SERIES_DARK,
             roles: Roles::STANDARD,
             states: StateLayers::DARK,
             syntax: dark_syntax(),
@@ -573,6 +607,7 @@ impl Theme {
             subtasks: SUBTASKS_LIGHT,
             rise: RISE_LIGHT,
             fall: FALL_LIGHT,
+            series: SERIES_LIGHT,
             roles: Roles::STANDARD,
             states: StateLayers::LIGHT,
             syntax: light_syntax(),
@@ -634,6 +669,7 @@ impl Theme {
             ThemeToken::Subtasks => self.subtasks,
             ThemeToken::Rise => self.rise,
             ThemeToken::Fall => self.fall,
+            ThemeToken::Series(n) => self.series[usize::from(n) % SERIES_COLORS],
             ThemeToken::Busy => self
                 .busy
                 .unwrap_or_else(|| self.accent.mix(self.foreground, BUSY_SHARE)),
@@ -953,6 +989,20 @@ fn syntax_colors(colors: &[(&str, Rgb)]) -> SyntaxColors {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn test_series_colors_start_over_past_the_last_and_spare_rise_and_fall() {
+        let theme = Theme::dark();
+        assert_eq!(theme.color(ThemeToken::Series(1)), theme.series[1]);
+        assert_eq!(
+            theme.color(ThemeToken::Series(SERIES_COLORS as u8)),
+            theme.series[0]
+        );
+        for theme in [Theme::dark(), Theme::light()] {
+            assert!(!theme.series.contains(&theme.rise));
+            assert!(!theme.series.contains(&theme.fall));
+        }
+    }
 
     #[test]
     fn test_an_unfocused_theme_dims_the_selection_and_keeps_the_rest() {

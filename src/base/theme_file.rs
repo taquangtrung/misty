@@ -40,6 +40,10 @@ const MATCH_TEXT: &str = "match-text";
 /// The node holding a file's colors.
 const COLORS: &str = "colors";
 
+/// What a series color's name starts with, before its number from 1
+/// (`series-1`).
+const SERIES_PREFIX: &str = "series-";
+
 /// The block naming ANSI colors, inside `colors`.
 const ANSI: &str = "ansi";
 
@@ -685,7 +689,10 @@ fn scalar_slot<'a>(theme: &'a mut Theme, name: &str) -> Option<&'a mut Rgb> {
         "selection" => Some(&mut theme.selection),
         "surface" => Some(&mut theme.surface),
         "warning" => Some(&mut theme.warning),
-        _ => None,
+        _ => {
+            let number: usize = name.strip_prefix(SERIES_PREFIX)?.parse().ok()?;
+            theme.series.get_mut(number.checked_sub(1)?)
+        }
     }
 }
 
@@ -784,6 +791,17 @@ mod tests {
         assert!(!theme.roles.item.lit_while_holding);
         assert_eq!(theme.roles.control.rest, Some(ThemeToken::Raised));
         assert_eq!(theme.roles.quiet, Theme::dark().roles.quiet, "untouched");
+    }
+
+    #[test]
+    fn test_a_file_sets_series_colors_by_their_number_from_one() {
+        let theme = Theme::from_kdl(r##"colors { series-2 "#010203" }"##).expect("parses");
+        assert_eq!(theme.series[1], Rgb::new(1, 2, 3));
+        assert_eq!(theme.series[0], Theme::dark().series[0]);
+        for name in ["series-0", "series-9", "series-x"] {
+            let error = Theme::from_kdl(&format!(r##"colors {{ {name} "#010203" }}"##));
+            assert!(error.is_err(), "{name}");
+        }
     }
 
     #[test]

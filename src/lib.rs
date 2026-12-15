@@ -231,8 +231,8 @@ pub use base::styled::{FontFamily, Span, StyledText, TextColor, TextSize};
 pub use base::syntax::SyntaxColors;
 pub use base::text::ELLIPSIS;
 pub use base::theme::{
-    ControlSize, ControlSpacing, Emphasis, LabelFont, Shape, ShapeShadow, Spacing, Theme,
-    ThemeToken,
+    ControlSize, ControlSpacing, Emphasis, LabelFont, SERIES_COLORS, Shape, ShapeShadow, Spacing,
+    Theme, ThemeToken,
 };
 #[cfg(feature = "kdl")]
 pub use base::theme_file::{InvalidColor, ThemeFileError};
