@@ -3,21 +3,17 @@
 //! agents, workspaces, projects. misty lays a tile out, the app says what
 //! it shows ([`Tile`]): an icon at its top left, a title in the theme's
 //! stressed weight, a badge at the title's right, a few muted lines under
-//! it. A symbol badge, a state, sits in one cell at the tile's top
-//! right, where a spinner turns in its place while the tile is busy. Only
-//! the tiles in sight are drawn, and only they are asked of the
-//! [`TileSource`].
+//! it, and a short muted text at the title's end, such as where it is
+//! ([`Tile::with_corner`]). A symbol badge, a state, sits in one cell at
+//! the tile's top right, where a spinner turns in its place while the tile
+//! is busy. Only the tiles in sight are drawn, and only they are asked of
+//! the [`TileSource`].
 //!
 //! Tiles stretch to fill each row evenly, no narrower than
 //! [`TileGrid::with_min_tile_width`]. Every tile is as tall as
 //! [`TileGrid::with_lines`] lines under the title make it, so the rows
 //! line up however many lines each tile has: a tile with fewer leaves
 //! room, and one with more shows the first that fit.
-//!
-//! [`TileGrid::with_square_tiles`] makes the tiles square cards instead,
-//! as many to a row as fit without stretching: each tile's icon large at
-//! its top left, the spinner at its top right, and the title and lines
-//! under the icon.
 //!
 //! Keys, through the lent [`Widget::handle`](crate::Widget::handle), are
 //! an [`IconGrid`](crate::widgets::IconGrid)'s: Up and Down (`k`, `j`,
@@ -125,9 +121,6 @@ pub struct TileGrid {
     cursor: usize,
     /// The scroll as drawn, in rows, gliding to `scroll`.
     glide: RowGlide,
-    /// The side of each tile's icon while the tiles are square, in
-    /// logical pixels, or `None` for cards stretched to fill each row.
-    icon_side: Option<f32>,
     /// The count and prefix typed toward a motion.
     keys: ListKeys,
     /// When and where the last press on a tile was, for double clicks.
@@ -173,8 +166,8 @@ pub struct Tile {
     /// Whether its spinner turns at the calm pace
     /// ([`Tile::with_calm_spinner`]).
     pub calm: bool,
-    /// A short text at the right of a square tile's icon row, such as
-    /// where it is (`1:2`) ([`Tile::with_corner`]).
+    /// A short muted text at the title line's end, such as where it is
+    /// (`1:2`) ([`Tile::with_corner`]).
     pub corner: Option<String>,
     /// The theme color the spinner turns in: the busy color, unless work
     /// of another kind asks for its own ([`Tile::with_spinner`]).
@@ -270,27 +263,13 @@ enum StateMark<'a> {
     Symbol(&'a RowIcon),
 }
 
-/// How wide a grid's tiles are.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum TileWidth {
-    /// At least this wide, stretched to fill each row.
-    AtLeast(f32),
-    /// Exactly this wide, as many to a row as fit.
-    Exactly(f32),
-}
-
 /// How a tile is drawn besides what it shows.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct TileLook {
     /// Whether the cursor is on it.
     cursor: bool,
     /// Whether the pointer is over it.
     hovered: bool,
-    /// The side of its icon on a square tile, in physical pixels, or
-    /// `None` for an icon on the title line.
-    icon_side: Option<f32>,
-    /// How many of its lines show under the title.
-    lines: usize,
 }
 
 // ========================================================================
@@ -409,9 +388,8 @@ impl Tile {
         }
     }
 
-    /// This tile with `text` muted at the right of its icon row, before
-    /// the spinner, while the tiles are square
-    /// ([`TileGrid::with_square_tiles`]); a card leaves it out.
+    /// This tile with `text` muted at its title line's end, before the
+    /// state cell.
     pub fn with_corner(self, text: impl Into<String>) -> Self {
         Self {
             corner: Some(text.into()),
@@ -462,11 +440,10 @@ impl Tile {
             .join(", ")
     }
 
-    /// The title line as drawn: the title stressed as `theme` stresses
-    /// words, the icon before it `with_icon` (a square tile draws it above
-    /// instead), and a badge of words or a dot at its end; a symbol badge
-    /// has its own cell ([`Tile::state_mark`]).
-    fn title_line(&self, theme: &Theme, with_icon: bool) -> RowContent {
+    /// The title line as drawn: the icon, the title stressed as `theme`
+    /// stresses words, then at its end a badge of words or a dot and the
+    /// corner text; a symbol badge has its own cell ([`Tile::state_mark`]).
+    fn title_line(&self, theme: &Theme) -> RowContent {
         let title = self
             .title
             .spans()
@@ -475,13 +452,16 @@ impl Tile {
                 title.with(span.clone().emphasized(theme.emphasis))
             });
         let mut line = RowContent::styled(title);
-        if with_icon && let Some(icon) = &self.icon {
+        if let Some(icon) = &self.icon {
             line = line.with_icon(icon.clone());
         }
         if let Some(badge) = &self.badge
             && !matches!(badge.mark, Badge::Icon(_))
         {
             line = line.with_badge(badge.mark.clone());
+        }
+        if let Some(corner) = &self.corner {
+            line = line.with_badge(Badge::Text(Span::new(corner.as_str(), LINE_COLOR)));
         }
         line
     }
@@ -532,7 +512,6 @@ impl TileGrid {
             count: 0,
             cursor: 0,
             glide: RowGlide::default(),
-            icon_side: None,
             keys: ListKeys::default(),
             last_press: None,
             layout: None,
@@ -558,25 +537,6 @@ impl TileGrid {
     pub fn with_lines(mut self, lines: usize) -> Self {
         self.set_lines(lines);
         self
-    }
-
-    /// This grid's tiles square, each with its icon `side` logical pixels
-    /// square at its top left, as the module documentation tells. Without
-    /// it, cards stretched to fill each row.
-    pub fn with_square_tiles(mut self, side: f32) -> Self {
-        self.set_square_tiles(Some(side));
-        self
-    }
-
-    /// Makes the tiles square, their icons `side` logical pixels square,
-    /// from the next frame on, or stretched cards with `None`.
-    pub fn set_square_tiles(&mut self, side: Option<f32>) {
-        let side = side.map(|side| side.max(1.0));
-        if side != self.icon_side {
-            // Rows of another height: the drawn scroll means nothing now.
-            self.glide.jump_next_frame();
-        }
-        self.icon_side = side;
     }
 
     /// Makes the tiles at least `width` logical pixels wide from the next
@@ -850,22 +810,16 @@ impl TileGrid {
         let scale_factor = frame.scale_factor();
         self.count = source.tile_count();
         self.cursor = self.cursor.min(self.count.saturating_sub(1));
+        let padding = logical(TILE_PADDING, scale_factor);
         let lines = self.lines as f32;
         let line_gap = match self.lines {
             0 => 0.0,
             _ => logical(LINE_GAP, scale_factor),
         };
-        let icon_side = self.icon_side.map(|side| logical(side, scale_factor));
-        let text_height = (1.0 + lines) * metrics.height + line_gap;
-        let above = icon_side.map_or(0.0, |side| side + logical(LINE_GAP, scale_factor));
-        let tile_height = 2.0 * logical(TILE_PADDING, scale_factor) + above + text_height;
-        let width = match icon_side {
-            Some(_) => TileWidth::Exactly(tile_height),
-            None => TileWidth::AtLeast(logical(self.min_tile_width, scale_factor)),
-        };
+        let tile_height = 2.0 * padding + (1.0 + lines) * metrics.height + line_gap;
         let mut layout = TileLayout::new(
             area,
-            width,
+            logical(self.min_tile_width, scale_factor),
             logical(TILE_GAP, scale_factor),
             tile_height,
             metrics.height,
@@ -910,11 +864,9 @@ impl TileGrid {
                 let look = TileLook {
                     cursor: index == self.cursor,
                     hovered: hovered == Some(index),
-                    icon_side,
-                    lines: self.lines,
                 };
                 let rect = layout.tile_rect(index);
-                draw_tile(frame, &tile, rect, look, font, theme, epoch);
+                draw_tile(frame, &tile, rect, look, self.lines, font, theme, epoch);
             }
         });
         self.busy = busy;
@@ -1050,13 +1002,13 @@ impl Default for TileGrid {
 // ========================================================================
 
 impl TileLayout {
-    /// Tiles `tile_height` tall in `area`, as many to a row as fit as
-    /// `width` says with `gap` between them and around them all, stretched
-    /// to fill the row unless their width is exact; at least one to a row. Optional section
+    /// Tiles `tile_height` tall in `area`, as many to a row as fit at
+    /// least `min_width` wide with `gap` between them and around them all,
+    /// stretched to fill the row; at least one to a row. Optional section
     /// headings from `source` break onto fresh rows above their tiles.
     fn new<S: TileSource + ?Sized>(
         area: Rect,
-        width: TileWidth,
+        min_width: f32,
         gap: f32,
         tile_height: f32,
         heading_height: f32,
@@ -1064,10 +1016,7 @@ impl TileLayout {
         source: &S,
     ) -> Self {
         let room = (area.width - gap).max(0.0);
-        let least = match width {
-            TileWidth::AtLeast(least) | TileWidth::Exactly(least) => least,
-        };
-        let columns = ((room / (least + gap)).floor() as usize).max(1);
+        let columns = ((room / (min_width + gap)).floor() as usize).max(1);
         let count = source.tile_count();
         let section_top_gap = logical(SECTION_TOP_GAP, scale_factor);
         let section_label_gap = logical(SECTION_LABEL_GAP, scale_factor);
@@ -1113,10 +1062,7 @@ impl TileLayout {
             row_ys,
             scale_factor,
             tile_height,
-            tile_width: match width {
-                TileWidth::AtLeast(_) => (room / columns as f32 - gap).max(0.0),
-                TileWidth::Exactly(exact) => exact,
-            },
+            tile_width: (room / columns as f32 - gap).max(0.0),
         }
     }
 
@@ -1297,14 +1243,15 @@ impl TileLayout {
 // Functions
 // ========================================================================
 
-/// Draws `tile` in `rect` as a card, as `look` says, the lines it allows
-/// under the title in `font`, a busy tile's spinner counted from `epoch`;
-/// on a square tile its icon above the title, the spinner beside it.
+/// Draws `tile` in `rect` as `look` says, `lines` of its lines under the
+/// title in `font`, a busy tile's spinner counted from `epoch`.
+#[allow(clippy::too_many_arguments)]
 fn draw_tile(
     frame: &mut Frame,
     tile: &Tile,
     rect: Rect,
     look: TileLook,
+    lines: usize,
     font: RowFont,
     theme: &Theme,
     epoch: Instant,
@@ -1321,26 +1268,8 @@ fn draw_tile(
     );
     let line = metrics.height;
     let mut title_width = inner.width;
-    let mut top = inner.y;
-    if let Some(side) = look.icon_side {
-        if let Some(icon) = &tile.icon {
-            draw_row_icon(frame, icon, Rect::new(inner.x, inner.y, side, side), theme);
-        }
-        top += side + logical(LINE_GAP, scale_factor);
-    }
-    let mark = tile.state_mark();
-    let mark_room = match mark {
-        Some(_) => line + (padding / 2.0).round(),
-        None => 0.0,
-    };
-    if let (Some(side), Some(corner)) = (look.icon_side, &tile.corner) {
-        let width = (inner.width - side - mark_room).max(0.0);
-        let rect = Rect::new(inner.x + side, inner.y, width, line);
-        let content = RowContent::styled(StyledText::plain(corner.as_str(), LINE_COLOR));
-        draw_content_in(frame, &content, rect, TextAlign::End, theme, font);
-    }
     let cell = Rect::new(inner.x + inner.width - line, inner.y, line, line);
-    match mark {
+    match tile.state_mark() {
         Some(StateMark::Spinner) => {
             let color = theme.color(tile.spinner);
             match tile.calm {
@@ -1351,14 +1280,20 @@ fn draw_tile(
         Some(StateMark::Symbol(symbol)) => draw_row_icon(frame, symbol, cell, theme),
         None => {}
     }
-    if look.icon_side.is_none() {
-        title_width = (title_width - mark_room).max(0.0);
+    if tile.state_mark().is_some() {
+        title_width = (title_width - line - (padding / 2.0).round()).max(0.0);
     }
-    let title = Rect::new(inner.x, top, title_width, line);
-    let content = tile.title_line(theme, look.icon_side.is_none());
-    draw_content_in(frame, &content, title, TextAlign::Start, theme, font);
-    top += line + logical(LINE_GAP, scale_factor);
-    for content in tile.lines.iter().take(look.lines) {
+    let title = Rect::new(inner.x, inner.y, title_width, line);
+    draw_content_in(
+        frame,
+        &tile.title_line(theme),
+        title,
+        TextAlign::Start,
+        theme,
+        font,
+    );
+    let mut top = inner.y + line + logical(LINE_GAP, scale_factor);
+    for content in tile.lines.iter().take(lines) {
         let rect = Rect::new(inner.x, top, inner.width, line);
         draw_content_in(frame, content, rect, TextAlign::Start, theme, font);
         top += line;
@@ -1436,15 +1371,7 @@ mod tests {
     /// each way, from 10.
     fn layout(count: usize, offset: f32) -> TileLayout {
         let area = Rect::new(0.0, 0.0, 450.0, 190.0);
-        let mut layout = TileLayout::new(
-            area,
-            TileWidth::AtLeast(100.0),
-            10.0,
-            50.0,
-            0.0,
-            1.0,
-            &projects(count),
-        );
+        let mut layout = TileLayout::new(area, 100.0, 10.0, 50.0, 0.0, 1.0, &projects(count));
         layout.offset = offset;
         layout
     }
@@ -1468,29 +1395,13 @@ mod tests {
     #[test]
     fn test_columns_follow_the_width_and_tiles_stretch_to_fill_each_row() {
         let area = Rect::new(0.0, 0.0, 908.0, 400.0);
-        let wide = TileLayout::new(
-            area,
-            TileWidth::AtLeast(220.0),
-            8.0,
-            60.0,
-            0.0,
-            1.0,
-            &projects(3),
-        );
+        let wide = TileLayout::new(area, 220.0, 8.0, 60.0, 0.0, 1.0, &projects(3));
         assert_eq!(wide.columns, 3, "four would be narrower than 220");
         assert_eq!(wide.tile_width, 292.0, "stretched past 220");
         let last = wide.tile_rect(2);
         assert_eq!(last.x + last.width, 900.0, "the row filled to the gap");
         let area = Rect::new(0.0, 0.0, 150.0, 400.0);
-        let narrow = TileLayout::new(
-            area,
-            TileWidth::AtLeast(220.0),
-            8.0,
-            60.0,
-            0.0,
-            1.0,
-            &projects(2),
-        );
+        let narrow = TileLayout::new(area, 220.0, 8.0, 60.0, 0.0, 1.0, &projects(2));
         assert_eq!(narrow.columns, 1, "too narrow for one still holds one");
         assert_eq!(narrow.tile_width, 134.0);
         assert_eq!(
@@ -1638,35 +1549,16 @@ mod tests {
     }
 
     #[test]
-    fn test_square_tiles_are_as_wide_as_tall_and_make_room_for_the_icon() {
-        let mut frame = offscreen::plain_frame(800, 600);
-        let area = frame.bounds();
-        let source = projects(9);
-        let mut cards = TileGrid::new();
-        cards.lend(&source).draw(&mut frame, area, &Theme::dark());
-        let mut squares = TileGrid::new().with_square_tiles(32.0);
-        squares.lend(&source).draw(&mut frame, area, &Theme::dark());
-        let card = cards.tile_rect(0).expect("drawn");
-        let square = squares.tile_rect(0).expect("drawn");
-        assert_eq!(
-            square.height - card.height,
-            32.0 + LINE_GAP,
-            "the icon over the title"
-        );
-        assert_eq!(square.width, square.height, "square");
-        let next = squares.tile_rect(1).expect("drawn");
-        assert_eq!(next.x - square.x, square.width + TILE_GAP, "not stretched");
-        let placed = Tile::new("agent").with_corner("1:2").with_line("editing");
-        let svg = crate::render::image::Svg::parse(
-            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8"/></svg>"#,
-        )
-        .expect("a valid svg");
-        let working = placed
+    fn test_the_state_takes_one_cell_and_the_corner_ends_the_title() {
+        let square = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8"/></svg>"#;
+        let svg = crate::render::image::Svg::parse(square).expect("a valid svg");
+        let theme = Theme::dark();
+        let bare = Tile::new("agent").with_line("editing");
+        let working = bare
             .clone()
             .with_badge_icon(RowIcon::tinted(svg, ThemeToken::Busy), "Working");
-        assert_eq!(placed.state_mark(), None);
-        let symbol = working.badge.as_ref().map(|badge| &badge.mark);
-        let Some(Badge::Icon(icon)) = symbol else {
+        assert_eq!(bare.state_mark(), None);
+        let Some(Badge::Icon(icon)) = working.badge.as_ref().map(|badge| &badge.mark) else {
             panic!("a symbol badge");
         };
         assert_eq!(working.state_mark(), Some(StateMark::Symbol(icon)));
@@ -1677,45 +1569,24 @@ mod tests {
             "one cell, not two"
         );
         assert_eq!(spinning.tip().as_deref(), Some("Working"), "still in words");
-        let theme = Theme::dark();
         assert_eq!(
-            working.title_line(&theme, false),
-            placed.title_line(&theme, false),
+            working.title_line(&theme),
+            bare.title_line(&theme),
             "a symbol is never on the title line"
         );
-        let words = placed.clone().with_badge("waiting", ThemeToken::Warning);
+        let words = bare.clone().with_badge("waiting", ThemeToken::Warning);
         assert_ne!(
-            words.title_line(&theme, false),
-            placed.title_line(&theme, false),
+            words.title_line(&theme),
+            bare.title_line(&theme),
             "words stay"
         );
-    }
-
-    #[test]
-    fn test_every_square_tile_is_named_and_lights_under_the_pointer() {
-        let source = projects(5);
-        let mut state = (
-            TestWindow::new(800, 400),
-            TileGrid::new().with_square_tiles(32.0),
+        let placed = bare.clone().with_corner("1:2");
+        assert_ne!(
+            placed.title_line(&theme),
+            bare.title_line(&theme),
+            "at the end"
         );
-        let draw = |(window, grid): &mut (TestWindow, TileGrid)| {
-            let mut frame = offscreen::plain_frame(800, 400);
-            let area = frame.bounds();
-            grid.lend(&source).draw(&mut frame, area, &Theme::dark());
-            grid.access(&mut frame, FocusId::new("tiles"), &source);
-            let _ = window;
-            frame
-        };
-        let frame = draw(&mut state);
-        assert!(crate::testing::unnamed_controls(&frame).is_empty());
-        let unlit = crate::testing::unlit_controls(
-            &mut state,
-            |(window, grid), input| {
-                grid.lend(&source).handle(input, &mut window.cx());
-            },
-            draw,
-        );
-        assert!(unlit.is_empty(), "unlit: {unlit:?}");
+        assert_eq!(placed.spoken(), "agent, 1:2, editing", "and said");
     }
 
     #[test]
@@ -1748,8 +1619,6 @@ mod tests {
         let look = TileLook {
             cursor: true,
             hovered: false,
-            icon_side: None,
-            lines: DEFAULT_LINES,
         };
         let style = tile_style(&theme, look, 2.0);
         assert_eq!(

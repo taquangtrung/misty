@@ -36,9 +36,6 @@ use super::node::{Call, Drawn, Spec};
 pub struct TileGridElement<'a, A, S: ?Sized> {
     /// The tile the app's cursor is on.
     cursor: usize,
-    /// The side of each tile's icon, in logical pixels, if the app asked
-    /// for square tiles.
-    icon_side: Option<f32>,
     /// How many lines under its title a tile's height holds, if the app
     /// said.
     lines: Option<usize>,
@@ -62,8 +59,6 @@ pub(crate) struct TileProps {
     pub(crate) count: usize,
     /// The tile the app's cursor is on.
     pub(crate) cursor: usize,
-    /// The side of each tile's icon, if the app asked for square tiles.
-    pub(crate) icon_side: Option<f32>,
     /// How many lines under its title a tile's height holds, if the app
     /// said.
     pub(crate) lines: Option<usize>,
@@ -132,16 +127,6 @@ impl<A, S: TileSource + ?Sized> TileGridElement<'_, A, S> {
         }
     }
 
-    /// This grid's tiles square cards, as many to a row as fit, each with
-    /// its icon `side` logical pixels square at its top left over the
-    /// title. Without it, cards stretched to fill each row.
-    pub fn square_tiles(self, side: f32) -> Self {
-        Self {
-            icon_side: Some(side),
-            ..self
-        }
-    }
-
     /// This grid's tiles tall enough for `lines` lines under the title,
     /// whatever each tile has. Without it, 2.
     pub fn lines(self, lines: usize) -> Self {
@@ -156,7 +141,6 @@ impl<A, S: TileSource + ?Sized> TileGridElement<'_, A, S> {
         TileProps {
             count: self.tiles.tile_count(),
             cursor: self.cursor,
-            icon_side: self.icon_side,
             lines: self.lines,
             min_tile_width: self.min_tile_width,
         }
@@ -274,7 +258,6 @@ impl TileProps {
         if let Some(lines) = self.lines {
             grid.set_lines(lines);
         }
-        grid.set_square_tiles(self.icon_side);
     }
 }
 
@@ -375,7 +358,6 @@ pub fn tile_grid<'a, A, S: TileSource + ?Sized>(
 ) -> TileGridElement<'a, A, S> {
     TileGridElement {
         cursor,
-        icon_side: None,
         lines: None,
         min_tile_width: None,
         on_activate: None,
