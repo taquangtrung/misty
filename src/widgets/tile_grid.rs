@@ -3,8 +3,10 @@
 //! agents, workspaces, projects. misty lays a tile out, the app says what
 //! it shows ([`Tile`]): an icon at its top left, a title in the theme's
 //! stressed weight, a badge at the title's right, a few muted lines under
-//! it, and a spinner at its top right while it is busy. Only the tiles in
-//! sight are drawn, and only they are asked of the [`TileSource`].
+//! it, and a spinner at its top right while it is busy, standing in for
+//! a symbol badge, which says the state the spinner already shows. Only
+//! the tiles in sight are drawn, and only they are asked of the
+//! [`TileSource`].
 //!
 //! Tiles stretch to fill each row evenly, no narrower than
 //! [`TileGrid::with_min_tile_width`]. Every tile is as tall as
@@ -372,7 +374,8 @@ impl Tile {
     }
 
     /// This tile busy or not: a spinner turns at its top right while it
-    /// is.
+    /// is, in place of a symbol badge, whose name the tooltip and screen
+    /// readers still say.
     pub fn with_busy(self, busy: bool) -> Self {
         Self { busy, ..self }
     }
@@ -452,7 +455,8 @@ impl Tile {
 
     /// The title line as drawn: the title stressed as `theme` stresses
     /// words, the icon before it `with_icon` (a square tile draws it above
-    /// instead), and the badge at its end.
+    /// instead), and the badge at its end, unless it is a symbol on a busy
+    /// tile, whose spinner says the state.
     fn title_line(&self, theme: &Theme, with_icon: bool) -> RowContent {
         let title = self
             .title
@@ -465,7 +469,9 @@ impl Tile {
         if with_icon && let Some(icon) = &self.icon {
             line = line.with_icon(icon.clone());
         }
-        if let Some(badge) = &self.badge {
+        if let Some(badge) = &self.badge
+            && !(self.busy && matches!(badge.mark, Badge::Icon(_)))
+        {
             line = line.with_badge(badge.mark.clone());
         }
         line
@@ -1622,6 +1628,34 @@ mod tests {
         let next = squares.tile_rect(1).expect("drawn");
         assert_eq!(next.x - square.x, square.width + TILE_GAP, "not stretched");
         let placed = Tile::new("agent").with_corner("1:2").with_line("editing");
+        let svg = crate::render::image::Svg::parse(
+            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8"/></svg>"#,
+        )
+        .expect("a valid svg");
+        let working = placed
+            .clone()
+            .with_badge_icon(RowIcon::tinted(svg, ThemeToken::Busy), "Working");
+        let theme = Theme::dark();
+        assert_ne!(
+            working.title_line(&theme, false),
+            placed.title_line(&theme, false)
+        );
+        let spinning = working.clone().with_busy(true);
+        assert_eq!(
+            spinning.title_line(&theme, false),
+            placed.clone().with_busy(true).title_line(&theme, false),
+            "the spinner says it"
+        );
+        assert_eq!(spinning.tip().as_deref(), Some("Working"), "still in words");
+        let words = placed
+            .clone()
+            .with_badge("waiting", ThemeToken::Warning)
+            .with_busy(true);
+        assert_ne!(
+            words.title_line(&theme, false),
+            placed.title_line(&theme, false),
+            "words stay"
+        );
         assert_eq!(
             placed.spoken(),
             "agent, 1:2, editing",
