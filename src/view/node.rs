@@ -14,6 +14,7 @@
 //! border, under [`over_id`].
 
 use std::any::Any;
+use std::ops::Range;
 use std::time::Instant;
 
 use super::super::app::access::AccessAction;
@@ -302,6 +303,13 @@ pub(crate) trait Spec<A> {
         None
     }
 
+    /// The items of `widget` drawn in the last frame, wholly or in part,
+    /// for an element whose app asks what shows (a tile grid's
+    /// `on_shown`); `None`, the default, for a widget of no items.
+    fn shown(&self, _widget: &Self::Widget) -> Option<Range<usize>> {
+        None
+    }
+
     /// How wide the element is drawn in `frame` with `theme` when it has
     /// the room (a button's label, icon, and padding), which a row packs
     /// it to unless the app sized or grew it; `None`, the default, for an
@@ -391,6 +399,9 @@ pub(crate) trait Node<A> {
 
     /// Where `widget`'s caret is, if it takes text.
     fn caret(&self, widget: &dyn Stored) -> Option<Rect>;
+
+    /// The items of `widget` drawn in the last frame ([`Spec::shown`]).
+    fn shown(&self, widget: &dyn Stored) -> Option<Range<usize>>;
 
     /// Whether the element takes drops itself ([`Spec::takes_drops`]).
     fn takes_drops(&self) -> bool;
@@ -555,6 +566,10 @@ impl<A, S: Spec<A>> Node<A> for S {
 
     fn caret(&self, widget: &dyn Stored) -> Option<Rect> {
         Spec::caret(self, downcast(widget))
+    }
+
+    fn shown(&self, widget: &dyn Stored) -> Option<Range<usize>> {
+        Spec::shown(self, downcast(widget))
     }
 
     fn takes_drops(&self) -> bool {

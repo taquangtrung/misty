@@ -9,6 +9,7 @@
 //!
 //! It takes the height its column leaves, as a list does.
 
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -44,6 +45,8 @@ pub struct TileGridElement<'a, A, S: ?Sized> {
     on_activate: Option<Callback<A, usize>>,
     /// What moving the cursor runs.
     on_cursor_move: Option<Callback<A, usize>>,
+    /// What other tiles coming into sight runs.
+    on_shown: Option<Callback<A, Range<usize>>>,
     /// The tiles.
     tiles: &'a S,
 }
@@ -99,6 +102,18 @@ impl<A, S: TileSource + ?Sized> TileGridElement<'_, A, S> {
     pub fn on_activate(self, apply: impl Fn(&mut A, usize) + 'static) -> Self {
         Self {
             on_activate: Some(Rc::new(apply)),
+            ..self
+        }
+    }
+
+    /// What runs on the app's state when other tiles show than last
+    /// reported (and once when it is first drawn): the tiles on screen, one
+    /// partly in sight among them, for the app's own keys that go by what
+    /// shows (a page). Reported once the frame that showed them is drawn,
+    /// as a [`lazy_column`](super::lazy_column)'s rows are.
+    pub fn on_shown(self, apply: impl Fn(&mut A, Range<usize>) + 'static) -> Self {
+        Self {
+            on_shown: Some(Rc::new(apply)),
             ..self
         }
     }
@@ -193,6 +208,10 @@ impl<A: 'static, S: TileSource + ?Sized> Spec<A> for TileGridElement<'_, A, S> {
         widget.grid.tips(self.tiles)
     }
 
+    fn shown(&self, widget: &TileBox) -> Option<Range<usize>> {
+        Some(widget.grid.visible())
+    }
+
     fn act(&self, widget: &mut TileBox, id: FocusId, action: AccessAction) -> Option<TileAnswer> {
         Some(widget.act(id, action))
     }
@@ -211,8 +230,13 @@ impl<A: 'static, S: TileSource + ?Sized> Spec<A> for TileGridElement<'_, A, S> {
 }
 
 impl<'a, A: 'static, S: TileSource + ?Sized> From<TileGridElement<'a, A, S>> for Element<'a, A> {
-    fn from(grid: TileGridElement<'a, A, S>) -> Self {
-        Element::new(Kind::Control(Box::new(grid)))
+    fn from(mut grid: TileGridElement<'a, A, S>) -> Self {
+        let on_shown = grid.on_shown.take();
+        let mut element = Element::new(Kind::Control(Box::new(grid)));
+        if let Some(apply) = on_shown {
+            element.extras().on_rows_shown = Some(apply);
+        }
+        element
     }
 }
 
@@ -338,6 +362,7 @@ pub fn tile_grid<'a, A, S: TileSource + ?Sized>(
         min_tile_width: None,
         on_activate: None,
         on_cursor_move: None,
+        on_shown: None,
         tiles,
     }
 }
@@ -362,6 +387,8 @@ pub(crate) fn answer_of(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use accesskit::Role;
 
     use super::*;
@@ -391,6 +418,8 @@ mod tests {
         activated: Option<usize>,
         /// The grid's cursor.
         cursor: usize,
+        /// The tiles on screen, as last reported.
+        shown: Range<usize>,
         /// The colors it is drawn in.
         theme: Theme,
         /// The tiles.
@@ -402,7 +431,8 @@ mod tests {
             let grid = tile_grid(&self.tiles, self.cursor)
                 .min_tile_width(150.0)
                 .on_cursor_move(|probe: &mut Self, cursor| probe.cursor = cursor)
-                .on_activate(|probe: &mut Self, index| probe.activated = Some(index));
+                .on_activate(|probe: &mut Self, index| probe.activated = Some(index))
+                .on_shown(|probe: &mut Self, shown| probe.shown = shown);
             column([grid.into(), text("status").into()])
         }
 
@@ -421,6 +451,7 @@ mod tests {
         let probe = Probe {
             activated: None,
             cursor: 0,
+            shown: 0..0,
             theme: Theme::dark(),
             tiles: Workspaces(count),
         };
@@ -439,6 +470,25 @@ mod tests {
         window.update(|probe| probe.cursor = 1);
         window.press("<down>");
         assert_eq!(window.app().cursor, 4, "from where the app put it");
+    }
+
+    #[test]
+    fn test_a_tile_grid_reports_the_tiles_on_screen_as_they_change() {
+        let mut window = window(300);
+        window.about_to_wait();
+        let first = window.app().shown.clone();
+        assert_eq!(first.start, 0, "from the top");
+        assert!(
+            !first.is_empty() && first.end < 300,
+            "some, not all: {first:?}"
+        );
+        window.press("G");
+        // The glide to the end, then the frame drawn there reported.
+        window.advance(Duration::from_secs(2));
+        window.about_to_wait();
+        let last = window.app().shown.clone();
+        assert_eq!(last.end, 300, "down to the last tile: {last:?}");
+        assert!(last.start > first.end, "other tiles: {last:?}");
     }
 
     #[test]

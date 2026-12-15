@@ -2224,6 +2224,15 @@ impl Store {
                     return;
                 };
                 let drawn = control.draw(&mut *entry.widget, frame, rect, theme);
+                // The items on screen, for an app that goes by them, as a
+                // lazy column's rows are reported.
+                let asks = node
+                    .extras
+                    .as_ref()
+                    .is_some_and(|extras| extras.on_rows_shown.is_some());
+                if asks && let Some(shown) = control.shown(&*entry.widget) {
+                    self.rows_shown.insert(node.id, shown);
+                }
                 let hit = drawn.hit;
                 self.shapes.push(Shaped {
                     id: node.id,

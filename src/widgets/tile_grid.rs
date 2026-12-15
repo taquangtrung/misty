@@ -830,7 +830,7 @@ impl TileGrid {
     }
 
     /// The tiles drawn in the last frame, wholly or in part.
-    fn visible(&self) -> std::ops::Range<usize> {
+    pub(crate) fn visible(&self) -> std::ops::Range<usize> {
         self.layout
             .as_ref()
             .map_or(0..0, TileLayout::indices_in_sight)
