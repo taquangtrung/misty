@@ -54,7 +54,7 @@ use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::KeyScheme;
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::list::{ListState, scroll_to_show};
-use super::super::base::theme::Theme;
+use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::click::is_double_click;
 use super::super::input::event::{Input, PointerButton, WheelDelta};
 use super::super::render::icon::{logical, outline};
@@ -651,7 +651,8 @@ impl IconGrid {
             for index in layout.indices_in_sight(count) {
                 let cell = layout.cell_rect(index);
                 if self.selected.contains(&index) {
-                    frame.draw_box(cell, &theme.shape.highlight(theme.selection, scale_factor));
+                    let selected = theme.color(ThemeToken::SelectedRow);
+                    frame.draw_box(cell, &theme.shape.highlight(selected, scale_factor));
                 }
                 let left = (cell.x + (cell.width - side) / 2.0).round();
                 let square = Rect::new(left, cell.y + padding, side, side);
@@ -940,13 +941,14 @@ pub(crate) fn step_in_grid(keys: &mut ListKeys, counted: CountedKey, at: GridAt)
 /// The cursor's outline, `stroke` thick in the accent color, rounded as the
 /// theme rounds its highlights.
 pub(crate) fn cursor_outline(theme: &Theme, stroke: f32, scale_factor: f64) -> BoxStyle {
+    let color = theme.color(ThemeToken::SelectedBorder);
     BoxStyle {
         border: Some(Border {
-            color: Rgba::from(theme.accent),
+            color: Rgba::from(color),
             width: stroke,
         }),
         fill: CLEAR,
-        ..theme.shape.highlight(theme.accent, scale_factor)
+        ..theme.shape.highlight(color, scale_factor)
     }
 }
 

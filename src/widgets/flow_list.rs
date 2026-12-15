@@ -60,7 +60,7 @@ use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, Mods};
 use super::super::base::list::ListState;
 use super::super::base::look::{Interaction, Role as LookRole};
-use super::super::base::theme::Theme;
+use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::click::is_double_click;
 use super::super::input::event::{ButtonInput, Input, PointerButton, WheelDelta, wheel_lines};
 use super::super::render::icon::logical;
@@ -812,7 +812,7 @@ impl FlowList {
                 if is_cursor {
                     frame.fill_rect_over_text(
                         Rect::new(rect.x, rect.y, bar, rect.height),
-                        theme.accent,
+                        theme.color(ThemeToken::SelectedBorder),
                     );
                 }
             }

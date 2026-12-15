@@ -47,6 +47,7 @@ use super::app::widget::Widget;
 use super::app::window::{Size, WindowGeometry, WindowOptions};
 use super::base::geometry::{Point, Rect};
 use super::base::key::{Key, KeyCode, KeyScheme, Mods, PhysicalKey, folded_shift_place};
+use super::base::theme::Theme;
 use super::input::event::{Input, InputReader};
 use super::platform::clipboard::SystemClipboard;
 use super::platform::window_id::WindowId;
@@ -427,6 +428,20 @@ pub fn nested_scrolls(frame: &Frame) -> Vec<String> {
 /// builds every row, and so slows with each one, cannot ship.
 pub fn laid_out(frame: &Frame) -> usize {
     frame.laid_out
+}
+
+/// Whether `draw` paints the same in `theme` as in [`Theme::unfocused`],
+/// which a view showing a selection must not: its selected rows and cards
+/// dim while it does not have the keyboard, so the keys plainly go
+/// elsewhere. A test draws a view with something selected and asserts this
+/// is `false`; a selection drawn in the accent, or any color the unfocused
+/// theme keeps, rather than [`ThemeToken::SelectedRow`] or
+/// [`ThemeToken::SelectedBorder`], fails it.
+///
+/// [`ThemeToken::SelectedRow`]: crate::ThemeToken::SelectedRow
+/// [`ThemeToken::SelectedBorder`]: crate::ThemeToken::SelectedBorder
+pub fn undimmed_selection(theme: &Theme, mut draw: impl FnMut(&Theme) -> Frame) -> bool {
+    Look::of(&draw(theme)).paint == Look::of(&draw(&theme.unfocused())).paint
 }
 
 /// The controls `draw` draws of `state` that the pointer does not light:

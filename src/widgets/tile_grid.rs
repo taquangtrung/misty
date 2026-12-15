@@ -1361,10 +1361,12 @@ fn tile_style(theme: &Theme, look: TileLook, scale_factor: f64) -> BoxStyle {
         .look(LookRole::Control, state, scale_factor)
         .over(theme.control);
     let style = theme.shape.flat_box(fill, theme.border, scale_factor);
+    // In the selected outline's color, which dims while the grid's view
+    // does not have the keyboard (see `Theme::unfocused`).
     match look.cursor {
         true => BoxStyle {
             border: Some(Border {
-                color: Rgba::from(theme.accent),
+                color: Rgba::from(theme.color(ThemeToken::SelectedBorder)),
                 width: logical(STROKE, scale_factor),
             }),
             ..style
@@ -1733,7 +1735,20 @@ mod tests {
     }
 
     #[test]
-    fn test_the_cursors_tile_is_outlined_thin_in_the_accent_color() {
+    fn test_the_cursors_tile_dims_when_drawn_for_a_view_without_the_keyboard() {
+        let source = projects(5);
+        let mut grid = TileGrid::new();
+        let undimmed = crate::testing::undimmed_selection(&Theme::dark(), |theme| {
+            let mut frame = offscreen::plain_frame(800, 400);
+            let area = frame.bounds();
+            grid.lend(&source).draw(&mut frame, area, theme);
+            frame
+        });
+        assert!(!undimmed, "the cursor's outline dims");
+    }
+
+    #[test]
+    fn test_the_cursors_tile_is_outlined_thin_in_the_accent_and_dims_unfocused() {
         let theme = Theme::dark();
         let look = TileLook {
             cursor: true,
@@ -1747,6 +1762,13 @@ mod tests {
                 width: 2.0
             }),
             "one logical pixel"
+        );
+        let unfocused = tile_style(&theme.unfocused(), look, 2.0);
+        let color = unfocused.border.map(|border| border.color);
+        assert_eq!(
+            color,
+            Some(Rgba::from(theme.border)),
+            "the keys go elsewhere"
         );
     }
 }
