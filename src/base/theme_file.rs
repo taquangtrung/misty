@@ -674,6 +674,8 @@ fn scalar_slot<'a>(theme: &'a mut Theme, name: &str) -> Option<&'a mut Rgb> {
         "running" => Some(&mut theme.running),
         "processes" => Some(&mut theme.processes),
         "subtasks" => Some(&mut theme.subtasks),
+        "rise" => Some(&mut theme.rise),
+        "fall" => Some(&mut theme.fall),
         "scrollbar" => Some(&mut theme.scrollbar),
         "scrollbar-hover" => Some(&mut theme.scrollbar_hover),
         "search-current" => Some(&mut theme.search_current),

@@ -39,6 +39,14 @@ const PROCESSES_LIGHT: Rgb = Rgb::new(0x88, 0x39, 0xef);
 const SUBTASKS_DARK: Rgb = Rgb::new(0x94, 0xe2, 0xd5);
 const SUBTASKS_LIGHT: Rgb = Rgb::new(0x17, 0x92, 0x99);
 
+/// The green of a value that went up, in the dark and the light theme.
+const RISE_DARK: Rgb = Rgb::new(0xa6, 0xe3, 0xa1);
+const RISE_LIGHT: Rgb = Rgb::new(0x40, 0xa0, 0x2b);
+
+/// The red of a value that went down, in the dark and the light theme.
+const FALL_DARK: Rgb = Rgb::new(0xf3, 0x8b, 0xa8);
+const FALL_LIGHT: Rgb = Rgb::new(0xd2, 0x0f, 0x39);
+
 /// The purple of the heading over a section of a list's rows, in the dark
 /// and the light theme.
 const SECTION_HEADING_DARK: Rgb = Rgb::new(0xc6, 0x78, 0xdd);
@@ -273,6 +281,13 @@ pub struct Theme {
     /// subagents), after [`Theme::running`]'s spinner and told apart from
     /// [`Theme::processes`]' count: teal by default.
     pub subtasks: Rgb,
+    /// A value that went up (a price above its last close, a gain): green
+    /// by default, apart from [`Theme::danger`] and [`Theme::running`],
+    /// which say something else.
+    pub rise: Rgb,
+    /// A value that went down (a price below its last close, a loss): red
+    /// by default.
+    pub fall: Rgb,
     /// How each kind of control looks in each state: see
     /// [`Theme::look`](crate::Theme::look).
     pub roles: Roles,
@@ -332,6 +347,10 @@ pub enum ThemeToken {
     Processes,
     /// [`Theme::subtasks`].
     Subtasks,
+    /// [`Theme::rise`].
+    Rise,
+    /// [`Theme::fall`].
+    Fall,
     /// [`Theme::selected_row`].
     SelectedRow,
     /// [`Theme::selected_border`], else [`Theme::accent`].
@@ -502,6 +521,8 @@ impl Theme {
             processes: PROCESSES_DARK,
             section_heading: SECTION_HEADING_DARK,
             subtasks: SUBTASKS_DARK,
+            rise: RISE_DARK,
+            fall: FALL_DARK,
             roles: Roles::STANDARD,
             states: StateLayers::DARK,
             syntax: dark_syntax(),
@@ -550,6 +571,8 @@ impl Theme {
             processes: PROCESSES_LIGHT,
             section_heading: SECTION_HEADING_LIGHT,
             subtasks: SUBTASKS_LIGHT,
+            rise: RISE_LIGHT,
+            fall: FALL_LIGHT,
             roles: Roles::STANDARD,
             states: StateLayers::LIGHT,
             syntax: light_syntax(),
@@ -609,6 +632,8 @@ impl Theme {
             ThemeToken::Running => self.running,
             ThemeToken::Processes => self.processes,
             ThemeToken::Subtasks => self.subtasks,
+            ThemeToken::Rise => self.rise,
+            ThemeToken::Fall => self.fall,
             ThemeToken::Busy => self
                 .busy
                 .unwrap_or_else(|| self.accent.mix(self.foreground, BUSY_SHARE)),
