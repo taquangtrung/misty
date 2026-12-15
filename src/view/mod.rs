@@ -106,6 +106,8 @@ pub(crate) mod lazy;
 pub(crate) mod node;
 pub(crate) mod page;
 pub(crate) mod pick;
+#[cfg(feature = "plot")]
+pub(crate) mod plot;
 pub(crate) mod popups;
 pub(crate) mod props;
 pub(crate) mod region;
@@ -139,6 +141,10 @@ pub use page::{
     keycap, page, section, section_header, sidebar, untitled_page, vertical_divider,
 };
 pub use pick::{Picker, picker};
+#[cfg(feature = "plot")]
+pub use plot::model::{Ohlc, Pane, PlotView, Series};
+#[cfg(feature = "plot")]
+pub use plot::{Plot, plot};
 pub use popups::{
     ContextMenu, Dialog, KeyHint, Menu, Toasts, confirm, context_menu, dialog, key_hint, menu,
     toasts,

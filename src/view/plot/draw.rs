@@ -1,0 +1,591 @@
+//! Drawing a plot: its panes stacked over a row of point labels, each with
+//! a grid, a value axis at the right, its series, and a legend, and the
+//! crosshair through them all.
+
+use super::super::super::app::frame::Frame;
+use super::super::super::base::color::Rgb;
+use super::super::super::base::geometry::{Point, Rect};
+use super::super::super::base::paint::Stroke;
+use super::super::super::base::path::VectorPath;
+use super::super::super::base::styled::{Span, StyledText};
+use super::super::super::base::theme::{Theme, ThemeToken};
+use super::Plot;
+use super::geometry::{ValueRange, XScale, YScale, decimals_for, label_every, nice_ticks, thin};
+use super::model::{ColumnTones, Columns, Ohlc, Pane, Series, SeriesKind};
+
+// ========================================================================
+// Constants
+// ========================================================================
+
+/// The room between two panes, in logical pixels.
+const PANE_GAP: f32 = 6.0;
+
+/// The rows of text a tick needs at least, so labels never crowd.
+const ROWS_PER_TICK: f32 = 2.5;
+
+/// The cell columns left around a value label in the axis.
+const AXIS_PADDING_COLUMNS: f32 = 2.0;
+
+/// The cell columns left between two labels along the bottom.
+const LABEL_GAP_COLUMNS: f32 = 2.0;
+
+/// The dash and gap of a grid line, in logical pixels.
+const GRID_DASH: [f32; 2] = [2.0, 3.0];
+
+/// The width of grid lines, guides, and the crosshair, in logical pixels.
+const RULE_WIDTH: f32 = 1.0;
+
+/// The width of a series' line, in logical pixels.
+const LINE_WIDTH: f32 = 1.5;
+
+/// How strongly an area is tinted with its line's color, of 255.
+const AREA_ALPHA: u8 = 48;
+
+/// How opaque columns are, of 255, so lines over them stay legible.
+const COLUMN_ALPHA: u8 = 160;
+
+/// The share of its slot a column or a candle's body fills.
+const BODY_SHARE: f32 = 0.7;
+
+/// The width of a candle's wick, in logical pixels.
+const WICK_WIDTH: f32 = 1.0;
+
+/// The decimals a legend shows past its axis's.
+const LEGEND_EXTRA_DECIMALS: usize = 2;
+
+/// The space between a legend's entries, in cell columns.
+const LEGEND_GAP: &str = "  ";
+
+/// Half, for centers.
+const HALF: f32 = 0.5;
+
+// ========================================================================
+// Data Structures
+// ========================================================================
+
+/// Where a plot was drawn, for working out what the pointer is over.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PlotLayout {
+    /// The area the points are drawn across, the axis and labels outside it.
+    pub(crate) data: Rect,
+    /// Where each point sits across it.
+    pub(crate) x: XScale,
+}
+
+/// One pane as laid out: where its values go and how its axis reads.
+struct PaneLayout<'p, 'a> {
+    /// How many decimals its labels show, unless the pane formats them.
+    decimals: usize,
+    /// The pane.
+    pane: &'p Pane<'a>,
+    /// Its whole band, legend included.
+    rect: Rect,
+    /// The values its grid marks.
+    ticks: Vec<f64>,
+    /// Where its values fall, below its legend; `None` with nothing to show.
+    y: Option<YScale>,
+}
+
+// ========================================================================
+// PaneLayout Implementations
+// ========================================================================
+
+impl PaneLayout<'_, '_> {
+    /// `value` as the pane's axis writes it.
+    fn label(&self, value: f64) -> String {
+        self.write(value, self.decimals)
+    }
+
+    /// `value` as the pane's legend writes it: finer than the axis, which
+    /// only needs to tell its grid lines apart.
+    fn reading(&self, value: f64) -> String {
+        self.write(value, self.decimals + LEGEND_EXTRA_DECIMALS)
+    }
+
+    /// `value` in the pane's own format, else with `decimals`.
+    fn write(&self, value: f64, decimals: usize) -> String {
+        match &self.pane.format {
+            Some(format) => format(value),
+            None => format!("{value:.decimals$}"),
+        }
+    }
+}
+
+// ========================================================================
+// Functions
+// ========================================================================
+
+/// Draws `plot` in `rect`, returning where its points went, or `None`
+/// when it has none to show.
+pub(crate) fn draw_plot<A>(
+    plot: &Plot<'_, A>,
+    frame: &mut Frame,
+    rect: Rect,
+    theme: &Theme,
+) -> Option<PlotLayout> {
+    let shown = plot.view.visible(plot.count);
+    if shown.is_empty() || plot.panes.is_empty() {
+        return None;
+    }
+    let metrics = frame.cell_metrics();
+    let data_height = (rect.height - metrics.height).max(0.0);
+    let mut panes = lay_out_panes(
+        frame,
+        plot,
+        Rect::new(rect.x, rect.y, rect.width, data_height),
+    );
+    let widest = panes
+        .iter()
+        .flat_map(|pane| {
+            pane.ticks
+                .iter()
+                .map(|tick| pane.label(*tick).chars().count())
+        })
+        .max()
+        .unwrap_or(0);
+    let axis = (widest as f32 + AXIS_PADDING_COLUMNS) * metrics.width;
+    let data = Rect::new(rect.x, rect.y, (rect.width - axis).max(0.0), data_height);
+    for pane in &mut panes {
+        pane.rect.width = data.width;
+    }
+    let x = XScale {
+        first: shown.start,
+        len: shown.len(),
+        left: data.x,
+        slot: data.width / shown.len() as f32,
+    };
+    let layout = PlotLayout { data, x };
+    for (index, pane) in panes.iter().enumerate() {
+        draw_pane(frame, theme, plot, &layout, pane, index > 0, rect);
+    }
+    let cursor = plot.view.cursor.filter(|cursor| shown.contains(cursor));
+    let tag = cursor.map(|cursor| cursor_tag(frame, plot, &layout, rect, cursor));
+    draw_point_labels(frame, theme, plot, &layout, rect, tag);
+    if let (Some(cursor), Some(tag)) = (cursor, tag) {
+        draw_crosshair(frame, theme, plot, &layout, cursor, tag);
+    }
+    Some(layout)
+}
+
+/// Splits `area` among the plot's panes by their shares, and fits each
+/// pane's values and ticks.
+fn lay_out_panes<'p, 'a, A>(
+    frame: &Frame,
+    plot: &'p Plot<'a, A>,
+    area: Rect,
+) -> Vec<PaneLayout<'p, 'a>> {
+    let pixel = frame.scale_factor() as f32;
+    let row = frame.cell_metrics().height;
+    let gaps = PANE_GAP * pixel * plot.panes.len().saturating_sub(1) as f32;
+    let room = (area.height - gaps).max(0.0);
+    let total: f32 = plot.panes.iter().map(|pane| pane.share.max(0.0)).sum();
+    let shown = plot.view.visible(plot.count);
+    let mut top = area.y;
+    plot.panes
+        .iter()
+        .map(|pane| {
+            let share = match total > 0.0 {
+                true => pane.share.max(0.0) / total,
+                false => 1.0 / plot.panes.len() as f32,
+            };
+            let rect = Rect::new(area.x, top, area.width, room * share);
+            top += rect.height + PANE_GAP * pixel;
+            let values = Rect::new(
+                rect.x,
+                rect.y + row,
+                rect.width,
+                (rect.height - row).max(0.0),
+            );
+            let range = match pane.range {
+                Some((low, high)) => Some(ValueRange { high, low }),
+                None => ValueRange::spanning(
+                    shown
+                        .clone()
+                        .flat_map(|index| {
+                            pane.series
+                                .iter()
+                                .flat_map(move |series| series.extent_at(index))
+                        })
+                        .chain(pane.guides.iter().copied()),
+                ),
+            };
+            let most = (values.height / (row * ROWS_PER_TICK)).floor().max(1.0) as usize;
+            let ticks =
+                range.map_or_else(Vec::new, |range| nice_ticks(range.low, range.high, most));
+            let step = match ticks.as_slice() {
+                [first, second, ..] => second - first,
+                [_] | [] => 1.0,
+            };
+            PaneLayout {
+                decimals: decimals_for(step),
+                pane,
+                rect,
+                ticks,
+                y: range.map(|range| YScale::new(range, values.y, values.height)),
+            }
+        })
+        .collect()
+}
+
+/// Draws one pane: its grid and axis, guides, series, and legend, with a
+/// rule above it when `ruled`.
+fn draw_pane<A>(
+    frame: &mut Frame,
+    theme: &Theme,
+    plot: &Plot<'_, A>,
+    layout: &PlotLayout,
+    pane: &PaneLayout<'_, '_>,
+    ruled: bool,
+    bounds: Rect,
+) {
+    let pixel = frame.scale_factor() as f32;
+    if ruled {
+        let y = pane.rect.y.round() - PANE_GAP * pixel * HALF;
+        rule(
+            frame,
+            theme.color(ThemeToken::Border),
+            &Stroke::new(RULE_WIDTH * pixel),
+            pane.rect.x,
+            y,
+            pane.rect.width,
+        );
+    }
+    if let Some(y) = pane.y {
+        draw_axis(frame, theme, layout, pane, &y, bounds);
+        frame.clipped(pane.rect, |frame| {
+            for series in &pane.pane.series {
+                draw_series(frame, theme, layout, &y, series);
+            }
+        });
+    }
+    let at = plot
+        .view
+        .cursor
+        .unwrap_or(layout.x.first + layout.x.len - 1);
+    draw_legend(frame, theme, pane, at);
+}
+
+/// Draws the pane's grid lines and guides across the data, and its tick
+/// labels in the axis between the data and the right of `bounds`.
+fn draw_axis(
+    frame: &mut Frame,
+    theme: &Theme,
+    layout: &PlotLayout,
+    pane: &PaneLayout<'_, '_>,
+    y: &YScale,
+    bounds: Rect,
+) {
+    let pixel = frame.scale_factor() as f32;
+    let metrics = frame.cell_metrics();
+    let grid =
+        Stroke::new(RULE_WIDTH * pixel).with_dash(&GRID_DASH.map(|length| length * pixel), 0.0);
+    let left = layout.data.x + layout.data.width;
+    let axis = Rect::new(
+        left,
+        pane.rect.y,
+        bounds.x + bounds.width - left,
+        pane.rect.height,
+    );
+    for tick in &pane.ticks {
+        let at = y.y_of(*tick).round() + HALF;
+        rule(
+            frame,
+            theme.color(ThemeToken::Border),
+            &grid,
+            layout.data.x,
+            at,
+            layout.data.width,
+        );
+        let label = StyledText::new().with(Span::new(pane.label(*tick), ThemeToken::Muted.into()));
+        // A tick at the pane's edge keeps its label inside the pane.
+        let lowest = (axis.y + axis.height - metrics.height).max(axis.y);
+        let top = (at - metrics.height * HALF).clamp(axis.y, lowest);
+        let origin = Point::new(axis.x + metrics.width, top);
+        frame.draw_text(&label, origin, axis, theme);
+    }
+    let solid = Stroke::new(RULE_WIDTH * pixel);
+    for guide in &pane.pane.guides {
+        let at = y.y_of(*guide).round() + HALF;
+        rule(
+            frame,
+            theme.color(ThemeToken::Muted),
+            &solid,
+            layout.data.x,
+            at,
+            layout.data.width,
+        );
+    }
+}
+
+/// Draws `series` over the points shown.
+fn draw_series(
+    frame: &mut Frame,
+    theme: &Theme,
+    layout: &PlotLayout,
+    y: &YScale,
+    series: &Series<'_>,
+) {
+    match &series.kind {
+        SeriesKind::Area(values) => draw_line(frame, theme, layout, y, values, series.tone, true),
+        SeriesKind::Candles(periods) => draw_candles(frame, theme, layout, y, periods),
+        SeriesKind::Columns(columns) => draw_columns(frame, theme, layout, y, columns, series.tone),
+        SeriesKind::Line(values) => draw_line(frame, theme, layout, y, values, series.tone, false),
+    }
+}
+
+/// Draws a line through `values`, broken where one is missing, over a
+/// tint down to the pane's bottom when `filled`.
+fn draw_line(
+    frame: &mut Frame,
+    theme: &Theme,
+    layout: &PlotLayout,
+    y: &YScale,
+    values: &[Option<f64>],
+    tone: ThemeToken,
+    filled: bool,
+) {
+    let color = theme.color(tone);
+    let stroke = Stroke::new(LINE_WIDTH * frame.scale_factor() as f32);
+    let bottom = y.top + y.height;
+    let shown = layout.x.first..layout.x.first + layout.x.len;
+    let mut run: Vec<Point> = Vec::new();
+    let flush = |frame: &mut Frame, run: &mut Vec<Point>| {
+        let points = thin(run);
+        if let (true, Some(first), Some(last)) = (filled, points.first(), points.last()) {
+            let mut area = VectorPath::builder().move_to(*first);
+            for point in &points[1..] {
+                area = area.line_to(*point);
+            }
+            let area = area
+                .line_to(Point::new(last.x, bottom))
+                .line_to(Point::new(first.x, bottom))
+                .close()
+                .build();
+            frame.fill_path(&area, color.with_alpha(AREA_ALPHA));
+        }
+        if points.len() > 1 {
+            frame.stroke_path(&VectorPath::polyline(&points), &stroke, color);
+        }
+        run.clear();
+    };
+    for index in shown {
+        match values.get(index).copied().flatten() {
+            Some(value) => run.push(Point::new(layout.x.center(index), y.y_of(value))),
+            None => flush(frame, &mut run),
+        }
+    }
+    flush(frame, &mut run);
+}
+
+/// Draws a column a point, from zero to its value.
+fn draw_columns(
+    frame: &mut Frame,
+    theme: &Theme,
+    layout: &PlotLayout,
+    y: &YScale,
+    columns: &Columns<'_>,
+    tone: ThemeToken,
+) {
+    let pixel = frame.scale_factor() as f32;
+    let width = (layout.x.slot * BODY_SHARE).max(pixel);
+    let base = y.y_of(0.0);
+    for index in layout.x.first..layout.x.first + layout.x.len {
+        let Some(value) = columns.values.get(index).copied().flatten() else {
+            continue;
+        };
+        let token = match columns.tones {
+            ColumnTones::Rising(rising) => direction(rising.get(index).copied().unwrap_or(true)),
+            ColumnTones::Signed => direction(value >= 0.0),
+            ColumnTones::Single => tone,
+        };
+        let top = y.y_of(value);
+        let column = Rect::new(
+            layout.x.center(index) - width * HALF,
+            top.min(base),
+            width,
+            (top - base).abs(),
+        );
+        frame.fill_rect(column, theme.color(token).with_alpha(COLUMN_ALPHA));
+    }
+}
+
+/// Draws a candle a period: its wick, and its body from open to close.
+fn draw_candles(
+    frame: &mut Frame,
+    theme: &Theme,
+    layout: &PlotLayout,
+    y: &YScale,
+    periods: &[Ohlc],
+) {
+    let pixel = frame.scale_factor() as f32;
+    let wick = (WICK_WIDTH * pixel).round().max(1.0);
+    let body = (layout.x.slot * BODY_SHARE).max(wick);
+    for index in layout.x.first..layout.x.first + layout.x.len {
+        let Some(period) = periods.get(index) else {
+            continue;
+        };
+        let color = theme.color(direction(period.is_rising()));
+        let center = layout.x.center(index);
+        let (high, low) = (y.y_of(period.high), y.y_of(period.low));
+        frame.fill_rect(
+            Rect::new((center - wick * HALF).round(), high, wick, low - high),
+            color,
+        );
+        let top = y.y_of(period.open.max(period.close));
+        let height = (y.y_of(period.open.min(period.close)) - top).max(pixel);
+        frame.fill_rect(Rect::new(center - body * HALF, top, body, height), color);
+    }
+}
+
+/// Draws the pane's legend along its top: each named series and its value
+/// at point `at`.
+fn draw_legend(frame: &mut Frame, theme: &Theme, pane: &PaneLayout<'_, '_>, at: usize) {
+    let mut legend = StyledText::new();
+    for series in &pane.pane.series {
+        let Some(name) = series.name else {
+            continue;
+        };
+        let value = match &series.kind {
+            SeriesKind::Area(values) | SeriesKind::Line(values) => values
+                .get(at)
+                .copied()
+                .flatten()
+                .map(|value| pane.reading(value)),
+            SeriesKind::Candles(periods) => periods.get(at).map(|period| {
+                [period.open, period.high, period.low, period.close]
+                    .map(|value| pane.reading(value))
+                    .join(" ")
+            }),
+            SeriesKind::Columns(columns) => columns
+                .values
+                .get(at)
+                .copied()
+                .flatten()
+                .map(|value| pane.reading(value)),
+        };
+        let tone = match series.kind {
+            SeriesKind::Candles(_) => ThemeToken::Foreground,
+            SeriesKind::Area(_) | SeriesKind::Columns(_) | SeriesKind::Line(_) => series.tone,
+        };
+        legend = legend
+            .with(Span::new(format!("{name} "), tone.into()))
+            .with(Span::new(
+                value.unwrap_or_default(),
+                ThemeToken::Foreground.into(),
+            ))
+            .with(Span::new(LEGEND_GAP, ThemeToken::Muted.into()));
+    }
+    let row = frame.cell_metrics().height;
+    let strip = Rect::new(pane.rect.x, pane.rect.y, pane.rect.width, row);
+    frame.draw_text(
+        &legend.with_ellipsis(),
+        Point::new(strip.x, strip.y),
+        strip,
+        theme,
+    );
+}
+
+/// Draws the points' labels along the bottom, spaced so none overlap,
+/// leaving out those the crosshair's `tag` would cover.
+fn draw_point_labels<A>(
+    frame: &mut Frame,
+    theme: &Theme,
+    plot: &Plot<'_, A>,
+    layout: &PlotLayout,
+    rect: Rect,
+    tag: Option<Rect>,
+) {
+    let metrics = frame.cell_metrics();
+    let row = Rect::new(
+        rect.x,
+        layout.data.y + layout.data.height,
+        layout.data.width,
+        metrics.height,
+    );
+    let sample = plot
+        .label_of(layout.x.first + layout.x.len - 1)
+        .chars()
+        .count();
+    let room = (sample as f32 + LABEL_GAP_COLUMNS) * metrics.width;
+    let every = label_every(layout.x.slot, room);
+    for index in layout.x.first..layout.x.first + layout.x.len {
+        if index % every != 0 {
+            continue;
+        }
+        let label = plot.label_of(index);
+        let width = label.chars().count() as f32 * metrics.width;
+        let left = layout.x.center(index) - width * HALF;
+        let is_covered = tag.is_some_and(|tag| left < tag.x + tag.width && tag.x < left + width);
+        if is_covered || left < row.x || left + width > row.x + row.width {
+            continue;
+        }
+        let text = StyledText::new().with(Span::new(label, ThemeToken::Muted.into()));
+        frame.draw_text(&text, Point::new(left, row.y), row, theme);
+    }
+}
+
+/// Where the crosshair's label of point `cursor` goes along the bottom:
+/// centered under it, held inside the data's width.
+fn cursor_tag<A>(
+    frame: &Frame,
+    plot: &Plot<'_, A>,
+    layout: &PlotLayout,
+    rect: Rect,
+    cursor: usize,
+) -> Rect {
+    let metrics = frame.cell_metrics();
+    let x = layout.x.center(cursor);
+    let width = (plot.label_of(cursor).chars().count() as f32 + LABEL_GAP_COLUMNS) * metrics.width;
+    let left = (x - width * HALF).clamp(rect.x, (rect.x + layout.data.width - width).max(rect.x));
+    Rect::new(
+        left,
+        layout.data.y + layout.data.height,
+        width,
+        metrics.height,
+    )
+}
+
+/// Draws the crosshair at point `cursor`: a line down every pane, and the
+/// point's label in `tag` along the bottom.
+fn draw_crosshair<A>(
+    frame: &mut Frame,
+    theme: &Theme,
+    plot: &Plot<'_, A>,
+    layout: &PlotLayout,
+    cursor: usize,
+    tag: Rect,
+) {
+    let pixel = frame.scale_factor() as f32;
+    let metrics = frame.cell_metrics();
+    let x = layout.x.center(cursor).round() + HALF;
+    let line = VectorPath::polyline(&[
+        Point::new(x, layout.data.y),
+        Point::new(x, layout.data.y + layout.data.height),
+    ]);
+    frame.stroke_path(
+        &line,
+        &Stroke::new(RULE_WIDTH * pixel),
+        theme.color(ThemeToken::Muted),
+    );
+    frame.fill_rect(tag, theme.color(ThemeToken::Raised));
+    let text = StyledText::new().with(Span::new(
+        plot.label_of(cursor),
+        ThemeToken::Foreground.into(),
+    ));
+    let origin = Point::new(tag.x + metrics.width * HALF * LABEL_GAP_COLUMNS, tag.y);
+    frame.draw_text(&text, origin, tag, theme);
+}
+
+/// Draws a horizontal line `width` long from `left` at height `y`.
+fn rule(frame: &mut Frame, color: Rgb, stroke: &Stroke, left: f32, y: f32, width: f32) {
+    let line = VectorPath::polyline(&[Point::new(left, y), Point::new(left + width, y)]);
+    frame.stroke_path(&line, stroke, color);
+}
+
+/// The color of a point that rose, or of one that fell.
+fn direction(is_rising: bool) -> ThemeToken {
+    match is_rising {
+        true => ThemeToken::Rise,
+        false => ThemeToken::Fall,
+    }
+}

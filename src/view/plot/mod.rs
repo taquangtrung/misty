@@ -1,0 +1,494 @@
+//! [`plot`]: series of values over a shared run of points (prices over
+//! days, readings over time) in stacked panes, each with its own value
+//! axis and legend, and a crosshair the pointer and the keyboard move.
+//! Drag or the arrows pan, the wheel or `+` and `-` zoom, and the app keeps
+//! the [`PlotView`] that says what is shown.
+
+pub(crate) mod draw;
+pub(crate) mod geometry;
+pub(crate) mod model;
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use accesskit::{Action, Node as AccessNode, Role};
+
+use self::draw::{PlotLayout, draw_plot};
+use self::model::{Pane, PlotView};
+use super::super::app::access::AccessAction;
+use super::super::app::context::EventCx;
+use super::super::app::control::{Control, MeasureCx};
+use super::super::app::focus::FocusId;
+use super::super::app::frame::Frame;
+use super::super::app::widget::{Response, Widget};
+use super::super::base::geometry::{Point, Rect};
+use super::super::base::key::{Key, KeyCode, Mods};
+use super::super::base::theme::Theme;
+use super::super::input::event::{Input, PointerButton, WheelDelta, WheelInput};
+use super::controls::Callback;
+use super::element::{Element, Kind};
+use super::node::{Call, Drawn, Spec};
+
+// ========================================================================
+// Constants
+// ========================================================================
+
+/// How much one wheel notch or one `+` zooms in: the share of the points
+/// still shown.
+const ZOOM_IN: f32 = 0.8;
+
+/// How much one wheel notch or one `-` zooms out.
+const ZOOM_OUT: f32 = 1.25;
+
+// ========================================================================
+// Data Structures
+// ========================================================================
+
+/// A plot of series over shared points in stacked panes, as an element.
+/// Made by [`plot`].
+pub struct Plot<'a, A> {
+    /// How many points the series run over.
+    pub(crate) count: usize,
+    /// What the bottom labels a point with, or `None` for its index.
+    pub(crate) labels: Option<Box<dyn Fn(usize) -> String + 'a>>,
+    /// The name screen readers call it by.
+    pub(crate) name: Option<&'a str>,
+    /// What runs on the app's state with the view the user moved to, or
+    /// `None` for a plot that only shows.
+    pub(crate) on_change: Option<Callback<A, PlotView>>,
+    /// The panes, top to bottom.
+    pub(crate) panes: Vec<Pane<'a>>,
+    /// What part of the points is shown, and where the crosshair is.
+    pub(crate) view: PlotView,
+}
+
+/// What the store keeps for a plot between frames.
+pub(crate) struct PlotBox<A> {
+    /// The press a drag pans from, while the left button is held.
+    drag: Option<Drag>,
+    /// Whether it has the keyboard.
+    focused: bool,
+    /// Where it was drawn last, if it had points to show.
+    layout: Option<PlotLayout>,
+    /// The call the last input it took makes, until the store takes it.
+    pending: Cell<Option<Call<A>>>,
+    /// Where it was drawn last.
+    rect: Rect,
+}
+
+/// Where a drag started and the view it pans from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Drag {
+    /// The view at the press.
+    view: PlotView,
+    /// Where across the window the press was.
+    x: f32,
+}
+
+/// Whether a plot used an input.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Handled(bool);
+
+// ========================================================================
+// Handled Implementations
+// ========================================================================
+
+impl Response for Handled {
+    fn is_ignored(&self) -> bool {
+        !self.0
+    }
+}
+
+// ========================================================================
+// Plot Implementations
+// ========================================================================
+
+impl<'a, A> Plot<'a, A> {
+    /// This plot with `pane` below the panes added before it.
+    pub fn pane(mut self, pane: Pane<'a>) -> Self {
+        self.panes.push(pane);
+        self
+    }
+
+    /// This plot labeling point `index` along the bottom, and on the
+    /// crosshair, with what `label` says (a date).
+    pub fn labels(mut self, label: impl Fn(usize) -> String + 'a) -> Self {
+        self.labels = Some(Box::new(label));
+        self
+    }
+
+    /// This plot panned, zoomed, and pointed at by the user, `apply`
+    /// running on the app's state with each new view: by dragging, the
+    /// wheel, and the pointer over it, and with the keyboard (`h` and
+    /// `l` or the arrows move the crosshair, `+` and `-` zoom, `0` goes
+    /// back to the newest points, Esc drops the crosshair).
+    pub fn on_change(mut self, apply: impl Fn(&mut A, PlotView) + 'static) -> Self {
+        self.on_change = Some(Rc::new(apply));
+        self
+    }
+
+    /// The name screen readers call this plot by.
+    pub fn name(mut self, name: &'a str) -> Self {
+        self.name = Some(name);
+        self
+    }
+
+    /// What the bottom labels point `index` with.
+    pub(crate) fn label_of(&self, index: usize) -> String {
+        match &self.labels {
+            Some(label) => label(index),
+            None => index.to_string(),
+        }
+    }
+
+    /// The view `input` moves to, given where the plot was drawn, or
+    /// `None` when the input is not the plot's.
+    fn view_after(&self, widget: &mut PlotBox<A>, input: &Input) -> Option<PlotView> {
+        let layout = widget.layout?;
+        match input {
+            Input::Key(key) if widget.focused => self.view_after_key(*key, &layout),
+            Input::PointerButton(button) if button.button == PointerButton::Left => {
+                let is_inside = layout.data.contains(button.position);
+                widget.drag = (button.pressed && is_inside).then_some(Drag {
+                    view: self.view,
+                    x: button.position.x,
+                });
+                is_inside.then_some(self.view)
+            }
+            Input::PointerMoved(point) => Some(self.view_after_move(widget.drag, &layout, *point)),
+            Input::PointerLeft if widget.drag.is_none() => Some(self.view.with_cursor(None)),
+            Input::Wheel(wheel) if layout.data.contains(wheel.position) => {
+                Some(self.view_after_wheel(&layout, wheel))
+            }
+            _ => None,
+        }
+    }
+
+    /// The view the pointer at `point` leaves: panned by a drag, else
+    /// with the crosshair on the point under it.
+    fn view_after_move(&self, drag: Option<Drag>, layout: &PlotLayout, point: Point) -> PlotView {
+        match drag {
+            Some(drag) if layout.x.slot > 0.0 => {
+                let by = ((drag.x - point.x) / layout.x.slot).round() as isize;
+                drag.view.panned(by, self.count).with_cursor(None)
+            }
+            Some(_) | None => {
+                let under = layout
+                    .data
+                    .contains(point)
+                    .then(|| layout.x.index_at(point.x))
+                    .flatten();
+                self.view.with_cursor(under)
+            }
+        }
+    }
+
+    /// The view a turn of the wheel zooms to, around the point under it.
+    fn view_after_wheel(&self, layout: &PlotLayout, wheel: &WheelInput) -> PlotView {
+        let up = match wheel.delta {
+            WheelDelta::Lines(delta) | WheelDelta::Pixels(delta) => delta.y,
+        };
+        let factor = match up > 0.0 {
+            true => ZOOM_IN,
+            false => ZOOM_OUT,
+        };
+        let anchor = layout
+            .x
+            .index_at(wheel.position.x)
+            .unwrap_or(layout.x.first + layout.x.len.saturating_sub(1));
+        self.view.zoomed(factor, anchor, self.count)
+    }
+
+    /// The view `key` moves to while the plot has the keyboard.
+    fn view_after_key(&self, key: Key, layout: &PlotLayout) -> Option<PlotView> {
+        if key.mods != Mods::NONE && key.mods != Mods::SHIFT {
+            return None;
+        }
+        let anchor = self
+            .view
+            .cursor
+            .unwrap_or(layout.x.first + layout.x.len.saturating_sub(1));
+        match key.code {
+            KeyCode::Left | KeyCode::Char('h') => Some(self.view.stepped(-1, self.count)),
+            KeyCode::Right | KeyCode::Char('l') => Some(self.view.stepped(1, self.count)),
+            KeyCode::Char('+' | '=') => Some(self.view.zoomed(ZOOM_IN, anchor, self.count)),
+            KeyCode::Char('-') => Some(self.view.zoomed(ZOOM_OUT, anchor, self.count)),
+            KeyCode::Char('0') => Some(self.view.reset()),
+            KeyCode::Esc => self.view.cursor.map(|_| self.view.with_cursor(None)),
+            _ => None,
+        }
+    }
+
+    /// What screen readers say of the point under the crosshair.
+    fn summary(&self) -> Option<String> {
+        let cursor = self.view.cursor?;
+        Some(self.label_of(cursor))
+    }
+}
+
+impl<A: 'static> Spec<A> for Plot<'_, A> {
+    type Widget = PlotBox<A>;
+
+    const KIND: &'static str = "plot";
+
+    fn create(&self) -> PlotBox<A> {
+        PlotBox {
+            drag: None,
+            focused: false,
+            layout: None,
+            pending: Cell::new(None),
+            rect: Rect::default(),
+        }
+    }
+
+    fn props<'b>(&'b self, _name: Option<&'b str>) {}
+
+    fn call(&self, value: Call<A>) -> Option<Call<A>> {
+        Some(value)
+    }
+
+    fn draw(&self, widget: &mut PlotBox<A>, frame: &mut Frame, rect: Rect, theme: &Theme) -> Drawn {
+        widget.rect = rect;
+        let mut layout = None;
+        frame.clipped(rect, |frame| layout = draw_plot(self, frame, rect, theme));
+        widget.layout = layout;
+        rect.into()
+    }
+
+    fn describe(&self, widget: &PlotBox<A>, frame: &mut Frame, id: FocusId) {
+        let mut node = AccessNode::new(Role::Figure);
+        if let Some(name) = self.name {
+            node.set_label(name);
+        }
+        if let Some(summary) = self.summary() {
+            node.set_value(summary);
+        }
+        node.add_action(Action::Focus);
+        frame.access(id, widget.rect, node);
+    }
+
+    fn act(
+        &self,
+        _widget: &mut PlotBox<A>,
+        _id: FocusId,
+        _action: AccessAction,
+    ) -> Option<Handled> {
+        None
+    }
+
+    fn handle(&self, widget: &mut PlotBox<A>, input: &Input, _cx: &mut EventCx<'_>) -> Handled {
+        let Some(apply) = &self.on_change else {
+            return Handled(false);
+        };
+        let Some(view) = self.view_after(widget, input) else {
+            return Handled(false);
+        };
+        if view != self.view {
+            let apply = Rc::clone(apply);
+            widget
+                .pending
+                .set(Some(Box::new(move |app: &mut A| apply(app, view))));
+        }
+        Handled(true)
+    }
+
+    fn grows(&self) -> bool {
+        true
+    }
+
+    fn is_focusable(&self) -> bool {
+        self.on_change.is_some()
+    }
+
+    fn takes_pointer(&self) -> bool {
+        self.on_change.is_some()
+    }
+}
+
+impl<'a, A: 'static> From<Plot<'a, A>> for Element<'a, A> {
+    fn from(plot: Plot<'a, A>) -> Self {
+        Element::new(Kind::Control(Box::new(plot)))
+    }
+}
+
+// ========================================================================
+// PlotBox Implementations
+// ========================================================================
+
+impl<A> Widget for PlotBox<A> {
+    type Output = ();
+    type Response = Handled;
+
+    /// Uses nothing: the plot element works out its inputs itself.
+    fn handle(&mut self, _input: &Input, _cx: &mut EventCx<'_>) -> Handled {
+        Handled(false)
+    }
+
+    /// Draws nothing: the plot element draws.
+    fn draw(&mut self, _frame: &mut Frame, _area: Rect, _theme: &Theme) {}
+
+    fn set_focused(&mut self, focused: bool) {
+        self.focused = focused;
+    }
+
+    fn is_focused(&self) -> bool {
+        self.focused
+    }
+}
+
+impl<A> Control for PlotBox<A> {
+    type Props<'b>
+        = ()
+    where
+        Self: 'b;
+    type Value = Call<A>;
+
+    fn sync(&mut self, _props: ()) {}
+
+    /// Never asked: a plot takes the room its column leaves.
+    fn measure(&self, _width: f32, _cx: &MeasureCx) -> f32 {
+        0.0
+    }
+
+    fn changed(&self, _response: Handled) -> Option<Call<A>> {
+        self.pending.take()
+    }
+}
+
+// ========================================================================
+// Functions
+// ========================================================================
+
+/// A plot of `count` points showing what `view` says, its panes added with
+/// [`Plot::pane`]: each pane draws its [`Series`] against a value axis at
+/// its right, with a legend along its top, and the labels of the points
+/// run along the bottom. It takes the room its column leaves. With
+/// [`Plot::on_change`] the user pans, zooms, and moves a crosshair, and
+/// the app keeps the view it is handed.
+///
+/// ```no_run
+/// use misty::view::{Ohlc, Pane, PlotView, Series, plot};
+/// use misty::{App, Element, Theme, ThemeToken, WindowId};
+///
+/// struct Prices {
+///     days: Vec<String>,
+///     periods: Vec<Ohlc>,
+///     average: Vec<Option<f64>>,
+///     volume: Vec<Option<f64>>,
+///     rising: Vec<bool>,
+///     view: PlotView,
+///     theme: Theme,
+/// }
+///
+/// impl App for Prices {
+///     fn view(&self, _window: WindowId) -> Element<'_, Self> {
+///         plot(self.view, self.periods.len())
+///             .pane(
+///                 Pane::new(3.0)
+///                     .series(Series::candles(&self.periods).named("Price"))
+///                     .series(Series::line(&self.average).named("Average").tone(ThemeToken::Accent)),
+///             )
+///             .pane(Pane::new(1.0).series(Series::rising_columns(&self.volume, &self.rising)))
+///             .labels(|day| self.days[day].clone())
+///             .on_change(|app: &mut Self, view| app.view = view)
+///             .name("Prices")
+///             .into()
+///     }
+///
+///     fn theme(&self) -> &Theme {
+///         &self.theme
+///     }
+/// }
+/// ```
+pub fn plot<'a, A>(view: PlotView, count: usize) -> Plot<'a, A> {
+    Plot {
+        count,
+        labels: None,
+        name: None,
+        on_change: None,
+        panes: Vec::new(),
+        view,
+    }
+}
+
+// ========================================================================
+// Tests
+// ========================================================================
+
+#[cfg(all(test, feature = "testing"))]
+mod tests {
+    use crate::testing::TreeWindow;
+    use crate::{App, WindowId};
+
+    use super::model::Series;
+    use super::*;
+
+    /// The window's width in the tests, in physical pixels.
+    const WIDTH: u32 = 800;
+
+    /// The window's height in the tests.
+    const HEIGHT: u32 = 400;
+
+    /// A plot of a rising line the user can move around.
+    struct Rising {
+        theme: Theme,
+        values: Vec<Option<f64>>,
+        view: PlotView,
+    }
+
+    impl App for Rising {
+        fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            plot(self.view, self.values.len())
+                .pane(Pane::new(1.0).series(Series::line(&self.values).named("Level")))
+                .labels(|index| format!("day {index}"))
+                .on_change(|app: &mut Self, view| app.view = view)
+                .name("Levels")
+                .into()
+        }
+
+        fn theme(&self) -> &Theme {
+            &self.theme
+        }
+    }
+
+    /// A window showing the last 50 of 200 rising values.
+    fn window() -> TreeWindow<Rising> {
+        let app = Rising {
+            theme: Theme::dark(),
+            values: (0..200).map(|value| Some(f64::from(value))).collect(),
+            view: PlotView::new(50),
+        };
+        TreeWindow::new(app, "plot", WIDTH, HEIGHT)
+    }
+
+    #[test]
+    fn test_the_legend_shows_the_newest_value_and_the_bottom_labels_points() {
+        let window = window();
+        let text = window.drawn_text().join("\n");
+        assert!(text.contains("Level 199"), "{text}");
+        assert!(text.contains("day 190"), "{text}");
+    }
+
+    #[test]
+    fn test_the_pointer_puts_the_crosshair_on_the_point_under_it() {
+        let mut window = window();
+        window.send(&Input::PointerMoved(Point::new(5.0, 100.0)));
+        assert_eq!(window.app().view.cursor(), Some(150));
+        let text = window.drawn_text().join("\n");
+        assert!(text.contains("Level 150"), "the legend follows: {text}");
+        window.send(&Input::PointerLeft);
+        assert_eq!(window.app().view.cursor(), None);
+    }
+
+    #[test]
+    fn test_keys_move_the_crosshair_and_zoom_once_it_has_the_keyboard() {
+        let mut window = window();
+        window.press("<tab>");
+        window.press("h");
+        assert_eq!(window.app().view.cursor(), Some(198));
+        window.press("-");
+        assert!(window.app().view.visible(200).len() > 50, "zoomed out");
+        window.press("0");
+        assert_eq!(window.app().view, PlotView::new(window.app().view.span));
+    }
+}

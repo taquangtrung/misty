@@ -34,6 +34,7 @@ icon-theme = ["dep:mime_guess"]
 kdl = ["dep:kdl"]
 markdown = ["dep:pulldown-cmark"]
 notify = ["dep:notify-rust"]
+plot = []
 serde = ["dep:serde"]
 single-instance = ["dep:interprocess"]
 testing = []
@@ -81,6 +82,10 @@ tray-icon = { version = "0.24", default-features = false, optional = true }
 interprocess = { version = "2", default-features = false, optional = true }
 
 # The examples below run their headless tests with `cargo test` (feature `testing`).
+[[example]]
+name = "plot"
+required-features = ["plot"]
+
 [[example]]
 name = "getting_started"
 test = true
