@@ -4,7 +4,8 @@
 //! notification center on macOS. A click on it, a press of one of its
 //! buttons, or its closing comes back to
 //! [`Application::message`](crate::Application::message) as a message the
-//! app makes from a [`NotificationEvent`].
+//! app makes from a [`NotificationEvent`], or to an [`App`](crate::App) as
+//! an [`Update`](crate::Update).
 
 use std::thread;
 
@@ -13,6 +14,7 @@ use notify_rust::Notification as SystemNotification;
 use notify_rust::Urgency as SystemUrgency;
 use thiserror::Error;
 
+use super::super::platform::waker::Waker;
 use super::application::AppContext;
 
 // ========================================================================
@@ -160,6 +162,20 @@ impl Notification {
         cx: &AppContext<'_, M>,
         message: impl FnOnce(NotificationEvent) -> M + Send + 'static,
     ) -> Result<(), NotifyError> {
+        self.show_through(cx.waker(), message)
+    }
+
+    /// Shows the notification, then sends what the user does with it
+    /// through `waker` as `message(event)`, once, without blocking the
+    /// event loop: for an [`App`](crate::App), whose
+    /// [`App::start`](crate::App::start) gave it the waker, `message`
+    /// makes an [`Update`](crate::Update). Refused when the system has no
+    /// notification service.
+    pub fn show_through<M: Send + 'static>(
+        self,
+        waker: Waker<M>,
+        message: impl FnOnce(NotificationEvent) -> M + Send + 'static,
+    ) -> Result<(), NotifyError> {
         let mut system = SystemNotification::new();
         system.summary(&self.title).body(&self.body);
         // The freedesktop service reports clicks only on a notification
@@ -181,7 +197,6 @@ impl Notification {
         let handle = system
             .show()
             .map_err(|error| NotifyError::Unavailable(error.to_string()))?;
-        let waker = cx.waker();
         thread::Builder::new()
             .name(THREAD_NAME.to_owned())
             .spawn(move || {
