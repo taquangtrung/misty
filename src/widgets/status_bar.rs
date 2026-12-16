@@ -77,10 +77,10 @@ const STROKE: f32 = 1.0;
 const EDGE_SPACES: f32 = 1.0;
 
 /// The space between two parts on the left, in [`label_space`] units.
-const LEFT_GAP_SPACES: f32 = 1.0;
+const LEFT_GAP_SPACES: f32 = 2.0;
 
 /// The space between two right segments, in [`label_space`] units.
-const RIGHT_GAP_SPACES: f32 = 1.0;
+const RIGHT_GAP_SPACES: f32 = 2.0;
 
 /// The thickness of a prompt's caret, in logical pixels.
 const CARET: f32 = 2.0;
@@ -1399,22 +1399,22 @@ mod tests {
 
     #[test]
     fn test_left_parts_stack_and_right_segments_sit_at_the_right_end() {
-        // With a 1 px space: 1 edge, an 8 px badge at 1, keys at 10, primary from 13.
+        // With a 1 px space: 1 edge, an 8 px badge at 1, keys at 11, primary from 15.
         let layout = StatusLayout::new(60.0, 1.0, Some(8.0), Some(2.0), &[], &[(5.0, 0), (3.0, 0)]);
         assert_eq!(layout.badge, Some((1.0, 8.0)));
-        assert_eq!(layout.pending, Some((10.0, 2.0)));
-        // The last segment ends at 59, the edge; the first 1 px before it.
-        assert_eq!(layout.right, [(0, 50.0), (1, 56.0)]);
-        assert_eq!(layout.primary, (13.0, 36.0));
+        assert_eq!(layout.pending, Some((11.0, 2.0)));
+        // The last segment ends at 59, the edge; the first 2 px before it.
+        assert_eq!(layout.right, [(0, 49.0), (1, 56.0)]);
+        assert_eq!(layout.primary, (15.0, 32.0));
     }
 
     #[test]
     fn test_right_segments_that_do_not_fit_are_dropped_leftmost_first_never_cut() {
         let layout =
             StatusLayout::new(20.0, 1.0, None, None, &[], &[(10.0, 0), (4.0, 0), (6.0, 0)]);
-        // 6 at 13..19, 4 at 8..12; 10 more would start before the left.
-        assert_eq!(layout.right, [(1, 8.0), (2, 13.0)]);
-        assert_eq!(layout.primary, (1.0, 6.0));
+        // 6 at 13..19, 4 at 7..11; 10 more would start before the left.
+        assert_eq!(layout.right, [(1, 7.0), (2, 13.0)]);
+        assert_eq!(layout.primary, (1.0, 4.0));
         let narrow = StatusLayout::new(4.0, 1.0, None, None, &[], &[(6.0, 0)]);
         assert!(narrow.right.is_empty());
         assert_eq!(narrow.primary, (1.0, 2.0));
@@ -1474,14 +1474,14 @@ mod tests {
     #[test]
     fn test_segments_after_the_primary_text_follow_it_and_cut_it_first() {
         let layout = StatusLayout::new(60.0, 1.0, None, None, &[], &[(5.0, 0)]);
-        // The primary text from 1, 52 px to the gap before the right segment at 54.
+        // The primary text from 1, 51 px to the gap before the right segment at 54.
         let short = layout.clone().with_after(10.0, &[4.0, 6.0], 1.0);
         assert_eq!(short.primary, (1.0, 10.0));
-        assert_eq!(short.after, [(0, 12.0), (1, 17.0)]);
-        // Too long to fit beside them: cut to the 52 less their 12 px.
+        assert_eq!(short.after, [(0, 13.0), (1, 19.0)]);
+        // Too long to fit beside them: cut to the 51 less their 14 px.
         let long = layout.clone().with_after(80.0, &[4.0, 6.0], 1.0);
-        assert_eq!(long.primary, (1.0, 40.0));
-        assert_eq!(long.after, [(0, 42.0), (1, 47.0)]);
+        assert_eq!(long.primary, (1.0, 37.0));
+        assert_eq!(long.after, [(0, 40.0), (1, 46.0)]);
         // An empty primary text leaves no gap before them.
         assert_eq!(
             layout.clone().with_after(0.0, &[4.0], 1.0).after,
@@ -1489,7 +1489,7 @@ mod tests {
         );
         assert_eq!(
             layout.clone().with_after(80.0, &[], 1.0).primary,
-            (1.0, 52.0)
+            (1.0, 51.0)
         );
     }
 
@@ -1521,10 +1521,10 @@ mod tests {
 
     #[test]
     fn test_left_segments_follow_the_badge_and_push_the_primary_text_right() {
-        // A 1 px edge, the badge at 1 (8 px), the segments at 10 and 15.
+        // A 1 px edge, the badge at 1 (8 px), the segments at 11 and 17.
         let layout = StatusLayout::new(60.0, 1.0, Some(8.0), None, &[4.0, 6.0], &[(5.0, 0)]);
-        assert_eq!(layout.left, [(0, 10.0), (1, 15.0)]);
-        assert_eq!(layout.primary.0, 22.0);
+        assert_eq!(layout.left, [(0, 11.0), (1, 17.0)]);
+        assert_eq!(layout.primary.0, 25.0);
     }
 
     #[test]
