@@ -34,7 +34,10 @@
 //! spinner, the oldest task's title and step, and how far it has come, or
 //! how many run; a click on it
 //! answers [`StatusBarResponse::Progress`], for the app to show the tasks
-//! as cards ([`Notifier::show_task_cards`]). The spinner turns on the event
+//! as cards ([`Notifier::show_task_cards`]). While the oldest task may be
+//! stopped, a stop button (`×`) follows the item, and a click on it
+//! answers [`StatusBarResponse::CancelTask`] with the task, for the app to
+//! stop its work as a card's Cancel button does. The spinner turns on the event
 //! loop's deadlines: the lent bar's [`Widget::about_to_wait`] returns when
 //! it turns next, and it stands still while motion is reduced
 //! ([`Frame::reduced_motion`]).
@@ -61,7 +64,7 @@ use super::super::render::font::CellMetrics;
 use super::super::render::icon::logical;
 use super::super::render::image::{IconSet, Svg};
 use super::super::widgets::label::{draw_styled_label, label_space, styled_label_width};
-use crate::base::notice::{Notifier, Severity, Task};
+use crate::base::notice::{Notifier, ProgressId, Severity, Task};
 
 // ========================================================================
 // Constants
@@ -98,6 +101,10 @@ const ICON_SHARE: f32 = 0.75;
 
 /// The id of the progress item's segment, which no app segment takes.
 const PROGRESS_SEGMENT: &str = StatusSegment::PROGRESS_ID;
+const CANCEL_TASK_SEGMENT: &str = StatusSegment::CANCEL_TASK_ID;
+
+/// What the stop button after a task that may be stopped shows.
+const CANCEL_TASK_GLYPH: &str = "\u{00d7}";
 
 /// What stands between a task's title and its step on the progress item.
 const STEP_SEPARATOR: &str = " \u{00b7} ";
@@ -123,6 +130,9 @@ pub struct StatusBar {
     background: Option<ThemeToken>,
     /// The bar as last drawn, or `None` before the first frame.
     bar: Option<Rect>,
+    /// The task the stop button stood for in the last frame drawn, or
+    /// `None` while the oldest task may not be stopped.
+    cancellable: Option<ProgressId>,
     /// Each clickable segment shown in the last frame drawn, by id, with
     /// where it is.
     clickable: Vec<(&'static str, Rect)>,
@@ -149,6 +159,9 @@ pub enum StatusBarResponse {
     Clicked(&'static str),
     /// The progress item was clicked: show the tasks as cards.
     Progress,
+    /// The stop button after the progress item was clicked: stop this
+    /// task's work.
+    CancelTask(ProgressId),
     /// The bar used the event; the app should not act on it again.
     Handled,
     /// The event is not the bar's; the app handles it as usual.
@@ -340,6 +353,10 @@ impl StatusBar {
     ) -> Rect {
         let now = (!frame.reduced_motion()).then(Instant::now);
         let tasks = notifier.tasks();
+        self.cancellable = tasks
+            .first()
+            .filter(|task| task.cancellable)
+            .map(|task| task.id);
         let left = with_progress(&line.left, tasks, now);
         let after = with_progress(&line.after, tasks, now);
         let right = with_progress(&line.right, tasks, now);
@@ -560,6 +577,9 @@ impl StatusBar {
                         cx.request_redraw();
                         match over == Some(pressed) {
                             true if pressed == PROGRESS_SEGMENT => StatusBarResponse::Progress,
+                            true if pressed == CANCEL_TASK_SEGMENT => self
+                                .cancellable
+                                .map_or(StatusBarResponse::Handled, StatusBarResponse::CancelTask),
                             true => StatusBarResponse::Clicked(pressed),
                             false => StatusBarResponse::Handled,
                         }
@@ -781,6 +801,10 @@ impl StatusSegment {
     /// The id the progress item answers to under the pointer, for a
     /// tooltip the app shows for it.
     pub const PROGRESS_ID: &'static str = "misty.status-bar.progress";
+
+    /// The id the stop button after a task that may be stopped answers to
+    /// under the pointer, for a tooltip the app shows for it.
+    pub const CANCEL_TASK_ID: &'static str = "misty.status-bar.cancel-task";
 
     /// The place the notifier's progress item goes: shown here while tasks
     /// run, a click on it answering [`StatusBarResponse::Progress`], and
@@ -1199,11 +1223,22 @@ fn with_progress(
 ) -> Vec<StatusSegment> {
     segments
         .iter()
-        .filter_map(|segment| match segment.progress {
-            Some(mark) => progress_segment(tasks, now, mark.details),
-            None => Some(segment.clone()),
+        .flat_map(|segment| match segment.progress {
+            Some(mark) => progress_segment(tasks, now, mark.details)
+                .into_iter()
+                .chain(cancel_task_segment(tasks))
+                .collect(),
+            None => vec![segment.clone()],
         })
         .collect()
+}
+
+/// The stop button after the progress item while the oldest of `tasks`
+/// may be stopped, or `None`.
+fn cancel_task_segment(tasks: &[Task]) -> Option<StatusSegment> {
+    tasks.first().filter(|task| task.cancellable)?;
+    let text = StyledText::plain(CANCEL_TASK_GLYPH, ThemeToken::Foreground.into());
+    Some(StatusSegment::new(text).with_id(CANCEL_TASK_SEGMENT))
 }
 
 /// The progress item for `tasks` at `now`, or `None` while none runs: a
@@ -1333,6 +1368,44 @@ mod tests {
             send(left(true, 1.0, 10.0), &mut bar),
             StatusBarResponse::Ignored,
             "above the bar"
+        );
+    }
+
+    #[test]
+    fn test_a_task_that_may_be_stopped_has_a_stop_button_that_answers_with_it() {
+        let mut window = TestWindow::new(400, 100);
+        let mut bar = StatusBar::new();
+        let mut notifier = Notifier::new();
+        let now = Instant::now();
+        let line = StatusLine::new(plain("file")).with_segment(StatusSegment::progress());
+        let area = Rect::new(0.0, 0.0, 400.0, 100.0);
+        let indexing = notifier.start(Progress::new("Indexing"), now);
+        bar.lend(&line, &notifier)
+            .draw(&mut window.frame(), area, &Theme::dark());
+        assert_eq!(
+            bar.segment_rect(CANCEL_TASK_SEGMENT),
+            None,
+            "it may not be stopped"
+        );
+        notifier.finish(indexing, None, now, 0);
+        let build = notifier.start(Progress::new("Building").cancellable(), now);
+        bar.lend(&line, &notifier)
+            .draw(&mut window.frame(), area, &Theme::dark());
+        let stop = bar
+            .segment_rect(CANCEL_TASK_SEGMENT)
+            .expect("a stop button");
+        let item = bar.segment_rect(PROGRESS_SEGMENT).expect("the item");
+        assert!(item.x + item.width <= stop.x, "after the item");
+        let (x, y) = (stop.x + 2.0, stop.y + 2.0);
+        let mut send = |input: Input| {
+            window.send(&input, |input, cx| {
+                bar.lend(&line, &notifier).handle(input, cx)
+            })
+        };
+        send(left(true, x, y));
+        assert_eq!(
+            send(left(false, x, y)),
+            StatusBarResponse::CancelTask(build)
         );
     }
 

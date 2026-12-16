@@ -22,7 +22,7 @@ use super::super::base::clock;
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{KeyCode, Mods};
-use super::super::base::notice::Notifier;
+use super::super::base::notice::{Notifier, ProgressId};
 use super::super::base::spinner;
 use super::super::base::split::{Axis, SplitId, SplitTree};
 use super::super::base::theme::{Theme, ThemeToken};
@@ -184,6 +184,7 @@ pub struct StatusBar<'a, A> {
     /// What a click on a segment with an id runs, with the id.
     on_click: Option<Callback<A, &'static str>>,
     /// What a click on the tasks' item runs.
+    on_cancel_task: Option<Callback<A, ProgressId>>,
     on_progress: Option<Callback<A, ()>>,
     /// The tooltip of each part, by its id.
     tips: Vec<(&'static str, String)>,
@@ -1401,6 +1402,15 @@ impl<'a, A> StatusBar<'a, A> {
         }
     }
 
+    /// What runs, with the task, when the user clicks the stop button after
+    /// a task that may be stopped: stop its work.
+    pub fn on_cancel_task(self, apply: impl Fn(&mut A, ProgressId) + 'static) -> Self {
+        Self {
+            on_cancel_task: Some(Rc::new(apply)),
+            ..self
+        }
+    }
+
     /// What runs when the user clicks the tasks' item: show the tasks as
     /// cards ([`Notifier::show_task_cards`]).
     pub fn on_progress(self, apply: impl Fn(&mut A) + 'static) -> Self {
@@ -1441,6 +1451,7 @@ impl<A: 'static> Spec<A> for StatusBar<'_, A> {
         match response {
             StatusBarResponse::Clicked(id) => call(self.on_click.as_ref(), id),
             StatusBarResponse::Progress => call(self.on_progress.as_ref(), ()),
+            StatusBarResponse::CancelTask(task) => call(self.on_cancel_task.as_ref(), task),
             StatusBarResponse::Handled | StatusBarResponse::Ignored => None,
         }
     }
@@ -1561,7 +1572,9 @@ impl Control for StatusBox {
     fn changed(&self, response: StatusBarResponse) -> Option<StatusBarResponse> {
         matches!(
             response,
-            StatusBarResponse::Clicked(_) | StatusBarResponse::Progress
+            StatusBarResponse::Clicked(_)
+                | StatusBarResponse::Progress
+                | StatusBarResponse::CancelTask(_)
         )
         .then_some(response)
     }
@@ -1671,6 +1684,7 @@ pub fn status_bar<'a, A>(line: StatusLine) -> StatusBar<'a, A> {
         line,
         notifier: None,
         on_click: None,
+        on_cancel_task: None,
         on_progress: None,
         tips: Vec::new(),
     }
