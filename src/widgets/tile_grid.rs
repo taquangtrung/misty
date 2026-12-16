@@ -76,6 +76,12 @@ use super::row_content::{Badge, RowContent, RowFont, RowIcon, draw_content_in, d
 /// The narrowest a tile is unless the app says, in logical pixels.
 const DEFAULT_MIN_TILE_WIDTH: f32 = 220.0;
 
+/// The side of a tile's state symbol as a share of its cell, the title's
+/// line height, as a tab's or a status bar's icon is: drawn the whole
+/// line high, an outline symbol's strokes grow heavier than its
+/// neighbours'.
+const STATE_ICON_SHARE: f32 = 0.75;
+
 /// The Ctrl letters that step to the next and the previous tile, which a
 /// list pages with.
 const NEXT_TILE: char = 'f';
@@ -1384,7 +1390,12 @@ fn draw_tile(
                 false => frame.draw_spinner(epoch, cell, inner.y, color),
             }
         }
-        Some(StateMark::Symbol(symbol)) => draw_row_icon(frame, symbol, cell, theme),
+        Some(StateMark::Symbol(symbol)) => {
+            let side = (line * STATE_ICON_SHARE).round();
+            let inset = ((line - side) / 2.0).round();
+            let square = Rect::new(cell.x + inset, cell.y + inset, side, side);
+            draw_row_icon(frame, symbol, square, theme);
+        }
         None => {}
     }
     if tile.state_mark().is_some() {
