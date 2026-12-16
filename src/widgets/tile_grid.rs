@@ -24,7 +24,9 @@
 //! an [`IconGrid`](crate::widgets::IconGrid)'s: Up and Down (`k`, `j`,
 //! `C-p`, `C-n`) and the paging, scrolling, and screen keys move over
 //! rows keeping the cursor's column; Left and Right (`h`, `l`) move a tile
-//! within the row, stopping at its ends; `0` and `$` go to the row's
+//! within the row, stopping at its ends; `C-f` and `C-b` step to the
+//! next and previous tile, on across rows, stopping at the first and the
+//! last, where a list pages with them; `0` and `$` go to the row's
 //! first and last tile; `g g` and `G` (Home and End) go to the first and
 //! last tile; a count repeats a motion; Enter activates the cursor's
 //! tile. The pointer: a click moves the cursor, a double click activates,
@@ -50,9 +52,9 @@ use super::super::base::box_style::{Border, BoxStyle};
 use super::super::base::clock;
 use super::super::base::color::Rgba;
 use super::super::base::geometry::{Point, Rect};
-use super::super::base::key::Key;
 #[cfg(test)]
 use super::super::base::key::KeyScheme;
+use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::list::{ListState, scroll_to_show};
 use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::spinner;
@@ -73,6 +75,11 @@ use super::row_content::{Badge, RowContent, RowFont, RowIcon, draw_content_in, d
 
 /// The narrowest a tile is unless the app says, in logical pixels.
 const DEFAULT_MIN_TILE_WIDTH: f32 = 220.0;
+
+/// The Ctrl letters that step to the next and the previous tile, which a
+/// list pages with.
+const NEXT_TILE: char = 'f';
+const PREVIOUS_TILE: char = 'b';
 
 /// The lines under a tile's title that its height holds unless the app
 /// says.
@@ -624,6 +631,9 @@ impl TileGrid {
             Read::Ignored => return TileGridResponse::Ignored,
             Read::Key(counted) => counted,
         };
+        if let Some(forward) = tile_step(key) {
+            return self.step_tiles(forward, counted.count.unwrap_or(1));
+        }
         if counted.key == ListKey::Activate {
             return match self.count {
                 0 => TileGridResponse::Ignored,
@@ -652,6 +662,20 @@ impl TileGrid {
         };
         self.scroll = moved.scroll;
         self.set_cursor(moved.cursor);
+        TileGridResponse::Handled
+    }
+
+    /// Moves the cursor `times` tiles on, `forward` or back, across rows,
+    /// held to the first and the last tile.
+    fn step_tiles(&mut self, forward: bool, times: usize) -> TileGridResponse {
+        let Some(last) = self.count.checked_sub(1) else {
+            return TileGridResponse::Ignored;
+        };
+        let target = match forward {
+            true => self.cursor.saturating_add(times).min(last),
+            false => self.cursor.saturating_sub(times),
+        };
+        self.set_cursor(target);
         TileGridResponse::Handled
     }
 
@@ -1304,6 +1328,19 @@ impl TileLayout {
 // Functions
 // ========================================================================
 
+/// Whether `key` steps to the next tile (`true`) or the previous one
+/// (`false`), or `None` when it is no such key.
+fn tile_step(key: Key) -> Option<bool> {
+    if key.mods != Mods::CTRL {
+        return None;
+    }
+    match key.code {
+        KeyCode::Char(NEXT_TILE) => Some(true),
+        KeyCode::Char(PREVIOUS_TILE) => Some(false),
+        _ => None,
+    }
+}
+
 /// Whether a group of `source` starts in the row that begins at tile
 /// `start`, `columns` wide, before the next section breaks it.
 fn starts_group_in_row<S: TileSource + ?Sized>(source: &S, start: usize, columns: usize) -> bool {
@@ -1577,6 +1614,22 @@ mod tests {
             grid.handle_key(parse_key_sequence("<space>").expect("a key")[0]),
             TileGridResponse::Ignored,
             "no selection"
+        );
+    }
+
+    #[test]
+    fn test_c_f_and_c_b_step_a_tile_across_rows_and_stop_at_the_ends() {
+        // Four tiles a row: the fourth steps on to the fifth, a new row.
+        let mut tiles = grid(10);
+        assert_eq!(press(&mut tiles, "C-f"), 1);
+        assert_eq!(press(&mut tiles, "2 C-f"), 3);
+        assert_eq!(press(&mut tiles, "C-f"), 4, "on to the next row");
+        assert_eq!(press(&mut tiles, "C-b"), 3, "back to the row before");
+        assert_eq!(press(&mut tiles, "G C-f"), 9, "held to the last");
+        assert_eq!(press(&mut tiles, "g g C-b"), 0, "held to the first");
+        assert_eq!(
+            grid(0).handle_key(parse_key_sequence("C-f").expect("a key")[0]),
+            TileGridResponse::Ignored
         );
     }
 
