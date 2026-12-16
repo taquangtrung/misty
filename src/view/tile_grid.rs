@@ -34,6 +34,8 @@ use super::node::{Call, Drawn, Spec};
 /// A virtualized grid of tiles the app lends, as an element. Made by
 /// [`tile_grid`].
 pub struct TileGridElement<'a, A, S: ?Sized> {
+    /// Whether one click activates a tile.
+    click_activates: bool,
     /// The tile the app's cursor is on.
     cursor: usize,
     /// How many lines under its title a tile's height holds, if the app
@@ -55,6 +57,8 @@ pub struct TileGridElement<'a, A, S: ?Sized> {
 /// the app's cursor, and the tiles' shape.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TileProps {
+    /// Whether one click activates a tile.
+    pub(crate) click_activates: bool,
     /// How many tiles there are.
     pub(crate) count: usize,
     /// The tile the app's cursor is on.
@@ -106,6 +110,15 @@ impl<A, S: TileSource + ?Sized> TileGridElement<'_, A, S> {
         }
     }
 
+    /// This grid activating a tile on one click, not only a double click:
+    /// for tiles that are places to go, where a click means go.
+    pub fn click_activates(self) -> Self {
+        Self {
+            click_activates: true,
+            ..self
+        }
+    }
+
     /// What runs on the app's state when other tiles show than last
     /// reported (and once when it is first drawn): the tiles on screen, one
     /// partly in sight among them, for the app's own keys that go by what
@@ -139,6 +152,7 @@ impl<A, S: TileSource + ?Sized> TileGridElement<'_, A, S> {
     /// The props this grid gives its widget.
     pub(crate) fn tile_props(&self) -> TileProps {
         TileProps {
+            click_activates: self.click_activates,
             count: self.tiles.tile_count(),
             cursor: self.cursor,
             lines: self.lines,
@@ -252,6 +266,7 @@ impl TileProps {
         if grid.cursor() != cursor && self.count > 0 {
             grid.set_cursor(cursor);
         }
+        grid.set_click_activates(self.click_activates);
         if let Some(width) = self.min_tile_width {
             grid.set_min_tile_width(width);
         }
@@ -357,6 +372,7 @@ pub fn tile_grid<'a, A, S: TileSource + ?Sized>(
     cursor: usize,
 ) -> TileGridElement<'a, A, S> {
     TileGridElement {
+        click_activates: false,
         cursor,
         lines: None,
         min_tile_width: None,

@@ -120,6 +120,8 @@ const LINE_COLOR: TextColor = TextColor::Token(ThemeToken::Muted);
 pub struct TileGrid {
     /// Whether a tile drawn in the last frame is busy.
     busy: bool,
+    /// Whether one click activates a tile, not only a double click.
+    click_activates: bool,
     /// How many tiles there were at the last frame.
     count: usize,
     /// The index of the tile at the cursor.
@@ -527,6 +529,7 @@ impl TileGrid {
     pub fn new() -> Self {
         Self {
             busy: false,
+            click_activates: false,
             count: 0,
             cursor: 0,
             glide: RowGlide::default(),
@@ -555,6 +558,18 @@ impl TileGrid {
     pub fn with_lines(mut self, lines: usize) -> Self {
         self.set_lines(lines);
         self
+    }
+
+    /// This grid activating a tile on one click, as a list of places to
+    /// go does, rather than moving the cursor there first.
+    pub fn with_click_activates(mut self) -> Self {
+        self.set_click_activates(true);
+        self
+    }
+
+    /// Makes one click activate a tile, or only a double click.
+    pub fn set_click_activates(&mut self, activates: bool) {
+        self.click_activates = activates;
     }
 
     /// Makes the tiles at least `width` logical pixels wide from the next
@@ -691,7 +706,8 @@ impl TileGrid {
     }
 
     /// A left press at `point` at `now`: on a tile, moves the cursor there
-    /// or activates it on a double click; a press between tiles is left.
+    /// and activates it on a double click, or on any click where one
+    /// activates; a press between tiles is left.
     fn press_at(&mut self, point: Point, now: Instant) -> TileGridResponse {
         let Some(layout) = self
             .layout
@@ -704,6 +720,11 @@ impl TileGrid {
             return TileGridResponse::Ignored;
         };
         let scale_factor = layout.scale_factor;
+        if self.click_activates {
+            self.last_press = None;
+            self.cursor = index;
+            return TileGridResponse::Activated(index);
+        }
         if index == self.cursor && is_double_click(self.last_press, now, point, scale_factor) {
             self.last_press = None;
             return TileGridResponse::Activated(index);
@@ -1613,6 +1634,27 @@ mod tests {
             "a gap"
         );
         assert_eq!(grid.cursor(), 1);
+    }
+
+    #[test]
+    fn test_where_a_click_activates_one_click_moves_the_cursor_and_activates() {
+        let mut grid = grid(10).with_click_activates();
+        let now = Instant::now();
+        assert_eq!(
+            grid.press_at(Point::new(130.0, 20.0), now),
+            TileGridResponse::Activated(1)
+        );
+        assert_eq!(grid.cursor(), 1);
+        assert_eq!(
+            grid.press_at(Point::new(130.0, 20.0), now),
+            TileGridResponse::Activated(1),
+            "again, never read as a double click"
+        );
+        assert_eq!(
+            grid.press_at(Point::new(115.0, 20.0), now),
+            TileGridResponse::Ignored,
+            "a gap"
+        );
     }
 
     #[test]
