@@ -235,6 +235,11 @@ pub(crate) struct Surface {
     /// Whether its children keep inside a border as thick as the theme's
     /// boxes, as a popup's content does inside the box's line.
     pub(crate) inside_border: bool,
+    /// Whether it floats over what is under it, lifted by the theme's
+    /// shadow as every popup's box is ([`Shape::floating_box`]).
+    ///
+    /// [`Shape::floating_box`]: crate::Shape::floating_box
+    pub(crate) lifted: bool,
     /// What kind of control it is, for the look of its states; `None`
     /// for [`Role::Quiet`] when it can be pressed, else none.
     pub(crate) role: Option<Role>,

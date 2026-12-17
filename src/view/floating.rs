@@ -300,7 +300,8 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
             false => column(inside).inside_border(),
         }
         .background(ThemeToken::Raised)
-        .border(ThemeToken::Border);
+        .border(ThemeToken::Border)
+        .lifted();
         let filler = || column(Vec::new()).grow(1.0);
         if let (None, Some((across, down))) = (place, share) {
             let boxed = boxed
@@ -676,6 +677,30 @@ mod tests {
     fn drag(window: &mut TreeWindow<Probe>, from: Point, to: Point) -> Rect {
         window.drag(from, to);
         window.app().place.expect("the drag placed the panel")
+    }
+
+    #[test]
+    fn test_the_panel_floats_on_the_shadow_every_popup_casts() {
+        let theme = Theme {
+            shape: crate::Shape::MODERN,
+            ..Theme::dark()
+        };
+        let background = theme.background;
+        let probe = Probe {
+            applied: 0,
+            closed: 0,
+            place: Some(Rect::new(40.0, 50.0, 200.0, 100.0)),
+            theme,
+        };
+        let mut window = TreeWindow::new(probe, "t", 400, 300);
+        let Some(shot) = window.render() else {
+            return;
+        };
+        let below = shot.pixel(140.0, 153.0);
+        assert!(
+            below.r < background.r && below.g < background.g && below.b < background.b,
+            "the shadow darkens below the panel: {below:?} against {background:?}"
+        );
     }
 
     #[test]

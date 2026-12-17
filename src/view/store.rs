@@ -3315,6 +3315,15 @@ fn draw_surface<A>(
     if fill.is_some() || border.is_some() {
         // A border asked for shows even in a theme whose boxes have none.
         let width = theme.shape.border(scale).max((scale as f32).round());
+        // Lifted, its shadow is the one every popup's box casts.
+        let shadow = surface
+            .lifted
+            .then(|| {
+                let fill = fill.unwrap_or(theme.background);
+                let border = border.unwrap_or(theme.border);
+                theme.shape.floating_box(fill, border, scale).shadow
+            })
+            .flatten();
         let style = BoxStyle {
             border: border.map(|color| Border {
                 color: color.into(),
@@ -3322,7 +3331,7 @@ fn draw_surface<A>(
             }),
             corner_radius,
             fill: fill.map_or(theme.background.with_alpha(0), Into::into),
-            shadow: None,
+            shadow,
         };
         frame.draw_box(rect, &style);
     }

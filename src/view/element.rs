@@ -555,6 +555,16 @@ impl<'a, A> Element<'a, A> {
         self
     }
 
+    /// This element drawn as a box floating over what is under it, lifted
+    /// by the theme's shadow, as every popup's box is
+    /// ([`Shape::floating_box`](crate::Shape::floating_box)); a flat theme
+    /// has none. For a box an app floats itself, as
+    /// [`floating`](crate::view::floating) does.
+    pub fn lifted(mut self) -> Self {
+        self.extras().surface.lifted = true;
+        self
+    }
+
     /// This element's background and border drawn with `corners` from the
     /// theme's shape.
     pub fn corners(mut self, corners: Corners) -> Self {
