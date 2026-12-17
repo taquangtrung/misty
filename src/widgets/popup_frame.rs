@@ -124,6 +124,8 @@ pub struct FrameParts {
 pub(crate) struct FrameHeaderBar {
     /// Its close button, while the panel can be closed.
     close: Option<CloseButton>,
+    /// Where its close button was drawn last, once it was.
+    close_at: Option<Rect>,
     /// Whether a line sets it off from what is under it.
     line: bool,
     /// What it says.
@@ -314,6 +316,12 @@ impl FrameHeaderBar {
         }
     }
 
+    /// Where its close button was drawn last; `None` before then, or with
+    /// none.
+    pub(crate) fn close_at(&self) -> Option<Rect> {
+        self.close.as_ref().and(self.close_at)
+    }
+
     /// Does what a screen reader's `action` on its close button asks.
     pub(crate) fn access_action(
         &mut self,
@@ -367,6 +375,7 @@ impl Widget for FrameHeaderBar {
         if let (Some(button), Some(rect)) = (&mut self.close, close) {
             button.draw(frame, rect, theme);
         }
+        self.close_at = close;
         area
     }
 

@@ -23,6 +23,7 @@
 use std::rc::Rc;
 
 use super::super::app::access::AccessAction;
+use super::super::app::control::MeasureCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::Widget;
@@ -32,7 +33,7 @@ use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::theme::{POPUP_TITLE_INSET_X, Theme, ThemeToken};
 use super::super::render::layout::Align;
 use super::super::widgets::close_button::CloseButtonResponse;
-use super::super::widgets::popup_frame::{FrameHeaderBar, FrameHeaderProps};
+use super::super::widgets::popup_frame::{FrameHeaderBar, FrameHeaderProps, frame_header_height};
 use super::controls::{Callback, call};
 use super::element::{Element, Kind, Overlay, column, overlay, row};
 use super::node::{Call, Drawn, Spec};
@@ -75,8 +76,12 @@ pub struct Floating<'a, A> {
     body: Element<'a, A>,
     /// The app's elements at its footer's left, if any.
     footer: Option<Element<'a, A>>,
+    /// The app's element in its header in place of the title, if any.
+    header: Option<Element<'a, A>>,
     /// Whether a line sets its header off from its body.
     header_line: bool,
+    /// What its close button's tooltip says, if anything.
+    close_tip: Option<&'a str>,
     /// The smallest it is resized to, in logical pixels.
     min_size: (f32, f32),
     /// What its close button runs, if it has one.
@@ -97,6 +102,11 @@ pub struct Floating<'a, A> {
 /// A panel's header as an element: every popup's header
 /// ([`FrameHeaderBar`]), its title, its line, and its close button.
 struct Header<'a, A> {
+    /// What its close button's tooltip says, if anything.
+    close_tip: Option<&'a str>,
+    /// Whether it holds the close button alone, the app's element beside
+    /// it taking the rest of the header.
+    compact: bool,
     /// Whether a line sets it off from the body.
     line: bool,
     /// What its close button runs, if it has one.
@@ -180,6 +190,26 @@ impl<'a, A> Floating<'a, A> {
         self
     }
 
+    /// The panel with `element` across its header in place of the title,
+    /// up to the close button: a strip of tabs. The element draws its own
+    /// line under it, if it wants one; the close button keeps the
+    /// header's.
+    pub fn header(self, element: impl Into<Element<'a, A>>) -> Self {
+        Self {
+            header: Some(element.into()),
+            ..self
+        }
+    }
+
+    /// The panel's close button saying `tip` under the pointer: what it
+    /// does, and its key.
+    pub fn close_tip(self, tip: &'a str) -> Self {
+        Self {
+            close_tip: Some(tip),
+            ..self
+        }
+    }
+
     /// The panel with no line under its header: for a body that starts
     /// with a bordered field (a gallery's filter), whose border sets the
     /// header off already.
@@ -216,7 +246,9 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
         let Floating {
             actions,
             body,
+            close_tip,
             footer,
+            header: app_header,
             header_line,
             min_size,
             on_close,
@@ -229,11 +261,18 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
         let (width, height) = place.map_or(size, |place| (place.width, place.height));
         // Every popup's header, as a picker's heading is: its height, title,
         // line, and close button the frame's.
-        let header = Element::new(Kind::Control(Box::new(Header {
+        let frame_header = Element::new(Kind::Control(Box::new(Header {
+            close_tip,
+            compact: app_header.is_some(),
             line: header_line,
             on_close,
             title,
         })));
+        // The app's header beside the close button, or every popup's.
+        let header = match app_header {
+            Some(app_header) => row([app_header.grow(1.0), frame_header]),
+            None => frame_header,
+        };
         let resizable = on_place.is_some();
         let edge = Extent::Px(EDGE);
         let header = match resizable {
@@ -392,6 +431,20 @@ impl<A: 'static> Spec<A> for Header<'_, A> {
         widget.access(frame, id);
     }
 
+    fn tips(&self, widget: &FrameHeaderBar) -> Vec<(Rect, String)> {
+        match (widget.close_at(), self.close_tip) {
+            (Some(close), Some(tip)) => vec![(close, tip.to_owned())],
+            _ => Vec::new(),
+        }
+    }
+
+    /// Beside the app's header, as wide as it is tall: the close button
+    /// and the room around it.
+    fn natural_width(&self, frame: &Frame, theme: &Theme) -> Option<f32> {
+        self.compact
+            .then(|| frame_header_height(&MeasureCx::new(frame, theme)))
+    }
+
     fn act(
         &self,
         widget: &mut FrameHeaderBar,
@@ -470,7 +523,9 @@ pub fn floating<'a, A>(title: &'a str, body: impl Into<Element<'a, A>>) -> Float
         body: body.into(),
         min_size: DEFAULT_MIN_SIZE,
         actions: Vec::new(),
+        close_tip: None,
         footer: None,
+        header: None,
         header_line: true,
         on_close: None,
         on_place: None,
@@ -677,6 +732,49 @@ mod tests {
     fn drag(window: &mut TreeWindow<Probe>, from: Point, to: Point) -> Rect {
         window.drag(from, to);
         window.app().place.expect("the drag placed the panel")
+    }
+
+    /// An app showing a panel whose header is its own: a strip's words.
+    struct Strip {
+        /// How many times it was closed.
+        closed: usize,
+        /// The colors it is drawn in.
+        theme: Theme,
+    }
+
+    impl App for Strip {
+        fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            let panel = floating("Unseen", text("body"))
+                .header(text("Tab one"))
+                .close_tip("Hide (C-j)")
+                .place(Some(Rect::new(40.0, 50.0, 200.0, 100.0)))
+                .on_close(|strip: &mut Self| strip.closed += 1);
+            column(Vec::new()).grow(1.0).overlay(panel)
+        }
+
+        fn theme(&self) -> &Theme {
+            &self.theme
+        }
+    }
+
+    #[test]
+    fn test_the_app_s_header_takes_the_title_s_place_beside_the_close_button() {
+        let strip = Strip {
+            closed: 0,
+            theme: Theme::dark(),
+        };
+        let mut window = TreeWindow::new(strip, "t", 400, 300);
+        let drawn = window.drawn_text().join("\n");
+        assert!(drawn.contains("Tab one"), "{drawn}");
+        assert!(!drawn.contains("Unseen"), "no title: {drawn}");
+        let close = window.center(Role::Button, "Close");
+        assert!(close.x > 200.0, "at the header's right end: {close:?}");
+        window.send(&Input::PointerMoved(close));
+        window.advance(std::time::Duration::from_secs(1));
+        let shown = window.ui_text();
+        assert!(shown.contains("Tooltip \"Hide (C-j)\""), "{shown}");
+        window.click(Role::Button, "Close");
+        assert_eq!(window.app().closed, 1);
     }
 
     #[test]
