@@ -24,7 +24,6 @@ pub(crate) mod drag;
 pub(crate) mod drop_list;
 pub(crate) mod find;
 pub(crate) mod find_card;
-pub(crate) mod floating_window;
 pub(crate) mod flow_list;
 pub(crate) mod glide;
 pub(crate) mod grid_scroll;
@@ -122,7 +121,6 @@ pub use drag::{
 };
 pub use drop_list::{DropList, DropListResponse, DropRow};
 pub use find_card::{FindCard, FindCardResponse};
-pub use floating_window::{Corner, FloatingWindow, FloatingWindowResponse};
 pub use flow_list::{
     FlowList, FlowListResponse, FlowSource, RowPointer, RowPointerKind, ScrollAlign,
 };
@@ -173,7 +171,7 @@ pub use text_field::{TextField, TextFieldProps, TextFieldResponse};
 pub use thumbnails::{Thumbnail, Thumbnails};
 pub use tile_grid::{Tile, TileBadge, TileGrid, TileGridResponse, TileSource};
 pub use tiles::{TileKey, TileSet};
-pub use toast::{SeverityMark, Toasts, ToastsResponse};
+pub use toast::{Corner, SeverityMark, Toasts, ToastsResponse};
 pub use toolbar::{ToolButton, Toolbar, ToolbarItem, ToolbarResponse};
 pub use tooltip::{Tooltip, TooltipPlacement};
 pub use tree_view::{TreeDrop, TreeItem, TreeItems, TreeView, TreeViewResponse};

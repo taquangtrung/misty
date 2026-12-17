@@ -34,7 +34,6 @@ use super::super::input::event::{Input, PointerButton};
 use super::super::render::icon::logical;
 use super::super::render::image::Svg;
 use super::super::render::paragraph::Paragraph;
-use super::floating_window::Corner;
 use super::label::{draw_label, draw_styled_label, label_space, label_width, styled_label_width};
 use super::popup::Popup;
 use super::progress::ProgressBar;
@@ -95,6 +94,19 @@ const STEP_SEPARATOR: &str = " \u{00b7} ";
 // ========================================================================
 // Data Structures
 // ========================================================================
+
+/// A corner of the window the toasts stack in.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Corner {
+    /// The bottom left corner.
+    BottomLeft,
+    /// The bottom right corner.
+    BottomRight,
+    /// The top left corner.
+    TopLeft,
+    /// The top right corner.
+    TopRight,
+}
 
 /// The cards of a window's notifier. It keeps only what drawing them
 /// needs: the corner, where each card was drawn, the one under the

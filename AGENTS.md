@@ -15,7 +15,7 @@ Misty uses one set of words from the API to the code to the docs. Use them in ev
 | Control         | Form widget implementing `Control` (`measure`, `sync`, `changed`).   |
 | Overlay         | Layer drawn over the window above the main tree (modal or modeless). |
 | Popup           | Anchored floating box (`Popup`) for menus, tooltips, and cards.      |
-| Floating window | Draggable box (`FloatingWindow`) with a header and close button.     |
+| Floating window | Box moved by its header and sized by its edges (`view::floating`).   |
 | Dialog          | Modal prompt (`Dialog`) asking a question with action buttons.       |
 | Picker          | Popup widget (`widgets::Picker`, `view::picker`) over a session.     |
 | Picker session  | Headless engine (`picker::PickerSession`): sources, matcher, rows.   |

@@ -1,15 +1,12 @@
-//! Motion: three buttons whose hover fades in and out, a card that
-//! crossfades between two looks, a side panel that slides in and out, and
-//! a floating panel that snaps to the window's corners. Each motion follows
-//! the one pattern `misty::Tween` documents: started on an input, read in
-//! `render`, and its next frame returned from `about_to_wait`.
+//! Motion: two buttons whose hover fades in and out, a card that
+//! crossfades between two looks, and a side panel that slides in and out.
+//! Each motion follows the one pattern `misty::Tween` documents: started
+//! on an input, read in `render`, and its next frame returned from
+//! `about_to_wait`.
 //!
-//! Keys: `c` crossfades the card, `s` slides the side panel, `p` brings
-//! back the floating panel after its close button closed it, Alt and an
-//! arrow move the floating panel to another corner, `t` switches between
-//! the dark and the light theme, and Esc or the window's close button
-//! quits. The buttons do what `c`, `s`, and `p` do; drag the floating
-//! panel by its header.
+//! Keys: `c` crossfades the card, `s` slides the side panel, `t` switches
+//! between the dark and the light theme, and Esc or the window's close
+//! button quits. The buttons do what `c` and `s` do.
 //!
 //! ```sh
 //! cargo run -p misty --example motion
@@ -17,9 +14,7 @@
 
 use std::time::{Duration, Instant};
 
-use misty::widgets::{
-    Button, ButtonResponse, ButtonVariant, Corner, FloatingWindow, FloatingWindowResponse,
-};
+use misty::widgets::{Button, ButtonResponse, ButtonVariant};
 use misty::{
     AppContext, Application, Easing, Error, Frame, Input, Key, KeyCode, Mods, Paragraph, Point,
     Rect, Rgba, TextColor, Theme, ThemeToken, Tween, Widget, WindowId, WindowOptions,
@@ -53,11 +48,8 @@ const CARD_SIZE: (f32, f32) = (260.0, 140.0);
 /// The side panel's width, in logical pixels.
 const SIDE_WIDTH: f32 = 220.0;
 
-/// The floating panel's size, in logical pixels.
-const FLOATING_SIZE: (f32, f32) = (200.0, 110.0);
-
 /// The labels of the buttons, in order.
-const LABELS: [&str; 3] = ["Crossfade", "Slide", "Panel"];
+const LABELS: [&str; 2] = ["Crossfade", "Slide"];
 
 // ========================================================================
 // Data Structures
@@ -66,11 +58,9 @@ const LABELS: [&str; 3] = ["Crossfade", "Slide", "Panel"];
 /// The demo's state.
 struct Demo {
     /// The row of buttons.
-    buttons: [Button; 3],
+    buttons: [Button; 2],
     /// The card's mix from its first look (0) to its second (1).
     crossfade: Tween<f32>,
-    /// The floating panel, or `None` once closed.
-    floating: Option<FloatingWindow>,
     /// How far the side panel is in, from 0 (hidden) to 1.
     slide: Tween<f32>,
     /// The colors everything is drawn in.
@@ -84,8 +74,6 @@ struct Demo {
 enum Action {
     /// Crossfade the card to its other look.
     Crossfade,
-    /// Bring back the floating panel.
-    Panel,
     /// Slide the side panel in or out.
     Slide,
 }
@@ -96,17 +84,15 @@ enum Action {
 
 impl Demo {
     /// The demo at rest: the card in its first look, the side panel
-    /// hidden, the floating panel in the bottom right corner.
+    /// hidden.
     fn new() -> Self {
         let buttons = [
             Button::new(LABELS[0]).with_variant(ButtonVariant::Primary),
-            Button::new(LABELS[1]),
-            Button::new(LABELS[2]).with_variant(ButtonVariant::Ghost),
+            Button::new(LABELS[1]).with_variant(ButtonVariant::Ghost),
         ];
         Self {
             buttons,
             crossfade: Tween::new(0.0, 0.0, CROSSFADE).with_easing(Easing::EaseInOut),
-            floating: Some(floating_window()),
             slide: Tween::new(0.0, 0.0, SLIDE),
             theme: Theme::dark(),
             window: None,
@@ -120,9 +106,6 @@ impl Demo {
                 let to = 1.0 - self.crossfade.target();
                 self.crossfade.retarget(to, now);
             }
-            Action::Panel => {
-                self.floating.get_or_insert_with(floating_window);
-            }
             Action::Slide => {
                 let to = 1.0 - self.slide.target();
                 self.slide.retarget(to, now);
@@ -130,8 +113,8 @@ impl Demo {
         }
     }
 
-    /// Offers the pointer and keys to the floating panel, then to the
-    /// buttons, returning the action a click asked for.
+    /// Offers the pointer and keys to the buttons, returning the action a
+    /// click asked for.
     fn route(
         &mut self,
         cx: &mut AppContext<'_, ()>,
@@ -139,23 +122,11 @@ impl Demo {
         input: &Input,
     ) -> Option<Action> {
         let mut event = cx.event_cx(window);
-        if let Some(panel) = &mut self.floating {
-            match panel.handle(input, &mut event) {
-                FloatingWindowResponse::Closed => {
-                    self.floating = None;
-                    event.request_redraw();
-                    return None;
-                }
-                FloatingWindowResponse::Handled | FloatingWindowResponse::Moved => return None,
-                FloatingWindowResponse::Ignored => {}
-                _ => return None,
-            }
-        }
         let mut clicked = None;
-        for (button, action) in
-            self.buttons
-                .iter_mut()
-                .zip([Action::Crossfade, Action::Slide, Action::Panel])
+        for (button, action) in self
+            .buttons
+            .iter_mut()
+            .zip([Action::Crossfade, Action::Slide])
         {
             if button.handle(input, &mut event) == ButtonResponse::Clicked {
                 clicked = Some(action);
@@ -235,7 +206,6 @@ impl Application for Demo {
             input if *input == key(KeyCode::Esc) => return cx.exit(),
             input if *input == key(KeyCode::Char('c')) => Some(Action::Crossfade),
             input if *input == key(KeyCode::Char('s')) => Some(Action::Slide),
-            input if *input == key(KeyCode::Char('p')) => Some(Action::Panel),
             input if *input == key(KeyCode::Char('t')) => {
                 self.theme = match self.theme == Theme::dark() {
                     true => Theme::light(),
@@ -295,37 +265,12 @@ impl Application for Demo {
         );
         self.draw_card(frame, card, self.crossfade.value(now));
         self.draw_side(frame, bounds, self.slide.value(now));
-        if let Some(panel) = &mut self.floating {
-            frame.overlay(|frame| {
-                let content = panel.draw(frame, bounds, &theme);
-                let label =
-                    Paragraph::plain("Drag me by my header", TextColor::Token(ThemeToken::Muted));
-                let inset = MARGIN * scale / 2.0;
-                let room = Rect::new(
-                    content.x + inset,
-                    content.y + inset,
-                    content.width - 2.0 * inset,
-                    content.height,
-                );
-                frame.draw_paragraph(&label, room, &theme);
-            });
-        }
     }
 }
 
 // ========================================================================
 // Functions
 // ========================================================================
-
-/// The floating panel, closable, snapped to the bottom right corner and
-/// taking Alt and the arrows.
-fn floating_window() -> FloatingWindow {
-    let mut panel = FloatingWindow::new("Notes", FLOATING_SIZE.0, FLOATING_SIZE.1)
-        .with_close_button()
-        .with_snapping(Corner::BottomRight);
-    panel.set_focused(true);
-    panel
-}
 
 fn main() -> Result<(), Error> {
     misty::run(Demo::new(), WindowOptions::new(TITLE))
