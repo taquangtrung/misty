@@ -270,7 +270,9 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
         })));
         // The app's header beside the close button, or every popup's.
         let header = match app_header {
-            Some(app_header) => row([app_header.grow(1.0), frame_header]),
+            // As tall as every popup's header, whatever the element
+            // measures.
+            Some(app_header) => row([app_header.grow(1.0), frame_header]).align(Align::Stretch),
             None => frame_header,
         };
         let resizable = on_place.is_some();
@@ -684,8 +686,8 @@ mod tests {
     use super::*;
     use crate::base::theme::POPUP_TITLE_SCALE;
     use crate::testing::TreeWindow;
-    use crate::view::button;
     use crate::view::element::text;
+    use crate::view::{button, canvas};
     use crate::{App, Element, Input, WindowId};
 
     /// An app showing one panel over its window, its place its own.
@@ -734,6 +736,11 @@ mod tests {
         window.app().place.expect("the drag placed the panel")
     }
 
+    thread_local! {
+        /// How tall the app's header was drawn last.
+        static HEADER_HEIGHT: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+    }
+
     /// An app showing a panel whose header is its own: a strip's words.
     struct Strip {
         /// How many times it was closed.
@@ -744,8 +751,14 @@ mod tests {
 
     impl App for Strip {
         fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            let header = canvas(|_: &mut Frame, room: Rect, _: &Theme| {
+                HEADER_HEIGHT.with(|height| height.set(room.height));
+            });
             let panel = floating("Unseen", text("body"))
-                .header(text("Tab one"))
+                .header(
+                    row([text("Tab one").into(), Element::from(header).grow(1.0)])
+                        .align(Align::Stretch),
+                )
                 .close_tip("Hide (C-j)")
                 .place(Some(Rect::new(40.0, 50.0, 200.0, 100.0)))
                 .on_close(|strip: &mut Self| strip.closed += 1);
@@ -764,6 +777,12 @@ mod tests {
             theme: Theme::dark(),
         };
         let mut window = TreeWindow::new(strip, "t", 400, 300);
+        let header = MeasureCx::new(window.frame(), &Theme::dark());
+        assert_eq!(
+            HEADER_HEIGHT.with(std::cell::Cell::get),
+            frame_header_height(&header),
+            "the app's header as tall as every popup's"
+        );
         let drawn = window.drawn_text().join("\n");
         assert!(drawn.contains("Tab one"), "{drawn}");
         assert!(!drawn.contains("Unseen"), "no title: {drawn}");
