@@ -278,19 +278,14 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
         let resizable = on_place.is_some();
         let edge = Extent::Px(EDGE);
         let header = match resizable {
-            true => {
-                // Match the top resize edge's height below the header row so the
-                // title and close button sit vertically centered above the divider.
-                let header = column([header, column(Vec::new()).height(edge)]);
-                grab(
-                    header,
-                    Handle::Header,
-                    place,
-                    (width, height),
-                    min_size,
-                    &on_place,
-                )
-            }
+            true => grab(
+                header,
+                Handle::Header,
+                place,
+                (width, height),
+                min_size,
+                &on_place,
+            ),
             false => header,
         };
         let footer = (footer.is_some() || !actions.is_empty()).then(|| {
@@ -303,7 +298,15 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
             .into_iter()
             .chain([body.grow(1.0)])
             .chain(footer.into_iter().flat_map(|footer| [divider(), footer]));
+        // Inside the box's line, as a popup's header and content are.
+        let visible = column(inside)
+            .inside_border()
+            .background(ThemeToken::Raised)
+            .border(ThemeToken::Border)
+            .lifted();
         let boxed = match resizable {
+            // The edges it is resized by ring the box unseen, outside its
+            // line, as a desktop window's do: the box looks as a fixed one.
             true => {
                 let grip = |sides, part: Element<'a, A>| {
                     grab(
@@ -323,12 +326,8 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
                     across(Sides::TOP),
                     corner(Sides::TOP_RIGHT),
                 ]);
-                let middle = tight_row([
-                    down(Sides::LEFT),
-                    column(inside).grow(1.0),
-                    down(Sides::RIGHT),
-                ])
-                .align(Align::Stretch);
+                let middle = tight_row([down(Sides::LEFT), visible.grow(1.0), down(Sides::RIGHT)])
+                    .align(Align::Stretch);
                 let bottom = tight_row([
                     corner(Sides::BOTTOM_LEFT),
                     across(Sides::BOTTOM),
@@ -336,13 +335,8 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
                 ]);
                 column([top, middle.grow(1.0), bottom])
             }
-            // Inside the box's line, as a popup's header and content are;
-            // a resizable panel's edges keep them clear of it already.
-            false => column(inside).inside_border(),
-        }
-        .background(ThemeToken::Raised)
-        .border(ThemeToken::Border)
-        .lifted();
+            false => visible,
+        };
         let filler = || column(Vec::new()).grow(1.0);
         if let (None, Some((across, down))) = (place, share) {
             let boxed = boxed
@@ -605,9 +599,14 @@ fn dragged(
     let (mut right, mut bottom) = (left + current.width, top + current.height);
     match handle {
         Handle::Header => {
-            // The header sits inside the top and left edges.
-            left = hold(to.x - EDGE, 0.0, area.width - current.width);
-            top = hold(to.y - EDGE, 0.0, area.height - current.height);
+            // The header sits inside the edges and the box's line, as far
+            // from the panel's top left as it was drawn.
+            let inset = Point::new(
+                (drag.origin.x - drag.area.x) / scale - current.x,
+                (drag.origin.y - drag.area.y) / scale - current.y,
+            );
+            left = hold(to.x - inset.x, 0.0, area.width - current.width);
+            top = hold(to.y - inset.y, 0.0, area.height - current.height);
             right = left + current.width;
             bottom = top + current.height;
         }
@@ -817,6 +816,34 @@ mod tests {
         assert!(
             below.r < background.r && below.g < background.g && below.b < background.b,
             "the shadow darkens below the panel: {below:?} against {background:?}"
+        );
+    }
+
+    #[test]
+    fn test_a_resizable_panel_s_edges_ring_its_box_unseen() {
+        // Its box and line sit inside the edges, so nothing but the line
+        // lies between the box's edge and what it holds.
+        let theme = Theme::dark();
+        let raised = theme.raised;
+        let probe = Probe {
+            applied: 0,
+            closed: 0,
+            place: Some(Rect::new(40.0, 50.0, 200.0, 100.0)),
+            theme,
+        };
+        let mut window = TreeWindow::new(probe, "t", 400, 300);
+        let Some(shot) = window.render() else {
+            return;
+        };
+        let near = |rgb: crate::Rgb| {
+            rgb.r.abs_diff(raised.r) < 4
+                && rgb.g.abs_diff(raised.g) < 4
+                && rgb.b.abs_diff(raised.b) < 4
+        };
+        assert!(!near(shot.pixel(42.0, 100.0)), "the edge is not the box");
+        assert!(
+            near(shot.pixel(50.0, 100.0)),
+            "the box starts past the edge"
         );
     }
 
