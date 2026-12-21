@@ -111,6 +111,11 @@ pub enum ButtonVariant {
     Ghost,
     /// Filled with the accent, for the action a form or dialog proposes.
     Primary,
+    /// An option of a segmented control: muted and flat at rest, the
+    /// foreground under the pointer, and, as a toggle pressed in, filled
+    /// with the selected row's color in the accent, with no outline: the
+    /// chosen option sits on the control's track as a tinted pill.
+    Segment,
 }
 
 /// What became of an input offered to a [`Button`].
@@ -743,7 +748,7 @@ impl ButtonFace<'_> {
     /// ink; a toggle pressed in is selected.
     pub(crate) fn look(&self, theme: &Theme, scale_factor: f64) -> Look {
         let role = match self.variant {
-            ButtonVariant::Ghost => Role::Quiet,
+            ButtonVariant::Ghost | ButtonVariant::Segment => Role::Quiet,
             ButtonVariant::Danger | ButtonVariant::Default | ButtonVariant::Primary => {
                 Role::Control
             }
@@ -771,6 +776,16 @@ impl ButtonFace<'_> {
                     Some(ThemeToken::Muted) if lit => theme.foreground,
                     Some(token) => theme.color(token),
                     None => theme.foreground,
+                };
+            }
+            (true, ButtonVariant::Segment) if self.active => {
+                look.fill = Some(theme.selected_row);
+                look.ink = theme.accent;
+            }
+            (true, ButtonVariant::Segment) => {
+                look.ink = match lit {
+                    true => theme.foreground,
+                    false => theme.muted,
                 };
             }
             _ => {}
@@ -1224,5 +1239,28 @@ mod tests {
         active.hovered = true;
         let more = look(&active).layer.expect("lit");
         assert!(more.a > kept.a, "the pointer adds to it");
+    }
+
+    #[test]
+    fn test_a_segment_is_muted_at_rest_and_chosen_a_tinted_pill_in_the_accent_unoutlined() {
+        let theme = Theme::dark();
+        let look = |button: &Button| button.face().look(&theme, 1.0);
+        let option = Button::new("US").with_variant(ButtonVariant::Segment);
+        let rest = look(&option);
+        assert_eq!((rest.fill, rest.ink), (None, theme.muted), "flat and muted");
+        let mut hovered = option.clone();
+        hovered.hovered = true;
+        assert_eq!(
+            look(&hovered).ink,
+            theme.foreground,
+            "lifted under the pointer"
+        );
+        let chosen = option.toggle(true);
+        let pill = look(&chosen);
+        assert_eq!(
+            (pill.fill, pill.ink),
+            (Some(theme.selected_row), theme.accent)
+        );
+        assert!(!chosen.face().is_outlined(), "no accent outline");
     }
 }

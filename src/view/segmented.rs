@@ -1,5 +1,6 @@
-//! A segmented control: a row of options joined in one rounded box, the
-//! chosen one pressed in, for switching between a few views or scopes in
+//! A segmented control: a row of options on one rounded track filled with
+//! the control color, the chosen one a pill tinted as a selected row with
+//! its label in the accent, for switching between a few views or scopes in
 //! place, as a market switch or a page's view switch is.
 
 use std::rc::Rc;
@@ -60,7 +61,7 @@ impl<'a, A: 'static, T: Clone + PartialEq + 'static> From<Segmented<'a, A, T>> f
             let is_chosen = value == chosen;
             let pressed = button(label)
                 .compact()
-                .variant(ButtonVariant::Ghost)
+                .variant(ButtonVariant::Segment)
                 .toggle(is_chosen);
             match &on_change {
                 Some(apply) => {
@@ -77,7 +78,7 @@ impl<'a, A: 'static, T: Clone + PartialEq + 'static> From<Segmented<'a, A, T>> f
             .gap(Space::Text(INSET))
             .padding(INSET, 0.0)
             .bar_inset(ControlSize::Compact)
-            .border(ThemeToken::Border)
+            .background(ThemeToken::Control)
             .corners(Corners::Control)
     }
 }

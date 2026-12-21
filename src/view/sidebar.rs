@@ -1,6 +1,7 @@
 //! A page's sidebar: a column of entries choosing what the page shows, the
-//! one shown lit and marked with the accent, each entry an icon and a name,
-//! under an optional header such as a search button.
+//! one shown a pill tinted as a selected row with its icon and name in the
+//! accent, each entry an icon and a name, under an optional header such as
+//! a search button.
 
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -18,14 +19,11 @@ use super::props::{Corners, Extent, Space};
 // Constants
 // ========================================================================
 
-/// How wide the bar marking the shown entry is, in logical pixels.
-const MARK_PX: f32 = 2.0;
-
 /// The blank space inside an entry, in text units across and down.
-const ENTRY_PADDING: (f32, f32) = (1.0, 0.45);
+const ENTRY_PADDING: (f32, f32) = (1.0, 0.6);
 
 /// The space between two entries, in text units.
-const ENTRY_GAP: f32 = 0.2;
+const ENTRY_GAP: f32 = 0.3;
 
 /// The side of an entry's icon, in logical pixels.
 const ICON_PX: f32 = 16.0;
@@ -128,19 +126,12 @@ impl<'a> SidebarEntry<'a> {
         index: usize,
         on_choose: Callback<A, usize>,
     ) -> Element<'a, A> {
-        let (mark, tint) = match is_shown {
-            true => (ThemeToken::Accent, ThemeToken::Accent),
-            false => (ThemeToken::Surface, ThemeToken::Muted),
+        let tint = match is_shown {
+            true => ThemeToken::Accent,
+            false => ThemeToken::Muted,
         };
-        let label = match is_shown {
-            true => text(self.name),
-            false => text(self.name).muted(),
-        };
-        let mut parts = vec![
-            rule(mark)
-                .width(Extent::Px(MARK_PX))
-                .height(Extent::Fraction(1.0)),
-        ];
+        let label = text(self.name).color(tint);
+        let mut parts = Vec::new();
         if let Some(icon) = self.icon {
             parts.push(
                 Element::from(canvas(move |frame, area, theme| {
@@ -158,10 +149,10 @@ impl<'a> SidebarEntry<'a> {
             .corners(Corners::Control)
             .role(Role::Item)
             .on_press(move |state: &mut A, _| on_choose(state, index));
-        // The entry shown rests on the cursor line, the pointer's light over
-        // it as over the others.
+        // The entry shown rests on the selection's tint, the pointer's
+        // light over it as over the others.
         match is_shown {
-            true => entry.background(ThemeToken::CursorLine),
+            true => entry.background(ThemeToken::SelectedRow),
             false => entry,
         }
     }
@@ -203,13 +194,6 @@ pub fn sidebar<'a, A: 'static, E: Into<SidebarEntry<'a>>>(
         on_choose: Rc::new(on_choose),
         shown,
     }
-}
-
-/// A bar as tall as its row in the theme's `token` color.
-fn rule<'a, A: 'static>(token: ThemeToken) -> Element<'a, A> {
-    column(Vec::new())
-        .background(token)
-        .corners(Corners::Square)
 }
 
 // ========================================================================
