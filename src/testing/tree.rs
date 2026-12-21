@@ -236,24 +236,37 @@ impl<A: App> TreeWindow<A> {
         self.redraw();
     }
 
-    /// Sends `input` without drawing a frame after it, so the store meets
-    /// the next input with the widgets this one left, as a view that
-    /// changed between frames does, for misty's own tests.
-    #[cfg(test)]
-    pub(crate) fn send_undrawn(&mut self, input: &Input) {
+    /// Changes the app's state with `change` without drawing a frame, so
+    /// the next input or tick meets a view that changed since the last
+    /// frame, as a message from elsewhere arriving between frames makes
+    /// it. Pair it with [`TreeWindow::send_undrawn`] and
+    /// [`TreeWindow::tick_undrawn`] to test that no element is handed what
+    /// another left behind.
+    pub fn update_undrawn(&mut self, change: impl FnOnce(&mut A)) {
+        change(&mut self.app);
+    }
+
+    /// Sends `input` as [`TreeWindow::send`] does, without drawing a frame
+    /// after it, so the next input meets what this one left.
+    pub fn send_undrawn(&mut self, input: &Input) {
         self.window.input.follow_at(input, clock::now(), 1.0);
         let id = self.window.id();
         let asks = self.store.input(&mut self.app, id, input, self.window.cx());
         self.follow_asks(asks);
     }
 
-    /// Steps the store's timers without drawing a frame after, as
-    /// [`TreeWindow::send_undrawn`] sends an input, for misty's own tests.
-    #[cfg(test)]
-    pub(crate) fn tick_undrawn(&mut self) {
+    /// Steps the app's and the tree's timers as
+    /// [`TreeWindow::about_to_wait`] does, without drawing a frame after.
+    pub fn tick_undrawn(&mut self) -> Option<Instant> {
         let id = self.window.id();
-        self.store
+        let mut app_cx = AppCx::new(self.window.cx());
+        let app_due = self.app.about_to_wait(clock::now(), &mut app_cx);
+        let asks = app_cx.asks();
+        self.follow_asks(asks);
+        let next = self
+            .store
             .about_to_wait(&mut self.app, id, &mut self.window.cx());
+        next.into_iter().chain(app_due).min()
     }
 
     /// Sends each key of `keys`, written in misty's key notation and
