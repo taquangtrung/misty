@@ -113,6 +113,7 @@ pub(crate) mod plot;
 pub(crate) mod popups;
 pub(crate) mod props;
 pub(crate) mod region;
+pub(crate) mod segmented;
 pub(crate) mod settings;
 pub(crate) mod sidebar;
 pub(crate) mod store;
@@ -155,6 +156,7 @@ pub use popups::{
     toasts,
 };
 pub use props::{Corners, ElementSize, Extent, PointerDrag, Press, Space};
+pub use segmented::{Segmented, segmented};
 pub use settings::{
     KeyChange, KeybindingsCard, SettingChange, SettingEdit, SettingRow, SettingScope, SettingsCard,
     SettingsPage, keybindings_section, setting_row, settings_page, settings_section,
