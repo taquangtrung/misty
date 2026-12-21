@@ -1,8 +1,10 @@
 //! [`PagedPopup`]: a fixed popup listing entries, each a lead (a key, a
-//! mark) and what it stands for, a page at a time. It is the size of a
+//! mark) and what it stands for, a page at a time, under headings
+//! ([`PagedEntry::heading`]) where the app groups them. It is the size of a
 //! picker and placed as one is, near the top of the window over a dimmed
-//! backdrop, with every popup's header (its title and a close button) and
-//! no filter: it is read, not searched.
+//! backdrop, with every popup's header (its title and a close button). It
+//! is read rather than searched, but the app may narrow it to the entries
+//! matching a filter ([`PagedPopup::set_filter`]) it reads from the keys.
 //!
 //! The entries fill the body in columns, top to bottom then left to
 //! right. When they take more than a page, the footer names the page shown
@@ -91,6 +93,8 @@ pub struct PagedPopup {
     drawn: Option<DrawnPages>,
     /// What it lists.
     entries: Vec<PagedEntry>,
+    /// What the entries shown match, or empty for all of them.
+    filter: String,
     /// The app's words at the footer's left.
     footer: String,
     /// The part under the pointer, lit.
@@ -105,6 +109,9 @@ pub struct PagedPopup {
     /// How many rows of entries a page has, as the app asked; `None` for
     /// [`BODY_ROWS`].
     rows: Option<usize>,
+    /// The entries the filter lets through, by their index among all the
+    /// entries, in order: what the pages are cut from.
+    shown: Vec<usize>,
     /// The header's title.
     title: String,
     /// How wide it is, as the app asked; `None` for a picker's width.
@@ -121,6 +128,9 @@ pub struct PagedEntry {
     /// Whether the option it toggles is on, for an entry with a check box;
     /// `None` for one without.
     checked: Option<bool>,
+    /// Whether it heads the entries after it, up to the next heading,
+    /// rather than standing for something: read, never clicked.
+    heading: bool,
     /// What it starts with, in the accent color: a key, a mark.
     lead: String,
     /// What it stands for.
@@ -161,6 +171,8 @@ struct DrawnPages {
     close: Option<Rect>,
     /// Each entry of the page shown, by its index among all the entries.
     entries: Vec<(usize, Rect)>,
+    /// Each heading of the page shown, by its index among all the entries.
+    headings: Vec<(usize, Rect)>,
     /// The page buttons, while there is more than one page.
     next: Option<Rect>,
     previous: Option<Rect>,
@@ -227,9 +239,24 @@ impl PagedPopup {
         self.title = title.into();
         if self.entries != entries {
             self.entries = entries;
-            self.page = 0;
-            self.hovered = None;
+            self.refilter();
         }
+    }
+
+    /// Shows only the entries whose lead or title holds `filter`, ignoring
+    /// case, each under its heading; every entry for an empty one. Back on
+    /// the first page when the filter changed.
+    pub fn set_filter(&mut self, filter: impl Into<String>) {
+        let filter = filter.into();
+        if self.filter != filter {
+            self.filter = filter;
+            self.refilter();
+        }
+    }
+
+    /// What the entries shown match, or empty for all of them.
+    pub fn filter(&self) -> &str {
+        &self.filter
     }
 
     /// Shows `footer` at the footer's left: what the keys do, say.
@@ -247,7 +274,7 @@ impl PagedPopup {
     pub fn page_count(&self) -> usize {
         match self.per_page {
             0 => 1,
-            per_page => self.entries.len().div_ceil(per_page).max(1),
+            per_page => self.shown.len().div_ceil(per_page).max(1),
         }
     }
 
@@ -291,6 +318,11 @@ impl PagedPopup {
         let mut dialog = Node::new(AccessRole::Dialog);
         dialog.set_label(self.title.as_str());
         frame.enter_access(id, drawn.rect, dialog);
+        for (index, rect) in &drawn.headings {
+            let mut node = Node::new(AccessRole::Heading);
+            node.set_label(self.entries[*index].title.as_str());
+            frame.access(id.child(*index as u64), *rect, node);
+        }
         for (index, rect) in &drawn.entries {
             let entry = &self.entries[*index];
             let mut node = Node::new(AccessRole::ListItem);
@@ -345,6 +377,38 @@ impl PagedPopup {
         }
     }
 
+    /// Works out which entries the filter lets through, back on the first
+    /// page: those matching it, and the heading of each group with one.
+    fn refilter(&mut self) {
+        let needle = self.filter.to_lowercase();
+        let matches = |entry: &PagedEntry| {
+            needle.is_empty()
+                || entry.lead.to_lowercase().contains(&needle)
+                || entry.title.to_lowercase().contains(&needle)
+        };
+        let mut shown = Vec::new();
+        let mut heading = None;
+        for (index, entry) in self.entries.iter().enumerate() {
+            if entry.heading {
+                heading = Some(index);
+                if needle.is_empty() {
+                    shown.push(index);
+                }
+                continue;
+            }
+            if !matches(entry) {
+                continue;
+            }
+            if !needle.is_empty() {
+                shown.extend(heading.take());
+            }
+            shown.push(index);
+        }
+        self.shown = shown;
+        self.page = 0;
+        self.hovered = None;
+    }
+
     /// The part of the popup at `point`, as last drawn.
     fn part_at(&self, point: Point) -> Option<Part> {
         let drawn = self.drawn.as_ref()?;
@@ -385,6 +449,7 @@ impl PagedPopup {
         let title = self
             .entries
             .iter()
+            .filter(|entry| !entry.heading)
             .map(|entry| styled_label_width(frame, theme, &entry.title_text()))
             .fold(0.0, f32::max)
             .min(MAX_TITLE_SPACES * space);
@@ -411,6 +476,7 @@ impl PagedPopup {
     fn lead_width(&self, frame: &Frame, theme: &Theme) -> f32 {
         self.entries
             .iter()
+            .filter(|entry| !entry.heading)
             .map(|entry| styled_label_width(frame, theme, &entry.lead_text()).ceil())
             .fold(0.0, f32::max)
     }
@@ -607,7 +673,7 @@ impl Widget for PagedPopup {
         // Entries that fit one page take only the rows they need, the box
         // shorter by the rest, so a few keys are not lost in a big box; a
         // window share keeps its size, as a picker does.
-        let needed = self.entries.len().div_ceil(grid.columns).max(1);
+        let needed = self.shown.len().div_ceil(grid.columns).max(1);
         if needed < grid.rows && self.window_share.is_none() {
             let shorter = rect.height - (grid.rows - needed) as f32 * row_height;
             rect = fit((rect.width, shorter));
@@ -629,20 +695,28 @@ impl Widget for PagedPopup {
         let gap = (COLUMN_GAP_SPACES * cx.label_space).round();
         let first = self.page * self.per_page;
         let mut entries = Vec::new();
+        let mut headings = Vec::new();
         let mut buttons = (None, None);
         frame.overlay(|frame| {
             draw_frame_header(frame, theme, &parts, &header);
-            for (at, entry) in self
-                .entries
+            for (place, &at) in self
+                .shown
                 .iter()
-                .enumerate()
                 .skip(first)
                 .take(self.per_page)
+                .enumerate()
             {
-                let (column, row) = ((at - first) / grid.rows, (at - first) % grid.rows);
+                let entry = &self.entries[at];
+                let (column, row) = (place / grid.rows, place % grid.rows);
                 let x = body.x + column as f32 * (grid.column_width + gap);
                 let y = body.y + row as f32 * row_height;
                 let cell = Rect::new(x, y, grid.column_width, row_height);
+                if entry.heading {
+                    headings.push((at, cell));
+                    let text = entry.heading_text();
+                    draw_styled_label(frame, theme, &text, Point::new(x, y + row_pad), cell);
+                    continue;
+                }
                 entries.push((at, cell));
                 let state = Interaction {
                     hover: f32::from(u8::from(self.hovered == Some(Part::Entry(at)))),
@@ -690,6 +764,7 @@ impl Widget for PagedPopup {
         self.drawn = Some(DrawnPages {
             close: parts.close,
             entries,
+            headings,
             next,
             previous,
             rect,
@@ -712,8 +787,19 @@ impl PagedEntry {
     pub fn new(lead: impl Into<String>, title: impl Into<String>) -> Self {
         Self {
             checked: None,
+            heading: false,
             lead: lead.into(),
             title: title.into(),
+        }
+    }
+
+    /// A heading over the entries after it, up to the next heading: drawn
+    /// quieter than they are, never clicked, and shown while the filter
+    /// lets one of its entries through.
+    pub fn heading(title: impl Into<String>) -> Self {
+        Self {
+            heading: true,
+            ..Self::new("", title)
         }
     }
 
@@ -729,6 +815,11 @@ impl PagedEntry {
     /// The lead as drawn, in the accent color.
     fn lead_text(&self) -> StyledText {
         StyledText::plain(self.lead.as_str(), TextColor::Token(ThemeToken::Accent))
+    }
+
+    /// A heading's title as drawn, quieter than an entry's.
+    fn heading_text(&self) -> StyledText {
+        StyledText::plain(self.title.as_str(), TextColor::Token(ThemeToken::Muted)).with_ellipsis()
     }
 
     /// The title as drawn, cut with an ellipsis where it does not fit.
@@ -892,6 +983,80 @@ mod tests {
         assert_eq!(popup.page(), 1, "the same entries keep the page");
         popup.set_entries("Keys", vec![PagedEntry::new("a", "A")]);
         assert_eq!(popup.page(), 0);
+    }
+
+    /// A popup of two groups under headings, drawn in an 800 by 600 window
+    /// after narrowing it to `filter`.
+    fn grouped(filter: &str) -> (PagedPopup, Frame) {
+        let mut popup = PagedPopup::new();
+        popup.set_entries(
+            "Keys",
+            vec![
+                PagedEntry::heading("Stage"),
+                PagedEntry::new("s", "Stage the file"),
+                PagedEntry::new("u", "Unstage the file"),
+                PagedEntry::heading("Sync"),
+                PagedEntry::new("P", "Push"),
+                PagedEntry::new("F", "Pull"),
+            ],
+        );
+        popup.set_filter(filter);
+        let mut frame = offscreen::plain_frame(800, 600);
+        let bounds = frame.bounds();
+        popup.draw(&mut frame, bounds, &Theme::dark());
+        (popup, frame)
+    }
+
+    #[test]
+    fn test_headings_are_drawn_over_their_entries_and_never_clicked() {
+        let (mut popup, frame) = grouped("");
+        let shown = drawn_text(&frame);
+        for words in ["Stage", "Stage the file", "Sync", "Pull"] {
+            assert!(shown.contains(&words.to_string()), "{words}: {shown:?}");
+        }
+        let drawn = popup.drawn.clone().expect("drawn");
+        let clickable: Vec<_> = drawn.entries.iter().map(|(index, _)| *index).collect();
+        assert_eq!(clickable, [1, 2, 4, 5], "the headings are not entries");
+        let (_, heading) = drawn.headings[0];
+        let mut window = TestWindow::new(800, 600);
+        let at = Point::new(heading.x + 2.0, heading.y + heading.height / 2.0);
+        assert_eq!(
+            popup.handle(&press(at), &mut window.cx()),
+            PagedPopupResponse::Handled
+        );
+    }
+
+    #[test]
+    fn test_a_filter_keeps_the_matching_entries_under_their_headings() {
+        let (mut popup, frame) = grouped("PU");
+        let shown = drawn_text(&frame);
+        for words in ["Sync", "Push", "Pull"] {
+            assert!(shown.contains(&words.to_string()), "{words}: {shown:?}");
+        }
+        for words in ["Stage", "Unstage the file"] {
+            assert!(!shown.contains(&words.to_string()), "{words}: {shown:?}");
+        }
+        let (_, entries) = popup.drawn().expect("drawn");
+        let push = entries[0];
+        assert_eq!(push.0, 4, "an entry keeps its index among all of them");
+        let mut window = TestWindow::new(800, 600);
+        let at = Point::new(push.1.x + 2.0, push.1.y + push.1.height / 2.0);
+        assert_eq!(
+            popup.handle(&press(at), &mut window.cx()),
+            PagedPopupResponse::Activated(4)
+        );
+        popup.set_filter("s");
+        assert_eq!(popup.filter(), "s");
+        let mut frame = offscreen::plain_frame(800, 600);
+        let bounds = frame.bounds();
+        popup.draw(&mut frame, bounds, &Theme::dark());
+        let shown = drawn_text(&frame);
+        assert!(
+            shown.contains(&"Stage the file".to_string()),
+            "a lead matches too"
+        );
+        assert!(shown.contains(&"Push".to_string()), "{shown:?}");
+        assert!(!shown.contains(&"Pull".to_string()), "{shown:?}");
     }
 
     #[test]
