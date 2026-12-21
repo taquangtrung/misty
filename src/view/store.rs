@@ -817,7 +817,7 @@ impl Store {
             if !control.takes_drops() {
                 continue;
             }
-            let Some(entry) = self.entries.get_mut(&node.id) else {
+            let Some(entry) = owned(&mut self.entries, node.id, &**control) else {
                 continue;
             };
             let point = over
@@ -995,6 +995,9 @@ impl Store {
                     return false;
                 };
                 match &node.kind {
+                    // A widget of another element the view put here since the
+                    // last frame takes nothing until that frame remakes it.
+                    FlatKind::Control(control) if !control.owns(&*entry.widget) => false,
                     FlatKind::Control(control) => {
                         let answer = control.handle(&mut *entry.widget, input, &mut cx);
                         calls.extend(answer.call);
@@ -1040,6 +1043,7 @@ impl Store {
                     }));
                 } else if let FlatKind::Control(control) = &node.kind
                     && let Some(entry) = self.entries.get(&node.id)
+                    && control.owns(&*entry.widget)
                 {
                     let payload = dropped.payload.as_ref();
                     calls.extend(control.drop_call(&*entry.widget, payload, dropped.position));
@@ -1167,7 +1171,7 @@ impl Store {
                     let FlatKind::Control(control) = &node.kind else {
                         return None;
                     };
-                    let entry = entries.get_mut(&node.id)?;
+                    let entry = owned(entries, node.id, &**control)?;
                     let answer = control.act(&mut *entry.widget, node.id, action);
                     answer.used.then_some((answer.call, answer.close))
                 })
@@ -3027,7 +3031,7 @@ fn tick<H: Host>(
                 let (call, next) = control.tick(now);
                 calls.extend(call);
                 due = due.into_iter().chain(next).min();
-                if let Some(entry) = entries.get_mut(&node.id) {
+                if let Some(entry) = owned(entries, node.id, &**control) {
                     calls.extend(control.late_call(&mut *entry.widget));
                 }
             }
@@ -3041,6 +3045,19 @@ fn tick<H: Host>(
         call(host.state());
     }
     due
+}
+
+/// The entry the store keeps at `id` while its widget is of the type
+/// `control` keeps: a view rebuilt since the last frame may have put another
+/// element at `id`, whose widget only that frame's sync remakes.
+fn owned<'e, A>(
+    entries: &'e mut HashMap<FocusId, Entry>,
+    id: FocusId,
+    control: &dyn Node<A>,
+) -> Option<&'e mut Entry> {
+    entries
+        .get_mut(&id)
+        .filter(|entry| control.owns(&*entry.widget))
 }
 
 /// Panics when two elements of `flat` have one id, naming both.
@@ -5367,6 +5384,32 @@ mod tests {
         });
         window.about_to_wait();
         assert_eq!(window.app().notifier.toasts().iter().count(), 0, "expired");
+    }
+
+    #[test]
+    fn test_a_tick_leaves_alone_a_widget_another_element_left_at_its_id() {
+        // A view rebuilt between frames can put the toasts where another
+        // element's widget still sits until the next frame remakes it. The
+        // tick handed that widget to the toasts, whose downcast panicked
+        // and left Winter's window black.
+        let mut window = window(300, |probe| {
+            column([text("under").monospace().into()])
+                .overlay(toasts(&probe.notifier, |probe: &mut Probe| {
+                    &mut probe.notifier
+                }))
+        });
+        window.update(|probe| probe.notifier.notify(Notice::error("disk full")));
+        let stale = window.store().entries.values_mut().find(|entry| {
+            let widget: &dyn Any = &*entry.widget;
+            widget.is::<ToastCards>()
+        });
+        stale.expect("the cards were drawn").widget = Box::new(ScrollView::new());
+        window.about_to_wait();
+        let remade = window.store().entries.values().any(|entry| {
+            let widget: &dyn Any = &*entry.widget;
+            widget.is::<ToastCards>()
+        });
+        assert!(remade, "the next frame made the cards again");
     }
 
     #[test]
