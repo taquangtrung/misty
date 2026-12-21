@@ -984,7 +984,7 @@ impl TabStrip {
         let underlined = self.options.style == TabStyle::Underlined;
         if is_active && !underlined {
             let accent = self.accent_line(slot, scale_factor);
-            let accent_color = self.line_color(theme, tab);
+            let accent_color = self.line_color(theme, tab, true);
             match self.active_radius > 0.0 {
                 true => self.draw_rounded_active(frame, theme, slot, layout, accent, accent_color),
                 false => {
@@ -1014,11 +1014,12 @@ impl TabStrip {
                     frame.draw_look(pill, &look);
                 }
             }
-            // A line of its own shows on an inactive tab too.
+            // A line of its own shows on an inactive tab too, dimmed so it
+            // stays quieter than the active tab's.
             if tab.line.is_some()
                 && let Some(line) = self.accent_line(slot, scale_factor)
             {
-                frame.fill_rect_over_text(line, self.line_color(theme, tab));
+                frame.fill_rect_over_text(line, self.line_color(theme, tab, false));
             }
         }
         // The pointer lights the title with the tab, so the tab it would
@@ -1308,7 +1309,10 @@ impl TabStrip {
             if let Some(slot) = active
                 && let Some(line) = self.accent_line(slot, layout.scale_factor)
             {
-                frame.fill_rect_over_text(line, self.line_color(theme, &self.tabs[slot.index]));
+                frame.fill_rect_over_text(
+                    line,
+                    self.line_color(theme, &self.tabs[slot.index], true),
+                );
             }
             return;
         }
@@ -1378,10 +1382,11 @@ impl TabStrip {
     }
 
     /// The color of `tab`'s line along its top: its own, else the accent;
-    /// dimmed while the strip's pane or the window has lost the focus.
-    fn line_color(&self, theme: &Theme, tab: &Tab) -> Rgb {
+    /// dimmed when the tab is inactive, or while the strip's pane or the
+    /// window has lost the focus.
+    fn line_color(&self, theme: &Theme, tab: &Tab, active: bool) -> Rgb {
         let color = tab.line.map_or(theme.accent, |token| theme.color(token));
-        match self.unfocused || self.window_inactive {
+        match !active || self.unfocused || self.window_inactive {
             true => color.mix(theme.background, INACTIVE_ACCENT_SHARE),
             false => color,
         }
@@ -2733,8 +2738,10 @@ mod tests {
         drawn.assert_pixel(
             x,
             y,
-            theme.color(ThemeToken::Danger),
-            "an inactive tab's own line",
+            theme
+                .color(ThemeToken::Danger)
+                .mix(theme.background, INACTIVE_ACCENT_SHARE),
+            "an inactive tab's own line is dimmed",
         );
         let (x, y) = line_at(&strip, 2);
         drawn.assert_pixel(x, y, theme.accent, "the active tab's accent, having none");
