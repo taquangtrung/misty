@@ -26,8 +26,9 @@ const METER_SHARE: f32 = 0.5;
 const LINE_WIDTH: f32 = 1.5;
 
 /// How strongly a sparkline's area is tinted with its color at the top of
-/// its line, of 255; the tint fades out to nothing at the bottom.
-const AREA_ALPHA: u8 = 64;
+/// its line, of 255: faint, so the line carries the shape; the tint fades
+/// out to nothing at the bottom.
+const AREA_ALPHA: u8 = 32;
 
 /// Half: where a trendline that never moves runs, of its height.
 const HALF: f32 = 0.5;
