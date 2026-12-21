@@ -85,6 +85,8 @@ pub struct UiFont {
     line_height: Option<f32>,
     /// The size in logical pixels.
     size: f32,
+    /// Whether its digits are all one width.
+    tabular: bool,
     /// The weights its regular and bold text are drawn in.
     weights: FaceWeights,
 }
@@ -246,8 +248,26 @@ impl UiFont {
             family: None,
             line_height: None,
             size,
+            tabular: false,
             weights: FaceWeights::default(),
         }
+    }
+
+    /// This font setting every digit one width (its OpenType tabular
+    /// figures), so numbers right-aligned in a column line up digit under
+    /// digit, as a table of prices needs; for a family whose digits are
+    /// proportional by default, such as Inter. App-wide, as
+    /// [`UiFont::with_family`] is.
+    pub fn with_tabular_figures(self) -> Self {
+        Self {
+            tabular: true,
+            ..self
+        }
+    }
+
+    /// Whether its digits are all one width.
+    pub(crate) fn is_tabular(&self) -> bool {
+        self.tabular
     }
 
     /// This font in the family named `family` rather than the desktop's

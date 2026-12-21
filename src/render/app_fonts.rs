@@ -14,7 +14,7 @@
 //! scan, with misty's inline box font and the app's fonts added in the
 //! same order, so they all choose the same fonts for the same text.
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use glyphon::FontSystem;
@@ -42,8 +42,13 @@ static SYSTEM_FONTS: OnceLock<SystemFonts> = OnceLock::new();
 /// desktop's.
 static UI_FAMILY: Mutex<Option<String>> = Mutex::new(None);
 
-/// How many times the app changed [`UI_FAMILY`], so each font system sets
-/// its family again, and drops what it shaped in the old one, once.
+/// Whether proportional text sets its digits all one width, where the app
+/// asked ([`UiFont::with_tabular_figures`](crate::UiFont::with_tabular_figures)).
+static UI_TABULAR: AtomicBool = AtomicBool::new(false);
+
+/// How many times the app changed [`UI_FAMILY`] or [`UI_TABULAR`], so each
+/// font system sets its family again, and drops what it shaped before,
+/// once.
 static UI_FAMILY_VERSION: AtomicU64 = AtomicU64::new(0);
 
 // ========================================================================
@@ -199,6 +204,19 @@ pub(crate) fn set_ui_family(family: Option<&str>) {
         *named = family.map(str::to_owned);
         UI_FAMILY_VERSION.fetch_add(1, Ordering::AcqRel);
     }
+}
+
+/// Sets proportional text's digits all one width from now on, in every
+/// window, when `tabular`; in the font's own widths otherwise.
+pub(crate) fn set_ui_tabular(tabular: bool) {
+    if UI_TABULAR.swap(tabular, Ordering::AcqRel) != tabular {
+        UI_FAMILY_VERSION.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+/// Whether proportional text sets its digits all one width.
+pub(crate) fn is_ui_tabular() -> bool {
+    UI_TABULAR.load(Ordering::Acquire)
 }
 
 /// Makes `db`'s sans-serif family, which proportional text is shaped in,

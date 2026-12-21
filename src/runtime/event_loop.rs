@@ -223,6 +223,7 @@ impl<A: Application> Runtime<A> {
         let font = options.font().clone();
         let ui_font = options.ui_font().clone();
         app_fonts::set_ui_family(ui_font.family());
+        app_fonts::set_ui_tabular(ui_font.is_tabular());
         let metrics = lock(&shared.fonts).measure_cell(&font, window.scale_factor());
         let id = WindowId(window.id());
         // Made while the window is still hidden, as AccessKit requires.
@@ -429,6 +430,7 @@ impl<A: Application> Runtime<A> {
                 }
                 (WindowAction::SetUiFont(ui_font), _) => {
                     app_fonts::set_ui_family(ui_font.family());
+                    app_fonts::set_ui_tabular(ui_font.is_tabular());
                     open.ui_font = ui_font;
                 }
                 (WindowAction::SetTransparent(transparent), Some(shared)) => {

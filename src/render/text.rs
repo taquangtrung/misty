@@ -62,6 +62,9 @@ const LIGATURE_FEATURES: [FeatureTag; 4] = [
     FeatureTag::STANDARD_LIGATURES,
 ];
 
+/// The OpenType feature that sets every digit one width.
+const TABULAR_FIGURES: FeatureTag = FeatureTag::new(b"tnum");
+
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -593,13 +596,7 @@ pub(crate) fn shape_text(
             TextAlign::Start => None,
         }
     });
-    let features = (!ligatures && wrap.is_none()).then(|| {
-        let mut features = FontFeatures::new();
-        for tag in LIGATURE_FEATURES {
-            features.disable(tag);
-        }
-        features
-    });
+    let features = font_features(ligatures, wrap.is_some(), app_fonts::is_ui_tabular());
     let families: Vec<Family<'_>> = runs
         .iter()
         .map(|run| match &run.style.family {
@@ -647,6 +644,27 @@ pub(crate) fn shape_text(
         buffer.shape_until_scroll(font_system, false);
     }
     buffer
+}
+
+/// The OpenType features text is shaped with, or `None` for the font's
+/// own: a line on the grid without `ligatures` turns them off, and a
+/// `paragraph` (proportional text) sets its digits one width when
+/// `tabular`; the grid's digits are a cell wide anyway.
+fn font_features(ligatures: bool, paragraph: bool, tabular: bool) -> Option<FontFeatures> {
+    let unligated = !ligatures && !paragraph;
+    let tabular = tabular && paragraph;
+    (unligated || tabular).then(|| {
+        let mut features = FontFeatures::new();
+        if unligated {
+            for tag in LIGATURE_FEATURES {
+                features.disable(tag);
+            }
+        }
+        if tabular {
+            features.enable(TABULAR_FIGURES);
+        }
+        features
+    })
 }
 
 /// The attributes of the text `run` in `family`, at `metrics` unless it
@@ -1044,6 +1062,31 @@ mod tests {
         let bold = face_attrs(Attrs::new(), bold, weights);
         assert_eq!(regular.weight, Weight(300));
         assert_eq!(bold.weight, Weight(500));
+    }
+
+    #[test]
+    fn test_only_proportional_text_takes_tabular_figures_and_only_the_grid_drops_ligatures() {
+        let tags = |features: Option<FontFeatures>| -> Vec<(FeatureTag, u32)> {
+            features.map_or_else(Vec::new, |features| {
+                features
+                    .features
+                    .iter()
+                    .map(|feature| (feature.tag, feature.value))
+                    .collect()
+            })
+        };
+        let tnum = (TABULAR_FIGURES, 1);
+        assert_eq!(tags(font_features(true, true, true)), [tnum]);
+        assert!(tags(font_features(true, false, true)).is_empty(), "grid");
+        assert!(
+            tags(font_features(true, true, false)).is_empty(),
+            "not asked"
+        );
+        let grid = tags(font_features(false, false, true));
+        assert_eq!(grid.len(), LIGATURE_FEATURES.len(), "{grid:?}");
+        assert!(!grid.contains(&tnum));
+        let paragraph = tags(font_features(false, true, true));
+        assert_eq!(paragraph, [tnum], "a paragraph keeps its ligatures");
     }
 
     #[test]
