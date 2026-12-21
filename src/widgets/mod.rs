@@ -163,8 +163,8 @@ pub use select::{Select, SelectProps, SelectResponse};
 pub use slider::{NumberProps, Slider, SliderResponse};
 pub use stepper::{Stepper, StepperResponse};
 pub use table::{
-    CellBorder, CellBorders, CellRange, HeaderMenu, SortDirection, SortKey, Table, TableCellStyle,
-    TableCells, TableColumn, TableResponse, TableSource,
+    CellBorder, CellBorders, CellRange, HeaderMenu, HeaderStyle, SortDirection, SortKey, Table,
+    TableCellStyle, TableCells, TableColumn, TableResponse, TableSource,
 };
 pub use text_area::{TextArea, TextAreaProps, TextAreaResponse};
 pub use text_field::{TextField, TextFieldProps, TextFieldResponse};

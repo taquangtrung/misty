@@ -281,8 +281,9 @@ impl Theme {
     /// first and changes that; `shadow-color` takes `#rrggbbaa`, so a shadow
     /// can be translucent. A shape with no shadow starts from `"grid"`.
     ///
-    /// A `states` block sets how strongly the pointer lights a control:
-    /// the foreground's alpha, out of 255, laid over what is under it
+    /// A `states` block sets how strongly the pointer lights a control,
+    /// and how strongly a striped list shades every other row: the
+    /// foreground's alpha, out of 255, laid over what is under it
     /// ([`StateLayers`]). A `roles` block changes how a kind of control
     /// shows its states ([`RoleLook`]): its fill at rest and selected, as
     /// theme color names, whether the pointer lays the layer over it, the
@@ -293,6 +294,7 @@ impl Theme {
     /// states {
     ///     hover 12
     ///     press 22
+    ///     stripe 5
     /// }
     /// roles {
     ///     item {
@@ -446,6 +448,7 @@ fn apply_states(states: &mut StateLayers, node: &KdlNode) -> Result<(), ThemeFil
         match name {
             "hover" => states.hover = alpha_value(child, path)?,
             "press" => states.press = alpha_value(child, path)?,
+            "stripe" => states.stripe = alpha_value(child, path)?,
             _ => return Err(ThemeFileError::UnknownNode(path)),
         }
     }
@@ -765,6 +768,7 @@ mod tests {
             states {
                 hover 30
                 press 50
+                stripe 9
             }
             roles {
                 item {
@@ -781,7 +785,8 @@ mod tests {
             theme.states,
             StateLayers {
                 hover: 30,
-                press: 50
+                press: 50,
+                stripe: 9
             }
         );
         assert_eq!(

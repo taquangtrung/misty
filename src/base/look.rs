@@ -25,6 +25,12 @@ const DARK_PRESS_ALPHA: u8 = 22;
 const LIGHT_HOVER_ALPHA: u8 = 72;
 const LIGHT_PRESS_ALPHA: u8 = 104;
 
+/// The stripe's alpha over every other row of a striped list, in the dark
+/// and the light theme: under half a hover, so a lit row still stands out
+/// from a striped one.
+const DARK_STRIPE_ALPHA: u8 = 5;
+const LIGHT_STRIPE_ALPHA: u8 = 32;
+
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -120,6 +126,8 @@ pub struct StateLayers {
     pub hover: u8,
     /// Pressed.
     pub press: u8,
+    /// Every other row of a striped list or table, at rest.
+    pub stripe: u8,
 }
 
 /// How to draw a control in one state, as [`Theme::look`] resolves it.
@@ -206,12 +214,14 @@ impl StateLayers {
     pub const DARK: Self = Self {
         hover: DARK_HOVER_ALPHA,
         press: DARK_PRESS_ALPHA,
+        stripe: DARK_STRIPE_ALPHA,
     };
 
     /// The layers over a light theme's surfaces.
     pub const LIGHT: Self = Self {
         hover: LIGHT_HOVER_ALPHA,
         press: LIGHT_PRESS_ALPHA,
+        stripe: LIGHT_STRIPE_ALPHA,
     };
 }
 
@@ -310,6 +320,12 @@ impl Theme {
             }
         }
         resolved
+    }
+
+    /// The layer over every other row of a striped list, or `None` when
+    /// the theme's [`StateLayers::stripe`] is 0.
+    pub(crate) fn stripe_layer(&self) -> Option<Rgba> {
+        self.layer(f32::from(self.states.stripe))
     }
 
     /// The foreground at `alpha` out of 255, or `None` when it would not

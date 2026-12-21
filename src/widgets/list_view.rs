@@ -5,7 +5,8 @@
 //! text, and badges ([`ListSource::row_content`]). Rows are set in the
 //! proportional font, unless the list is built
 //! [`List::with_monospace_font`] for rows of code or columns lined up by
-//! character.
+//! character. The row under the pointer lights as the cursor's does, and a
+//! list built [`List::with_striped_rows`] shades every other row.
 //!
 //! Keys, through the lent [`Widget::handle`](crate::Widget::handle), are the ones every list-like
 //! widget shares, as Vim moves over lines: Up and Down (or `j` and `k`,
@@ -59,9 +60,7 @@ use super::super::app::context::EventCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Lent, Response, Widget};
-use super::super::base::box_style::BoxStyle;
 use super::super::base::clock;
-use super::super::base::color::Rgba;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyScheme, Mods};
 use super::super::base::list::ListState;
@@ -81,10 +80,9 @@ use super::row_content::{RowContent, RowFont, draw_content_in};
 // Constants
 // ========================================================================
 
-/// The width of the accent bar marking the cursor's row, and the
-/// thickness of the line marking where a dragged row would land, in
+/// The thickness of the line marking where a dragged row would land, in
 /// logical pixels.
-const CURSOR_BAR: f32 = 2.0;
+const DROP_LINE: f32 = 2.0;
 
 /// How near the top or bottom edge a held rubber band scrolls the list,
 /// in logical pixels.
@@ -118,6 +116,12 @@ pub struct List {
     /// Whether screen readers (and hint labels) are told each row can be
     /// clicked, which activates it.
     is_rows_clickable: bool,
+    /// Whether every other row is shaded, to follow a row across wide
+    /// columns.
+    is_striped: bool,
+    /// Whether the app said the list lacks the keyboard, which hides its
+    /// cursor; a list never told has it.
+    is_unfocused: bool,
     /// Whether a dragged row is dropped onto the row under it, which is
     /// marked, rather than into the gap between two rows.
     is_drop_onto: bool,
@@ -287,6 +291,14 @@ impl List {
             font: RowFont::Cells,
             ..self
         }
+    }
+
+    /// This list shading every other row with the theme's
+    /// [`StateLayers::stripe`](crate::StateLayers::stripe), so the eye
+    /// follows a row across wide columns.
+    pub fn with_striped_rows(mut self) -> Self {
+        self.stripe_rows();
+        self
     }
 
     /// The cursor, selection, and scroll.
@@ -497,11 +509,18 @@ impl List {
                 ListResponse::Handled
             }
             Input::PointerLeft => {
+                if self.pointed_row().is_some() {
+                    cx.request_redraw();
+                }
                 self.pointer = None;
                 ListResponse::Ignored
             }
             Input::PointerMoved(position) => {
+                let was_over = self.pointed_row();
                 self.pointer = Some(*position);
+                if self.pointed_row() != was_over {
+                    cx.request_redraw();
+                }
                 if self.band.is_none() {
                     return ListResponse::Ignored;
                 }
@@ -606,10 +625,11 @@ impl List {
     }
 
     /// Draws `rows.count` rows into `rows.area` at the glide's offset at
-    /// `rows.now`: each row's background (selection, or hover with an
-    /// accent bar for the cursor's row, both in the shape's
-    /// [`Shape::highlight_band`](crate::Shape::highlight_band), the bar a
-    /// pill as tall as the band in its inset when it has one) and then `draw_row` with the row and
+    /// `rows.now`: each row's background (the stripe on every other row
+    /// when striped, selection, hover for the row under the pointer, or
+    /// hover for the cursor's row, both in the shape's
+    /// [`Shape::highlight_band`](crate::Shape::highlight_band)) and then
+    /// `draw_row` with the row and
     /// its rect for its content; while a row is dragged, the gap it would
     /// land in and its `label` beside the pointer.
     pub(crate) fn draw_rows<'s>(
@@ -648,24 +668,26 @@ impl List {
         if self.band.is_some() {
             self.stretch_band();
         }
-        let bar = logical(CURSOR_BAR, scale_factor);
         let (pinned_band, scrolled) = layout.split_pinned();
+        let pointed = self.pointed_row();
+        let stripe = self.is_striped.then(|| theme.stripe_layer()).flatten();
         let mut draw_one = |frame: &mut Frame, row: usize, y: f32| {
             let rect = Rect::new(area.x, y.round(), area.width, row_height);
             let band = theme.shape.highlight_band(rect, scale_factor);
             let is_header = self.headers.contains(&row);
-            let is_cursor = row == self.state.cursor() && !is_header;
+            let is_cursor = row == self.state.cursor() && !is_header && !self.is_unfocused;
+            if let Some(stripe) = stripe.filter(|_| row % 2 == 1 && !is_header) {
+                frame.fill_rect(rect, stripe);
+            }
             // The keyboard's cursor lights its row as the pointer would.
+            let is_lit = is_cursor || pointed == Some(row);
             let state = Interaction {
-                hover: f32::from(u8::from(is_cursor)),
+                hover: f32::from(u8::from(is_lit)),
                 selected: self.state.is_selected(row) && !is_header,
                 ..Interaction::default()
             };
             frame.draw_look(band, &theme.look(LookRole::Item, state, scale_factor));
             draw_row(frame, row, rect);
-            if is_cursor {
-                draw_cursor_bar(frame, rect, band, bar, theme.accent.into());
-            }
         };
         frame.clipped(scrolled, |frame| {
             for row in rows_in_sight(offset, visible, self.state.count()) {
@@ -763,6 +785,30 @@ impl List {
         self.is_rows_clickable = true;
     }
 
+    /// Tells the list whether it has the keyboard: without it, the
+    /// cursor's row is neither lit nor marked, so a list beside the one
+    /// being typed in shows only its selection. Ask for a redraw after.
+    pub fn set_focused(&mut self, focused: bool) {
+        self.is_unfocused = !focused;
+    }
+
+    /// Shades every other row, as [`List::with_striped_rows`] says, for a
+    /// widget that keeps a list.
+    pub(crate) fn stripe_rows(&mut self) {
+        self.is_striped = true;
+    }
+
+    /// The row under the pointer that the pointer lights: none over a
+    /// header row, outside the rows, or while a row or a rubber band is
+    /// being dragged.
+    fn pointed_row(&self) -> Option<usize> {
+        if self.band.is_some() || self.drag.payload().is_some() {
+            return None;
+        }
+        let row = self.row_at_point(self.pointer?)?;
+        (!self.headers.contains(&row)).then_some(row)
+    }
+
     /// The row in sight that the screen reader node `target` stands for,
     /// on the list described as `id`.
     pub(crate) fn access_row(&self, id: FocusId, target: FocusId) -> Option<usize> {
@@ -839,7 +885,7 @@ impl List {
                 draw_drop_target(frame, rect, true, theme);
             }
         } else if let Some(gap) = layout.gap_at(pointer, self.state.count()) {
-            let thickness = logical(CURSOR_BAR, layout.scale_factor);
+            let thickness = logical(DROP_LINE, layout.scale_factor);
             let y = layout.area.y + (gap as f32 - layout.offset) * layout.row_height;
             let line = Rect::new(
                 layout.area.x,
@@ -1016,9 +1062,13 @@ impl<S: ListSource + ?Sized> Widget for Lent<'_, List, &S> {
         self.widget.handle_input(input, cx)
     }
 
+    fn set_focused(&mut self, focused: bool) {
+        self.widget.set_focused(focused);
+    }
+
     /// Draws the rows that fit in `area`, in `theme`'s colors: selected
-    /// rows on the selection color, the cursor's row lit as the pointer lights it
-    /// with an accent bar at its left.
+    /// rows on the selection color, the cursor's row lit as the pointer
+    /// lights it while the list has the keyboard.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
         self.widget
             .draw_at(frame, area, self.model, theme, clock::now());
@@ -1120,25 +1170,6 @@ fn whole_rows(height: f32, row_height: f32) -> usize {
     }
     // Truncating is the point: a partial row does not count.
     (height / row_height).floor() as usize
-}
-
-/// Draws the cursor's accent bar, `width` wide, beside `row`'s highlight
-/// `band`: along the row's whole edge when the band fills the row, else a
-/// pill as tall as the band, centered in the inset to its left, so the
-/// band's rounded corners stay whole.
-pub(crate) fn draw_cursor_bar(frame: &mut Frame, row: Rect, band: Rect, width: f32, color: Rgba) {
-    if band == row {
-        frame.fill_rect_over_text(Rect::new(row.x, row.y, width, row.height), color);
-        return;
-    }
-    let x = (row.x + (band.x - row.x - width) / 2.0).round();
-    let pill = BoxStyle {
-        border: None,
-        corner_radius: width / 2.0,
-        fill: color,
-        shadow: None,
-    };
-    frame.draw_box(Rect::new(x, band.y, width, band.height), &pill);
 }
 
 // ========================================================================
@@ -1298,7 +1329,7 @@ mod tests {
     }
 
     #[test]
-    fn test_the_cursor_row_is_hovered_with_an_accent_bar_and_selected_rows_lit() {
+    fn test_the_cursor_row_is_hovered_with_no_edge_bar_and_selected_rows_lit() {
         let theme = Theme::dark().with_grid_look();
         let mut list = List::new().with_vim_and_emacs();
         list.state_mut().set_count(Rows.row_count());
@@ -1316,7 +1347,7 @@ mod tests {
         let right = area.width - 1.0;
         snapshot.assert_pixel(right, middle(0.0), theme.background, "a plain row");
         snapshot.assert_pixel(right, middle(1.0), cursor_row(&theme), "the cursor row");
-        snapshot.assert_pixel(0.0, middle(1.0), theme.accent, "the cursor bar");
+        snapshot.assert_pixel(0.0, middle(1.0), cursor_row(&theme), "no bar at its edge");
         snapshot.assert_pixel(right, middle(3.0), theme.selection, "a selected row");
         snapshot.assert_pixel(0.0, middle(3.0), theme.selection, "no bar off the cursor");
         let text = Rect::new(0.0, height, area.width, height);
@@ -1327,7 +1358,73 @@ mod tests {
     }
 
     #[test]
-    fn test_a_modern_list_pads_its_rows_and_marks_the_cursor_with_a_pill_beside_its_band() {
+    fn test_the_row_under_the_pointer_lights_and_a_striped_list_shades_every_other_row() {
+        let theme = Theme::dark().with_grid_look();
+        let mut window = TestWindow::keyboard_first(200, 160);
+        let mut list = List::new().with_vim_and_emacs().with_striped_rows();
+        list.state_mut().set_count(Rows.row_count());
+        let area = Rect::new(0.0, 0.0, 200.0, 160.0);
+        let draw = |list: &mut List| {
+            offscreen::render(200, 160, |frame| {
+                frame.clear(Rgba::from(theme.background));
+                list.lend(&Rows).draw(frame, area, &theme);
+            })
+        };
+        let Some(first) = draw(&mut list) else {
+            return;
+        };
+        let height = first.metrics().height;
+        let middle = |row: f32| (row + 0.5) * height;
+        move_to(&mut window, &mut list, 10.0, middle(3.0));
+        assert!(window.take_redraw(), "the pointer came onto a row");
+        move_to(&mut window, &mut list, 20.0, middle(3.0));
+        assert!(!window.take_redraw(), "still on the same row");
+        let Some(snapshot) = draw(&mut list) else {
+            return;
+        };
+        let stripe = theme
+            .stripe_layer()
+            .expect("a stripe")
+            .over(theme.background);
+        let pointed = Interaction {
+            hover: 1.0,
+            ..Interaction::default()
+        };
+        let lit_stripe = theme.look(LookRole::Item, pointed, 1.0).over(stripe);
+        let right = area.width - 1.0;
+        snapshot.assert_pixel(right, middle(2.0), theme.background, "an even row");
+        snapshot.assert_pixel(right, middle(1.0), stripe, "an odd row, striped");
+        snapshot.assert_pixel(right, middle(3.0), lit_stripe, "the pointer's row, lit");
+        let left = Input::PointerLeft;
+        window.send(&left, |input, cx| list.handle_event(input, cx));
+        assert!(window.take_redraw(), "the pointer left a lit row");
+    }
+
+    #[test]
+    fn test_a_list_without_the_keyboard_hides_its_cursor_and_keeps_its_selection() {
+        let theme = Theme::dark().with_grid_look();
+        let mut list = List::new().with_vim_and_emacs();
+        list.state_mut().set_count(Rows.row_count());
+        list.state_mut().set_cursor(1);
+        list.state_mut().toggle_selected(3);
+        list.set_focused(false);
+        let area = Rect::new(0.0, 0.0, 200.0, 160.0);
+        let Some(snapshot) = offscreen::render(200, 160, |frame| {
+            frame.clear(Rgba::from(theme.background));
+            list.lend(&Rows).draw(frame, area, &theme);
+        }) else {
+            return;
+        };
+        let height = snapshot.metrics().height;
+        let middle = |row: f32| (row + 0.5) * height;
+        let right = area.width - 1.0;
+        snapshot.assert_pixel(right, middle(1.0), theme.background, "the cursor row unlit");
+        snapshot.assert_pixel(0.0, middle(1.0), theme.background, "and unmarked");
+        snapshot.assert_pixel(right, middle(3.0), theme.selection, "a selected row");
+    }
+
+    #[test]
+    fn test_a_modern_list_pads_its_rows_and_marks_the_cursor_by_its_band_alone() {
         let theme = Theme::dark();
         let shape = theme.shape;
         let mut list = List::new().with_vim_and_emacs();
@@ -1347,10 +1444,8 @@ mod tests {
         let inset = f32::from(shape.highlight_inset);
         let right = area.width - inset - 2.0;
         snapshot.assert_pixel(right, middle(1.0), cursor_row(&theme), "the cursor row");
-        let bar = inset / 2.0;
-        snapshot.assert_pixel(bar, middle(1.0), theme.accent, "the bar in the inset");
-        snapshot.assert_pixel(bar, top(1.0) + 3.0, theme.accent, "as tall as the band");
-        snapshot.assert_pixel(bar, top(1.0), theme.background, "but no taller");
+        let margin = inset / 2.0;
+        snapshot.assert_pixel(margin, middle(1.0), theme.background, "no bar in the inset");
         snapshot.assert_pixel(
             inset + 1.0,
             middle(1.0),

@@ -12,7 +12,8 @@
 //! below the rows (or with Alt) draws a rubber band, a double click
 //! activates a row, the wheel scrolls, rows glide to a new scroll, and a
 //! dragged row is dropped in a gap or elsewhere
-//! ([`TableResponse::Dropped`]).
+//! ([`TableResponse::Dropped`]). The row under the pointer lights as the
+//! cursor's does, and [`Table::with_striped_rows`] shades every other row.
 //!
 //! The header adds two things. Dragging the border at a column's right
 //! edge resizes the column, never below its minimum width;
@@ -123,8 +124,12 @@ const DESCENDING_MARK: &str = "▼";
 /// rows' ids (their indices).
 const HEADER_ROW: u64 = u64::MAX;
 
-/// The color of the column titles.
+/// The color of the column titles in a ruled header.
 const TITLE_COLOR: TextColor = TextColor::Token(ThemeToken::Muted);
+
+/// The color of the column titles in a captions header, as a card's or a
+/// section's heading.
+const CAPTION_COLOR: TextColor = TextColor::Token(ThemeToken::SectionHeading);
 
 /// The color of the sort arrow.
 const MARK_COLOR: TextColor = TextColor::Token(ThemeToken::Accent);
@@ -172,6 +177,8 @@ pub struct Table {
     /// How many leading rows stay in place while the others scroll under
     /// them.
     frozen_rows: usize,
+    /// How the header shows the column titles.
+    header_style: HeaderStyle,
     /// Where the header was drawn last, or `None` before the first frame.
     layout: Option<HeaderLayout>,
     /// The rows: cursor, selection, scroll, glide, clicks, and drags.
@@ -189,6 +196,20 @@ pub struct Table {
     sort: Option<SortKey>,
     /// How many times their size the cells are drawn, or `None` for once.
     zoom: Option<f32>,
+}
+
+/// How a [`Table`]'s header shows the column titles.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum HeaderStyle {
+    /// Each title in capitals in the section heading color, as a card's
+    /// title, with no line between the titles: a header that reads as the
+    /// captions of a dashboard's figures. The columns still resize by
+    /// their edges.
+    Captions,
+    /// Each title in the muted color, as written, a line between each
+    /// two: the header of a file manager or a spreadsheet.
+    #[default]
+    Ruled,
 }
 
 /// One column of a [`Table`].
@@ -727,6 +748,30 @@ impl Table {
             font: RowFont::Cells,
             ..self
         }
+    }
+
+    /// This table showing its column titles in `style`; [`HeaderStyle::Ruled`]
+    /// without it.
+    pub fn with_header_style(self, header_style: HeaderStyle) -> Self {
+        Self {
+            header_style,
+            ..self
+        }
+    }
+
+    /// This table shading every other row, as
+    /// [`List::with_striped_rows`] does, so the eye follows a row across
+    /// wide columns.
+    pub fn with_striped_rows(mut self) -> Self {
+        self.list.stripe_rows();
+        self
+    }
+
+    /// Tells the table whether it has the keyboard, as
+    /// [`List::set_focused`] tells a list: without it, the cursor's row is
+    /// neither lit nor marked. Ask for a redraw after.
+    pub fn set_focused(&mut self, focused: bool) {
+        self.list.set_focused(focused);
     }
 
     /// This table keeping its first `rows` rows and `columns` columns in
@@ -1461,18 +1506,26 @@ impl Table {
                 title_right - left - padding,
                 metrics.height,
             );
-            draw_cell(
-                frame,
-                column.title(),
-                column.align,
-                cell,
-                TITLE_COLOR,
-                theme,
-            );
-            frame.fill_rect_over_text(
-                Rect::new(right - stroke, header.y, stroke, header.height),
-                theme.border,
-            );
+            match self.header_style {
+                HeaderStyle::Captions => {
+                    let title = column.title().to_uppercase();
+                    draw_cell(frame, &title, column.align, cell, CAPTION_COLOR, theme);
+                }
+                HeaderStyle::Ruled => {
+                    draw_cell(
+                        frame,
+                        column.title(),
+                        column.align,
+                        cell,
+                        TITLE_COLOR,
+                        theme,
+                    );
+                    frame.fill_rect_over_text(
+                        Rect::new(right - stroke, header.y, stroke, header.height),
+                        theme.border,
+                    );
+                }
+            }
         }
     }
 
@@ -1582,6 +1635,10 @@ impl<S: TableSource + ?Sized> Widget for Lent<'_, Table, &S> {
 
     fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
         self.widget.cursor_at(point)
+    }
+
+    fn set_focused(&mut self, focused: bool) {
+        self.widget.set_focused(focused);
     }
 
     /// Reacts to `input`: keys as a list's, with Left and Right (`h`,
@@ -1995,6 +2052,7 @@ mod tests {
     use crate::app::offscreen;
     use crate::base::color::{Rgb, Rgba};
     use crate::base::key::parse_key;
+    use crate::testing::drawn_text;
 
     /// Files as rows: a name and a size.
     struct Files;
@@ -2535,6 +2593,30 @@ mod tests {
             .filter(|quad| quad.color == color)
             .map(|quad| quad.rect)
             .collect()
+    }
+
+    #[test]
+    fn test_a_captions_header_capitalizes_its_titles_and_draws_no_lines_between_them() {
+        let theme = Theme::dark();
+        let border = Rgba::from(theme.border);
+        let area = Rect::new(0.0, 0.0, 300.0, 200.0);
+        let draw = |table: &mut Table| {
+            let mut frame = offscreen::plain_frame(300, 200);
+            table.lend(&Files).draw(&mut frame, area, &theme);
+            let lines = quads_of(&frame, border)
+                .iter()
+                .filter(|quad| quad.height > quad.width)
+                .count();
+            (drawn_text(&frame), lines)
+        };
+        let (text, lines) = draw(&mut table());
+        assert!(text.iter().any(|line| line == "Name"), "{text:?}");
+        assert_eq!(lines, 2, "a line at each column's edge");
+        let mut captions = table().with_header_style(HeaderStyle::Captions);
+        let (text, lines) = draw(&mut captions);
+        assert!(text.iter().any(|line| line == "NAME"), "{text:?}");
+        assert!(!text.iter().any(|line| line == "Name"), "{text:?}");
+        assert_eq!(lines, 0, "no lines between the titles");
     }
 
     #[test]

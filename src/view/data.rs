@@ -46,7 +46,7 @@ use super::super::widgets::key_hint::KeyHint;
 use super::super::widgets::list_keys::ListKeys;
 use super::super::widgets::list_view::{self, ListResponse, ListSource, RowDrop};
 use super::super::widgets::table::{
-    self, HeaderMenu, SortKey, TableColumn, TableResponse, TableSource,
+    self, HeaderMenu, HeaderStyle, SortKey, TableColumn, TableResponse, TableSource,
 };
 use super::super::widgets::thumbnails::Thumbnails;
 use super::super::widgets::tree_view::{TreeDrop, TreeItems, TreeView, TreeViewResponse};
@@ -85,6 +85,8 @@ pub struct List<'a, A, S: ?Sized> {
     rows: &'a S,
     /// The rows the app has selected.
     selected: &'a BTreeSet<usize>,
+    /// Whether every other row is shaded.
+    striped: bool,
     /// Whether a prefix left waiting opens a popup of what may follow.
     key_hint: bool,
 }
@@ -100,6 +102,8 @@ pub struct Table<'a, A, S: ?Sized> {
     cursor: usize,
     /// How many leading rows and columns stay in place.
     frozen: (usize, usize),
+    /// How the header shows the column titles.
+    header_style: HeaderStyle,
     /// What the cursor, the selection, and the keys typed run.
     moves: Moves<A, usize, BTreeSet<usize>>,
     /// What activating a row runs.
@@ -124,6 +128,8 @@ pub struct Table<'a, A, S: ?Sized> {
     selected: &'a BTreeSet<usize>,
     /// The column the app sorted its rows by.
     sort: Option<SortKey>,
+    /// Whether every other row is shaded.
+    striped: bool,
     /// How many times their size the cells are drawn.
     zoom: f32,
 }
@@ -459,6 +465,16 @@ impl<'a, A, S: ?Sized> List<'a, A, S> {
         }
     }
 
+    /// This list shading every other row, as
+    /// [`List::with_striped_rows`](crate::widgets::List::with_striped_rows)
+    /// does; fixed when the element is first built.
+    pub fn striped(self) -> Self {
+        Self {
+            striped: true,
+            ..self
+        }
+    }
+
     /// This list showing a popup of the keys that may follow a prefix left
     /// waiting (`g`, `z`), over the list, a page at a time, after a moment.
     pub fn key_hint(self) -> Self {
@@ -484,6 +500,9 @@ impl<A: 'static, S: ListSource + ?Sized> Spec<A> for List<'_, A, S> {
         }
         if self.on_activate.is_some() {
             list.make_rows_clickable();
+        }
+        if self.striped {
+            list.stripe_rows();
         }
         ListBox {
             list,
@@ -588,6 +607,10 @@ impl Widget for ListBox {
 
     /// Nothing: the [`List`] element draws its widget lent the app's rows.
     fn draw(&mut self, _frame: &mut Frame, _area: Rect, _theme: &Theme) {}
+
+    fn set_focused(&mut self, focused: bool) {
+        self.list.set_focused(focused);
+    }
 
     fn about_to_wait(&mut self, cx: &mut EventCx<'_>) -> Option<Instant> {
         let glide = self.list.about_to_wait(cx);
@@ -749,6 +772,26 @@ impl<'a, A, S: ?Sized> Table<'a, A, S> {
         }
     }
 
+    /// This table showing its column titles in `style`, as
+    /// [`Table::with_header_style`](crate::widgets::Table::with_header_style)
+    /// says; fixed when the element is first built.
+    pub fn header_style(self, header_style: HeaderStyle) -> Self {
+        Self {
+            header_style,
+            ..self
+        }
+    }
+
+    /// This table shading every other row, as
+    /// [`Table::with_striped_rows`](crate::widgets::Table::with_striped_rows)
+    /// does; fixed when the element is first built.
+    pub fn striped(self) -> Self {
+        Self {
+            striped: true,
+            ..self
+        }
+    }
+
     /// This table keeping its first `rows` rows and `columns` columns in
     /// place while the others scroll under them, as
     /// [`Table::with_frozen`](crate::widgets::Table::with_frozen) says; none
@@ -798,6 +841,10 @@ impl<A: 'static, S: TableSource + ?Sized> Spec<A> for Table<'_, A, S> {
         if !self.proportional {
             table = table.with_monospace_font();
         }
+        if self.striped {
+            table = table.with_striped_rows();
+        }
+        table = table.with_header_style(self.header_style);
         TableBox {
             columns: self.columns.to_vec(),
             table,
@@ -912,6 +959,10 @@ impl Widget for TableBox {
 
     fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
         self.table.cursor_at(point)
+    }
+
+    fn set_focused(&mut self, focused: bool) {
+        self.table.set_focused(focused);
     }
 
     /// Nothing: the [`Table`] element hands its widget inputs lent the
@@ -1221,6 +1272,10 @@ impl<K: Clone + Eq + Hash + 'static> Widget for TreeBox<K> {
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
         self.tree.draw(frame, area, theme);
+    }
+
+    fn set_focused(&mut self, focused: bool) {
+        self.tree.set_focused(focused);
     }
 
     fn about_to_wait(&mut self, cx: &mut EventCx<'_>) -> Option<Instant> {
@@ -1908,6 +1963,7 @@ pub fn list<'a, A, S: ListSource + ?Sized>(rows: &'a S, cursor: usize) -> List<'
         proportional: true,
         rows,
         selected: &NO_ROWS,
+        striped: false,
         key_hint: false,
     }
 }
@@ -1927,6 +1983,7 @@ pub fn table<'a, A, S: TableSource + ?Sized>(
         columns,
         cursor,
         frozen: (0, 0),
+        header_style: HeaderStyle::Ruled,
         moves: Moves::default(),
         on_activate: None,
         on_cell_cursor_move: None,
@@ -1939,6 +1996,7 @@ pub fn table<'a, A, S: TableSource + ?Sized>(
         rows,
         selected: &NO_ROWS,
         sort: None,
+        striped: false,
         zoom: 1.0,
     }
 }

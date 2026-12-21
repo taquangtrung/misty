@@ -76,7 +76,7 @@ use super::row_content::{RowContent, RowFont, draw_content_in};
 /// [`label_space`](super::label::label_space) units.
 pub(crate) const INDENT_SPACES: f32 = 2.0;
 
-/// The space before the first level, past the cursor bar, in
+/// The space before the first level, in
 /// [`label_space`](super::label::label_space) units.
 pub(crate) const PADDING_SPACES: f32 = 1.0;
 
@@ -932,6 +932,12 @@ impl<K: Clone + Eq + Hash> TreeView<K> {
 impl<K: Clone + Eq + Hash> Widget for TreeView<K> {
     type Output = ();
     type Response = TreeViewResponse<K>;
+
+    /// Hides the cursor's row while the tree lacks the keyboard, as
+    /// [`List::set_focused`] does.
+    fn set_focused(&mut self, focused: bool) {
+        self.list.set_focused(focused);
+    }
 
     /// Reacts to `input`, as the module documentation lists: keys while
     /// the tree has the keyboard, and the pointer. Asks for a redraw

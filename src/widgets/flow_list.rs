@@ -60,10 +60,9 @@ use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, Mods};
 use super::super::base::list::ListState;
 use super::super::base::look::{Interaction, Role as LookRole};
-use super::super::base::theme::{Theme, ThemeToken};
+use super::super::base::theme::Theme;
 use super::super::input::click::is_double_click;
 use super::super::input::event::{ButtonInput, Input, PointerButton, WheelDelta, wheel_lines};
-use super::super::render::icon::logical;
 use super::list_keys::{CountedKey, ListKey, ListKeys, Motion, Read};
 
 // ========================================================================
@@ -73,10 +72,6 @@ use super::list_keys::{CountedKey, ListKey, ListKeys, Motion, Read};
 /// The rows of the old screen `C-f` and `C-b` keep in sight, at the
 /// average row height.
 const PAGE_OVERLAP_ROWS: f32 = 2.0;
-
-/// The width of the accent bar marking the cursor's row, in logical
-/// pixels.
-const CURSOR_BAR: f32 = 2.0;
 
 /// The least height a row is given, in physical pixels, whatever the
 /// source says, so every row can be scrolled past.
@@ -792,7 +787,6 @@ impl FlowList {
             self.scroll.rows_in_sight(count, area.height, &mut height)
         };
         let scale_factor = frame.scale_factor();
-        let bar = logical(CURSOR_BAR, scale_factor);
         let drawn: Vec<(usize, Rect)> = rows
             .into_iter()
             .map(|(row, y, height)| (row, Rect::new(area.x, area.y + y, area.width, height)))
@@ -808,13 +802,6 @@ impl FlowList {
                 };
                 frame.draw_look(rect, &theme.look(LookRole::Item, state, scale_factor));
                 source.draw_row(frame, row, rect, theme);
-                // After the row's content, which may fill all of the row.
-                if is_cursor {
-                    frame.fill_rect_over_text(
-                        Rect::new(rect.x, rect.y, bar, rect.height),
-                        theme.color(ThemeToken::SelectedBorder),
-                    );
-                }
             }
         });
         self.layout = Some(FlowLayout {
@@ -873,7 +860,7 @@ impl<S: FlowSource + ?Sized> Widget for Lent<'_, FlowList, &S> {
 
     /// Draws the rows in sight in `area`, each by the source over its
     /// background: selected rows on the selection color, the cursor's row
-    /// lit as the pointer lights it, with an accent bar at its left.
+    /// lit as the pointer lights it.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
         self.widget.draw_at(frame, area, self.model, theme);
     }
