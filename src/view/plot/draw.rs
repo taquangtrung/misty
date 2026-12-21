@@ -1,6 +1,7 @@
 //! Drawing a plot: its panes stacked over a row of point labels, each with
 //! a grid, a value axis at the right, its series, and a legend, and the
-//! crosshair through them all.
+//! crosshair through them all, a dot where it crosses each line, and, when
+//! the plot asks for it, a card beside it reading the point's values.
 
 use super::super::super::app::frame::Frame;
 use super::super::super::base::color::Rgb;
@@ -55,6 +56,23 @@ const LEGEND_EXTRA_DECIMALS: usize = 2;
 
 /// The space between a legend's entries, in cell columns.
 const LEGEND_GAP: &str = "  ";
+
+/// The radius of the dot where the crosshair crosses a line, in logical
+/// pixels.
+const DOT_RADIUS: f32 = 3.0;
+
+/// The width of the ring around a dot, in the plot's background, that
+/// keeps it clear of the line under it, in logical pixels.
+const DOT_RING: f32 = 1.5;
+
+/// The space inside a point card around its text, in cell columns.
+const CARD_PADDING_COLUMNS: f32 = 1.0;
+
+/// The space between the crosshair and a point card, in cell columns.
+const CARD_GAP_COLUMNS: f32 = 1.0;
+
+/// What a point card puts between a series' name and its value.
+const CARD_SEPARATOR: &str = " ";
 
 /// Half, for centers.
 const HALF: f32 = 0.5;
@@ -163,6 +181,10 @@ pub(crate) fn draw_plot<A>(
     draw_point_labels(frame, theme, plot, &layout, rect, tag);
     if let (Some(cursor), Some(tag)) = (cursor, tag) {
         draw_crosshair(frame, theme, plot, &layout, cursor, tag);
+        draw_dots(frame, theme, &layout, &panes, cursor);
+        if plot.point_card {
+            draw_point_card(frame, theme, plot, &layout, &panes, cursor);
+        }
     }
     Some(layout)
 }
@@ -445,32 +467,10 @@ fn draw_legend(frame: &mut Frame, theme: &Theme, pane: &PaneLayout<'_, '_>, at: 
         let Some(name) = series.name else {
             continue;
         };
-        let value = match &series.kind {
-            SeriesKind::Area(values) | SeriesKind::Line(values) => values
-                .get(at)
-                .copied()
-                .flatten()
-                .map(|value| pane.reading(value)),
-            SeriesKind::Candles(periods) => periods.get(at).map(|period| {
-                [period.open, period.high, period.low, period.close]
-                    .map(|value| pane.reading(value))
-                    .join(" ")
-            }),
-            SeriesKind::Columns(columns) => columns
-                .values
-                .get(at)
-                .copied()
-                .flatten()
-                .map(|value| pane.reading(value)),
-        };
-        let tone = match series.kind {
-            SeriesKind::Candles(_) => ThemeToken::Foreground,
-            SeriesKind::Area(_) | SeriesKind::Columns(_) | SeriesKind::Line(_) => series.tone,
-        };
         legend = legend
-            .with(Span::new(format!("{name} "), tone.into()))
+            .with(Span::new(format!("{name} "), name_tone(series).into()))
             .with(Span::new(
-                value.unwrap_or_default(),
+                reading_at(pane, series, at).unwrap_or_default(),
                 ThemeToken::Foreground.into(),
             ))
             .with(Span::new(LEGEND_GAP, ThemeToken::Muted.into()));
@@ -574,6 +574,130 @@ fn draw_crosshair<A>(
     ));
     let origin = Point::new(tag.x + metrics.width * HALF * LABEL_GAP_COLUMNS, tag.y);
     frame.draw_text(&text, origin, tag, theme);
+}
+
+/// What `series` reads at point `at` in `pane`'s format: its value, a
+/// candle's open, high, low, and close; `None` where it has no value.
+fn reading_at(pane: &PaneLayout<'_, '_>, series: &Series<'_>, at: usize) -> Option<String> {
+    match &series.kind {
+        SeriesKind::Area(values) | SeriesKind::Line(values) => values
+            .get(at)
+            .copied()
+            .flatten()
+            .map(|value| pane.reading(value)),
+        SeriesKind::Candles(periods) => periods.get(at).map(|period| {
+            [period.open, period.high, period.low, period.close]
+                .map(|value| pane.reading(value))
+                .join(" ")
+        }),
+        SeriesKind::Columns(columns) => columns
+            .values
+            .get(at)
+            .copied()
+            .flatten()
+            .map(|value| pane.reading(value)),
+    }
+}
+
+/// The color `series` is named in: its own, but a candle series', whose
+/// candles rise and fall in two, in the foreground.
+fn name_tone(series: &Series<'_>) -> ThemeToken {
+    match series.kind {
+        SeriesKind::Candles(_) => ThemeToken::Foreground,
+        SeriesKind::Area(_) | SeriesKind::Columns(_) | SeriesKind::Line(_) => series.tone,
+    }
+}
+
+/// Draws a dot where the crosshair at point `cursor` crosses each line and
+/// area of `panes`, in the line's color, ringed in the background.
+fn draw_dots(
+    frame: &mut Frame,
+    theme: &Theme,
+    layout: &PlotLayout,
+    panes: &[PaneLayout<'_, '_>],
+    cursor: usize,
+) {
+    let pixel = frame.scale_factor() as f32;
+    let x = layout.x.center(cursor);
+    let ring = Stroke::new(DOT_RING * pixel);
+    for pane in panes {
+        let Some(y) = pane.y else {
+            continue;
+        };
+        for series in &pane.pane.series {
+            let (SeriesKind::Area(values) | SeriesKind::Line(values)) = &series.kind else {
+                continue;
+            };
+            let Some(value) = values.get(cursor).copied().flatten() else {
+                continue;
+            };
+            let dot = VectorPath::circle(Point::new(x, y.y_of(value)), DOT_RADIUS * pixel);
+            frame.fill_path(&dot, theme.color(series.tone));
+            frame.stroke_path(&dot, &ring, theme.background);
+        }
+    }
+}
+
+/// Draws the point card beside the crosshair at point `cursor`: the point's
+/// label, then each named series of `panes` and what it reads there, on a
+/// raised floating box at the top of the data, to the crosshair's right
+/// unless there is no room, then to its left.
+fn draw_point_card<A>(
+    frame: &mut Frame,
+    theme: &Theme,
+    plot: &Plot<'_, A>,
+    layout: &PlotLayout,
+    panes: &[PaneLayout<'_, '_>],
+    cursor: usize,
+) {
+    let metrics = frame.cell_metrics();
+    let title = StyledText::new().with(Span::new(
+        plot.label_of(cursor),
+        ThemeToken::Foreground.into(),
+    ));
+    let mut lines = vec![title];
+    for pane in panes {
+        for series in &pane.pane.series {
+            let (Some(name), Some(reading)) = (series.name, reading_at(pane, series, cursor))
+            else {
+                continue;
+            };
+            lines.push(
+                StyledText::new()
+                    .with(Span::new(name, name_tone(series).into()))
+                    .with(Span::new(CARD_SEPARATOR, ThemeToken::Muted.into()))
+                    .with(Span::new(reading, ThemeToken::Foreground.into())),
+            );
+        }
+    }
+    let columns = lines.iter().map(StyledText::width).max().unwrap_or(0);
+    let padding = (metrics.width * CARD_PADDING_COLUMNS).round();
+    let width = columns as f32 * metrics.width + 2.0 * padding;
+    let height = lines.len() as f32 * metrics.height + 2.0 * padding;
+    let x = layout.x.center(cursor);
+    let gap = metrics.width * CARD_GAP_COLUMNS;
+    let right = layout.data.x + layout.data.width;
+    let left = match x + gap + width <= right {
+        true => x + gap,
+        false => (x - gap - width).max(layout.data.x),
+    };
+    let card = Rect::new(
+        left.round(),
+        (layout.data.y + metrics.height).round(),
+        width,
+        height.min(layout.data.height),
+    );
+    let style = theme
+        .shape
+        .floating_box(theme.raised, theme.border, frame.scale_factor());
+    frame.draw_box(card, &style);
+    for (row, line) in lines.iter().enumerate() {
+        let origin = Point::new(
+            card.x + padding,
+            card.y + padding + row as f32 * metrics.height,
+        );
+        frame.draw_text(line, origin, card, theme);
+    }
 }
 
 /// Draws a horizontal line `width` long from `left` at height `y`.

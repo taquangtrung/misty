@@ -1,6 +1,8 @@
 //! [`plot`]: series of values over a shared run of points (prices over
 //! days, readings over time) in stacked panes, each with its own value
-//! axis and legend, and a crosshair the pointer and the keyboard move.
+//! axis and legend, and a crosshair the pointer and the keyboard move,
+//! dotting each line where it crosses, with a card reading the point's
+//! values beside it when asked ([`Plot::point_card`]).
 //! Drag or the arrows pan, the wheel or `+` and `-` zoom, and the app keeps
 //! the [`PlotView`] that says what is shown.
 
@@ -58,6 +60,8 @@ pub struct Plot<'a, A> {
     pub(crate) on_change: Option<Callback<A, PlotView>>,
     /// The panes, top to bottom.
     pub(crate) panes: Vec<Pane<'a>>,
+    /// Whether a card beside the crosshair reads the point's values.
+    pub(crate) point_card: bool,
     /// What part of the points is shown, and where the crosshair is.
     pub(crate) view: PlotView,
 }
@@ -124,6 +128,16 @@ impl<'a, A> Plot<'a, A> {
     /// back to the newest points, Esc drops the crosshair).
     pub fn on_change(mut self, apply: impl Fn(&mut A, PlotView) + 'static) -> Self {
         self.on_change = Some(Rc::new(apply));
+        self
+    }
+
+    /// This plot showing a card beside the crosshair: the point's label,
+    /// then each named series and what it reads there, on a raised box
+    /// that keeps to the data's side away from the plot's edge. The legend
+    /// reads the same values along each pane's top; the card puts them
+    /// where the eye already is.
+    pub fn point_card(mut self) -> Self {
+        self.point_card = true;
         self
     }
 
@@ -407,6 +421,7 @@ pub fn plot<'a, A>(view: PlotView, count: usize) -> Plot<'a, A> {
         name: None,
         on_change: None,
         panes: Vec::new(),
+        point_card: false,
         view,
     }
 }
@@ -431,6 +446,7 @@ mod tests {
 
     /// A plot of a rising line the user can move around.
     struct Rising {
+        point_card: bool,
         theme: Theme,
         values: Vec<Option<f64>>,
         view: PlotView,
@@ -438,12 +454,15 @@ mod tests {
 
     impl App for Rising {
         fn view(&self, _window: WindowId) -> Element<'_, Self> {
-            plot(self.view, self.values.len())
+            let plot = plot(self.view, self.values.len())
                 .pane(Pane::new(1.0).series(Series::line(&self.values).named("Level")))
                 .labels(|index| format!("day {index}"))
                 .on_change(|app: &mut Self, view| app.view = view)
-                .name("Levels")
-                .into()
+                .name("Levels");
+            match self.point_card {
+                true => plot.point_card().into(),
+                false => plot.into(),
+            }
         }
 
         fn theme(&self) -> &Theme {
@@ -454,6 +473,7 @@ mod tests {
     /// A window showing the last 50 of 200 rising values.
     fn window() -> TreeWindow<Rising> {
         let app = Rising {
+            point_card: false,
             theme: Theme::dark(),
             values: (0..200).map(|value| Some(f64::from(value))).collect(),
             view: PlotView::new(50),
@@ -478,6 +498,26 @@ mod tests {
         assert!(text.contains("Level 150"), "the legend follows: {text}");
         window.send(&Input::PointerLeft);
         assert_eq!(window.app().view.cursor(), None);
+    }
+
+    #[test]
+    fn test_a_point_card_reads_the_crosshairs_point_and_each_named_series() {
+        let mut window = window();
+        let card = |window: &TreeWindow<Rising>| {
+            let text = window.drawn_text();
+            let day = text
+                .iter()
+                .filter(|line| line.as_str() == "day 150")
+                .count();
+            let level = text.iter().any(|line| line.as_str() == "Level 150.00");
+            (day, level)
+        };
+        window.send(&Input::PointerMoved(Point::new(5.0, 100.0)));
+        assert_eq!(card(&window), (1, false), "the crosshair's tag alone");
+        window.update(|app| app.point_card = true);
+        assert_eq!(card(&window), (2, true), "the tag and the card");
+        window.send(&Input::PointerLeft);
+        assert_eq!(card(&window), (0, false), "no crosshair, no card");
     }
 
     #[test]
