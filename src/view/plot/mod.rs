@@ -360,7 +360,7 @@ impl<A> Control for PlotBox<A> {
 // ========================================================================
 
 /// A plot of `count` points showing what `view` says, its panes added with
-/// [`Plot::pane`]: each pane draws its [`Series`] against a value axis at
+/// [`Plot::pane`]: each pane draws its [`Series`](self::model::Series) against a value axis at
 /// its right, with a legend along its top, and the labels of the points
 /// run along the bottom. It takes the room its column leaves. With
 /// [`Plot::on_change`] the user pans, zooms, and moves a crosshair, and
