@@ -4583,6 +4583,39 @@ mod tests {
     }
 
     #[test]
+    fn test_a_closable_dialogs_close_button_runs_on_close_and_names_esc_in_its_tooltip() {
+        let mut window = window(200, |probe| {
+            let asking = dialog("Build failed", Vec::new())
+                .primary("OK", |probe: &mut Probe| probe.chosen = Some(1))
+                .closable()
+                .on_close(|probe: &mut Probe| probe.extra = false);
+            column([value_slider(probe)]).overlay_if(probe.extra, asking)
+        });
+        window.store().tooltip = Tooltip::new().with_delay(Duration::ZERO);
+        window.update(|probe| probe.extra = true);
+        let center = window.center(Role::Button, "Close");
+        window.send(&Input::PointerMoved(center));
+        let text = window.ui_text();
+        assert!(text.contains("Tooltip \"Close (Esc)\""), "{text}");
+        window.click(Role::Button, "Close");
+        assert!(!window.app().extra, "closed as Esc closes it");
+        assert_eq!(window.app().chosen, None, "no button chosen");
+    }
+
+    #[test]
+    fn test_a_closable_dialog_without_on_close_shows_no_close_button() {
+        let mut window = window(200, |probe| {
+            let asking = dialog("Build failed", Vec::new())
+                .primary("OK", |probe: &mut Probe| probe.chosen = Some(1))
+                .closable();
+            column([value_slider(probe)]).overlay_if(probe.extra, asking)
+        });
+        window.update(|probe| probe.extra = true);
+        let text = window.ui_text();
+        assert!(!text.contains("Button \"Close\""), "{text}");
+    }
+
+    #[test]
     fn test_a_masked_text_field_hands_the_app_its_text_but_shows_and_names_only_dots() {
         let mut window = window(200, |probe| {
             column([text_field(&probe.name)

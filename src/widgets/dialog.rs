@@ -9,6 +9,9 @@
 //! on a link in the body hands back its target; a click elsewhere does
 //! nothing, so a stray click never answers a question.
 //!
+//! A dialog built [`Dialog::with_close_button`] shows a cross at its
+//! title's right, which closes it as Esc does.
+//!
 //! A body taller than the window leaves it room for scrolls under the
 //! title, the buttons kept in sight: the wheel, Up and Down, Page Up and
 //! Page Down, and Home and End move through it.
@@ -53,6 +56,7 @@ use super::super::render::layout::{
 };
 use super::super::render::paragraph::{Paragraph, ParagraphLayout};
 use super::button::{ButtonFace, ButtonVariant};
+use super::close_button::{CloseButton, CloseButtonResponse};
 use super::label::{label_space, label_width};
 use super::popup::{Popup, draw_backdrop};
 use super::text_field::framed_height;
@@ -64,6 +68,10 @@ use super::text_field::framed_height;
 /// The child index of the first body paragraph's accessibility node; the
 /// buttons' count from 0.
 const PARAGRAPH_NODES: u64 = 1 << 32;
+
+/// The child index of the close button's accessibility node, past the
+/// paragraphs' and clear of the one the view's text field takes.
+const CLOSE_NODE: u64 = 1 << 34;
 
 /// How wide the dialog is unless told otherwise ([`Dialog::with_width`]),
 /// in [`label_space`] units: a question reads as a short column, not a
@@ -125,6 +133,9 @@ pub struct Dialog<T> {
     body: Vec<Paragraph>,
     /// The buttons, left to right.
     buttons: Vec<DialogButton<T>>,
+    /// The cross at the title's right that closes it as Esc does, or
+    /// `None` for a dialog without one.
+    close: Option<CloseButton>,
     /// The room the app's content takes under the body, or `None` for a
     /// dialog with no content.
     content_rows: Option<Room>,
@@ -263,6 +274,7 @@ impl<T: Clone> Dialog<T> {
         Self {
             body,
             buttons: Vec::new(),
+            close: None,
             content_rows: None,
             content_focused: false,
             focus: 0,
@@ -304,6 +316,17 @@ impl<T: Clone> Dialog<T> {
         self
     }
 
+    /// This dialog with a cross at its title's right, lit under the
+    /// pointer, which closes it as Esc does
+    /// ([`DialogResponse::Closed`]). Give it one where Esc closes it, so
+    /// the pointer can too.
+    pub fn with_close_button(self) -> Self {
+        Self {
+            close: Some(CloseButton::default()),
+            ..self
+        }
+    }
+
     /// This dialog with room `rows` rows tall under its body for a widget
     /// of the app's (a list of rows to toggle, a table, a form), which has
     /// the focus when the dialog opens. See the module documentation for
@@ -332,6 +355,13 @@ impl<T: Clone> Dialog<T> {
     /// the first frame and in a dialog with no content.
     pub fn content_rect(&self) -> Option<Rect> {
         self.layout.as_ref().and_then(|layout| layout.content)
+    }
+
+    /// Where the close button was in the last frame drawn, in physical
+    /// pixels, to show its tooltip; `None` before the first frame and in a
+    /// dialog without one.
+    pub fn close_rect(&self) -> Option<Rect> {
+        self.close.as_ref().and_then(CloseButton::drawn)
     }
 
     /// Whether the app's content, rather than a button, has the focus: the
@@ -423,9 +453,16 @@ impl<T: Clone> Dialog<T> {
         }
     }
 
-    /// Reacts to pointer `input`: a click on a button chooses
-    /// it. The dialog is modal: every pointer press is its own.
+    /// Reacts to pointer `input`: a click on a button chooses it, and one
+    /// on the close button closes the dialog. The dialog is modal: every
+    /// pointer press is its own.
     fn handle_pointer(&mut self, input: &Input, cx: &mut EventCx<'_>) -> DialogResponse<T> {
+        // The close button lights itself and asks for its own redraw; the
+        // dialog still tracks the pointer for its buttons and links.
+        let close = self.close.as_mut().map(|close| close.handle(input, cx));
+        if close == Some(CloseButtonResponse::Pressed) {
+            return DialogResponse::Closed;
+        }
         match input {
             Input::PointerButton(button) if self.is_over_content(button.position) => {
                 self.pointer = Some(button.position);
@@ -527,6 +564,9 @@ impl<T: Clone> Dialog<T> {
             node.add_action(Action::Click);
             frame.access(id.child(index as u64), *rect, node);
         }
+        if let Some(close) = &self.close {
+            close.access(frame, id.child(CLOSE_NODE));
+        }
         frame.leave_access();
         // The content's widget describes itself, and its focus with it.
         if !self.content_focused {
@@ -537,9 +577,14 @@ impl<T: Clone> Dialog<T> {
     }
 
     /// Does what a screen reader's `action` on the dialog described as `id`
-    /// asks: a click on a button chooses it. Ignored for other actions and
-    /// nodes.
+    /// asks: a click on a button chooses it, and one on the close button
+    /// closes the dialog. Ignored for other actions and nodes.
     pub fn access_action(&mut self, id: FocusId, action: AccessAction) -> DialogResponse<T> {
+        if let Some(close) = &mut self.close
+            && close.access_action(id.child(CLOSE_NODE), action) == CloseButtonResponse::Pressed
+        {
+            return DialogResponse::Closed;
+        }
         let AccessAction::Click(target) = action else {
             return DialogResponse::Ignored;
         };
@@ -806,6 +851,16 @@ impl<T: Clone> Widget for Dialog<T> {
             })
             .map(|style| Element::leaf(style).with_key(Part::Content));
         let heading = self.heading(theme);
+        // The close button is as tall as a button, and the title wraps
+        // short of it and a space beside it.
+        let close_side = self.close.as_ref().map(|_| button_height);
+        let title_style = match close_side {
+            Some(side) => Style::new().with_margin(Edges {
+                right: side + space,
+                ..Edges::default()
+            }),
+            None => Style::new(),
+        };
         let (page, title, paragraphs, button_rects, content_rect, viewport, cut) = {
             let measurer: &Frame = frame;
             let heading = &heading;
@@ -826,7 +881,7 @@ impl<T: Clone> Widget for Dialog<T> {
                     .with_gap(BUTTONS_GAP_ROWS * row),
                 [Element::column(
                     Style::new().with_gap(TEXT_GAP_ROWS * row),
-                    [Element::measured(Style::new(), measure_heading).with_key(Part::Title)]
+                    [Element::measured(title_style, measure_heading).with_key(Part::Title)]
                         .into_iter()
                         .chain(body)
                         .collect(),
@@ -887,6 +942,16 @@ impl<T: Clone> Widget for Dialog<T> {
             let title = Rect::new(title.x, title.y + down, title.width, title.height);
             (page, title, paragraphs, buttons, content, viewport, cut)
         };
+        // At the right of the content, centred on the title's first line.
+        let close_rect = close_side.map(|side| {
+            let first_line = frame.measure_paragraph(&heading, f32::INFINITY);
+            Rect::new(
+                page.x + page.width - padding - side,
+                (title.y + (first_line - side) / 2.0).round(),
+                side,
+                side,
+            )
+        });
         draw_backdrop(frame, window, theme);
         let open = Popup::with_rect(page).open(frame, theme);
         let mut drawn = Vec::with_capacity(self.body.len());
@@ -907,6 +972,9 @@ impl<T: Clone> Widget for Dialog<T> {
             }
             for (index, rect) in button_rects.iter().enumerate() {
                 self.draw_button(frame, index, *rect, theme);
+            }
+            if let (Some(close), Some(rect)) = (&mut self.close, close_rect) {
+                close.draw(frame, rect, theme);
             }
         });
         frame.close_box(open);
@@ -1309,6 +1377,57 @@ mod tests {
             dialog.access_action(id, AccessAction::Click(id.child(PARAGRAPH_NODES))),
             DialogResponse::Ignored,
             "a paragraph is no button"
+        );
+    }
+
+    #[test]
+    fn test_the_close_button_lines_up_with_the_buttons_and_closes_as_esc_does() {
+        let mut window = TestWindow::new(800, 600);
+        let mut plain = dialog();
+        let mut dialog = dialog().with_close_button();
+        let mut frame = window.frame();
+        let bounds = frame.bounds();
+        plain.draw(&mut frame, bounds, &Theme::dark());
+        dialog.draw(&mut frame, bounds, &Theme::dark());
+        assert_eq!(plain.close_rect(), None, "only where asked for");
+        let close = dialog.close_rect().expect("drawn");
+        let layout = dialog.layout.as_ref().expect("drawn");
+        let save = layout.buttons[2];
+        assert!(
+            (close.x + close.width - (save.x + save.width)).abs() < 1.0,
+            "its right edge on the buttons': {close:?} {save:?}"
+        );
+        assert!(
+            close.y >= layout.page.y && close.y + close.height <= layout.paragraph_rects[0].y,
+            "beside the title, above the body: {close:?}"
+        );
+        let middle = Point::new(close.x + close.width / 2.0, close.y + close.height / 2.0);
+        assert_eq!(
+            window.feed(&mut dialog, &Input::PointerMoved(middle)),
+            DialogResponse::Handled
+        );
+        assert!(window.take_redraw(), "lit under the pointer");
+        let press = ButtonInput::press(PointerButton::Left, middle);
+        assert_eq!(
+            window.feed(&mut dialog, &Input::PointerButton(press)),
+            DialogResponse::Closed
+        );
+    }
+
+    #[test]
+    fn test_the_close_button_is_described_and_a_screen_reader_s_click_closes() {
+        let id = FocusId::new("dialog");
+        let mut dialog = dialog().with_close_button();
+        let mut frame = offscreen::plain_frame(800, 600);
+        let bounds = frame.bounds();
+        dialog.draw(&mut frame, bounds, &Theme::dark());
+        dialog.access(&mut frame, id);
+        let update = frame.access.tree_update("t");
+        let close = find_node(&update, id.child(CLOSE_NODE)).expect("described");
+        assert_eq!((close.role(), close.label()), (Role::Button, Some("Close")));
+        assert_eq!(
+            dialog.access_action(id, AccessAction::Click(id.child(CLOSE_NODE))),
+            DialogResponse::Closed
         );
     }
 

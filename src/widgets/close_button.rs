@@ -90,6 +90,11 @@ impl CloseButton {
         }
     }
 
+    /// Where it was drawn last; `None` before it first was.
+    pub(crate) fn drawn(&self) -> Option<Rect> {
+        self.drawn
+    }
+
     /// Whether `point` is over the button as last drawn.
     fn is_over(&self, point: Point) -> bool {
         self.drawn.is_some_and(|drawn| drawn.contains(point))

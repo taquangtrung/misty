@@ -23,7 +23,7 @@ use super::super::base::confirmation::{
     CANCEL_LABEL, CANCEL_LETTER, Confirmation, NO_ALIAS, YES_ALIAS,
 };
 use super::super::base::geometry::Rect;
-use super::super::base::key::{Key, KeyCode, Mods};
+use super::super::base::key::{Key, KeyCode, Mods, key_label};
 use super::super::base::notice::{Notifier, ProgressId, Severity, ToastId};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::Input;
@@ -62,6 +62,11 @@ pub struct Dialog<'a, A> {
     body: Vec<Paragraph>,
     /// The buttons, left to right.
     buttons: Vec<Choice<'a, A>>,
+    /// Whether it shows a close button, which runs [`Dialog::on_close`].
+    closable: bool,
+    /// What its close button's tooltip says, in place of the theme's word
+    /// for closing and Esc.
+    close_tip: Option<&'a str>,
     /// The text field under the body, if it has one.
     field: Option<DialogField<'a, A>>,
     /// The button that has the keyboard as it opens, by its index; `None`
@@ -194,6 +199,11 @@ pub(crate) struct DialogBox {
     body: Vec<Paragraph>,
     /// Its buttons: each one's label and look.
     buttons: Vec<(String, ChoiceLook)>,
+    /// Whether it was made with a close button.
+    closable: bool,
+    /// What its close button's tooltip says unless the app gives it words:
+    /// the theme's word for closing and Esc, as last drawn.
+    close_tip: String,
     /// The dialog, its buttons handing back their index.
     dialog: dialog::Dialog<usize>,
     /// The text field in the dialog's content room, and the text the app
@@ -217,6 +227,8 @@ pub(crate) struct DialogProps<'a> {
     body: &'a [Paragraph],
     /// Each button's label and look.
     buttons: Vec<(&'a str, ChoiceLook)>,
+    /// Whether it shows a close button.
+    closable: bool,
     /// The text field's text, placeholder, and whether it is masked, for a
     /// dialog with one.
     field: Option<(&'a str, &'a str, bool)>,
@@ -385,6 +397,27 @@ impl<'a, A> Dialog<'a, A> {
         }
     }
 
+    /// This dialog with a close button at its title's right, lit under the
+    /// pointer, running [`Dialog::on_close`] as Esc does; its tooltip
+    /// names the theme's word for closing and Esc unless
+    /// [`Dialog::close_tip`] says otherwise. Without `on_close` it shows
+    /// none, since nothing would close.
+    pub fn closable(self) -> Self {
+        Self {
+            closable: true,
+            ..self
+        }
+    }
+
+    /// What the close button's tooltip says ([`Dialog::closable`]), as an
+    /// app naming the key in its own notation does.
+    pub fn close_tip(self, tip: &'a str) -> Self {
+        Self {
+            close_tip: Some(tip),
+            ..self
+        }
+    }
+
     /// What runs when the user dismisses the dialog with Esc, usually
     /// closing it. Without one, Esc does nothing.
     pub fn on_close(self, apply: impl Fn(&mut A) + 'static) -> Self {
@@ -469,6 +502,8 @@ impl<A: 'static> Spec<A> for Dialog<'_, A> {
         DialogBox {
             body: Vec::new(),
             buttons: Vec::new(),
+            closable: false,
+            close_tip: String::new(),
             dialog: dialog::Dialog::new("", Vec::new()),
             field: None,
             focus: None,
@@ -487,6 +522,7 @@ impl<A: 'static> Spec<A> for Dialog<'_, A> {
                 .iter()
                 .map(|choice| (choice.label, choice.look))
                 .collect(),
+            closable: self.closable && self.on_close.is_some(),
             field: self
                 .field
                 .as_ref()
@@ -513,6 +549,16 @@ impl<A: 'static> Spec<A> for Dialog<'_, A> {
     /// backdrop; it takes the pointer where its box is.
     fn draw(&self, widget: &mut DialogBox, frame: &mut Frame, rect: Rect, theme: &Theme) -> Drawn {
         widget.draw(frame, rect, theme).into()
+    }
+
+    fn tips(&self, widget: &DialogBox) -> Vec<(Rect, String)> {
+        let tip = self.close_tip.unwrap_or(&widget.close_tip);
+        widget
+            .dialog
+            .close_rect()
+            .map(|close| (close, tip.to_owned()))
+            .into_iter()
+            .collect()
     }
 
     fn describe(&self, widget: &DialogBox, frame: &mut Frame, id: FocusId) {
@@ -597,6 +643,13 @@ impl Widget for DialogBox {
     /// while the dialog has the keyboard and the field has the dialog's.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) -> Rect {
         let drawn = self.dialog.draw(frame, area, theme);
+        if self.closable {
+            let esc = key_label(&[Key::new(KeyCode::Esc, Mods::NONE)], &theme.strings);
+            let tip = format!("{} ({esc})", theme.strings.close);
+            if self.close_tip != tip {
+                self.close_tip = tip;
+            }
+        }
         if let (Some((field, _)), Some(room)) = (&mut self.field, self.dialog.content_rect()) {
             field.set_focused(self.focused && self.dialog.is_content_focused());
             frame.overlay(|frame| field.draw(frame, room, theme));
@@ -622,8 +675,8 @@ impl Control for DialogBox {
     type Props<'a> = DialogProps<'a>;
     type Value = DialogAnswer;
 
-    /// Makes the dialog again when its title, body, severity, or buttons
-    /// changed, which moves its focus back to its first primary button.
+    /// Makes the dialog again when its title, body, severity, buttons, or
+    /// close button changed, which moves its focus back to its first primary button.
     fn sync(&mut self, props: DialogProps<'_>) {
         let same_buttons = self.buttons.len() == props.buttons.len()
             && self.buttons.iter().zip(&props.buttons).all(
@@ -645,6 +698,7 @@ impl Control for DialogBox {
         let same_field = self.field.is_some() == props.field.is_some();
         if same_buttons
             && same_field
+            && self.closable == props.closable
             && self.title == props.title
             && self.body == props.body
             && self.severity == props.severity
@@ -668,6 +722,7 @@ impl Control for DialogBox {
         self.severity = props.severity;
         self.focus = props.focus;
         self.width = props.width;
+        self.closable = props.closable;
         self.buttons = props
             .buttons
             .iter()
@@ -680,6 +735,10 @@ impl Control for DialogBox {
         };
         let made = match self.field.is_some() {
             true => made.with_field(),
+            false => made,
+        };
+        let made = match props.closable {
+            true => made.with_close_button(),
             false => made,
         };
         let made = match props.width {
@@ -1577,6 +1636,8 @@ pub fn dialog<'a, A>(title: &'a str, body: Vec<Paragraph>) -> Dialog<'a, A> {
     Dialog {
         body,
         buttons: Vec::new(),
+        closable: false,
+        close_tip: None,
         field: None,
         focus: None,
         on_close: None,
