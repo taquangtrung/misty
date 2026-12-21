@@ -64,8 +64,8 @@ const COLUMN_GAP_SPACES: f32 = 3.0;
 /// [`label_space`] units; a longer one is cut with an ellipsis.
 const MAX_TITLE_SPACES: f32 = 32.0;
 
-/// The most columns a page has.
-const MAX_COLUMNS: usize = 3;
+/// The most columns a page has, however short its entries.
+const MAX_COLUMNS: usize = 6;
 
 /// The size of a page button's chevron and the thickness of its strokes,
 /// in logical pixels.
@@ -180,15 +180,43 @@ struct DrawnPages {
     rect: Rect,
 }
 
-/// How a page's entries are laid out.
+/// How the pages' entries are laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PageGrid {
     /// How many columns a page has.
     columns: usize,
-    /// The width of one column, in pixels.
-    column_width: f32,
     /// How many rows a column has.
     rows: usize,
+}
+
+/// How wide one shown entry draws, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct EntrySize {
+    /// Its lead's width; `None` for a heading, which has none.
+    lead: Option<f32>,
+    /// The width after its lead: a check box and the title, or a heading's
+    /// title; cut to [`MAX_TITLE_SPACES`].
+    rest: f32,
+}
+
+/// One column of a page, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PageColumn {
+    /// The width of its widest lead, where its titles start.
+    lead: f32,
+    /// Its width, its share of the room left over included.
+    width: f32,
+    /// Its left edge.
+    x: f32,
+}
+
+/// The spaces a page is laid out with, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Gaps {
+    /// Between two columns.
+    column: f32,
+    /// Between an entry's lead and its title.
+    lead: f32,
 }
 
 // ========================================================================
@@ -438,47 +466,56 @@ impl PagedPopup {
         }
     }
 
-    /// How the entries are laid out in `body`, measured in `frame` with
-    /// `theme`, each row `row_height` tall: as many columns of the widest
-    /// entry as fit, up to three.
-    fn grid(&self, frame: &Frame, theme: &Theme, body: Rect, row_height: f32) -> PageGrid {
+    /// How wide each shown entry draws, measured in `frame` with `theme`.
+    fn entry_sizes(&self, frame: &Frame, theme: &Theme) -> Vec<EntrySize> {
         let cx = MeasureCx::new(frame, theme);
-        let space = cx.label_space;
-        let gap = (COLUMN_GAP_SPACES * space).round();
-        let lead = self.lead_width(frame, theme);
-        let title = self
-            .entries
-            .iter()
-            .filter(|entry| !entry.heading)
-            .map(|entry| styled_label_width(frame, theme, &entry.title_text()))
-            .fold(0.0, f32::max)
-            .min(MAX_TITLE_SPACES * space);
-        let checks = self.entries.iter().any(|entry| entry.checked.is_some());
-        let check = match checks {
+        let most = MAX_TITLE_SPACES * cx.label_space;
+        let check = match self.entries.iter().any(|entry| entry.checked.is_some()) {
             true => check_width(&cx),
             false => 0.0,
         };
-        let natural = lead + (LEAD_GAP_SPACES * space).round() + check + title;
-        let fit = ((body.width + gap) / (natural + gap).max(1.0)).floor() as usize;
-        let columns = fit.clamp(1, MAX_COLUMNS);
-        let column_width = ((body.width - (columns - 1) as f32 * gap) / columns as f32)
-            .floor()
-            .max(0.0);
-        let rows = ((body.height / row_height).floor() as usize).max(1);
-        PageGrid {
-            columns,
-            column_width,
-            rows,
-        }
+        self.shown
+            .iter()
+            .map(|&at| {
+                let entry = &self.entries[at];
+                match entry.heading {
+                    true => EntrySize {
+                        lead: None,
+                        rest: styled_label_width(frame, theme, &entry.heading_text()).min(most),
+                    },
+                    false => EntrySize {
+                        lead: Some(styled_label_width(frame, theme, &entry.lead_text()).ceil()),
+                        rest: check
+                            + styled_label_width(frame, theme, &entry.title_text()).min(most),
+                    },
+                }
+            })
+            .collect()
     }
 
-    /// How wide the widest lead is, in the label font.
-    fn lead_width(&self, frame: &Frame, theme: &Theme) -> f32 {
-        self.entries
-            .iter()
-            .filter(|entry| !entry.heading)
-            .map(|entry| styled_label_width(frame, theme, &entry.lead_text()).ceil())
-            .fold(0.0, f32::max)
+    /// How the entries of `sizes` are laid out in `width`, `rows` to a
+    /// column at most: as many columns as fit every page whole, each as wide
+    /// as its own entries, up to [`MAX_COLUMNS`], and never one left empty.
+    /// Where the box may `shrink`, entries that fit one page take only the
+    /// rows they need.
+    fn grid(sizes: &[EntrySize], width: f32, rows: usize, gaps: Gaps, shrink: bool) -> PageGrid {
+        let rows = rows.max(1);
+        (1..=MAX_COLUMNS)
+            .rev()
+            .map(|columns| {
+                let needed = sizes.len().div_ceil(columns).max(1);
+                let rows = match shrink {
+                    true => needed.min(rows),
+                    false => rows,
+                };
+                PageGrid { columns, rows }
+            })
+            .find(|grid| {
+                let filled = sizes.len().div_ceil(grid.rows).max(1);
+                grid.columns == 1
+                    || (grid.columns <= filled && fits(sizes, grid.columns, grid.rows, width, gaps))
+            })
+            .unwrap_or(PageGrid { columns: 1, rows })
     }
 
     /// Draws the footer along `line`: the app's words at the left, and
@@ -669,15 +706,20 @@ impl Widget for PagedPopup {
             (parts, footer_top, body)
         };
         let mut rect = fit(placing.sized(area, natural));
-        let mut grid = self.grid(frame, theme, body_of(rect).2, row_height);
+        let gaps = Gaps {
+            column: (COLUMN_GAP_SPACES * cx.label_space).round(),
+            lead: (LEAD_GAP_SPACES * cx.label_space).round(),
+        };
+        let sizes = self.entry_sizes(frame, theme);
+        let room = body_of(rect).2;
+        let rows = (room.height / row_height).floor() as usize;
         // Entries that fit one page take only the rows they need, the box
         // shorter by the rest, so a few keys are not lost in a big box; a
         // window share keeps its size, as a picker does.
-        let needed = self.shown.len().div_ceil(grid.columns).max(1);
-        if needed < grid.rows && self.window_share.is_none() {
-            let shorter = rect.height - (grid.rows - needed) as f32 * row_height;
+        let grid = Self::grid(&sizes, room.width, rows, gaps, self.window_share.is_none());
+        if grid.rows < rows {
+            let shorter = rect.height - (rows - grid.rows) as f32 * row_height;
             rect = fit((rect.width, shorter));
-            grid.rows = needed;
         }
         let (parts, footer_top, body) = body_of(rect);
         if placing.backdrop() {
@@ -690,10 +732,9 @@ impl Widget for PagedPopup {
         let content = parts.content;
         self.per_page = grid.rows * grid.columns;
         self.page = self.page.min(self.page_count() - 1);
-        let lead_width = self.lead_width(frame, theme);
-        let lead_gap = (LEAD_GAP_SPACES * cx.label_space).round();
-        let gap = (COLUMN_GAP_SPACES * cx.label_space).round();
         let first = self.page * self.per_page;
+        let last = (first + self.per_page).min(sizes.len());
+        let columns = page_columns(&sizes[first..last], grid, body, gaps);
         let mut entries = Vec::new();
         let mut headings = Vec::new();
         let mut buttons = (None, None);
@@ -707,10 +748,10 @@ impl Widget for PagedPopup {
                 .enumerate()
             {
                 let entry = &self.entries[at];
-                let (column, row) = (place / grid.rows, place % grid.rows);
-                let x = body.x + column as f32 * (grid.column_width + gap);
+                let (column, row) = (columns[place / grid.rows], place % grid.rows);
+                let x = column.x;
                 let y = body.y + row as f32 * row_height;
-                let cell = Rect::new(x, y, grid.column_width, row_height);
+                let cell = Rect::new(x, y, column.width, row_height);
                 if entry.heading {
                     headings.push((at, cell));
                     let text = entry.heading_text();
@@ -734,7 +775,7 @@ impl Widget for PagedPopup {
                     Point::new(x, text_y),
                     cell,
                 );
-                let mut title_x = x + lead_width + lead_gap;
+                let mut title_x = x + column.lead + gaps.lead;
                 if let Some(checked) = entry.checked {
                     let size = (cx.label_line * MARK_SHARE).round();
                     let mark_y = (text_y + (cx.label_line - size) / 2.0).round();
@@ -840,6 +881,64 @@ impl PagedEntry {
 /// `cx`: the mark a label line's share tall, and a check box's gap.
 fn check_width(cx: &MeasureCx) -> f32 {
     (cx.label_line * MARK_SHARE).round() + (LABEL_GAP_SPACES * cx.label_space).round()
+}
+
+/// How wide `column`'s entries need it, its widest lead and its whole
+/// width: a lead, then the gap, then the rest, or a heading's title alone.
+fn natural_column(column: &[EntrySize], gaps: Gaps) -> (f32, f32) {
+    let lead = column
+        .iter()
+        .filter_map(|size| size.lead)
+        .fold(0.0, f32::max);
+    let width = column
+        .iter()
+        .map(|size| match size.lead {
+            Some(_) => lead + gaps.lead + size.rest,
+            None => size.rest,
+        })
+        .fold(0.0, f32::max);
+    (lead, width)
+}
+
+/// Whether every page of `sizes`, `columns` of `rows` entries each, fits
+/// `width` with each column as wide as its own entries.
+fn fits(sizes: &[EntrySize], columns: usize, rows: usize, width: f32, gaps: Gaps) -> bool {
+    sizes.chunks(columns * rows).all(|page| {
+        let needs: f32 = page
+            .chunks(rows)
+            .map(|column| natural_column(column, gaps).1 + gaps.column)
+            .sum();
+        needs - gaps.column <= width
+    })
+}
+
+/// The columns of `page` in `body`: each as wide as its entries, with an
+/// even share of the room `grid`'s columns leave over, so a page's columns
+/// line up with a full page's; none wider than `body`.
+fn page_columns(page: &[EntrySize], grid: PageGrid, body: Rect, gaps: Gaps) -> Vec<PageColumn> {
+    let natural: Vec<(f32, f32)> = page
+        .chunks(grid.rows.max(1))
+        .map(|column| natural_column(column, gaps))
+        .collect();
+    let used = natural
+        .iter()
+        .map(|(_, width)| width + gaps.column)
+        .sum::<f32>()
+        - gaps.column;
+    let extra = ((body.width - used) / grid.columns as f32).max(0.0);
+    let mut x = body.x;
+    natural
+        .into_iter()
+        .map(|(lead, width)| {
+            let column = PageColumn {
+                lead,
+                width: (width + extra).min(body.width).floor(),
+                x,
+            };
+            x += column.width + gaps.column;
+            column
+        })
+        .collect()
 }
 
 // ========================================================================
@@ -1116,5 +1215,88 @@ mod tests {
             popup.drawn.as_ref().expect("drawn").rect
         };
         assert_eq!(rect_of(3), rect_of(300));
+    }
+
+    /// Spaces between columns and after a lead, in pixels.
+    const GAPS: Gaps = Gaps {
+        column: 20.0,
+        lead: 10.0,
+    };
+
+    /// An entry `lead` then `rest` pixels wide.
+    fn sized(lead: f32, rest: f32) -> EntrySize {
+        EntrySize {
+            lead: Some(lead),
+            rest,
+        }
+    }
+
+    #[test]
+    fn test_short_entries_take_as_many_columns_as_fit_past_three() {
+        // Each column is 100 wide: 4 and their 3 gaps take 460 of 470.
+        let sizes = vec![sized(30.0, 60.0); 40];
+        let grid = PagedPopup::grid(&sizes, 470.0, 10, GAPS, false);
+        assert_eq!(
+            grid,
+            PageGrid {
+                columns: 4,
+                rows: 10
+            }
+        );
+        let narrow = PagedPopup::grid(&sizes, 459.0, 10, GAPS, false);
+        assert_eq!(narrow.columns, 3, "a fourth does not fit");
+    }
+
+    #[test]
+    fn test_one_long_title_widens_only_its_own_column() {
+        // Two columns of 2 rows; the second holds the long one.
+        let mut sizes = vec![sized(30.0, 60.0); 4];
+        sizes[3] = sized(30.0, 260.0);
+        let grid = PagedPopup::grid(&sizes, 420.0, 2, GAPS, false);
+        assert_eq!(grid.columns, 2, "100 + 20 + 300 fits 420 exactly");
+        let body = Rect::new(0.0, 0.0, 420.0, 40.0);
+        let columns = page_columns(&sizes, grid, body, GAPS);
+        assert_eq!(columns[0].width, 100.0);
+        assert_eq!((columns[1].x, columns[1].width), (120.0, 300.0));
+    }
+
+    #[test]
+    fn test_every_page_must_fit_its_columns_not_just_the_first() {
+        // The second page's entries are too wide for two columns.
+        let mut sizes = vec![sized(30.0, 60.0); 4];
+        sizes.extend(vec![sized(30.0, 200.0); 4]);
+        let grid = PagedPopup::grid(&sizes, 300.0, 2, GAPS, false);
+        assert_eq!(grid.columns, 1);
+    }
+
+    #[test]
+    fn test_a_heading_needs_only_its_title_and_leads_line_up_per_column() {
+        let heading = EntrySize {
+            lead: None,
+            rest: 50.0,
+        };
+        let sizes = [heading, sized(20.0, 40.0), sized(35.0, 40.0)];
+        let (lead, width) = natural_column(&sizes, GAPS);
+        assert_eq!(
+            (lead, width),
+            (35.0, 85.0),
+            "titles start after the widest lead"
+        );
+    }
+
+    #[test]
+    fn test_a_few_entries_take_fewer_rows_only_where_the_box_may_shrink() {
+        let sizes = vec![sized(30.0, 60.0); 6];
+        let shrunk = PagedPopup::grid(&sizes, 470.0, 10, GAPS, true);
+        assert_eq!(
+            shrunk,
+            PageGrid {
+                columns: 3,
+                rows: 2
+            },
+            "no empty fourth"
+        );
+        let kept = PagedPopup::grid(&sizes, 470.0, 10, GAPS, false);
+        assert_eq!(kept.rows, 10);
     }
 }
