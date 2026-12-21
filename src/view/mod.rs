@@ -92,6 +92,7 @@
 pub(crate) mod app;
 pub(crate) mod bars;
 pub(crate) mod breadcrumb;
+pub(crate) mod card;
 pub(crate) mod chart;
 pub(crate) mod controls;
 pub(crate) mod custom;
@@ -125,6 +126,7 @@ pub use bars::{
     title_bar,
 };
 pub use breadcrumb::{Breadcrumb, breadcrumb};
+pub use card::{Card, card};
 pub use chart::{meter, sparkline, trendline};
 pub use controls::{
     Button, Checkbox, Number, Progress, Radio, Select, TextArea, TextField, button, checkbox,
