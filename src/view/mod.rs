@@ -103,6 +103,7 @@ pub(crate) mod floating;
 pub(crate) mod gallery;
 pub(crate) mod host;
 pub(crate) mod kept;
+pub(crate) mod launcher;
 pub(crate) mod lazy;
 pub(crate) mod node;
 pub(crate) mod page;
@@ -138,6 +139,7 @@ pub use embed::{HostedView, ScrollStep, ViewHost};
 pub use fields::{ColorField, KeyCapture, NamesField, color_field, key_capture, names_field};
 pub use floating::{Floating, floating};
 pub use gallery::{Gallery, gallery};
+pub use launcher::search_launcher;
 pub use lazy::{LazyColumn, LazySource, lazy_column};
 pub use page::{
     FilledPage, Item, Page, ScrollingPage, Section, SectionHeader, badge, divider, grid, item,

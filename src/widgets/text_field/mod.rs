@@ -1571,7 +1571,7 @@ pub(super) fn scroll_x_to_caret(
 }
 
 /// The search field's magnifying glass, parsed once.
-fn search_icon() -> Option<&'static Svg> {
+pub(crate) fn search_icon() -> Option<&'static Svg> {
     static ICON: OnceLock<Option<Svg>> = OnceLock::new();
     ICON.get_or_init(|| Svg::parse(SEARCH_ICON.as_bytes()).ok())
         .as_ref()
