@@ -632,8 +632,9 @@ impl<'a, A: 'static> From<SettingsPage<'a, A>> for Element<'a, A> {
             };
             Element::from(field).id(SettingsPage::<A>::FILTER_ID)
         });
-        // On the app's header line, at its right end; alone, across the
-        // page, as wide as the content it filters.
+        // At the right end of the app's header line, or else of the page's
+        // heading, as every page's own controls are; across the page under
+        // a heading full of scope tabs.
         shown = match (header, field) {
             (Some(header), Some(field)) => shown.header(
                 row([
@@ -643,7 +644,10 @@ impl<'a, A: 'static> From<SettingsPage<'a, A>> for Element<'a, A> {
                 .gap(Space::Px(HEADER_GAP_PX))
                 .align(Align::Center),
             ),
-            (Some(only), None) | (None, Some(only)) => shown.header(only),
+            (Some(header), None) => shown.header(header),
+            // Beside the scope tabs there is no room: across the page.
+            (None, Some(field)) if settings.scopes.is_some() => shown.header(field),
+            (None, Some(field)) => shown.action(field.width(Extent::Text(FILTER_COLS)).shrink(0.0)),
             (None, None) => shown,
         };
         shown
@@ -1173,5 +1177,48 @@ mod tests {
             settings_section(&prefs.section, &prefs.theme.strings).filter("segm");
         let shown: Vec<&str> = card.shown().map(Setting::id).collect();
         assert_eq!(shown, ["status.segments"]);
+    }
+
+    /// A settings page with or without a filter, and no scopes.
+    struct Plain {
+        filter: Option<String>,
+        sections: Vec<SettingsSection>,
+        theme: Theme,
+    }
+
+    impl App for Plain {
+        fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            let page = settings_page("Settings", &self.sections, &self.theme.strings)
+                .shown(0, |_: &mut Self, _| {});
+            match &self.filter {
+                Some(filter) => page
+                    .filter(filter, |app: &mut Self, filter| app.filter = Some(filter))
+                    .into(),
+                None => page.into(),
+            }
+        }
+
+        fn theme(&self) -> &Theme {
+            &self.theme
+        }
+    }
+
+    #[test]
+    fn test_a_filter_sits_in_the_heading_leaving_the_content_where_it_was() {
+        let at = |filter: Option<String>| {
+            let app = Plain {
+                filter,
+                sections: vec![SettingsSection::new("Editor").with(Setting::toggle(
+                    "wrap",
+                    "Wrap lines",
+                    true,
+                ))],
+                theme: Theme::dark(),
+            };
+            TreeWindow::new(app, "t", 900, 400)
+                .center(accesskit::Role::Button, "Editor")
+                .y
+        };
+        assert_eq!(at(Some(String::new())), at(None));
     }
 }

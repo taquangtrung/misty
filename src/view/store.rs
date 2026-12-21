@@ -3190,6 +3190,9 @@ fn sized(style: Style, sizing: Option<&Sizing>, place: Place, room: Room) -> Sty
     if let Some(height) = sizing.max_height {
         style = style.with_max_height(height.length(false, unit, scale));
     }
+    if let Some(size) = sizing.min_bar {
+        style = style.with_min_height(Length::Fixed(room.measure.bar_height(size)));
+    }
     match sizing.shrink {
         Some(shrink) => style.with_shrink(shrink),
         None => style,

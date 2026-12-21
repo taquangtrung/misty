@@ -509,6 +509,15 @@ impl<'a, A> Element<'a, A> {
         self
     }
 
+    /// This element never shorter than a bar of controls of `size`
+    /// ([`MeasureCx::bar_height`](crate::MeasureCx::bar_height)), whatever
+    /// it holds: a band that stands as tall with a row of controls in it as
+    /// with a line of text, so what follows it never moves.
+    pub fn min_bar_height(mut self, size: ControlSize) -> Self {
+        self.extras().sizing.min_bar = Some(size);
+        self
+    }
+
     /// This element with the theme's row padding
     /// ([`Shape::row_padding`](crate::Shape::row_padding)) above and below,
     /// on top of its other padding, as the rows of misty's lists and tables

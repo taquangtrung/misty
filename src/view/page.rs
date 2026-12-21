@@ -401,7 +401,9 @@ impl<'a, A: 'static> PageParts<'a, A> {
         heading.push(column(Vec::new()).grow(1.0));
         heading.extend(self.scopes.take());
         heading.extend(std::mem::take(&mut self.actions));
-        let heading = self.pad_band(row(heading));
+        let heading = self.pad_band(column([row(heading)
+            .align(Align::Center)
+            .min_bar_height(ControlSize::Compact)]));
         let body = match self.sidebar.take() {
             Some(sidebar) => row([
                 column([sidebar])
@@ -1042,6 +1044,7 @@ mod tests {
     use super::super::super::testing::{TreeWindow, drawn_text};
     use super::super::app::App;
     use super::super::controls::{button, checkbox};
+    use super::super::segmented::segmented;
     use super::super::sidebar::sidebar;
     use super::super::store::Store;
     use super::*;
@@ -1734,5 +1737,39 @@ mod tests {
         let alone = tree_right(0);
         assert!(alone > 500.0, "at the right of a 600 wide window: {alone}");
         assert_eq!(tree_right(3), alone, "facts at the start do not move it");
+    }
+
+    /// A page whose heading holds a segmented control, or nothing.
+    struct GroupHeaded {
+        grouped: bool,
+        theme: Theme,
+    }
+
+    impl App for GroupHeaded {
+        fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            let mut page = page("Board");
+            if self.grouped {
+                page = page.action(segmented([(0, "Day"), (1, "Week")], &0));
+            }
+            page.filled(button("Body")).into()
+        }
+
+        fn theme(&self) -> &Theme {
+            &self.theme
+        }
+    }
+
+    #[test]
+    fn test_a_heading_holding_controls_leaves_the_content_where_a_bare_one_does() {
+        let at = |grouped| {
+            let headed = GroupHeaded {
+                grouped,
+                theme: Theme::dark(),
+            };
+            TreeWindow::new(headed, "page", 400, 300)
+                .center(Role::Button, "Body")
+                .y
+        };
+        assert_eq!(at(true), at(false));
     }
 }

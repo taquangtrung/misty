@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use super::super::base::theme::ThemeToken;
+use super::super::base::theme::{ControlSize, ThemeToken};
 use super::super::widgets::button::ButtonVariant;
 use super::controls::{Callback, button};
 use super::element::{Element, row};
@@ -14,8 +14,9 @@ use super::props::{Corners, Extent, Space};
 // Constants
 // ========================================================================
 
-/// The space around and between the options inside the box, in text
-/// units.
+/// The space at the box's sides and between its options, in text units;
+/// above and below them it has a compact bar's inset, so it stands as
+/// tall as a bar of compact controls.
 const INSET: f32 = 0.2;
 
 // ========================================================================
@@ -74,7 +75,8 @@ impl<'a, A: 'static, T: Clone + PartialEq + 'static> From<Segmented<'a, A, T>> f
         row(options)
             .width(Extent::Auto)
             .gap(Space::Text(INSET))
-            .padding(INSET, INSET)
+            .padding(INSET, 0.0)
+            .bar_inset(ControlSize::Compact)
             .border(ThemeToken::Border)
             .corners(Corners::Control)
     }

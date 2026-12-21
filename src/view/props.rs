@@ -199,6 +199,9 @@ pub(crate) struct Sizing {
     pub(crate) max_width: Option<Extent>,
     /// The shortest it may be.
     pub(crate) min_height: Option<Extent>,
+    /// The size of controls whose bar it is never shorter than
+    /// ([`MeasureCx::bar_height`](crate::MeasureCx::bar_height)), if any.
+    pub(crate) min_bar: Option<ControlSize>,
     /// The narrowest it may be.
     pub(crate) min_width: Option<Extent>,
     /// The size of controls whose bar inset
