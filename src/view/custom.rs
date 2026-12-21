@@ -709,6 +709,11 @@ impl<A: 'static> Spec<A> for Canvas<'_, A> {
         self.focusable || self.keys.is_some()
     }
 
+    /// A canvas keeps only whether it has the keyboard, and a key it took.
+    fn keeps_state(&self) -> bool {
+        Spec::is_focusable(self)
+    }
+
     fn draws_focus_ring(&self) -> bool {
         !self.ringless
     }

@@ -265,6 +265,14 @@ pub(crate) trait Spec<A> {
         false
     }
 
+    /// Whether its widget holds state the user made (a caret, a scroll, a
+    /// focus), which it would lose to an element taking its place: an
+    /// element that only paints keeps none, so it needs no id of its own
+    /// where the elements before it come and go.
+    fn keeps_state(&self) -> bool {
+        true
+    }
+
     /// Whether `widget` floats a popup over the window now (a select's
     /// open list, a menu), which keeps the focus inside it until it closes.
     fn has_layer(_widget: &Self::Widget) -> bool {
@@ -346,6 +354,9 @@ pub(crate) trait Node<A> {
     /// Whether an element that does not take the keyboard takes the
     /// pointer.
     fn takes_pointer(&self) -> bool;
+
+    /// Whether its widget holds state the user made.
+    fn keeps_state(&self) -> bool;
 
     /// Whether `widget` floats a popup over the window now.
     fn has_layer(&self, widget: &dyn Stored) -> bool;
@@ -472,6 +483,10 @@ impl<A, S: Spec<A>> Node<A> for S {
 
     fn takes_pointer(&self) -> bool {
         Spec::takes_pointer(self)
+    }
+
+    fn keeps_state(&self) -> bool {
+        Spec::keeps_state(self)
     }
 
     fn has_layer(&self, widget: &dyn Stored) -> bool {

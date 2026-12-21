@@ -3033,17 +3033,18 @@ fn check_no_long_lists<A>(flat: &[Flat<'_, A>]) {
     }
 }
 
-/// The first control inside the container `index` of `flat` whose id is
-/// its place, through containers that have no id of their own either.
+/// The first control keeping state inside the container `index` of `flat`
+/// whose id is its place, through containers that have no id of their own
+/// either.
 fn implicit_control<A>(flat: &[Flat<'_, A>], index: usize) -> Option<usize> {
     flat[index]
         .children
         .iter()
         .filter(|child| flat[**child].explicit.is_none())
-        .find_map(|child| match flat[*child].kind {
-            FlatKind::Control(_) => Some(*child),
+        .find_map(|child| match &flat[*child].kind {
+            FlatKind::Control(control) if control.keeps_state() => Some(*child),
+            FlatKind::Control(_) | FlatKind::Text(_) => None,
             FlatKind::Container(_) | FlatKind::Split(_) => implicit_control(flat, *child),
-            FlatKind::Text(_) => None,
         })
 }
 
@@ -4021,6 +4022,32 @@ mod tests {
     fn test_a_control_without_an_id_in_a_changing_container_panics() {
         let mut window = window(200, |probe| {
             let mut children = vec![checkbox("Wrap", false).into()];
+            if probe.extra {
+                children.push(text("more").monospace().into());
+            }
+            column(children)
+        });
+        window.update(|probe| probe.extra = true);
+    }
+
+    #[test]
+    fn test_a_canvas_that_only_paints_needs_no_id_in_a_changing_container() {
+        let mut window = window(200, |probe| {
+            let mut children = vec![canvas(|_, _, _| {}).into()];
+            if probe.extra {
+                children.push(text("more").monospace().into());
+            }
+            column(children)
+        });
+        window.update(|probe| probe.extra = true);
+        assert!(window.drawn_text().concat().contains("more"));
+    }
+
+    #[test]
+    #[should_panic(expected = "has no id of its own")]
+    fn test_a_canvas_taking_the_keyboard_still_needs_an_id_in_a_changing_container() {
+        let mut window = window(200, |probe| {
+            let mut children = vec![canvas(|_, _, _| {}).focusable().into()];
             if probe.extra {
                 children.push(text("more").monospace().into());
             }
