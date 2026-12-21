@@ -236,6 +236,26 @@ impl<A: App> TreeWindow<A> {
         self.redraw();
     }
 
+    /// Sends `input` without drawing a frame after it, so the store meets
+    /// the next input with the widgets this one left, as a view that
+    /// changed between frames does, for misty's own tests.
+    #[cfg(test)]
+    pub(crate) fn send_undrawn(&mut self, input: &Input) {
+        self.window.input.follow_at(input, clock::now(), 1.0);
+        let id = self.window.id();
+        let asks = self.store.input(&mut self.app, id, input, self.window.cx());
+        self.follow_asks(asks);
+    }
+
+    /// Steps the store's timers without drawing a frame after, as
+    /// [`TreeWindow::send_undrawn`] sends an input, for misty's own tests.
+    #[cfg(test)]
+    pub(crate) fn tick_undrawn(&mut self) {
+        let id = self.window.id();
+        self.store
+            .about_to_wait(&mut self.app, id, &mut self.window.cx());
+    }
+
     /// Sends each key of `keys`, written in misty's key notation and
     /// separated by spaces (`"<tab> <tab> l"`, `"C-q"`). Panics, saying
     /// why, when `keys` is not valid notation.

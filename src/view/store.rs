@@ -44,7 +44,6 @@
 //! (one Shift+F10 asks the one around the focused control), once the
 //! element under the pointer has taken the press.
 
-use std::any::Any;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
@@ -88,7 +87,10 @@ use super::element::{
 };
 use super::embed::ScrollStep;
 use super::host::{Host, WindowHost};
-use super::node::{Call, ControlDrag, MovingDrag, Node, Stored, layer_id, over_id};
+use super::kept::Kept;
+#[cfg(test)]
+use super::node::Stored;
+use super::node::{Call, ControlDrag, MovingDrag, Node, layer_id, over_id};
 use super::props::{Corners, ElementSize, Extent, Extras, Payload, Sizing, TextUnit, ThemePadding};
 use super::region::{RegionBox, RegionCx, describe_button, describe_image, region_id};
 
@@ -189,8 +191,9 @@ pub(crate) struct Store {
     drops: Vec<(Rect, FocusId)>,
     /// How many of `drops` lie under the topmost modal layer.
     drops_covered: usize,
-    /// The widget of each control and scrolling container, by id.
-    entries: HashMap<FocusId, Entry>,
+    /// The widget of each control, scrolling container, split, and region,
+    /// each found only by an asker of its type.
+    widgets: Kept,
     /// Files dragged in from another app, while held over the window.
     file_drop: FileDrop,
     /// Where each element taking dropped files was drawn last, outermost
@@ -369,14 +372,6 @@ struct Pending<'a, A> {
     layer: Overlay<'a, A>,
     /// Its place among the element's layers.
     slot: usize,
-}
-
-/// One kept widget.
-struct Entry {
-    /// Whether the rebuild under way saw its id.
-    seen: bool,
-    /// The widget.
-    widget: Box<dyn Stored>,
 }
 
 /// One element of a flattened tree.
@@ -817,13 +812,13 @@ impl Store {
             if !control.takes_drops() {
                 continue;
             }
-            let Some(entry) = owned(&mut self.entries, node.id, &**control) else {
+            let Some(widget) = self.widgets.control(node.id, &**control) else {
                 continue;
             };
             let point = over
                 .filter(|(id, _)| *id == node.id)
                 .map(|(_, point)| point);
-            control.mark_drop(&mut *entry.widget, point);
+            control.mark_drop(widget, point);
         }
     }
 
@@ -962,7 +957,7 @@ impl Store {
             let mut calls: Vec<Call<H::State>> = Vec::new();
             let mut close = false;
             let mut dropped = None;
-            let entries = &mut self.entries;
+            let widgets = &mut self.widgets;
             let drag = &mut self.drag;
             let control_drag = &mut self.control_drag;
             let drag_label = &mut self.drag_label;
@@ -973,9 +968,7 @@ impl Store {
                     return false;
                 };
                 if id == region_id(node.id) {
-                    let region = entries
-                        .get_mut(&id)
-                        .and_then(|entry| downcast_region(&mut *entry.widget));
+                    let region = widgets.get::<RegionBox>(id);
                     let (Some(region), Some(extras)) = (region, &node.extras) else {
                         return false;
                     };
@@ -991,15 +984,12 @@ impl Store {
                     dropped = dropped.take().or(answer.dropped);
                     return answer.used;
                 }
-                let Some(entry) = entries.get_mut(&node.id) else {
-                    return false;
-                };
                 match &node.kind {
-                    // A widget of another element the view put here since the
-                    // last frame takes nothing until that frame remakes it.
-                    FlatKind::Control(control) if !control.owns(&*entry.widget) => false,
                     FlatKind::Control(control) => {
-                        let answer = control.handle(&mut *entry.widget, input, &mut cx);
+                        let Some(widget) = widgets.control(node.id, &**control) else {
+                            return false;
+                        };
+                        let answer = control.handle(widget, input, &mut cx);
                         calls.extend(answer.call);
                         close |= answer.close;
                         match answer.drag {
@@ -1013,10 +1003,11 @@ impl Store {
                         }
                         answer.used
                     }
-                    FlatKind::Container(_) => downcast_scroll(&mut *entry.widget)
+                    FlatKind::Container(_) => widgets
+                        .get::<ScrollView>(node.id)
                         .is_some_and(|scroll| !scroll.handle(input, &mut cx).is_ignored()),
                     FlatKind::Split(shape) => {
-                        let Some(split) = downcast_split(&mut *entry.widget) else {
+                        let Some(split) = widgets.get::<SplitBox>(node.id) else {
                             return false;
                         };
                         let (used, ratio) = split.follow(input, &mut cx);
@@ -1042,11 +1033,10 @@ impl Store {
                         on_drop(state, payload.as_ref(), point);
                     }));
                 } else if let FlatKind::Control(control) = &node.kind
-                    && let Some(entry) = self.entries.get(&node.id)
-                    && control.owns(&*entry.widget)
+                    && let Some(widget) = self.widgets.control_ref(node.id, &**control)
                 {
                     let payload = dropped.payload.as_ref();
-                    calls.extend(control.drop_call(&*entry.widget, payload, dropped.position));
+                    calls.extend(control.drop_call(widget, payload, dropped.position));
                 }
             }
             let request = self.context_request(&tree, &places, input, route);
@@ -1152,7 +1142,7 @@ impl Store {
             let tree = flatten(host.view(), self.scope, &self.lazies);
             self.sync(&tree);
             let range = self.trapped_range(&tree);
-            let entries = &mut self.entries;
+            let widgets = &mut self.widgets;
             // A press on a region a screen reader clicked.
             let pressed = tree.flat[range.clone()].iter().find_map(|node| {
                 let AccessAction::Click(target) = action else {
@@ -1162,7 +1152,7 @@ impl Store {
                     .extras
                     .as_ref()
                     .filter(|_| target == region_id(node.id))?;
-                let region = downcast_region(&mut *entries.get_mut(&target)?.widget)?;
+                let region = widgets.get::<RegionBox>(target)?;
                 call(extras.on_press.as_ref(), region.key_press())
             });
             let pressed = pressed.map(|pressed| (Some(pressed), false));
@@ -1171,8 +1161,8 @@ impl Store {
                     let FlatKind::Control(control) = &node.kind else {
                         return None;
                     };
-                    let entry = owned(entries, node.id, &**control)?;
-                    let answer = control.act(&mut *entry.widget, node.id, action);
+                    let widget = widgets.control(node.id, &**control)?;
+                    let answer = control.act(widget, node.id, action);
                     answer.used.then_some((answer.call, answer.close))
                 })
             })
@@ -1210,10 +1200,7 @@ impl Store {
     /// one with none of its own; `None` where nothing that takes the
     /// pointer was drawn.
     pub(crate) fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
-        let ask = |shaped: &Shaped| {
-            let entry = self.entries.get(&shaped.id)?;
-            entry.widget.cursor_at(point)
-        };
+        let ask = |shaped: &Shaped| self.widgets.stored(shaped.id)?.cursor_at(point);
         let held = self
             .shapes
             .iter()
@@ -1266,12 +1253,12 @@ impl Store {
         // The widgets step first, so what one took in on its own reaches
         // the app through the tick below in the same wake-up.
         let stepped = self
-            .entries
-            .values_mut()
-            .filter_map(|entry| entry.widget.about_to_wait(cx))
+            .widgets
+            .all_stored()
+            .filter_map(|widget| widget.about_to_wait(cx))
             .min();
         let due = match self.ticking {
-            true => tick(host, self.scope, &self.lazies, &mut self.entries, cx),
+            true => tick(host, self.scope, &self.lazies, &mut self.widgets, cx),
             false => None,
         };
         self.report_sizes(host, cx);
@@ -1514,9 +1501,7 @@ impl Store {
             check_no_long_lists(flat);
             self.check_stable_ids(flat);
         }
-        for entry in self.entries.values_mut() {
-            entry.seen = false;
-        }
+        self.widgets.begin_sync();
         let mut traps = Vec::new();
         let mut ticking = false;
         for (index, node) in flat.iter().enumerate() {
@@ -1529,57 +1514,28 @@ impl Store {
             }
             match &node.kind {
                 FlatKind::Control(control) => {
-                    let entry = self.entries.entry(node.id).or_insert_with(|| Entry {
-                        seen: false,
-                        widget: control.create(),
-                    });
-                    if !control.owns(&*entry.widget) {
-                        entry.widget = control.create();
-                    }
-                    entry.seen = true;
-                    control.sync(&mut *entry.widget, node.name);
-                    if control.has_layer(&*entry.widget) {
+                    let widget = self.widgets.keep_control(node.id, &**control);
+                    control.sync(widget, node.name);
+                    if control.has_layer(widget) {
                         traps.push(layer_id(node.id));
                     }
                     ticking |= control.is_ticking();
                 }
                 FlatKind::Container(shape) if shape.scroll => {
-                    let entry = self.entries.entry(node.id).or_insert_with(|| Entry {
-                        seen: false,
-                        widget: Box::new(ScrollView::new()),
-                    });
-                    if downcast_scroll(&mut *entry.widget).is_none() {
-                        entry.widget = Box::new(ScrollView::new());
-                    }
-                    entry.seen = true;
+                    self.widgets.keep(node.id, ScrollView::new);
                 }
                 FlatKind::Split(shape) => {
-                    let entry = self.entries.entry(node.id).or_insert_with(|| Entry {
-                        seen: false,
-                        widget: Box::new(SplitBox::new()),
-                    });
-                    if downcast_split(&mut *entry.widget).is_none() {
-                        entry.widget = Box::new(SplitBox::new());
-                    }
-                    entry.seen = true;
-                    if let Some(split) = downcast_split(&mut *entry.widget) {
+                    if let Some(split) = self.widgets.keep(node.id, SplitBox::new) {
                         split.sync(shape.axis, shape.ratio);
                     }
                 }
                 FlatKind::Container(_) | FlatKind::Text(_) => {}
             }
             if has_region(node) {
-                let entry = self
-                    .entries
-                    .entry(region_id(node.id))
-                    .or_insert_with(|| Entry {
-                        seen: false,
-                        widget: Box::new(RegionBox::default()),
-                    });
-                entry.seen = true;
+                self.widgets.keep(region_id(node.id), RegionBox::default);
             }
         }
-        self.entries.retain(|_, entry| entry.seen);
+        self.widgets.end_sync();
         self.ticking = ticking;
         self.follow_traps(traps);
         if self.pending_focus.is_some() {
@@ -1770,10 +1726,10 @@ impl Store {
     fn sync_focus_states<A>(&mut self, flat: &[Flat<'_, A>]) {
         for node in flat {
             let region = region_id(node.id);
-            if let Some(entry) = self.entries.get_mut(&region) {
-                entry.widget.set_focused(self.focus.is_focused(region));
+            if let Some(widget) = self.widgets.stored_mut(region) {
+                widget.set_focused(self.focus.is_focused(region));
             }
-            let Some(entry) = self.entries.get_mut(&node.id) else {
+            let Some(widget) = self.widgets.stored_mut(node.id) else {
                 continue;
             };
             let focused = match node.kind {
@@ -1786,7 +1742,7 @@ impl Store {
                 FlatKind::Container(_) => self.focus.contains_focus(node.id),
                 FlatKind::Split(_) | FlatKind::Text(_) => continue,
             };
-            entry.widget.set_focused(focused);
+            widget.set_focused(focused);
         }
     }
 
@@ -1956,9 +1912,8 @@ impl Store {
                 };
                 layout::Element::leaf(style)
             }
-            FlatKind::Control(control) => match self.entries.get(&node.id) {
-                Some(entry) => {
-                    let widget = &*entry.widget;
+            FlatKind::Control(control) => match self.widgets.control_ref(node.id, &**control) {
+                Some(widget) => {
                     let style = match natural {
                         Some(width) => style.with_width(Length::Fixed(width)),
                         None => style,
@@ -2224,17 +2179,17 @@ impl Store {
                 }
             }
             FlatKind::Control(control) => {
-                let Some(entry) = self.entries.get_mut(&node.id) else {
+                let Some(widget) = self.widgets.control(node.id, &**control) else {
                     return;
                 };
-                let drawn = control.draw(&mut *entry.widget, frame, rect, theme);
+                let drawn = control.draw(widget, frame, rect, theme);
                 // The items on screen, for an app that goes by them, as a
                 // lazy column's rows are reported.
                 let asks = node
                     .extras
                     .as_ref()
                     .is_some_and(|extras| extras.on_rows_shown.is_some());
-                if asks && let Some(shown) = control.shown(&*entry.widget) {
+                if asks && let Some(shown) = control.shown(&*widget) {
                     self.rows_shown.insert(node.id, shown);
                 }
                 let hit = drawn.hit;
@@ -2264,8 +2219,8 @@ impl Store {
                 } else if control.takes_pointer() {
                     self.focus.register_hit(node.id, hit);
                 }
-                control.describe(&*entry.widget, frame, node.id);
-                for (rect, help) in control.tips(&*entry.widget) {
+                control.describe(&*widget, frame, node.id);
+                for (rect, help) in control.tips(&*widget) {
                     let shown = match scroll {
                         Some(scroll) => rect.intersection(&scroll.viewport),
                         None => Some(rect),
@@ -2275,7 +2230,7 @@ impl Store {
                     }
                 }
                 if self.focus.is_focused(node.id) {
-                    self.caret = control.caret(&*entry.widget);
+                    self.caret = control.caret(&*widget);
                     *reveal = scroll.map(|scroll| {
                         let at = Rect::new(
                             hit.x - scroll.origin.x,
@@ -2608,11 +2563,7 @@ impl Store {
             self.laid_out.insert(node.id, size);
         }
         let region = region_id(node.id);
-        if let Some(kept) = self
-            .entries
-            .get_mut(&region)
-            .and_then(|entry| downcast_region(&mut *entry.widget))
-        {
+        if let Some(kept) = self.widgets.get::<RegionBox>(region) {
             kept.place(rect, extras.cursor);
         }
         if extras.lights_on_hover() {
@@ -2701,21 +2652,19 @@ impl Store {
 
     /// The split view kept for the split `id`.
     fn split_box(&mut self, id: FocusId) -> Option<&mut SplitBox> {
-        downcast_split(&mut *self.entries.get_mut(&id)?.widget)
+        self.widgets.get(id)
     }
 
     /// The first kept widget of type `W`, for misty's tests to look
     /// inside.
     #[cfg(test)]
-    pub(crate) fn widget<W: 'static>(&mut self) -> Option<&mut W> {
-        self.entries
-            .values_mut()
-            .find_map(|entry| (&mut *entry.widget as &mut dyn Any).downcast_mut())
+    pub(crate) fn widget<W: Stored>(&mut self) -> Option<&mut W> {
+        self.widgets.all().next()
     }
 
     /// The scroll view kept for the container `id`, if it scrolls.
     fn scroll_view(&mut self, id: FocusId) -> Option<&mut ScrollView> {
-        downcast_scroll(&mut *self.entries.get_mut(&id)?.widget)
+        self.widgets.get(id)
     }
 }
 
@@ -3009,14 +2958,14 @@ fn subtree_ids<A>(flat: &[Flat<'_, A>], index: usize) -> HashSet<FocusId> {
 }
 
 /// Runs on `app` what the elements of its `window` say time changed (the
-/// toasts expiring) and what their widgets in `entries` came to on their
+/// toasts expiring) and what their widgets in `widgets` came to on their
 /// own (a picker's held `Enter`), asking `cx` for a redraw when anything
 /// did; returns when the next change is due.
 fn tick<H: Host>(
     host: &mut H,
     scope: Option<FocusId>,
     lazies: &HashMap<FocusId, LazyState>,
-    entries: &mut HashMap<FocusId, Entry>,
+    widgets: &mut Kept,
     cx: &mut EventCx<'_>,
 ) -> Option<Instant> {
     let now = clock::now();
@@ -3031,8 +2980,8 @@ fn tick<H: Host>(
                 let (call, next) = control.tick(now);
                 calls.extend(call);
                 due = due.into_iter().chain(next).min();
-                if let Some(entry) = owned(entries, node.id, &**control) {
-                    calls.extend(control.late_call(&mut *entry.widget));
+                if let Some(widget) = widgets.control(node.id, &**control) {
+                    calls.extend(control.late_call(widget));
                 }
             }
         }
@@ -3045,19 +2994,6 @@ fn tick<H: Host>(
         call(host.state());
     }
     due
-}
-
-/// The entry the store keeps at `id` while its widget is of the type
-/// `control` keeps: a view rebuilt since the last frame may have put another
-/// element at `id`, whose widget only that frame's sync remakes.
-fn owned<'e, A>(
-    entries: &'e mut HashMap<FocusId, Entry>,
-    id: FocusId,
-    control: &dyn Node<A>,
-) -> Option<&'e mut Entry> {
-    entries
-        .get_mut(&id)
-        .filter(|entry| control.owns(&*entry.widget))
 }
 
 /// Panics when two elements of `flat` have one id, naming both.
@@ -3454,21 +3390,6 @@ fn has_region<A>(node: &Flat<'_, A>) -> bool {
         .is_some_and(|extras| extras.has_region())
 }
 
-/// `widget` as the region of an element, if it is one.
-fn downcast_region(widget: &mut dyn Stored) -> Option<&mut RegionBox> {
-    (widget as &mut dyn Any).downcast_mut()
-}
-
-/// `widget` as the split view of a split, if it is one.
-fn downcast_split(widget: &mut dyn Stored) -> Option<&mut SplitBox> {
-    (widget as &mut dyn Any).downcast_mut()
-}
-
-/// `widget` as the scroll view of a scrolling container, if it is one.
-fn downcast_scroll(widget: &mut dyn Stored) -> Option<&mut ScrollView> {
-    (widget as &mut dyn Any).downcast_mut()
-}
-
 // ========================================================================
 // Tests
 // ========================================================================
@@ -3479,7 +3400,7 @@ mod tests {
 
     use super::*;
     use crate::base::confirmation::Confirmation;
-    use crate::base::key::{Key, KeyCode, Mods};
+    use crate::base::key::{Key, KeyCode, Mods, parse_key};
     use crate::base::notice::{Notice, Notifier, Severity};
     use crate::base::theme::ThemeToken;
     use crate::input::event::{ButtonInput, PointerButton};
@@ -4129,9 +4050,9 @@ mod tests {
             true => column([text("only text").monospace().into()]).id("root"),
             false => column([name_field(probe).id("name")]).id("root"),
         });
-        assert_eq!(window.store().entries.len(), 1);
+        assert_eq!(window.store().widgets.len(), 1);
         window.update(|probe| probe.extra = true);
-        assert!(window.store().entries.is_empty());
+        assert_eq!(window.store().widgets.len(), 0);
     }
 
     #[test]
@@ -4177,10 +4098,12 @@ mod tests {
         window.window().set_reduced_motion(true);
         window.press("S-<tab>");
         window.press("<right>");
-        let scroll =
-            window.store().entries.values_mut().find_map(|entry| {
-                downcast_scroll(&mut *entry.widget).map(|scroll| scroll.offset().y)
-            });
+        let scroll = window
+            .store()
+            .widgets
+            .all::<ScrollView>()
+            .map(|scroll| scroll.offset().y)
+            .next();
         assert!(scroll.is_some_and(|offset| offset > 0.0), "{scroll:?}");
     }
 
@@ -4212,9 +4135,9 @@ mod tests {
     fn scroll_offsets(window: &mut TreeWindow<Probe>) -> Vec<f32> {
         window
             .store()
-            .entries
-            .values_mut()
-            .filter_map(|entry| downcast_scroll(&mut *entry.widget).map(|scroll| scroll.offset().y))
+            .widgets
+            .all::<ScrollView>()
+            .map(|scroll| scroll.offset().y)
             .collect()
     }
 
@@ -5360,12 +5283,11 @@ mod tests {
             )
         });
         window.update(|probe| probe.notifier.notify(Notice::error("disk full")));
-        let card = window.store().entries.values_mut().find_map(|entry| {
-            let widget: &mut dyn Any = &mut *entry.widget;
-            widget
-                .downcast_mut::<ToastCards>()
-                .and_then(|cards| cards.cards.cards_rect())
-        });
+        let card = window
+            .store()
+            .widgets
+            .all::<ToastCards>()
+            .find_map(|cards| cards.cards.cards_rect());
         let card = card.expect("the card was drawn");
         let at = Point::new(card.x + 4.0, card.y + card.height / 2.0);
         window.send(&Input::PointerMoved(at));
@@ -5387,11 +5309,12 @@ mod tests {
     }
 
     #[test]
-    fn test_a_tick_leaves_alone_a_widget_another_element_left_at_its_id() {
+    fn test_no_way_in_hands_an_element_a_widget_another_left_at_its_id() {
         // A view rebuilt between frames can put the toasts where another
         // element's widget still sits until the next frame remakes it. The
         // tick handed that widget to the toasts, whose downcast panicked
-        // and left Winter's window black.
+        // and left Winter's window black; the pointer, the keys, and a
+        // screen reader's actions could too.
         let mut window = window(300, |probe| {
             column([text("under").monospace().into()])
                 .overlay(toasts(&probe.notifier, |probe: &mut Probe| {
@@ -5399,17 +5322,32 @@ mod tests {
                 }))
         });
         window.update(|probe| probe.notifier.notify(Notice::error("disk full")));
-        let stale = window.store().entries.values_mut().find(|entry| {
-            let widget: &dyn Any = &*entry.widget;
-            widget.is::<ToastCards>()
-        });
-        stale.expect("the cards were drawn").widget = Box::new(ScrollView::new());
+        let card = window
+            .store()
+            .widgets
+            .all::<ToastCards>()
+            .find_map(|cards| cards.cards.cards_rect())
+            .expect("the card was drawn");
+        let at = Point::new(card.x + 4.0, card.y + card.height / 2.0);
+        let displace = |window: &mut TreeWindow<Probe>| {
+            let displaced = window
+                .store()
+                .widgets
+                .displace::<ToastCards>(ScrollView::new());
+            assert!(displaced, "the cards were kept");
+        };
+        displace(&mut window);
+        window.tick_undrawn();
+        window.send_undrawn(&Input::PointerMoved(at));
+        let press = ButtonInput::press(PointerButton::Left, at);
+        window.send_undrawn(&Input::PointerButton(press));
+        window.send_undrawn(&Input::Key(parse_key("x").expect("a key")));
         window.about_to_wait();
-        let remade = window.store().entries.values().any(|entry| {
-            let widget: &dyn Any = &*entry.widget;
-            widget.is::<ToastCards>()
-        });
-        assert!(remade, "the next frame made the cards again");
+        assert_eq!(
+            window.store().widgets.all::<ToastCards>().count(),
+            1,
+            "the next frame made the cards again"
+        );
     }
 
     #[test]
