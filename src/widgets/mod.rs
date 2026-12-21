@@ -39,6 +39,7 @@ pub(crate) mod key_hint;
 pub(crate) mod label;
 pub(crate) mod list_keys;
 pub(crate) mod list_view;
+pub(crate) mod loading;
 pub(crate) mod menu;
 pub(crate) mod names_field;
 pub(crate) mod number_range;
@@ -140,6 +141,7 @@ pub use label::{
 };
 pub use list_keys::{FilterLayout, FilterNav, ListKeys, filter_nav};
 pub use list_view::{List, ListResponse, ListSource, RowDrop};
+pub use loading::LoadingIndicator;
 pub use menu::{Menu, MenuEntry, MenuItem, MenuResponse};
 pub use names_field::{NamesField, NamesFieldProps, NamesFieldResponse};
 pub use number_range::NumberRange;

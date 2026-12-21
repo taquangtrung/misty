@@ -43,7 +43,7 @@
 //!   [`Element::scroll`](crate::Element::scroll) makes a container scroll.
 //! - **Controls:** [`button`] (with an icon, or [`icon_button`] for an
 //!   icon alone), [`checkbox`], [`radio`], [`select`], [`slider`],
-//!   [`stepper`], [`progress`], [`text_field`], [`text_area`],
+//!   [`stepper`], [`progress`], [`loading`], [`text_field`], [`text_area`],
 //!   [`breadcrumb`] (where a view is, each crumb going there), and
 //!   [`menu`], a button opening a menu (`on_choose`). Each is
 //!   controlled: its value comes from the app's state, and it changes only
@@ -130,8 +130,9 @@ pub use breadcrumb::{Breadcrumb, breadcrumb};
 pub use card::{Card, card};
 pub use chart::{meter, sparkline, trendline};
 pub use controls::{
-    Button, Checkbox, Number, Progress, Radio, Select, TextArea, TextField, button, checkbox,
-    icon_button, progress, radio, select, select_owned, slider, stepper, text_area, text_field,
+    Button, Checkbox, Loading, Number, Progress, Radio, Select, TextArea, TextField, button,
+    checkbox, icon_button, loading, progress, radio, select, select_owned, slider, stepper,
+    text_area, text_field,
 };
 pub use custom::{Canvas, Custom, Held, canvas, custom, held};
 pub use data::{Cells, Grid, List, Table, Tree, cells, icon_grid, list, table, tree_view};

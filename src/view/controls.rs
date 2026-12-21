@@ -29,6 +29,7 @@ use super::super::input::event::Input;
 use super::super::render::image::Svg;
 use super::super::widgets::button::{self, ButtonProps, ButtonResponse, ButtonVariant};
 use super::super::widgets::checkbox::{self, CheckboxProps, CheckboxResponse};
+use super::super::widgets::loading::LoadingIndicator;
 use super::super::widgets::number_range::NumberRange;
 use super::super::widgets::progress::{ProgressBar, ProgressProps};
 use super::super::widgets::radio::{RadioGroup, RadioGroupProps, RadioGroupResponse};
@@ -141,6 +142,13 @@ pub struct Number<A> {
 pub struct Progress {
     /// How far the task has come, from 0 to 1, or `None` when not known.
     fraction: Option<f32>,
+}
+
+/// A spinning arc beside a muted message, centered in its room, shown
+/// while a view's data is on the way, as an element. Made by [`loading`].
+pub struct Loading<'a> {
+    /// What it says beside the arc.
+    message: Cow<'a, str>,
 }
 
 /// A one-line text input as an element. Made by [`text_field`].
@@ -797,6 +805,58 @@ impl<A: 'static> From<Progress> for Element<'_, A> {
     }
 }
 
+impl<A: 'static> Spec<A> for Loading<'_> {
+    type Widget = LoadingIndicator;
+
+    const KIND: &'static str = "loading";
+
+    fn create(&self) -> LoadingIndicator {
+        LoadingIndicator::new(self.message.as_ref())
+    }
+
+    fn props<'b>(&'b self, _name: Option<&'b str>) -> &'b str {
+        &self.message
+    }
+
+    fn call(&self, value: Infallible) -> Option<Call<A>> {
+        match value {}
+    }
+
+    fn draw(
+        &self,
+        widget: &mut LoadingIndicator,
+        frame: &mut Frame,
+        rect: Rect,
+        theme: &Theme,
+    ) -> Drawn {
+        widget.draw(frame, rect, theme);
+        rect.into()
+    }
+
+    fn describe(&self, widget: &LoadingIndicator, frame: &mut Frame, id: FocusId) {
+        widget.access(frame, id);
+    }
+
+    fn act(
+        &self,
+        _widget: &mut LoadingIndicator,
+        _id: FocusId,
+        _action: AccessAction,
+    ) -> Option<()> {
+        None
+    }
+
+    fn is_focusable(&self) -> bool {
+        false
+    }
+}
+
+impl<'a, A: 'static> From<Loading<'a>> for Element<'a, A> {
+    fn from(loading: Loading<'a>) -> Self {
+        Element::new(Kind::Control(Box::new(loading)))
+    }
+}
+
 // ========================================================================
 // TextField Implementations
 // ========================================================================
@@ -1250,6 +1310,15 @@ pub fn stepper<A>(range: NumberRange, value: f64) -> Number<A> {
 /// `fraction` is `None`, for a task of unknown length.
 pub fn progress(fraction: Option<f32>) -> Progress {
     Progress { fraction }
+}
+
+/// A spinning arc beside `message` in the muted color, centered in the
+/// room it is given: what a view shows while its data is on the way, in
+/// place of the view or a part of it. Screen readers hear a busy status.
+pub fn loading<'a>(message: impl Into<Cow<'a, str>>) -> Loading<'a> {
+    Loading {
+        message: message.into(),
+    }
 }
 
 /// A framed one-line text input holding `text`, in the proportional font.
