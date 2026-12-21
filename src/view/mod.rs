@@ -108,6 +108,7 @@ pub(crate) mod launcher;
 pub(crate) mod lazy;
 pub(crate) mod node;
 pub(crate) mod page;
+pub(crate) mod pager;
 pub(crate) mod pick;
 #[cfg(feature = "plot")]
 pub(crate) mod plot;
@@ -148,6 +149,7 @@ pub use page::{
     FilledPage, Item, Page, ScrollingPage, Section, SectionHeader, badge, divider, grid, item,
     keycap, page, section, section_header, untitled_page, vertical_divider,
 };
+pub use pager::{Pager, pager};
 pub use pick::{Picker, picker};
 #[cfg(feature = "plot")]
 pub use plot::model::{Ohlc, Pane, PlotView, Series};
