@@ -127,10 +127,6 @@ const HEADER_ROW: u64 = u64::MAX;
 /// The color of the column titles in a ruled header.
 const TITLE_COLOR: TextColor = TextColor::Token(ThemeToken::Muted);
 
-/// The color of the column titles in a captions header, as a card's or a
-/// section's heading.
-const CAPTION_COLOR: TextColor = TextColor::Token(ThemeToken::SectionHeading);
-
 /// The color of the sort arrow.
 const MARK_COLOR: TextColor = TextColor::Token(ThemeToken::Accent);
 
@@ -201,10 +197,10 @@ pub struct Table {
 /// How a [`Table`]'s header shows the column titles.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum HeaderStyle {
-    /// Each title in capitals in the section heading color, as a card's
-    /// title, with no line between the titles: a header that reads as the
-    /// captions of a dashboard's figures. The columns still resize by
-    /// their edges.
+    /// Each title in capitals in the muted color, with no line between
+    /// the titles: a header that reads as the quiet captions of a
+    /// dashboard's figures, under a card's brighter title. The columns
+    /// still resize by their edges.
     Captions,
     /// Each title in the muted color, as written, a line between each
     /// two: the header of a file manager or a spreadsheet.
@@ -1509,7 +1505,7 @@ impl Table {
             match self.header_style {
                 HeaderStyle::Captions => {
                     let title = column.title().to_uppercase();
-                    draw_cell(frame, &title, column.align, cell, CAPTION_COLOR, theme);
+                    draw_cell(frame, &title, column.align, cell, TITLE_COLOR, theme);
                 }
                 HeaderStyle::Ruled => {
                     draw_cell(
