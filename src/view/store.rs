@@ -5309,6 +5309,28 @@ mod tests {
     }
 
     #[test]
+    fn test_a_layer_built_only_while_it_shows_keeps_the_place_of_those_after_it() {
+        let mut window = window(300, |probe| {
+            column([text("under").monospace().into()])
+                .overlay_option(probe.extra.then(|| overlay(text("extra"))))
+                .overlay(
+                    overlay(Element::from(text_field(&probe.name).on_change(
+                        |probe: &mut Probe, name| {
+                            probe.name = name;
+                        },
+                    )))
+                    .modal(),
+                )
+        });
+        window.update(|probe| probe.extra = true);
+        window.type_text("abc");
+        window.press("<left>");
+        window.update(|probe| probe.extra = false);
+        window.type_text("x");
+        assert_eq!(window.app().name, "abxc", "the field kept its caret");
+    }
+
+    #[test]
     fn test_no_way_in_hands_an_element_a_widget_another_left_at_its_id() {
         // A view rebuilt between frames can put the toasts where another
         // element's widget still sits until the next frame remakes it. The

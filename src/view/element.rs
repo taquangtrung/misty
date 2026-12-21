@@ -331,6 +331,15 @@ impl<'a, A> Element<'a, A> {
         self
     }
 
+    /// [`Element::overlay`] while `layer` is `Some`: a layer the app builds
+    /// only while it shows. `None` keeps the layer's place, as
+    /// [`Element::overlay_if`] does, so the layers after it keep their
+    /// state when it comes and goes.
+    pub fn overlay_option(mut self, layer: Option<impl Into<Overlay<'a, A>>>) -> Self {
+        self.overlays.push(layer.map(Into::into));
+        self
+    }
+
     /// This element showing `help` in a tooltip under it once the pointer
     /// has rested on it for a moment; screen readers read the tooltip while
     /// it shows.
