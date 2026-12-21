@@ -113,6 +113,7 @@ pub(crate) mod popups;
 pub(crate) mod props;
 pub(crate) mod region;
 pub(crate) mod settings;
+pub(crate) mod sidebar;
 pub(crate) mod store;
 pub(crate) mod tile_grid;
 pub(crate) mod treemap;
@@ -140,7 +141,7 @@ pub use gallery::{Gallery, gallery};
 pub use lazy::{LazyColumn, LazySource, lazy_column};
 pub use page::{
     FilledPage, Item, Page, ScrollingPage, Section, SectionHeader, badge, divider, grid, item,
-    keycap, page, section, section_header, sidebar, untitled_page, vertical_divider,
+    keycap, page, section, section_header, untitled_page, vertical_divider,
 };
 pub use pick::{Picker, picker};
 #[cfg(feature = "plot")]
@@ -156,5 +157,6 @@ pub use settings::{
     KeyChange, KeybindingsCard, SettingChange, SettingEdit, SettingRow, SettingScope, SettingsCard,
     SettingsPage, keybindings_section, setting_row, settings_page, settings_section,
 };
+pub use sidebar::{Sidebar, SidebarEntry, sidebar};
 pub use tile_grid::{TileGridElement, tile_grid};
 pub use treemap::{TreeGroup, TreeTile, Treemap, treemap};

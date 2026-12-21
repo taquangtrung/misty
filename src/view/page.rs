@@ -1,7 +1,7 @@
 //! The parts a page of an app is built from, as a settings page, a list of
 //! extensions, a keybinding table, or a dashboard is: a [`page`] with a
 //! header the app builds, its heading, scope tabs, actions, sidebar,
-//! content, and a footer of details on what is selected, the [`sidebar`] choosing what it shows, [`section`]s grouping
+//! content, and a footer of details on what is selected, the [`sidebar`](super::sidebar()) choosing what it shows, [`section`]s grouping
 //! [`item`]s in cards, and the [`badge`]s, [`keycap`]s, and [`divider`]s
 //! inside them. Words are set in the proportional (UI) font, a key cap's
 //! key on the cell grid; a badge and a key cap are as wide as what they
@@ -87,9 +87,6 @@ const HEADING_GAP_ROWS: f32 = 0.5;
 /// The blank space inside an item, in text units across and down.
 const ITEM_PADDING: (f32, f32) = (1.5, 0.5);
 
-/// The blank space inside a sidebar entry, in text units across and down.
-const ENTRY_PADDING: (f32, f32) = (1.0, 0.25);
-
 /// The blank space at the sides of a badge and of a key cap, in logical
 /// pixels.
 const CHIP_PADDING_PX: f32 = 6.0;
@@ -101,9 +98,6 @@ const KEYCAP_SIDE_PX: f32 = 21.0;
 /// How thick the shown scope tab's underline is, in logical pixels; a
 /// divider is a hairline.
 const UNDERLINE_PX: f32 = 2.0;
-
-/// How wide the bar marking the shown sidebar entry is, in logical pixels.
-const MARK_PX: f32 = 2.0;
 
 /// Spacing, padding, and font scale for a [`SectionHeader`].
 const SECTION_HEADER_CHEVRON_PX: f32 = 10.0;
@@ -329,7 +323,7 @@ impl<'a, A: 'static> Page<'a, A> {
     }
 
     /// This page with `sidebar` at its left, on the theme's surface: what
-    /// chooses what the content shows, such as a [`sidebar()`].
+    /// chooses what the content shows, such as a [`sidebar`](super::sidebar()).
     pub fn sidebar(mut self, sidebar: impl Into<Element<'a, A>>) -> Self {
         self.parts.sidebar = Some(sidebar.into());
         self
@@ -899,46 +893,6 @@ pub fn untitled_page<'a, A: 'static>() -> Page<'a, A> {
     }
 }
 
-/// A column of `entries` for a page's sidebar, the `shown`th lit and
-/// marked with the accent; pressing one runs `on_choose` with its index.
-pub fn sidebar<'a, A: 'static, N: Into<Cow<'a, str>>>(
-    entries: impl IntoIterator<Item = N>,
-    shown: usize,
-    on_choose: impl Fn(&mut A, usize) + 'static,
-) -> Element<'a, A> {
-    let on_choose = Rc::new(on_choose);
-    let entries = entries.into_iter().enumerate().map(|(index, name)| {
-        let on_choose = Rc::clone(&on_choose);
-        let is_shown = index == shown;
-        let mark = match is_shown {
-            true => ThemeToken::Accent,
-            false => ThemeToken::Surface,
-        };
-        let label = match is_shown {
-            true => ui(name),
-            false => ui(name).muted(),
-        };
-        let entry = row([
-            rule(mark, Extent::Px(MARK_PX))
-                .width(Extent::Px(MARK_PX))
-                .height(Extent::Fraction(1.0)),
-            label.into(),
-        ])
-        .align(Align::Stretch)
-        .padding(ENTRY_PADDING.0, ENTRY_PADDING.1)
-        .corners(Corners::Control)
-        .role(Role::Item)
-        .on_press(move |state: &mut A, _| on_choose(state, index));
-        // The entry shown rests on the cursor line, the pointer's light over
-        // it as over the others.
-        match is_shown {
-            true => entry.background(ThemeToken::CursorLine),
-            false => entry,
-        }
-    });
-    column(entries).gap(Space::Text(0.0)).padding(1.0, 0.5)
-}
-
 /// `cells` in rows of `columns` (at least one), each cell an equal share
 /// of its row's width, the last row's left empty where it is short: cards
 /// of a dashboard, as many across as the width the app has calls for.
@@ -1088,6 +1042,7 @@ mod tests {
     use super::super::super::testing::{TreeWindow, drawn_text};
     use super::super::app::App;
     use super::super::controls::{button, checkbox};
+    use super::super::sidebar::sidebar;
     use super::super::store::Store;
     use super::*;
 

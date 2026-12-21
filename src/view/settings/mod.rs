@@ -32,8 +32,9 @@ use super::super::widgets::key_capture::KeyEdit;
 use super::controls::{Callback, button, checkbox, select_owned, stepper, text_field};
 use super::element::{Element, row};
 use super::fields::{color_field, key_capture, names_field};
-use super::page::{Item, Section, item, page, section, sidebar, untitled_page};
+use super::page::{Item, Section, item, page, section, untitled_page};
 use super::props::{Extent, Space};
+use super::sidebar::sidebar;
 
 mod model;
 
