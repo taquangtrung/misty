@@ -8,7 +8,7 @@ use super::super::app::frame::Frame;
 use super::super::base::box_style::BoxStyle;
 use super::super::base::color::Rgb;
 use super::super::base::geometry::{Point, Rect};
-use super::super::base::paint::Stroke;
+use super::super::base::paint::{GradientStop, LinearGradient, Stroke};
 use super::super::base::path::VectorPath;
 use super::super::base::theme::ThemeToken;
 use super::custom::canvas;
@@ -25,8 +25,9 @@ const METER_SHARE: f32 = 0.5;
 /// How thick a sparkline's line is, in pixels.
 const LINE_WIDTH: f32 = 1.5;
 
-/// How strongly a sparkline's area is tinted with its color, of 255.
-const AREA_ALPHA: u8 = 48;
+/// How strongly a sparkline's area is tinted with its color at the top of
+/// its line, of 255; the tint fades out to nothing at the bottom.
+const AREA_ALPHA: u8 = 64;
 
 /// Half: where a trendline that never moves runs, of its height.
 const HALF: f32 = 0.5;
@@ -98,7 +99,8 @@ pub fn trendline<'a, A: 'static>(values: &'a [f32], tone: ThemeToken) -> Element
 }
 
 /// Draws a line through `points` in `color`, the part of `area` under it
-/// tinted with the color.
+/// tinted with the color, fading from the line's highest point to nothing
+/// at the bottom.
 fn draw_trace(frame: &mut Frame, area: Rect, points: &[Point], color: Rgb) {
     let (Some(first), Some(last)) = (points.first(), points.last()) else {
         return;
@@ -112,7 +114,25 @@ fn draw_trace(frame: &mut Frame, area: Rect, points: &[Point], color: Rgb) {
         .line_to(Point::new(last.x, area.y + area.height))
         .line_to(Point::new(first.x, area.y + area.height))
         .close();
-    frame.fill_path(&area_path.build(), color.with_alpha(AREA_ALPHA));
+    let top = points
+        .iter()
+        .map(|point| point.y)
+        .fold(area.y + area.height, f32::min);
+    let fade = LinearGradient {
+        end: Point::new(area.x, area.y + area.height),
+        start: Point::new(area.x, top),
+        stops: vec![
+            GradientStop {
+                color: color.with_alpha(AREA_ALPHA),
+                offset: 0.0,
+            },
+            GradientStop {
+                color: color.with_alpha(0),
+                offset: 1.0,
+            },
+        ],
+    };
+    frame.fill_path(&area_path.build(), fade);
     frame.stroke_path(&trace.build(), &Stroke::new(LINE_WIDTH), color);
 }
 
