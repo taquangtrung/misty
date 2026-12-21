@@ -145,6 +145,8 @@ pub struct FilledPage<'a, A> {
 struct PageParts<'a, A> {
     /// The elements at the heading's right, after the scope tabs.
     actions: Vec<Element<'a, A>>,
+    /// The elements at the heading's left, after the title.
+    leading: Vec<Element<'a, A>>,
     /// The room above and below the header and the footer, where the app
     /// set it ([`Page::band_padding`]); else the rows misty leaves.
     band_padding: Option<Space>,
@@ -283,6 +285,15 @@ impl<'a, A: 'static> Page<'a, A> {
         self
     }
 
+    /// This page with `element` at its heading's left, after its title and
+    /// any given before: a search box filtering what the page shows. On a
+    /// narrow page it gives up its width before the title and what is at
+    /// the heading's right do.
+    pub fn leading(mut self, element: impl Into<Element<'a, A>>) -> Self {
+        self.parts.leading.push(element.into());
+        self
+    }
+
     /// This page with `element` at its heading's right: a button, a menu.
     pub fn action(mut self, element: impl Into<Element<'a, A>>) -> Self {
         self.parts.actions.push(element.into());
@@ -391,16 +402,26 @@ impl<'a, A: 'static> PageParts<'a, A> {
     /// heading over a line, then the sidebar beside the content, then the
     /// footer under a line.
     fn around(mut self, content: Element<'a, A>) -> Element<'a, A> {
-        let has_heading = self.title.is_some() || self.scopes.is_some() || !self.actions.is_empty();
+        let has_heading = self.title.is_some()
+            || self.scopes.is_some()
+            || !self.actions.is_empty()
+            || !self.leading.is_empty();
+        // Only what leads gives way on a narrow page: the title, the
+        // scope tabs, and the actions keep their width.
         let mut heading: Vec<Element<'a, A>> = self
             .title
             .as_ref()
-            .map(|title| ui(title.clone()).emphasized().into())
+            .map(|title| Element::from(ui(title.clone()).emphasized()).shrink(0.0))
             .into_iter()
             .collect();
+        heading.extend(std::mem::take(&mut self.leading));
         heading.push(column(Vec::new()).grow(1.0));
-        heading.extend(self.scopes.take());
-        heading.extend(std::mem::take(&mut self.actions));
+        heading.extend(self.scopes.take().map(|scopes| scopes.shrink(0.0)));
+        heading.extend(
+            std::mem::take(&mut self.actions)
+                .into_iter()
+                .map(|action| action.shrink(0.0)),
+        );
         let heading = self.pad_band(column([row(heading)
             .align(Align::Center)
             .min_bar_height(ControlSize::Compact)]));
@@ -864,6 +885,7 @@ pub fn page<'a, A: 'static>(title: impl Into<Cow<'a, str>>) -> Page<'a, A> {
     Page {
         parts: PageParts {
             actions: Vec::new(),
+            leading: Vec::new(),
             band_padding: None,
             content_padding: None,
             footer: None,
@@ -883,6 +905,7 @@ pub fn untitled_page<'a, A: 'static>() -> Page<'a, A> {
     Page {
         parts: PageParts {
             actions: Vec::new(),
+            leading: Vec::new(),
             band_padding: None,
             content_padding: None,
             footer: None,
@@ -1043,7 +1066,7 @@ mod tests {
     use super::super::super::render::font::{CellMetrics, FaceWeights};
     use super::super::super::testing::{TreeWindow, drawn_text};
     use super::super::app::App;
-    use super::super::controls::{button, checkbox};
+    use super::super::controls::{button, checkbox, text_field};
     use super::super::segmented::segmented;
     use super::super::sidebar::sidebar;
     use super::super::store::Store;
@@ -1771,5 +1794,59 @@ mod tests {
                 .y
         };
         assert_eq!(at(true), at(false));
+    }
+
+    /// A page whose heading leads with a search box and ends with a field
+    /// that could shrink as well.
+    struct Searched {
+        query: String,
+        theme: Theme,
+    }
+
+    impl App for Searched {
+        fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            let field = |width| {
+                Element::from(
+                    text_field(&self.query).on_change(|app: &mut Self, query| app.query = query),
+                )
+                .width(Extent::Text(width))
+            };
+            page("Board")
+                .leading(field(18.0))
+                .action(field(12.0))
+                .filled(button("Body"))
+                .into()
+        }
+
+        fn theme(&self) -> &Theme {
+            &self.theme
+        }
+    }
+
+    #[test]
+    fn test_a_search_leads_the_heading_and_gives_way_before_the_actions() {
+        let fields = |width| {
+            let searched = Searched {
+                query: String::new(),
+                theme: Theme::dark(),
+            };
+            let window = TreeWindow::new(searched, "page", width, 300);
+            let tree = crate::testing::access_tree(window.frame(), "page");
+            let mut fields: Vec<_> = tree
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.role() == Role::TextInput)
+                .filter_map(|(_, node)| node.bounds())
+                .collect();
+            fields.sort_by(|a, b| a.x0.total_cmp(&b.x0));
+            let [search, action] = fields[..] else {
+                panic!("two fields: {fields:?}");
+            };
+            (search.x1 - search.x0, action.x1 - action.x0)
+        };
+        let (search, action) = fields(900);
+        let (narrow_search, narrow_action) = fields(330);
+        assert_eq!(narrow_action, action, "the action keeps its width");
+        assert!(narrow_search < search, "the search gave way");
     }
 }

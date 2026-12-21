@@ -632,9 +632,9 @@ impl<'a, A: 'static> From<SettingsPage<'a, A>> for Element<'a, A> {
             };
             Element::from(field).id(SettingsPage::<A>::FILTER_ID)
         });
-        // At the right end of the app's header line, or else of the page's
-        // heading, as every page's own controls are; across the page under
-        // a heading full of scope tabs.
+        // At the right end of the app's header line, or else after the
+        // page's title, where a page's search leads its heading; across the
+        // page under a heading full of scope tabs.
         shown = match (header, field) {
             (Some(header), Some(field)) => shown.header(
                 row([
@@ -647,7 +647,7 @@ impl<'a, A: 'static> From<SettingsPage<'a, A>> for Element<'a, A> {
             (Some(header), None) => shown.header(header),
             // Beside the scope tabs there is no room: across the page.
             (None, Some(field)) if settings.scopes.is_some() => shown.header(field),
-            (None, Some(field)) => shown.action(field.width(Extent::Text(FILTER_COLS)).shrink(0.0)),
+            (None, Some(field)) => shown.leading(field.width(Extent::Text(FILTER_COLS))),
             (None, None) => shown,
         };
         shown
