@@ -38,7 +38,8 @@
 //! [`picker`] framework, its rows filtered as the user types; a [`Tooltip`](widgets::Tooltip) and [`Toasts`](widgets::Toasts) show help and messages,
 //! a [`KeyHint`](widgets::KeyHint) popup the keys that may follow a pending prefix, a
 //! [`CompletionList`](widgets::CompletionList) the matches an editor offers as the user types, and
-//! an [`InfoCard`](widgets::InfoCard) what a word is, over it. An [`ActionMenu`](widgets::ActionMenu) offers
+//! an [`InfoCard`](widgets::InfoCard) what a word is, over it. A [`DetailCard`](widgets::DetailCard) lists details of what it hangs by
+//! under headings, as an inspector does. An [`ActionMenu`](widgets::ActionMenu) offers
 //! commands with the switches that change them, as magit does, and a
 //! [`DropList`](widgets::DropList) drops a list such as an outline over a view's cells.
 //! A [`ScrollView`](widgets::ScrollView) scrolls content larger than its area behind thin
