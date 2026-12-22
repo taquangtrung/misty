@@ -2,7 +2,8 @@
 # Runs an app of the cargo workspace it is called in, then rebuilds and
 # restarts it whenever a source file of the app or of a crate built from a
 # local checkout (misty itself, say) changes. A failed build leaves the
-# running window up; closing the window ends the watch.
+# running window up; closing the window ends the watch. A restarted app opens
+# where its window was, and leaves the keyboard to the window the user is in.
 #
 # Usage: watch.sh [--no-restart] PACKAGE [CARGO_FLAG...] [-- BUILD_FLAG...]
 #
@@ -24,6 +25,7 @@ readonly USAGE_ERROR=2
 APP_PID=""
 WATCH_PID=""
 PACKAGE=""
+RESTART_FILE=""
 RESTARTS=true
 CARGO_FLAGS=()
 BUILD_FLAGS=()
@@ -67,7 +69,7 @@ can_watch() {
   done
 }
 
-# Stops the app and the watcher, if running.
+# Stops the app and the watcher, if running, and forgets the window's place.
 stop_all() {
   local pid
   for pid in "${APP_PID}" "${WATCH_PID}"; do
@@ -76,6 +78,7 @@ stop_all() {
       wait "${pid}" 2>/dev/null || true
     fi
   done
+  rm -f "${RESTART_FILE}"
 }
 
 # Prints the folders of every package built from a path: the workspace's
@@ -104,7 +107,8 @@ build() {
 }
 
 # Puts the build just made to use: starts the app, in place of the running
-# one unless that is to be left alone.
+# one unless that is to be left alone. The app keeps
+# its window's place in the restart file, for the next one to open there.
 run_build() {
   local binary="$1"
   if [[ -n "${APP_PID}" ]]; then
@@ -115,7 +119,7 @@ run_build() {
     kill "${APP_PID}" 2>/dev/null || true
     wait "${APP_PID}" 2>/dev/null || true
   fi
-  "${binary}" &
+  MISTY_RESTART_FILE="${RESTART_FILE}" "${binary}" &
   APP_PID=$!
 }
 
@@ -133,6 +137,7 @@ main() {
   fi
   local -a dirs
   mapfile -t dirs < <(source_dirs)
+  RESTART_FILE="$(mktemp)"
   trap stop_all EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM

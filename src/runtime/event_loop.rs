@@ -47,6 +47,7 @@ use super::super::render::gpu::GpuContext;
 use super::super::render::surface::WindowSurface;
 use super::super::render::{Fonts, FrameTarget, Renderer, ShapingFont};
 use super::guard::{PanicRate, survive};
+use super::restart::{Place, Restart};
 use super::watchdog::{self, Beat, Busy};
 
 // ========================================================================
@@ -78,6 +79,8 @@ struct Runtime<A: Application> {
     /// The app's reduced-motion override: `None` to follow the user's
     /// settings.
     reduced_motion: Option<bool>,
+    /// What a restart by a development watcher finds, if one runs the app.
+    restart: Option<Restart>,
     /// The redraws the app asked for at a later time.
     schedule: RedrawSchedule,
     /// The GPU and fonts every window shares, made with the first window.
@@ -107,6 +110,8 @@ struct OpenWindow {
     access_sent: Option<TreeUpdate>,
     /// The accessibility tree of the last frame, for actions on it.
     access_tree: AccessTree,
+    /// Whether the window takes the keyboard as it is first shown.
+    active: bool,
     /// The radius misty rounds the window's corners by itself, in logical
     /// pixels, or `None` for square corners or a system that rounds them.
     corner_radius: Option<u16>,
@@ -235,7 +240,7 @@ impl<A: Application> Runtime<A> {
         let shown = match options.show() {
             ShowPolicy::AfterFirstFrame => false,
             ShowPolicy::Immediately => {
-                window.set_visible(true);
+                show(&window, options.is_active());
                 true
             }
         };
@@ -245,6 +250,7 @@ impl<A: Application> Runtime<A> {
             access_active: false,
             access_sent: None,
             access_tree: AccessTree::default(),
+            active: options.is_active(),
             // Corners cut out without a compositor would show black.
             corner_radius: options
                 .drawn_corner_radius()
@@ -527,7 +533,7 @@ impl<A: Application> Runtime<A> {
         shared.gpu.queue.present(texture);
         if !open.shown {
             open.shown = true;
-            open.window.set_visible(true);
+            open.show();
             // Some window systems drop what was presented while the window
             // was unmapped; draw once more now that it is on screen.
             open.window.request_redraw();
@@ -636,6 +642,11 @@ impl<A: Application> Runtime<A> {
 // ========================================================================
 
 impl OpenWindow {
+    /// Shows the window for the first time.
+    fn show(&self) {
+        show(&self.window, self.active);
+    }
+
     /// Where the window is and how big, in logical pixels: where it goes
     /// back to when it is maximized.
     fn geometry(&self) -> WindowGeometry {
@@ -731,6 +742,10 @@ impl<A: Application> ApplicationHandler<UserEvent<A::Message>> for Runtime<A> {
         let Some(options) = self.first.take() else {
             return;
         };
+        let options = match &self.restart {
+            Some(restart) => restart.reopen(options),
+            None => options,
+        };
         let opened = event_loop
             .create_window(options.window_attributes(&monitors(event_loop)))
             .map_err(Error::create_window)
@@ -816,6 +831,14 @@ impl<A: Application> ApplicationHandler<UserEvent<A::Message>> for Runtime<A> {
         {
             self.recover_gpu(event_loop);
         }
+        if let (Some(restart), Some(open)) = (&mut self.restart, self.windows.first())
+            && open.shown
+        {
+            restart.keep(Place {
+                focused: open.window.has_focus(),
+                geometry: open.geometry(),
+            });
+        }
         let app_deadline = self
             .call_app(event_loop, |app, cx| app.about_to_wait(cx))
             .flatten();
@@ -835,6 +858,15 @@ impl<A: Application> ApplicationHandler<UserEvent<A::Message>> for Runtime<A> {
 // ========================================================================
 // Functions
 // ========================================================================
+
+/// Shows `window` for the first time, behind the window the user is in
+/// unless it is to be `active`.
+fn show(window: &Window, active: bool) {
+    window.set_visible(true);
+    if !active {
+        focus::stay_behind(window);
+    }
+}
 
 /// Runs `app`, opening its first window with `options`, until the app
 /// calls [`AppContext::exit`] or closes its last window. The app may open
@@ -865,6 +897,7 @@ pub fn run<A: Application>(app: A, options: WindowOptions) -> Result<(), Error> 
         panics: PanicRate::default(),
         proxy: event_loop.create_proxy(),
         reduced_motion: None,
+        restart: Restart::from_env(),
         schedule: RedrawSchedule::default(),
         shared: None,
         waker: Waker::new(event_loop.create_proxy()),

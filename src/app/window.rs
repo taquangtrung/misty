@@ -28,7 +28,9 @@
 //!   EWMH hint that a window wants no focus when first shown, which window
 //!   managers that follow EWMH honor; Wayland has no such request, and the
 //!   compositor decides (misty passes it no activation token, which a
-//!   compositor that prevents focus stealing takes as not asking).
+//!   compositor that prevents focus stealing takes as not asking). An app
+//!   that `tools/dev/watch.sh` restarts after a rebuild opens its first
+//!   window so, where the last one was, unless that one had the keyboard.
 //! - Transparency: where the GPU surface composites with alpha (most
 //!   Wayland and macOS setups, Windows with a compositing surface); on
 //!   others the window stays opaque.
