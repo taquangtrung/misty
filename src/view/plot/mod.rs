@@ -76,6 +76,9 @@ pub(crate) struct PlotBox<A> {
     layout: Option<PlotLayout>,
     /// The call the last input it took makes, until the store takes it.
     pending: Cell<Option<Call<A>>>,
+    /// Where the pointer is over the data, which the point card follows;
+    /// `None` while it is elsewhere, or the keyboard moved the crosshair.
+    pointer: Option<Point>,
     /// Where it was drawn last.
     rect: Rect,
 }
@@ -251,6 +254,7 @@ impl<A: 'static> Spec<A> for Plot<'_, A> {
             focused: false,
             layout: None,
             pending: Cell::new(None),
+            pointer: None,
             rect: Rect::default(),
         }
     }
@@ -264,7 +268,10 @@ impl<A: 'static> Spec<A> for Plot<'_, A> {
     fn draw(&self, widget: &mut PlotBox<A>, frame: &mut Frame, rect: Rect, theme: &Theme) -> Drawn {
         widget.rect = rect;
         let mut layout = None;
-        frame.clipped(rect, |frame| layout = draw_plot(self, frame, rect, theme));
+        let pointer = widget.pointer;
+        frame.clipped(rect, |frame| {
+            layout = draw_plot(self, frame, rect, theme, pointer);
+        });
         widget.layout = layout;
         rect.into()
     }
@@ -290,10 +297,19 @@ impl<A: 'static> Spec<A> for Plot<'_, A> {
         None
     }
 
-    fn handle(&self, widget: &mut PlotBox<A>, input: &Input, _cx: &mut EventCx<'_>) -> Handled {
+    fn handle(&self, widget: &mut PlotBox<A>, input: &Input, cx: &mut EventCx<'_>) -> Handled {
         let Some(apply) = &self.on_change else {
             return Handled(false);
         };
+        let pointer = widget.pointer_after(input);
+        if pointer != widget.pointer {
+            widget.pointer = pointer;
+            // The card follows the pointer within a point, where the view
+            // stays as it is.
+            if self.point_card {
+                cx.request_redraw();
+            }
+        }
         let Some(view) = self.view_after(widget, input) else {
             return Handled(false);
         };
@@ -328,6 +344,27 @@ impl<'a, A: 'static> From<Plot<'a, A>> for Element<'a, A> {
 // ========================================================================
 // PlotBox Implementations
 // ========================================================================
+
+impl<A> PlotBox<A> {
+    /// Where the pointer is over the data after `input`: where it moved,
+    /// unless it moved off the data or is dragging the view; nowhere once
+    /// it leaves, or once a key moves the crosshair, which puts the card
+    /// back beside the crosshair.
+    fn pointer_after(&self, input: &Input) -> Option<Point> {
+        let over_data = |point: Point| {
+            let is_over = self
+                .layout
+                .is_some_and(|layout| layout.data.contains(point));
+            (is_over && self.drag.is_none()).then_some(point)
+        };
+        match input {
+            Input::PointerMoved(point) => over_data(*point),
+            Input::PointerLeft => None,
+            Input::Key(_) if self.focused => None,
+            _ => self.pointer,
+        }
+    }
+}
 
 impl<A> Widget for PlotBox<A> {
     type Output = ();
@@ -518,6 +555,58 @@ mod tests {
         assert_eq!(card(&window), (2, true), "the tag and the card");
         window.send(&Input::PointerLeft);
         assert_eq!(card(&window), (0, false), "no crosshair, no card");
+    }
+
+    #[test]
+    fn test_the_point_card_follows_the_pointer_and_the_keyboard_puts_it_by_the_crosshair() {
+        // Where the card's line of the series starts.
+        let card_at = |window: &TreeWindow<Rising>| -> Option<Point> {
+            let frame = window.frame();
+            [&frame.draw, &frame.overlay]
+                .into_iter()
+                .flat_map(|layer| layer.text())
+                .filter(|segment| segment.runs.iter().any(|run| run.text.contains("Level")))
+                .map(|segment| segment.origin)
+                .nth(1)
+        };
+        let mut window = window();
+        window.update(|app| app.point_card = true);
+        window.send(&Input::PointerMoved(Point::new(5.0, 100.0)));
+        let high = card_at(&window).expect("a card");
+        window.send(&Input::PointerMoved(Point::new(5.0, 140.0)));
+        assert_eq!(window.app().view.cursor(), Some(150), "the same point");
+        let low = card_at(&window).expect("a card");
+        assert_eq!(low.y - high.y, 40.0, "down with the pointer");
+        assert!(high.x > 5.0, "right of the pointer");
+        window.press("<tab> h");
+        let by_key = card_at(&window).expect("a card");
+        assert!(by_key.y < high.y, "back at the top beside the crosshair");
+    }
+
+    #[test]
+    fn test_the_plots_words_follow_the_themes_label_font() {
+        // Whether the legend, the axis, and the card are set on the cell
+        // grid (no wrapping) rather than in the proportional font.
+        let on_grid = |window: &TreeWindow<Rising>| -> Vec<bool> {
+            let frame = window.frame();
+            [&frame.draw, &frame.overlay]
+                .into_iter()
+                .flat_map(|layer| layer.text())
+                .filter(|segment| segment.runs.iter().any(|run| run.text.contains("Level")))
+                .map(|segment| segment.wrap.is_none())
+                .collect()
+        };
+        let mut window = window();
+        window.update(|app| app.point_card = true);
+        window.send(&Input::PointerMoved(Point::new(5.0, 100.0)));
+        let proportional = on_grid(&window);
+        assert_eq!(proportional, [false, false], "the legend and the card");
+        window.update(|app| app.theme = Theme::dark().with_grid_look());
+        assert_eq!(
+            on_grid(&window),
+            [true, true],
+            "a grid look sets them in cells"
+        );
     }
 
     #[test]

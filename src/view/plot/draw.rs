@@ -10,6 +10,9 @@ use super::super::super::base::paint::Stroke;
 use super::super::super::base::path::VectorPath;
 use super::super::super::base::styled::{Span, StyledText};
 use super::super::super::base::theme::{Theme, ThemeToken};
+use super::super::super::widgets::label::{
+    draw_styled_label, label_space, label_width, styled_label_width,
+};
 use super::Plot;
 use super::geometry::{ValueRange, XScale, YScale, decimals_for, label_every, nice_ticks, thin};
 use super::model::{ColumnTones, Columns, Ohlc, Pane, Series, SeriesKind};
@@ -24,11 +27,16 @@ const PANE_GAP: f32 = 6.0;
 /// The rows of text a tick needs at least, so labels never crowd.
 const ROWS_PER_TICK: f32 = 2.5;
 
-/// The cell columns left around a value label in the axis.
-const AXIS_PADDING_COLUMNS: f32 = 2.0;
+/// The label spaces left around a value label in the axis.
+const AXIS_PADDING_SPACES: f32 = 2.0;
 
-/// The cell columns left between two labels along the bottom.
-const LABEL_GAP_COLUMNS: f32 = 2.0;
+/// The label spaces the crosshair's tag along the bottom adds around its
+/// label.
+const LABEL_GAP_SPACES: f32 = 2.0;
+
+/// The label spaces left at least between two labels along the bottom:
+/// one, so dates read apart without thinning them more than they need.
+const LABEL_SPACING_SPACES: f32 = 1.0;
 
 /// The dash and gap of a grid line, in logical pixels.
 const GRID_DASH: [f32; 2] = [2.0, 3.0];
@@ -65,11 +73,11 @@ const DOT_RADIUS: f32 = 3.0;
 /// keeps it clear of the line under it, in logical pixels.
 const DOT_RING: f32 = 1.5;
 
-/// The space inside a point card around its text, in cell columns.
-const CARD_PADDING_COLUMNS: f32 = 1.0;
+/// The space inside a point card around its text, in label spaces.
+const CARD_PADDING_SPACES: f32 = 1.0;
 
-/// The space between the crosshair and a point card, in cell columns.
-const CARD_GAP_COLUMNS: f32 = 1.0;
+/// The space between the crosshair and a point card, in label spaces.
+const CARD_GAP_SPACES: f32 = 1.0;
 
 /// What a point card puts between a series' name and its value.
 const CARD_SEPARATOR: &str = " ";
@@ -133,13 +141,15 @@ impl PaneLayout<'_, '_> {
 // Functions
 // ========================================================================
 
-/// Draws `plot` in `rect`, returning where its points went, or `None`
-/// when it has none to show.
+/// Draws `plot` in `rect`, its point card by the `pointer` when it is
+/// over the data, returning where its points went, or `None` when it has
+/// none to show.
 pub(crate) fn draw_plot<A>(
     plot: &Plot<'_, A>,
     frame: &mut Frame,
     rect: Rect,
     theme: &Theme,
+    pointer: Option<Point>,
 ) -> Option<PlotLayout> {
     let shown = plot.view.visible(plot.count);
     if shown.is_empty() || plot.panes.is_empty() {
@@ -157,11 +167,10 @@ pub(crate) fn draw_plot<A>(
         .flat_map(|pane| {
             pane.ticks
                 .iter()
-                .map(|tick| pane.label(*tick).chars().count())
+                .map(|tick| label_width(frame, theme, &pane.label(*tick)))
         })
-        .max()
-        .unwrap_or(0);
-    let axis = (widest as f32 + AXIS_PADDING_COLUMNS) * metrics.width;
+        .fold(0.0, f32::max);
+    let axis = (widest + AXIS_PADDING_SPACES * label_space(frame, theme)).ceil();
     let data = Rect::new(rect.x, rect.y, (rect.width - axis).max(0.0), data_height);
     for pane in &mut panes {
         pane.rect.width = data.width;
@@ -177,13 +186,13 @@ pub(crate) fn draw_plot<A>(
         draw_pane(frame, theme, plot, &layout, pane, index > 0, rect);
     }
     let cursor = plot.view.cursor.filter(|cursor| shown.contains(cursor));
-    let tag = cursor.map(|cursor| cursor_tag(frame, plot, &layout, rect, cursor));
+    let tag = cursor.map(|cursor| cursor_tag(frame, theme, plot, &layout, rect, cursor));
     draw_point_labels(frame, theme, plot, &layout, rect, tag);
     if let (Some(cursor), Some(tag)) = (cursor, tag) {
         draw_crosshair(frame, theme, plot, &layout, cursor, tag);
         draw_dots(frame, theme, &layout, &panes, cursor);
         if plot.point_card {
-            draw_point_card(frame, theme, plot, &layout, &panes, cursor);
+            draw_point_card(frame, theme, plot, &layout, &panes, (cursor, pointer));
         }
     }
     Some(layout)
@@ -322,8 +331,8 @@ fn draw_axis(
         // A tick at the pane's edge keeps its label inside the pane.
         let lowest = (axis.y + axis.height - metrics.height).max(axis.y);
         let top = (at - metrics.height * HALF).clamp(axis.y, lowest);
-        let origin = Point::new(axis.x + metrics.width, top);
-        frame.draw_text(&label, origin, axis, theme);
+        let origin = Point::new(axis.x + label_space(frame, theme), top);
+        draw_styled_label(frame, theme, &label, origin, axis);
     }
     let solid = Stroke::new(RULE_WIDTH * pixel);
     for guide in &pane.pane.guides {
@@ -477,11 +486,12 @@ fn draw_legend(frame: &mut Frame, theme: &Theme, pane: &PaneLayout<'_, '_>, at: 
     }
     let row = frame.cell_metrics().height;
     let strip = Rect::new(pane.rect.x, pane.rect.y, pane.rect.width, row);
-    frame.draw_text(
+    draw_styled_label(
+        frame,
+        theme,
         &legend.with_ellipsis(),
         Point::new(strip.x, strip.y),
         strip,
-        theme,
     );
 }
 
@@ -502,25 +512,26 @@ fn draw_point_labels<A>(
         layout.data.width,
         metrics.height,
     );
-    let sample = plot
-        .label_of(layout.x.first + layout.x.len - 1)
-        .chars()
-        .count();
-    let room = (sample as f32 + LABEL_GAP_COLUMNS) * metrics.width;
+    let sample = label_width(
+        frame,
+        theme,
+        &plot.label_of(layout.x.first + layout.x.len - 1),
+    );
+    let room = sample + LABEL_SPACING_SPACES * label_space(frame, theme);
     let every = label_every(layout.x.slot, room);
     for index in layout.x.first..layout.x.first + layout.x.len {
         if index % every != 0 {
             continue;
         }
         let label = plot.label_of(index);
-        let width = label.chars().count() as f32 * metrics.width;
+        let width = label_width(frame, theme, &label);
         let left = layout.x.center(index) - width * HALF;
         let is_covered = tag.is_some_and(|tag| left < tag.x + tag.width && tag.x < left + width);
         if is_covered || left < row.x || left + width > row.x + row.width {
             continue;
         }
         let text = StyledText::new().with(Span::new(label, ThemeToken::Muted.into()));
-        frame.draw_text(&text, Point::new(left, row.y), row, theme);
+        draw_styled_label(frame, theme, &text, Point::new(left, row.y), row);
     }
 }
 
@@ -528,6 +539,7 @@ fn draw_point_labels<A>(
 /// centered under it, held inside the data's width.
 fn cursor_tag<A>(
     frame: &Frame,
+    theme: &Theme,
     plot: &Plot<'_, A>,
     layout: &PlotLayout,
     rect: Rect,
@@ -535,7 +547,9 @@ fn cursor_tag<A>(
 ) -> Rect {
     let metrics = frame.cell_metrics();
     let x = layout.x.center(cursor);
-    let width = (plot.label_of(cursor).chars().count() as f32 + LABEL_GAP_COLUMNS) * metrics.width;
+    let width = (label_width(frame, theme, &plot.label_of(cursor))
+        + LABEL_GAP_SPACES * label_space(frame, theme))
+    .ceil();
     let left = (x - width * HALF).clamp(rect.x, (rect.x + layout.data.width - width).max(rect.x));
     Rect::new(
         left,
@@ -556,7 +570,6 @@ fn draw_crosshair<A>(
     tag: Rect,
 ) {
     let pixel = frame.scale_factor() as f32;
-    let metrics = frame.cell_metrics();
     let x = layout.x.center(cursor).round() + HALF;
     let line = VectorPath::polyline(&[
         Point::new(x, layout.data.y),
@@ -572,8 +585,11 @@ fn draw_crosshair<A>(
         plot.label_of(cursor),
         ThemeToken::Foreground.into(),
     ));
-    let origin = Point::new(tag.x + metrics.width * HALF * LABEL_GAP_COLUMNS, tag.y);
-    frame.draw_text(&text, origin, tag, theme);
+    let origin = Point::new(
+        tag.x + label_space(frame, theme) * HALF * LABEL_GAP_SPACES,
+        tag.y,
+    );
+    draw_styled_label(frame, theme, &text, origin, tag);
 }
 
 /// What `series` reads at point `at` in `pane`'s format: its value, a
@@ -638,17 +654,19 @@ fn draw_dots(
     }
 }
 
-/// Draws the point card beside the crosshair at point `cursor`: the point's
-/// label, then each named series of `panes` and what it reads there, on a
-/// raised floating box at the top of the data, to the crosshair's right
-/// unless there is no room, then to its left.
+/// Draws the point card of point `cursor`: the point's label, then each
+/// named series of `panes` and what it reads there, on a raised floating
+/// box. It follows the `pointer` over the data as a tooltip does, below
+/// and to the right of it unless there is no room there; with no pointer
+/// (the keyboard moved the crosshair) it sits at the top of the data
+/// beside the crosshair.
 fn draw_point_card<A>(
     frame: &mut Frame,
     theme: &Theme,
     plot: &Plot<'_, A>,
     layout: &PlotLayout,
     panes: &[PaneLayout<'_, '_>],
-    cursor: usize,
+    (cursor, pointer): (usize, Option<Point>),
 ) {
     let metrics = frame.cell_metrics();
     let title = StyledText::new().with(Span::new(
@@ -670,23 +688,24 @@ fn draw_point_card<A>(
             );
         }
     }
-    let columns = lines.iter().map(StyledText::width).max().unwrap_or(0);
-    let padding = (metrics.width * CARD_PADDING_COLUMNS).round();
-    let width = columns as f32 * metrics.width + 2.0 * padding;
+    let widest = lines
+        .iter()
+        .map(|line| styled_label_width(frame, theme, line))
+        .fold(0.0, f32::max);
+    let space = label_space(frame, theme);
+    let padding = (space * CARD_PADDING_SPACES).round();
+    let width = (widest + 2.0 * padding).ceil();
     let height = lines.len() as f32 * metrics.height + 2.0 * padding;
-    let x = layout.x.center(cursor);
-    let gap = metrics.width * CARD_GAP_COLUMNS;
-    let right = layout.data.x + layout.data.width;
-    let left = match x + gap + width <= right {
-        true => x + gap,
-        false => (x - gap - width).max(layout.data.x),
+    let gap = space * CARD_GAP_SPACES;
+    let data = layout.data;
+    let height = height.min(data.height);
+    let x = pointer.map_or_else(|| layout.x.center(cursor), |pointer| pointer.x);
+    let left = beside(x, width, gap, (data.x, data.x + data.width));
+    let top = match pointer {
+        Some(pointer) => beside(pointer.y, height, gap, (data.y, data.y + data.height)),
+        None => data.y + metrics.height,
     };
-    let card = Rect::new(
-        left.round(),
-        (layout.data.y + metrics.height).round(),
-        width,
-        height.min(layout.data.height),
-    );
+    let card = Rect::new(left.round(), top.round(), width, height);
     let style = theme
         .shape
         .floating_box(theme.raised, theme.border, frame.scale_factor());
@@ -696,7 +715,17 @@ fn draw_point_card<A>(
             card.x + padding,
             card.y + padding + row as f32 * metrics.height,
         );
-        frame.draw_text(line, origin, card, theme);
+        draw_styled_label(frame, theme, line, origin, card);
+    }
+}
+
+/// Where a box `size` long starts along one axis to sit `gap` past `at`,
+/// or `gap` before it when it would pass the end of `room` (its start and
+/// end), held inside the room where it fits.
+fn beside(at: f32, size: f32, gap: f32, (start, end): (f32, f32)) -> f32 {
+    match at + gap + size <= end {
+        true => at + gap,
+        false => (at - gap - size).max(start),
     }
 }
 
@@ -711,5 +740,28 @@ fn direction(is_rising: bool) -> ThemeToken {
     match is_rising {
         true => ThemeToken::Rise,
         false => ThemeToken::Fall,
+    }
+}
+
+// ========================================================================
+// Tests
+// ========================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The room a card goes in along one axis: from 0 to 100.
+    const ROOM: (f32, f32) = (0.0, 100.0);
+
+    #[test]
+    fn test_a_card_sits_past_the_pointer_flips_before_it_at_the_end_and_stays_in() {
+        assert_eq!(beside(10.0, 30.0, 4.0, ROOM), 14.0, "past it, with room");
+        assert_eq!(beside(80.0, 30.0, 4.0, ROOM), 46.0, "before it, at the end");
+        assert_eq!(
+            beside(20.0, 90.0, 4.0, ROOM),
+            0.0,
+            "held in, room for neither"
+        );
     }
 }
