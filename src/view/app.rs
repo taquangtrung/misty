@@ -60,6 +60,8 @@ pub struct AppCx<'a> {
     focus: Option<String>,
     /// Whether the app asked for hint labels over the window's controls.
     hints: bool,
+    /// Whether the app asked to show the inspector or put it away.
+    inspector: bool,
 }
 
 /// What an app asked of the runtime while misty handled one input.
@@ -74,6 +76,8 @@ pub(crate) struct Asks {
     pub(crate) focus: Option<String>,
     /// Show hint labels over the window's controls.
     pub(crate) hints: bool,
+    /// Show the window's element inspector, or put it away.
+    pub(crate) inspector: bool,
 }
 
 // ========================================================================
@@ -271,6 +275,7 @@ impl<'a> AppCx<'a> {
             exit: false,
             focus: None,
             hints: false,
+            inspector: false,
         }
     }
 
@@ -331,6 +336,19 @@ impl<'a> AppCx<'a> {
         self.hints = true;
     }
 
+    /// Shows the element inspector over the window the input came to, or
+    /// puts it away: it outlines the element under the pointer (or the one
+    /// with the keyboard, while the pointer is over none) and tells on a
+    /// card what it is, its [`Element::id`], where it is, and its role and
+    /// name for screen readers. The window takes input as before under it.
+    /// Bind it to a key for whoever builds the app; it costs nothing while
+    /// it is away.
+    ///
+    /// [`Element::id`]: crate::Element::id
+    pub fn toggle_inspector(&mut self) {
+        self.inspector = true;
+    }
+
     /// Quits the app: every window closes.
     pub fn exit(&mut self) {
         self.exit = true;
@@ -349,6 +367,7 @@ impl<'a> AppCx<'a> {
             exit: self.exit,
             focus: self.focus.clone(),
             hints: self.hints,
+            inspector: self.inspector,
         }
     }
 }

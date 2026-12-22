@@ -87,6 +87,7 @@ use super::element::{
 };
 use super::embed::ScrollStep;
 use super::host::{Host, WindowHost};
+use super::inspect::{FocusStanding, Inspected, Inspector, Part, draw_inspected};
 use super::kept::Kept;
 #[cfg(test)]
 use super::node::Stored;
@@ -119,6 +120,9 @@ const TOOLTIP: FocusId = FocusId::new("misty.view.tooltip");
 
 /// The id the hint labels are described to screen readers as.
 const HINTS: FocusId = FocusId::new("misty.view.hints");
+
+/// The id of the inspector's card, described to screen readers.
+const INSPECTOR: FocusId = FocusId::new("misty.inspector");
 
 /// The child index, under an element's id, its first layer's id is made
 /// with; the others count up from it, apart from the ids of its children
@@ -211,6 +215,8 @@ pub(crate) struct Store {
     /// screen reader node's id and whether it clicks (else it takes the
     /// keyboard).
     hint_targets: Vec<(FocusId, bool)>,
+    /// The element inspector ([`AppCx::toggle_inspector`]).
+    inspector: Inspector,
     /// How many screen reader nodes the frame described under the
     /// topmost modal layer, out of the hint labels' reach.
     access_covered: usize,
@@ -658,6 +664,7 @@ impl Store {
         self.lights_covered = 0;
         self.light.set_duration(theme.motion.hover_fade);
         self.light.set_reduced_motion(frame.reduced_motion());
+        self.inspector.clear();
         self.mark_control_drops(flat);
         self.kept = None;
         let mut reveal = None;
@@ -675,6 +682,7 @@ impl Store {
             if layer.modal {
                 // A modal layer takes the input from every part under it.
                 self.app_regions.clear();
+                self.inspector.clear();
                 self.tips_covered = self.tips.len();
                 self.lights_covered = self.lights.len();
                 self.access_covered = frame.access_len();
@@ -723,7 +731,10 @@ impl Store {
         self.scale = Some(room.scale);
         self.area = bounds;
         self.draw_drops(flat, frame, theme);
-        self.tooltip.draw(frame, bounds, theme);
+        // The inspector's card is where a tooltip would be.
+        if !self.inspector.is_on() {
+            self.tooltip.draw(frame, bounds, theme);
+        }
         self.draw_hints(frame, bounds, theme);
         if let Some((help, rect)) = self.tooltip.shown() {
             let mut node = AccessNode::new(Role::Tooltip);
@@ -759,6 +770,7 @@ impl Store {
             }
         }
         self.focus.draw(frame, theme);
+        self.draw_inspector(flat, frame, bounds, theme);
         // What lights under a still pointer changes when the layout moves
         // beneath it, as a list scrolled by the wheel does.
         self.relight();
@@ -1177,6 +1189,7 @@ impl Store {
             exit: host.should_exit(),
             focus: None,
             hints: false,
+            inspector: false,
         };
         (asks, used)
     }
@@ -1689,6 +1702,83 @@ impl Store {
         self.hints.access(frame, scoped(self.scope, HINTS), theme);
     }
 
+    /// Shows the element inspector, or puts it away, when the window is
+    /// next drawn.
+    pub(crate) fn toggle_inspector(&mut self) {
+        self.inspector.toggle();
+    }
+
+    /// Notes element `index` of `flat`, drawn at `rect` inside the scrolling
+    /// container `scroll` (if any), for the inspector while it shows. A
+    /// layer's bare container is left out: it is as large as the window and
+    /// shows nothing but what it holds, so it would hide all under it.
+    fn note_inspected<A>(
+        &mut self,
+        flat: &[Flat<'_, A>],
+        index: usize,
+        rect: Rect,
+        scroll: Option<ScrollContext>,
+    ) {
+        if !self.inspector.is_on() {
+            return;
+        }
+        let node = &flat[index];
+        let is_layer = node
+            .parent
+            .is_some_and(|parent| !flat[parent].children.contains(&index));
+        if is_layer && matches!(node.kind, FlatKind::Container(_)) && !is_boxed(node) {
+            return;
+        }
+        if let Some(shown) = shown_part(rect, scroll) {
+            self.inspector.note(Part {
+                id: node.id,
+                index,
+                rect,
+                shown,
+            });
+        }
+    }
+
+    /// Draws the inspector while it shows, over everything else in
+    /// `bounds`: the element of `flat` it is on marked, and its card.
+    fn draw_inspector<A>(
+        &self,
+        flat: &[Flat<'_, A>],
+        frame: &mut Frame,
+        bounds: Rect,
+        theme: &Theme,
+    ) {
+        let has_keyboard =
+            |id: FocusId| self.focus.is_focused(id) || self.focus.is_focused(region_id(id));
+        let Some(part) = self.inspector.target(self.pointer, has_keyboard) else {
+            return;
+        };
+        let node = &flat[part.index];
+        // A pressable element is described, and focused, as its region.
+        let access = [node.id, region_id(node.id)]
+            .into_iter()
+            .find_map(|id| frame.access.described(id))
+            .map(|(role, name)| (role, name.map(str::to_owned)));
+        let focus = if has_keyboard(node.id) {
+            FocusStanding::Focused
+        } else if frame.access.is_focusable(node.id)
+            || frame.access.is_focusable(region_id(node.id))
+        {
+            FocusStanding::Focusable
+        } else {
+            FocusStanding::None
+        };
+        let inspected = Inspected {
+            access,
+            focus,
+            kind: kind_name(&node.kind),
+            name: node.explicit.as_deref().map(str::to_owned),
+            path: path(flat, part.index),
+        };
+        let id = scoped(self.scope, INSPECTOR);
+        draw_inspected(frame, theme, (&part, &inspected), self.pointer, bounds, id);
+    }
+
     /// Hands `input` to the hint labels while they show: a label typed
     /// presses its target (or gives it the keyboard, if it takes no
     /// click). Returns what the app asked, or `None` when the labels do
@@ -2142,6 +2232,9 @@ impl Store {
             self.named.insert(node.id, (scroll.id, at));
         }
         self.paint_extras(flat, index, rect, frame, theme, scroll);
+        if !matches!(node.kind, FlatKind::Control(_)) {
+            self.note_inspected(flat, index, rect, scroll);
+        }
         // An element that scrolls itself fills the height its parent
         // leaves, which a scrolling container leaves unbounded.
         let scrolls = match &node.kind {
@@ -2242,6 +2335,7 @@ impl Store {
                     });
                 }
                 self.note_regions(flat, index, hit, scroll);
+                self.note_inspected(flat, index, hit, scroll);
             }
             FlatKind::Split(shape) => {
                 self.note_regions(flat, index, rect, scroll);
@@ -3408,6 +3502,7 @@ mod tests {
     use crate::base::notice::{Notice, Notifier, Severity};
     use crate::base::theme::ThemeToken;
     use crate::input::event::{ButtonInput, PointerButton};
+    use crate::render::layout::Justify;
     use crate::render::paragraph::Paragraph;
     use crate::testing::{TreeWindow, access_tree};
     use crate::view::bars::{split, tab, tab_strip, title_bar};
@@ -3462,7 +3557,7 @@ mod tests {
 
         /// Records `key`; Alt+H, Alt+L, and Alt+X move the focus to the
         /// elements `left`, `right`, and `nowhere`, as pane moves do, and
-        /// Alt+F shows hint labels.
+        /// Alt+F shows hint labels; Alt+I toggles the inspector.
         fn key(&mut self, key: Key, cx: &mut AppCx<'_>) -> bool {
             self.keys.push(key);
             let pane = match (key.mods, key.code) {
@@ -3476,6 +3571,9 @@ mod tests {
             }
             if key == Key::new(KeyCode::Char('f'), Mods::ALT) {
                 cx.show_hints();
+            }
+            if key == Key::new(KeyCode::Char('i'), Mods::ALT) {
+                cx.toggle_inspector();
             }
             true
         }
@@ -3544,6 +3642,88 @@ mod tests {
         window.press("a");
         assert!(!window.store().hints.is_active());
         assert_ne!(window.app().value, 1.0, "Esc took the labels away first");
+    }
+
+    /// The words of the inspector's card in `window`, or `None` while it
+    /// does not show.
+    fn inspected(window: &TreeWindow<Probe>) -> Option<String> {
+        let text = window.ui_text();
+        let start = text.find("\"Element Inspector\"")?;
+        Some(text[start..].to_owned())
+    }
+
+    /// Moves the pointer of `window` onto the last drawn text reading
+    /// `words`, and returns where that is.
+    fn point_at(window: &mut TreeWindow<Probe>, words: &str) -> Point {
+        let at = window
+            .frame()
+            .draw
+            .text()
+            .iter()
+            .chain(window.frame().overlay.text())
+            .rfind(|segment| segment.runs.iter().any(|run| run.text == words))
+            .map(|segment| Point::new(segment.origin.x + 2.0, segment.origin.y + 4.0))
+            .expect("the words are drawn");
+        window.send(&Input::PointerMoved(at));
+        at
+    }
+
+    #[test]
+    fn test_the_inspector_tells_of_the_element_under_the_pointer_until_toggled_off() {
+        let mut window = window(600, hinted);
+        assert_eq!(inspected(&window), None, "away until asked for");
+        window.press("M-i");
+        point_at(&mut window, "Two");
+        let card = inspected(&window).expect("the card shows");
+        for words in ["button", "column/1/button", "Role: Button", "Name: Two"] {
+            assert!(card.contains(words), "{words:?} in {card}");
+        }
+        point_at(&mut window, "Three");
+        let card = inspected(&window).expect("the card follows");
+        assert!(card.contains("Name: Three"), "a pressable element: {card}");
+        window.press("M-i");
+        assert_eq!(inspected(&window), None, "put away");
+        assert!(window.store().inspector.target(None, |_| true).is_none());
+    }
+
+    #[test]
+    fn test_the_inspector_leaves_the_window_working_and_tells_of_the_focus() {
+        let mut window = window(600, hinted);
+        window.press("M-i");
+        window.click(Role::Button, "Two");
+        assert_eq!(window.app().value, 2.0, "a press goes through the card");
+        window.send(&Input::PointerLeft);
+        let card = inspected(&window).expect("the focused element's");
+        assert!(card.contains("Name: Two"), "{card}");
+        assert!(card.contains("Focus: has the keyboard"), "{card}");
+    }
+
+    /// A button under a layer holding another, which is modal once the
+    /// probe says so.
+    fn layered(probe: &Probe) -> Element<'_, Probe> {
+        let layer = overlay(column([button("Over").into()]).justify(Justify::End));
+        let layer = match probe.extra {
+            true => layer.modal(),
+            false => layer,
+        };
+        column([button("Under").into()]).overlay(layer)
+    }
+
+    #[test]
+    fn test_the_inspector_sees_through_a_bare_layer_but_not_under_a_modal_one() {
+        let mut window = window(600, layered);
+        window.press("M-i");
+        point_at(&mut window, "Over");
+        let card = inspected(&window).expect("a card");
+        assert!(card.contains("Name: Over"), "in the layer: {card}");
+        let names_under = |window: &TreeWindow<Probe>| {
+            inspected(window).is_some_and(|card| card.contains("Name: Under"))
+        };
+        let point = point_at(&mut window, "Under");
+        assert!(names_under(&window), "through the layer's container");
+        window.update(|probe| probe.extra = true);
+        window.send(&Input::PointerMoved(point));
+        assert!(!names_under(&window), "a modal layer covers it");
     }
 
     /// A tab strip of two tabs, the one activated stored as the value.

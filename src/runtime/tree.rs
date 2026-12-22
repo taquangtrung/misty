@@ -105,6 +105,9 @@ impl<A: App> Application for TreeRunner<A> {
         if asks.hints {
             store.request_hints();
         }
+        if asks.inspector {
+            store.toggle_inspector();
+        }
         cx.set_reduced_motion(self.app.reduced_motion());
         if asks.close {
             self.stores.remove(&window);
@@ -153,6 +156,12 @@ impl<A: App> Application for TreeRunner<A> {
                 && let Some(store) = self.stores.get_mut(&window)
             {
                 store.request_hints();
+                cx.event_cx(window).request_redraw();
+            }
+            if asks.inspector
+                && let Some(store) = self.stores.get_mut(&window)
+            {
+                store.toggle_inspector();
                 cx.event_cx(window).request_redraw();
             }
             if asks.close {

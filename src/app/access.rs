@@ -165,6 +165,19 @@ impl AccessTree {
             .collect()
     }
 
+    /// The role and name the node `id` was described with, if it was: its
+    /// label, or its value for one named by what it holds, as a text is.
+    pub(crate) fn described(&self, id: FocusId) -> Option<(Role, Option<&str>)> {
+        let entry = self.entries.iter().find(|entry| entry.id == id)?;
+        let name = entry.node.label().or_else(|| entry.node.value());
+        Some((entry.node.role(), name))
+    }
+
+    /// Whether the widget `id` takes the focus.
+    pub(crate) fn is_focusable(&self, id: FocusId) -> bool {
+        self.focusables.iter().any(|focusable| focusable.id == id)
+    }
+
     /// Takes the widgets that take the focus and the one that has it.
     pub(crate) fn set_focus(&mut self, focusables: Vec<Focusable>, focused: Option<FocusId>) {
         self.focusables = focusables;

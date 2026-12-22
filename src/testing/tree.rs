@@ -555,6 +555,9 @@ impl<A: App> TreeWindow<A> {
         if asks.hints {
             self.store.request_hints();
         }
+        if asks.inspector {
+            self.store.toggle_inspector();
+        }
         let current = self.window.id();
         if asks.close {
             self.close(current);

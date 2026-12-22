@@ -103,6 +103,7 @@ pub(crate) mod fields;
 pub(crate) mod floating;
 pub(crate) mod gallery;
 pub(crate) mod host;
+pub(crate) mod inspect;
 pub(crate) mod kept;
 pub(crate) mod launcher;
 pub(crate) mod lazy;
