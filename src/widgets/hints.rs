@@ -31,6 +31,7 @@ use super::super::base::styled::{Span, StyledText};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::Input;
 use super::super::render::icon::logical;
+use super::label::{draw_styled_label, styled_label_width};
 
 // ========================================================================
 // Constants
@@ -301,7 +302,7 @@ impl Widget for Hints {
                         let text = StyledText::new()
                             .with(Span::new(typed, TYPED_COLOR.into()))
                             .with(Span::new(rest, LABEL_COLOR.into()).emphasized(theme.emphasis));
-                        let width = text.width() as f32 * metrics.width;
+                        let width = styled_label_width(frame, theme, &text).ceil();
                         let y = (target.y + (target.height - metrics.height) / 2.0).round();
                         let badge =
                             Rect::new(target.x.round(), y, width + 2.0 * padding, metrics.height);
@@ -315,7 +316,7 @@ impl Widget for Hints {
                 }
                 for (badge, text) in &badges {
                     let origin = Point::new(badge.x + padding, badge.y);
-                    frame.draw_text(text, origin, *badge, theme);
+                    draw_styled_label(frame, theme, text, origin, *badge);
                 }
             });
         });

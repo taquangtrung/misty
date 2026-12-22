@@ -1490,10 +1490,11 @@ impl Table {
                     });
             let mut title_right = right - padding;
             if let Some(mark) = mark {
-                let mark_x = title_right - metrics.width;
                 let text = StyledText::plain(mark, MARK_COLOR);
-                let clip = Rect::new(mark_x, title_y, metrics.width, metrics.height);
-                frame.draw_text(&text, Point::new(mark_x, title_y), clip, theme);
+                let mark_width = styled_label_width(frame, theme, &text).ceil();
+                let mark_x = title_right - mark_width;
+                let clip = Rect::new(mark_x, title_y, mark_width, metrics.height);
+                draw_styled_label(frame, theme, &text, Point::new(mark_x, title_y), clip);
                 title_right = mark_x;
             }
             let cell = Rect::new(

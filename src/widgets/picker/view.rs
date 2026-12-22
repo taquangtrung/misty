@@ -1788,7 +1788,7 @@ fn draw_hints(frame: &mut Frame, view: &SessionView, line: Rect, keys: HintKeys,
 /// Draws `menu`, the action menu, hung under `row`, the selected row, at
 /// its right end, inside `area`, measured in `units`; where its box and
 /// entries were drawn. Its entries are as tall as the rows. Its filter line
-/// is on the cell grid, as a prompt line is; its entries are labels.
+/// and its entries are labels, in the theme's label font.
 fn draw_menu(
     frame: &mut Frame,
     menu: &MenuView,
@@ -1807,8 +1807,10 @@ fn draw_menu(
         let title = StyledText::plain(action.title.as_str(), LABEL_COLOR);
         styled_label_width(frame, theme, &title).ceil()
     });
-    let filter = (text::width(PROMPT) + text::width(&menu.filter) + 1) as f32 * metrics.width;
+    let filter_line =
+        StyledText::plain(PROMPT, PROMPT_COLOR).with(Span::new(menu.filter.as_str(), LABEL_COLOR));
     let space = label_space(frame, theme);
+    let filter = styled_label_width(frame, theme, &filter_line).ceil() + space;
     let text_room = widest
         .fold(filter, f32::max)
         .clamp(MENU_MIN_WIDTH_SPACES * space, MENU_WIDTH_SPACES * space);
@@ -1826,9 +1828,13 @@ fn draw_menu(
     let text_width = (content.width - 2.0 * padding).max(0.0);
     let open = frame.open_box(popup.rect(), &style);
     let line = Rect::new(text_x, content.y, text_width, metrics.height);
-    let filter =
-        StyledText::plain(PROMPT, PROMPT_COLOR).with(Span::new(menu.filter.as_str(), LABEL_COLOR));
-    frame.draw_text(&filter, Point::new(text_x, content.y), line, theme);
+    draw_styled_label(
+        frame,
+        theme,
+        &filter_line,
+        Point::new(text_x, content.y),
+        line,
+    );
     let separator = Rect::new(content.x, content.y + metrics.height, content.width, stroke);
     frame.fill_rect_over_text(separator, theme.border);
     let mut entries = Vec::new();

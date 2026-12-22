@@ -29,12 +29,11 @@ use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::look::{Interaction, Role};
 use super::super::base::styled::{Span, StyledText, TextColor};
-use super::super::base::text;
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::icon::logical;
 use super::checkbox::{LABEL_GAP_SPACES, MARK_SHARE, draw_check_box};
-use super::label::{draw_styled_label, fit_label, label_space, styled_label_width};
+use super::label::{draw_styled_label, fit_label, label_space, label_width, styled_label_width};
 use super::popup::Popup;
 use super::popup_frame::{
     FrameHeader, FrameParts, draw_frame_header, frame_header_height, frame_title,
@@ -358,17 +357,17 @@ impl ActionMenu {
         lines
     }
 
-    /// How wide the widest key is, in pixels: keys are drawn on the cell
-    /// grid, whatever the label font.
-    fn key_width(&self, frame: &Frame) -> f32 {
-        let keys = self.rows().map(|row| text::width(self.key_of(row)));
-        keys.max().unwrap_or(0) as f32 * frame.cell_metrics().width
+    /// How wide the widest key is, in pixels, in the theme's label font.
+    fn key_width(&self, frame: &Frame, theme: &Theme) -> f32 {
+        self.rows()
+            .map(|row| label_width(frame, theme, self.key_of(row)))
+            .fold(0.0, f32::max)
     }
 
     /// Where what follows a row's key starts, past the widest key and the
     /// gap after it, from the key's start.
     fn after_key(&self, frame: &Frame, theme: &Theme) -> f32 {
-        (self.key_width(frame) + KEY_GAP_SPACES * label_space(frame, theme)).round()
+        (self.key_width(frame, theme) + KEY_GAP_SPACES * label_space(frame, theme)).round()
     }
 
     /// How wide `row` is past its key and the gap after it, in pixels: its
@@ -419,7 +418,7 @@ impl ActionMenu {
     ) {
         let metrics = frame.cell_metrics();
         let key = StyledText::plain(self.key_of(row), TextColor::Token(ThemeToken::Accent));
-        frame.draw_text(&key, origin, clip, theme);
+        draw_styled_label(frame, theme, &key, origin, clip);
         let mut label_x = origin.x + self.after_key(frame, theme);
         if let ActionMenuRow::Switch(index) = row {
             let switch = &self.switches[index];
