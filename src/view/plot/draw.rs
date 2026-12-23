@@ -1,5 +1,6 @@
 //! Drawing a plot: its panes stacked over a row of point labels, each with
-//! a grid, a value axis at the right, its series, and a legend, and the
+//! a grid, a value axis at the right under its unit, its series, and a
+//! legend, and the
 //! crosshair through them all, a dot where it crosses each line, and, when
 //! the plot asks for it, a card beside it reading the point's values.
 
@@ -79,7 +80,7 @@ const CARD_PADDING_SPACES: f32 = 1.0;
 /// The space between the crosshair and a point card, in label spaces.
 const CARD_GAP_SPACES: f32 = 1.0;
 
-/// What a point card puts between a series' name and its value.
+/// What a point card puts between a series' name, its value, and its unit.
 const CARD_SEPARATOR: &str = " ";
 
 /// Half, for centers.
@@ -88,6 +89,14 @@ const HALF: f32 = 0.5;
 // ========================================================================
 // Data Structures
 // ========================================================================
+
+/// What a series says of a point: one value, or one of a candle's prices.
+struct Reading<'t> {
+    /// Which of a candle's prices it is.
+    label: Option<&'t str>,
+    /// The value, as the pane writes it.
+    value: String,
+}
 
 /// Where a plot was drawn, for working out what the pointer is over.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -167,7 +176,9 @@ pub(crate) fn draw_plot<A>(
         .flat_map(|pane| {
             pane.ticks
                 .iter()
-                .map(|tick| label_width(frame, theme, &pane.label(*tick)))
+                .map(|tick| pane.label(*tick))
+                .chain(pane.pane.unit.map(str::to_owned))
+                .map(|label| label_width(frame, theme, &label))
         })
         .fold(0.0, f32::max);
     let axis = (widest + AXIS_PADDING_SPACES * label_space(frame, theme)).ceil();
@@ -317,6 +328,14 @@ fn draw_axis(
         bounds.x + bounds.width - left,
         pane.rect.height,
     );
+    // The unit has the legend's row, which the tick labels stay clear of.
+    let mut highest = axis.y;
+    if let Some(unit) = pane.pane.unit {
+        let label = StyledText::new().with(Span::new(unit, ThemeToken::Muted.into()));
+        let origin = Point::new(axis.x + label_space(frame, theme), axis.y);
+        draw_styled_label(frame, theme, &label, origin, axis);
+        highest += metrics.height;
+    }
     for tick in &pane.ticks {
         let at = y.y_of(*tick).round() + HALF;
         rule(
@@ -329,8 +348,8 @@ fn draw_axis(
         );
         let label = StyledText::new().with(Span::new(pane.label(*tick), ThemeToken::Muted.into()));
         // A tick at the pane's edge keeps its label inside the pane.
-        let lowest = (axis.y + axis.height - metrics.height).max(axis.y);
-        let top = (at - metrics.height * HALF).clamp(axis.y, lowest);
+        let lowest = (axis.y + axis.height - metrics.height).max(highest);
+        let top = (at - metrics.height * HALF).clamp(highest, lowest);
         let origin = Point::new(axis.x + label_space(frame, theme), top);
         draw_styled_label(frame, theme, &label, origin, axis);
     }
@@ -476,13 +495,15 @@ fn draw_legend(frame: &mut Frame, theme: &Theme, pane: &PaneLayout<'_, '_>, at: 
         let Some(name) = series.name else {
             continue;
         };
-        legend = legend
-            .with(Span::new(format!("{name} "), name_tone(series).into()))
-            .with(Span::new(
-                reading_at(pane, series, at).unwrap_or_default(),
-                ThemeToken::Foreground.into(),
-            ))
-            .with(Span::new(LEGEND_GAP, ThemeToken::Muted.into()));
+        legend = legend.with(Span::new(format!("{name} "), name_tone(series).into()));
+        for reading in readings_at(theme, pane, series, at) {
+            if let Some(label) = reading.label {
+                legend = legend.with(Span::new(format!("{label} "), ThemeToken::Muted.into()));
+            }
+            legend = legend
+                .with(Span::new(reading.value, ThemeToken::Foreground.into()))
+                .with(Span::new(LEGEND_GAP, ThemeToken::Muted.into()));
+        }
     }
     let row = frame.cell_metrics().height;
     let strip = Rect::new(pane.rect.x, pane.rect.y, pane.rect.width, row);
@@ -592,27 +613,43 @@ fn draw_crosshair<A>(
     draw_styled_label(frame, theme, &text, origin, tag);
 }
 
-/// What `series` reads at point `at` in `pane`'s format: its value, a
-/// candle's open, high, low, and close; `None` where it has no value.
-fn reading_at(pane: &PaneLayout<'_, '_>, series: &Series<'_>, at: usize) -> Option<String> {
-    match &series.kind {
-        SeriesKind::Area(values) | SeriesKind::Line(values) => values
-            .get(at)
-            .copied()
-            .flatten()
-            .map(|value| pane.reading(value)),
-        SeriesKind::Candles(periods) => periods.get(at).map(|period| {
-            [period.open, period.high, period.low, period.close]
-                .map(|value| pane.reading(value))
-                .join(" ")
-        }),
-        SeriesKind::Columns(columns) => columns
-            .values
-            .get(at)
-            .copied()
-            .flatten()
-            .map(|value| pane.reading(value)),
-    }
+/// What `series` reads at point `at` in `pane`'s format: its value, or a
+/// candle's open, high, low, and close in the theme's words; nothing where
+/// it has no value.
+fn readings_at<'t>(
+    theme: &'t Theme,
+    pane: &PaneLayout<'_, '_>,
+    series: &Series<'_>,
+    at: usize,
+) -> Vec<Reading<'t>> {
+    let values = match &series.kind {
+        SeriesKind::Area(values) | SeriesKind::Line(values) => values,
+        SeriesKind::Candles(periods) => {
+            let words = &theme.strings;
+            return periods.get(at).map_or_else(Vec::new, |period| {
+                [
+                    (&words.price_open, period.open),
+                    (&words.price_high, period.high),
+                    (&words.price_low, period.low),
+                    (&words.price_close, period.close),
+                ]
+                .map(|(label, value)| Reading {
+                    label: Some(label),
+                    value: pane.reading(value),
+                })
+                .into()
+            });
+        }
+        SeriesKind::Columns(columns) => columns.values,
+    };
+    let value = values.get(at).copied().flatten();
+    value
+        .map(|value| Reading {
+            label: None,
+            value: pane.reading(value),
+        })
+        .into_iter()
+        .collect()
 }
 
 /// The color `series` is named in: its own, but a candle series', whose
@@ -655,8 +692,8 @@ fn draw_dots(
 }
 
 /// Draws the point card of point `cursor`: the point's label, then each
-/// named series of `panes` and what it reads there, on a raised floating
-/// box. It follows the `pointer` over the data as a tooltip does, below
+/// named series of `panes` and what it reads there in its pane's unit, a
+/// line for each of a candle's prices, on a raised floating box. It follows the `pointer` over the data as a tooltip does, below
 /// and to the right of it unless there is no room there; with no pointer
 /// (the keyboard moved the crosshair) it sits at the top of the data
 /// beside the crosshair.
@@ -676,16 +713,23 @@ fn draw_point_card<A>(
     let mut lines = vec![title];
     for pane in panes {
         for series in &pane.pane.series {
-            let (Some(name), Some(reading)) = (series.name, reading_at(pane, series, cursor))
-            else {
+            let Some(name) = series.name else {
                 continue;
             };
-            lines.push(
-                StyledText::new()
-                    .with(Span::new(name, name_tone(series).into()))
+            for reading in readings_at(theme, pane, series, cursor) {
+                let label = reading.label.unwrap_or(name);
+                let mut line = StyledText::new()
+                    .with(Span::new(label.to_owned(), name_tone(series).into()))
                     .with(Span::new(CARD_SEPARATOR, ThemeToken::Muted.into()))
-                    .with(Span::new(reading, ThemeToken::Foreground.into())),
-            );
+                    .with(Span::new(reading.value, ThemeToken::Foreground.into()));
+                if let Some(unit) = pane.pane.unit {
+                    line = line.with(Span::new(
+                        format!("{CARD_SEPARATOR}{unit}"),
+                        ThemeToken::Muted.into(),
+                    ));
+                }
+                lines.push(line);
+            }
         }
     }
     let widest = lines

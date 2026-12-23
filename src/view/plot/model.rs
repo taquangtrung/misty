@@ -44,6 +44,8 @@ pub struct Pane<'a> {
     pub(crate) series: Vec<Series<'a>>,
     /// Its share of the plot's height, against the other panes' shares.
     pub(crate) share: f32,
+    /// What its values are counted in, if that needs saying.
+    pub(crate) unit: Option<&'a str>,
 }
 
 /// A run of values a [`Pane`] draws, one per point of the plot, as a line,
@@ -137,6 +139,7 @@ impl<'a> Pane<'a> {
             range: None,
             series: Vec::new(),
             share,
+            unit: None,
         }
     }
 
@@ -163,6 +166,13 @@ impl<'a> Pane<'a> {
     /// `format`.
     pub fn format(mut self, format: impl Fn(f64) -> String + 'a) -> Self {
         self.format = Some(Box::new(format));
+        self
+    }
+
+    /// This pane counting its values in `unit`, such as `USD` or `ms`,
+    /// named over its axis and after each value on the point card.
+    pub fn unit(mut self, unit: &'a str) -> Self {
+        self.unit = Some(unit);
         self
     }
 }
@@ -316,7 +326,8 @@ impl<'a> Series<'a> {
 
     /// A candle a period: a wick from low to high and a body from open to
     /// close, in the rise color where it closed at or above its open and
-    /// the fall color elsewhere.
+    /// the fall color elsewhere. The legend and the point card label the
+    /// four prices.
     pub fn candles(periods: &'a [Ohlc]) -> Self {
         Self::of(SeriesKind::Candles(periods))
     }

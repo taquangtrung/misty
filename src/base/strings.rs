@@ -162,6 +162,14 @@ pub struct Strings {
     pub picker_save: Cow<'static, str>,
     /// A tab strip's previous-tab button, for screen readers.
     pub prev_tab: Cow<'static, str>,
+    /// The label of a candle's last price in a plot's legend and card.
+    pub price_close: Cow<'static, str>,
+    /// The label of a candle's highest price.
+    pub price_high: Cow<'static, str>,
+    /// The label of a candle's lowest price.
+    pub price_low: Cow<'static, str>,
+    /// The label of a candle's first price.
+    pub price_open: Cow<'static, str>,
     /// A message that came more than once, in a toast, the status bar, or
     /// the notice log: a template, `{0}` taking the message and `{1}` how
     /// many times it came.
@@ -261,6 +269,10 @@ impl Strings {
             picker_preview: Cow::Borrowed("preview"),
             picker_save: Cow::Borrowed("save"),
             prev_tab: Cow::Borrowed("Previous Tab"),
+            price_close: Cow::Borrowed("Close"),
+            price_high: Cow::Borrowed("High"),
+            price_low: Cow::Borrowed("Low"),
+            price_open: Cow::Borrowed("Open"),
             repeated: Cow::Borrowed("{0} ({1}x)"),
             restore: Cow::Borrowed("Restore"),
             settings_filter_placeholder: Cow::Borrowed("Filter settings"),
@@ -337,6 +349,10 @@ impl Strings {
             "picker-preview" => Some(&mut self.picker_preview),
             "picker-save" => Some(&mut self.picker_save),
             "prev-tab" => Some(&mut self.prev_tab),
+            "price-close" => Some(&mut self.price_close),
+            "price-high" => Some(&mut self.price_high),
+            "price-low" => Some(&mut self.price_low),
+            "price-open" => Some(&mut self.price_open),
             "repeated" => Some(&mut self.repeated),
             "restore" => Some(&mut self.restore),
             "settings-filter-placeholder" => Some(&mut self.settings_filter_placeholder),
@@ -506,6 +522,10 @@ mod tests {
             "picker-preview",
             "picker-save",
             "prev-tab",
+            "price-close",
+            "price-high",
+            "price-low",
+            "price-open",
             "repeated",
             "restore",
             "settings-filter-placeholder",
@@ -576,6 +596,10 @@ mod tests {
             picker_preview: "x".into(),
             picker_save: "x".into(),
             prev_tab: "x".into(),
+            price_close: "x".into(),
+            price_high: "x".into(),
+            price_low: "x".into(),
+            price_open: "x".into(),
             repeated: "x".into(),
             restore: "x".into(),
             settings_filter_placeholder: "x".into(),

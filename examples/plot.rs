@@ -117,6 +117,7 @@ impl App for Prices {
         plot(self.view, self.periods.len())
             .pane(
                 Pane::new(3.0)
+                    .unit("USD")
                     .series(Series::candles(&self.periods).named("Price"))
                     .series(
                         Series::line(&self.average)

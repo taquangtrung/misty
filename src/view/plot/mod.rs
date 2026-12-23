@@ -436,6 +436,7 @@ impl<A> Control for PlotBox<A> {
 ///         plot(self.view, self.periods.len())
 ///             .pane(
 ///                 Pane::new(3.0)
+///                     .unit("USD")
 ///                     .series(Series::candles(&self.periods).named("Price"))
 ///                     .series(Series::line(&self.average).named("Average").tone(ThemeToken::Accent)),
 ///             )
@@ -472,7 +473,7 @@ mod tests {
     use crate::testing::TreeWindow;
     use crate::{App, WindowId};
 
-    use super::model::Series;
+    use super::model::{Ohlc, Series};
     use super::*;
 
     /// The window's width in the tests, in physical pixels.
@@ -555,6 +556,53 @@ mod tests {
         assert_eq!(card(&window), (2, true), "the tag and the card");
         window.send(&Input::PointerLeft);
         assert_eq!(card(&window), (0, false), "no crosshair, no card");
+    }
+
+    /// A plot of one candle counted in dollars.
+    struct Candle {
+        periods: [Ohlc; 1],
+        theme: Theme,
+    }
+
+    impl App for Candle {
+        fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            let prices = Series::candles(&self.periods).named("Price");
+            plot(PlotView::new(1).with_cursor(Some(0)), 1)
+                .pane(Pane::new(1.0).series(prices).unit("USD"))
+                .point_card()
+                .into()
+        }
+
+        fn theme(&self) -> &Theme {
+            &self.theme
+        }
+    }
+
+    #[test]
+    fn test_a_candles_prices_are_labelled_in_the_themes_words_and_its_panes_unit() {
+        let mut theme = Theme::dark();
+        theme.strings.price_low = "Lowest".into();
+        let app = Candle {
+            periods: [Ohlc::new(2.0, 4.0, 1.0, 3.0)],
+            theme,
+        };
+        let text = TreeWindow::new(app, "plot", WIDTH, HEIGHT).drawn_text();
+        let card: Vec<&str> = text
+            .iter()
+            .map(String::as_str)
+            .filter(|line| line.ends_with("0 USD"))
+            .collect();
+        let starts = ["Open 2.0", "High 4.0", "Lowest 1.0", "Close 3.0"];
+        assert_eq!(card.len(), starts.len(), "{text:?}");
+        assert!(
+            card.iter()
+                .zip(starts)
+                .all(|(line, start)| line.starts_with(start)),
+            "{card:?}"
+        );
+        assert!(text.iter().any(|line| line == "USD"), "over the axis");
+        let legend = text.iter().find(|line| line.starts_with("Price "));
+        assert!(legend.is_some_and(|line| line.contains("Lowest 1.0")));
     }
 
     #[test]
