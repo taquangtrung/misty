@@ -49,7 +49,7 @@ const MONTHS: [&str; 12] = [
 ];
 
 /// The days of the week as the header names them, Monday first.
-const WEEKDAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+pub(crate) const WEEKDAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
 /// The room a day takes across, its number and the gap after it, in
 /// [`label_space`](super::label::label_space) units.
@@ -173,7 +173,7 @@ impl CalendarDate {
     }
 
     /// The first of its month.
-    fn first_of_month(self) -> Self {
+    pub(crate) fn first_of_month(self) -> Self {
         Self { day: 1, ..self }
     }
 
