@@ -121,3 +121,12 @@ test = true
 [[example]]
 name = "workbench"
 test = true
+
+# Line numbers only in a debug build: backtraces keep their files and lines
+# at a fraction of the size of full debug info.
+[profile.dev]
+debug = "line-tables-only"
+
+# Dependencies carry no debug info: nobody steps through them.
+[profile.dev.package."*"]
+debug = false
