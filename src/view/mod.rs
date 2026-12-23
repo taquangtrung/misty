@@ -162,7 +162,7 @@ pub use page::{
 pub use pager::{Pager, pager};
 pub use pick::{Picker, picker};
 #[cfg(feature = "plot")]
-pub use plot::model::{Ohlc, Pane, PlotView, Series};
+pub use plot::model::{Mark, Ohlc, OhlcIcons, Pane, PlotView, Series};
 #[cfg(feature = "plot")]
 pub use plot::{Plot, plot};
 pub use popups::{

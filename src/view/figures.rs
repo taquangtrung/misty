@@ -6,8 +6,11 @@ use std::borrow::Cow;
 
 use super::super::base::styled::TextColor;
 use super::super::base::theme::ThemeToken;
+use super::super::render::image::Svg;
+use super::super::render::layout::Align;
+use super::custom::canvas;
 use super::element::{Element, row, text};
-use super::props::Space;
+use super::props::{Extent, Space};
 
 // ========================================================================
 // Constants
@@ -15,6 +18,12 @@ use super::props::Space;
 
 /// The space between two figures, in text units.
 const GAP: f32 = 2.0;
+
+/// The side of a figure's icon, in logical pixels.
+const ICON_PX: f32 = 14.0;
+
+/// The space between a figure and its icon, in text units.
+const ICON_GAP: f32 = 0.5;
 
 // ========================================================================
 // Data Structures
@@ -24,6 +33,8 @@ const GAP: f32 = 2.0;
 pub struct Figure<'a> {
     /// The color of the value.
     color: TextColor,
+    /// The one-color icon before it.
+    icon: Option<(&'a Svg, ThemeToken)>,
     /// What the value is.
     label: Cow<'a, str>,
     /// The value.
@@ -34,12 +45,20 @@ pub struct Figure<'a> {
 // Figure Implementations
 // ========================================================================
 
-impl Figure<'_> {
+impl<'a> Figure<'a> {
     /// This figure's value in `color`, saying how it reads, rather than
     /// the foreground's.
     pub fn color(self, color: impl Into<TextColor>) -> Self {
         Self {
             color: color.into(),
+            ..self
+        }
+    }
+
+    /// This figure after `icon`, a one-color SVG drawn in `tone`.
+    pub fn icon(self, icon: &'a Svg, tone: ThemeToken) -> Self {
+        Self {
+            icon: Some((icon, tone)),
             ..self
         }
     }
@@ -54,6 +73,7 @@ impl Figure<'_> {
 pub fn figure<'a>(label: impl Into<Cow<'a, str>>, value: impl Into<Cow<'a, str>>) -> Figure<'a> {
     Figure {
         color: ThemeToken::Foreground.into(),
+        icon: None,
         label: label.into(),
         value: value.into(),
     }
@@ -71,11 +91,24 @@ pub fn figures<'a, A: 'static>(figures: impl IntoIterator<Item = Figure<'a>>) ->
                 true => Cow::Borrowed(""),
                 false => Cow::Owned(format!("{} ", figure.label)),
             };
-            text(label)
+            let words: Element<'a, A> = text(label)
                 .muted()
                 .then(figure.value)
                 .color(figure.color)
-                .into()
+                .into();
+            let Some((icon, tone)) = figure.icon else {
+                return words;
+            };
+            let icon = canvas(move |frame, area, theme| {
+                frame.draw_icon(icon, area, theme.color(tone));
+            });
+            let icon = Element::from(icon)
+                .width(Extent::Px(ICON_PX))
+                .height(Extent::Px(ICON_PX));
+            row([icon, words])
+                .gap(Space::Text(ICON_GAP))
+                .align(Align::Center)
+                .grow(0.0)
         });
     row(shown).gap(Space::Text(GAP))
 }
@@ -92,8 +125,13 @@ mod tests {
     use super::super::app::App;
     use super::*;
 
+    /// A filled square.
+    const DOT: &[u8] =
+        b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'><path d='M0 0h8v8H0z'/></svg>";
+
     /// A server whose uptime may not be known.
     struct Server {
+        icon: Svg,
         theme: Theme,
         uptime: &'static str,
     }
@@ -101,7 +139,7 @@ mod tests {
     impl App for Server {
         fn view(&self, _window: WindowId) -> Element<'_, Self> {
             figures([
-                figure("", "web-1"),
+                figure("", "web-1").icon(&self.icon, ThemeToken::Accent),
                 figure("Load", "0.42"),
                 figure("Uptime", self.uptime),
             ])
@@ -115,6 +153,7 @@ mod tests {
     #[test]
     fn test_a_figure_shows_with_its_label_only_while_it_has_a_value() {
         let server = Server {
+            icon: Svg::parse(DOT).expect("an icon"),
             theme: Theme::dark(),
             uptime: "",
         };

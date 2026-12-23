@@ -4,6 +4,7 @@
 use std::ops::Range;
 
 use super::super::super::base::theme::ThemeToken;
+use super::super::super::render::image::Svg;
 
 // ========================================================================
 // Constants
@@ -15,6 +16,21 @@ const MIN_SPAN: usize = 5;
 // ========================================================================
 // Data Structures
 // ========================================================================
+
+/// Something that happened at a point of a [`plot`](crate::view::plot),
+/// such as a release or a payment: an icon under the point's first series,
+/// and a line on the point card.
+#[derive(Clone, Copy)]
+pub struct Mark<'a> {
+    /// The one-color icon.
+    pub(crate) icon: &'a Svg,
+    /// The point it is at.
+    pub(crate) point: usize,
+    /// What happened.
+    pub(crate) text: &'a str,
+    /// The icon's color.
+    pub(crate) tone: ThemeToken,
+}
 
 /// One period of a price: where it opened, its extremes, and where it
 /// closed, drawn by [`Series::candles`].
@@ -28,6 +44,22 @@ pub struct Ohlc {
     pub low: f64,
     /// The first price.
     pub open: f64,
+}
+
+/// The one-color icons a point card puts before a candle's prices, the
+/// close's saying whether the period rose, in the color it did.
+#[derive(Clone, Copy)]
+pub struct OhlcIcons<'a> {
+    /// The close of a period that fell.
+    pub falling: &'a Svg,
+    /// The highest price.
+    pub high: &'a Svg,
+    /// The lowest price.
+    pub low: &'a Svg,
+    /// The first price.
+    pub open: &'a Svg,
+    /// The close of a period that rose.
+    pub rising: &'a Svg,
 }
 
 /// A band of a [`plot`](crate::view::plot) sharing its points' positions
@@ -51,10 +83,14 @@ pub struct Pane<'a> {
 /// A run of values a [`Pane`] draws, one per point of the plot, as a line,
 /// an area, columns, or candles.
 pub struct Series<'a> {
+    /// The one-color icon before its name on the point card.
+    pub(crate) icon: Option<&'a Svg>,
     /// How it is drawn and from what.
     pub(crate) kind: SeriesKind<'a>,
     /// What the pane's legend calls it.
     pub(crate) name: Option<&'a str>,
+    /// The icons before a candle's prices on the point card.
+    pub(crate) price_icons: Option<OhlcIcons<'a>>,
     /// Its color, where its kind has one.
     pub(crate) tone: ThemeToken,
 }
@@ -101,6 +137,28 @@ pub(crate) enum ColumnTones<'a> {
     Signed,
     /// The series' own color.
     Single,
+}
+
+// ========================================================================
+// Mark Implementations
+// ========================================================================
+
+impl<'a> Mark<'a> {
+    /// `text` happening at `point`, shown by `icon`, a one-color SVG, in
+    /// the accent color.
+    pub fn new(point: usize, icon: &'a Svg, text: &'a str) -> Self {
+        Self {
+            icon,
+            point,
+            text,
+            tone: ThemeToken::Accent,
+        }
+    }
+
+    /// This mark's icon in `tone`.
+    pub fn tone(self, tone: ThemeToken) -> Self {
+        Self { tone, ..self }
+    }
 }
 
 // ========================================================================
@@ -338,6 +396,19 @@ impl<'a> Series<'a> {
         self
     }
 
+    /// This series with `icon`, a one-color SVG, before its name on the
+    /// point card, in the series' color.
+    pub fn icon(mut self, icon: &'a Svg) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// These candles with `icons` before their prices on the point card.
+    pub fn price_icons(mut self, icons: OhlcIcons<'a>) -> Self {
+        self.price_icons = Some(icons);
+        self
+    }
+
     /// This series drawn in `tone`, where its kind has a color of its own.
     pub fn tone(mut self, tone: ThemeToken) -> Self {
         self.tone = tone;
@@ -347,8 +418,10 @@ impl<'a> Series<'a> {
     /// A series of `kind` in the data color, unnamed.
     fn of(kind: SeriesKind<'a>) -> Self {
         Self {
+            icon: None,
             kind,
             name: None,
+            price_icons: None,
             tone: ThemeToken::Data,
         }
     }

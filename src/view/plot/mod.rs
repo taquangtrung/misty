@@ -16,7 +16,7 @@ use std::rc::Rc;
 use accesskit::{Action, Node as AccessNode, Role};
 
 use self::draw::{PlotLayout, draw_plot};
-use self::model::{Pane, PlotView};
+use self::model::{Mark, Pane, PlotView};
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
 use super::super::app::control::{Control, MeasureCx};
@@ -27,6 +27,7 @@ use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::theme::Theme;
 use super::super::input::event::{Input, PointerButton, WheelDelta, WheelInput};
+use super::super::render::image::Svg;
 use super::controls::Callback;
 use super::element::{Element, Kind};
 use super::node::{Call, Drawn, Spec};
@@ -42,6 +43,9 @@ const ZOOM_IN: f32 = 0.8;
 /// How much one wheel notch or one `-` zooms out.
 const ZOOM_OUT: f32 = 1.25;
 
+/// What screen readers hear between a point's label and what happened.
+const SUMMARY_SEPARATOR: &str = ", ";
+
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -51,8 +55,12 @@ const ZOOM_OUT: f32 = 1.25;
 pub struct Plot<'a, A> {
     /// How many points the series run over.
     pub(crate) count: usize,
+    /// The one-color icon before a point's label on the point card.
+    pub(crate) label_icon: Option<&'a Svg>,
     /// What the bottom labels a point with, or `None` for its index.
     pub(crate) labels: Option<Box<dyn Fn(usize) -> String + 'a>>,
+    /// What happened at points of it, in any order.
+    pub(crate) marks: Vec<Mark<'a>>,
     /// The name screen readers call it by.
     pub(crate) name: Option<&'a str>,
     /// What runs on the app's state with the view the user moved to, or
@@ -131,6 +139,21 @@ impl<'a, A> Plot<'a, A> {
     /// back to the newest points, Esc drops the crosshair).
     pub fn on_change(mut self, apply: impl Fn(&mut A, PlotView) + 'static) -> Self {
         self.on_change = Some(Rc::new(apply));
+        self
+    }
+
+    /// This plot marking what happened at its points: each of `marks` an
+    /// icon under its point in the first pane, those too close to the one
+    /// before left out until zoomed in to, and its words on the point card.
+    pub fn marks(mut self, marks: impl IntoIterator<Item = Mark<'a>>) -> Self {
+        self.marks.extend(marks);
+        self
+    }
+
+    /// This plot with `icon`, a one-color SVG, before the point's label on
+    /// the point card.
+    pub fn label_icon(mut self, icon: &'a Svg) -> Self {
+        self.label_icon = Some(icon);
         self
     }
 
@@ -239,7 +262,12 @@ impl<'a, A> Plot<'a, A> {
     /// What screen readers say of the point under the crosshair.
     fn summary(&self) -> Option<String> {
         let cursor = self.view.cursor?;
-        Some(self.label_of(cursor))
+        let mut summary = self.label_of(cursor);
+        for mark in self.marks.iter().filter(|mark| mark.point == cursor) {
+            summary.push_str(SUMMARY_SEPARATOR);
+            summary.push_str(mark.text);
+        }
+        Some(summary)
     }
 }
 
@@ -455,7 +483,9 @@ impl<A> Control for PlotBox<A> {
 pub fn plot<'a, A>(view: PlotView, count: usize) -> Plot<'a, A> {
     Plot {
         count,
+        label_icon: None,
         labels: None,
+        marks: Vec::new(),
         name: None,
         on_change: None,
         panes: Vec::new(),
@@ -603,6 +633,57 @@ mod tests {
         assert!(text.iter().any(|line| line == "USD"), "over the axis");
         let legend = text.iter().find(|line| line.starts_with("Price "));
         assert!(legend.is_some_and(|line| line.contains("Lowest 1.0")));
+    }
+
+    /// A plot of a rising line with things that happened on it.
+    struct Marked {
+        icon: Svg,
+        theme: Theme,
+        values: Vec<Option<f64>>,
+        view: PlotView,
+    }
+
+    impl App for Marked {
+        fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            let marks = [
+                Mark::new(150, &self.icon, "Paid"),
+                Mark::new(151, &self.icon, "Shipped"),
+                Mark::new(20, &self.icon, "Founded"),
+            ];
+            plot(self.view, self.values.len())
+                .pane(Pane::new(1.0).series(Series::line(&self.values).named("Level")))
+                .marks(marks)
+                .labels(|index| format!("day {index}"))
+                .on_change(|app: &mut Self, view| app.view = view)
+                .point_card()
+                .into()
+        }
+
+        fn theme(&self) -> &Theme {
+            &self.theme
+        }
+    }
+
+    #[test]
+    fn test_marks_show_where_they_are_in_sight_and_apart_and_the_card_says_them() {
+        const DOT: &[u8] = b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'><path d='M0 0h8v8H0z'/></svg>";
+        let app = Marked {
+            icon: Svg::parse(DOT).expect("an icon"),
+            theme: Theme::dark(),
+            values: (0..200).map(|value| Some(f64::from(value))).collect(),
+            view: PlotView::new(200),
+        };
+        let mut window = TreeWindow::new(app, "plot", WIDTH, HEIGHT);
+        let icons = |window: &TreeWindow<Marked>| window.frame().draw.pictures().len();
+        assert_eq!(icons(&window), 2, "150 and 151 would touch");
+        window.update(|app| app.view = PlotView::new(50));
+        assert_eq!(icons(&window), 1, "20 is out of sight");
+        window.update(|app| app.view = PlotView::new(50).with_cursor(Some(150)));
+        let says = |window: &TreeWindow<Marked>, words: &str| {
+            window.drawn_text().iter().any(|line| line == words)
+        };
+        assert!(says(&window, "Paid") && !says(&window, "Shipped"));
+        assert_eq!(icons(&window), 2, "the mark's and the card's");
     }
 
     #[test]

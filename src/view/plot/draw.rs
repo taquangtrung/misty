@@ -11,12 +11,13 @@ use super::super::super::base::paint::Stroke;
 use super::super::super::base::path::VectorPath;
 use super::super::super::base::styled::{Span, StyledText};
 use super::super::super::base::theme::{Theme, ThemeToken};
+use super::super::super::render::image::Svg;
 use super::super::super::widgets::label::{
     draw_styled_label, label_space, label_width, styled_label_width,
 };
 use super::Plot;
 use super::geometry::{ValueRange, XScale, YScale, decimals_for, label_every, nice_ticks, thin};
-use super::model::{ColumnTones, Columns, Ohlc, Pane, Series, SeriesKind};
+use super::model::{ColumnTones, Columns, Mark, Ohlc, OhlcIcons, Pane, Series, SeriesKind};
 
 // ========================================================================
 // Constants
@@ -83,6 +84,17 @@ const CARD_GAP_SPACES: f32 = 1.0;
 /// What a point card puts between a series' name, its value, and its unit.
 const CARD_SEPARATOR: &str = " ";
 
+/// The side of a point card's icon, as a share of a line's height.
+const CARD_ICON_SHARE: f32 = 0.8;
+
+/// The side of a mark's icon, as a share of a line's height.
+const MARK_ICON_SHARE: f32 = 0.9;
+
+/// The room between a mark and its point, and around the mark's icon, in
+/// logical pixels.
+const MARK_GAP: f32 = 4.0;
+const MARK_PADDING: f32 = 2.0;
+
 /// Half, for centers.
 const HALF: f32 = 0.5;
 
@@ -90,8 +102,21 @@ const HALF: f32 = 0.5;
 // Data Structures
 // ========================================================================
 
+/// An icon and the color it is drawn in.
+type Tinted<'a> = (&'a Svg, ThemeToken);
+
+/// A line of the point card.
+struct CardLine<'a> {
+    /// The icon before it.
+    icon: Option<Tinted<'a>>,
+    /// Its words.
+    text: StyledText,
+}
+
 /// What a series says of a point: one value, or one of a candle's prices.
 struct Reading<'t> {
+    /// The icon before it on the point card.
+    icon: Option<Tinted<'t>>,
     /// Which of a candle's prices it is.
     label: Option<&'t str>,
     /// The value, as the pane writes it.
@@ -195,6 +220,9 @@ pub(crate) fn draw_plot<A>(
     let layout = PlotLayout { data, x };
     for (index, pane) in panes.iter().enumerate() {
         draw_pane(frame, theme, plot, &layout, pane, index > 0, rect);
+    }
+    if let Some(pane) = panes.first() {
+        draw_marks(frame, theme, &layout, pane, &plot.marks);
     }
     let cursor = plot.view.cursor.filter(|cursor| shown.contains(cursor));
     let tag = cursor.map(|cursor| cursor_tag(frame, theme, plot, &layout, rect, cursor));
@@ -619,25 +647,14 @@ fn draw_crosshair<A>(
 fn readings_at<'t>(
     theme: &'t Theme,
     pane: &PaneLayout<'_, '_>,
-    series: &Series<'_>,
+    series: &Series<'t>,
     at: usize,
 ) -> Vec<Reading<'t>> {
     let values = match &series.kind {
         SeriesKind::Area(values) | SeriesKind::Line(values) => values,
         SeriesKind::Candles(periods) => {
-            let words = &theme.strings;
             return periods.get(at).map_or_else(Vec::new, |period| {
-                [
-                    (&words.price_open, period.open),
-                    (&words.price_high, period.high),
-                    (&words.price_low, period.low),
-                    (&words.price_close, period.close),
-                ]
-                .map(|(label, value)| Reading {
-                    label: Some(label),
-                    value: pane.reading(value),
-                })
-                .into()
+                candle_readings(theme, pane, series.price_icons, period)
             });
         }
         SeriesKind::Columns(columns) => columns.values,
@@ -645,11 +662,52 @@ fn readings_at<'t>(
     let value = values.get(at).copied().flatten();
     value
         .map(|value| Reading {
+            icon: series.icon.map(|icon| (icon, series.tone)),
             label: None,
             value: pane.reading(value),
         })
         .into_iter()
         .collect()
+}
+
+/// The open, high, low, and close of `period`, each after its one of
+/// `icons`.
+fn candle_readings<'t>(
+    theme: &'t Theme,
+    pane: &PaneLayout<'_, '_>,
+    icons: Option<OhlcIcons<'t>>,
+    period: &Ohlc,
+) -> Vec<Reading<'t>> {
+    let words = &theme.strings;
+    let plain = |icon| (icon, ThemeToken::Muted);
+    let close = |icons: OhlcIcons<'t>| match period.is_rising() {
+        true => (icons.rising, direction(true)),
+        false => (icons.falling, direction(false)),
+    };
+    [
+        (
+            icons.map(|icons| plain(icons.open)),
+            &words.price_open,
+            period.open,
+        ),
+        (
+            icons.map(|icons| plain(icons.high)),
+            &words.price_high,
+            period.high,
+        ),
+        (
+            icons.map(|icons| plain(icons.low)),
+            &words.price_low,
+            period.low,
+        ),
+        (icons.map(close), &words.price_close, period.close),
+    ]
+    .map(|(icon, label, value)| Reading {
+        icon,
+        label: Some(label),
+        value: pane.reading(value),
+    })
+    .into()
 }
 
 /// The color `series` is named in: its own, but a candle series', whose
@@ -691,9 +749,58 @@ fn draw_dots(
     }
 }
 
+/// Draws `marks` on `pane`: each an icon on a raised disc under what the
+/// first series shows at its point, or over it with no room under. One
+/// that would touch the mark before it is left out.
+fn draw_marks(
+    frame: &mut Frame,
+    theme: &Theme,
+    layout: &PlotLayout,
+    pane: &PaneLayout<'_, '_>,
+    marks: &[Mark<'_>],
+) {
+    let (Some(y), Some(series)) = (pane.y, pane.pane.series.first()) else {
+        return;
+    };
+    let pixel = frame.scale_factor() as f32;
+    let side = (frame.cell_metrics().height * MARK_ICON_SHARE).round();
+    let radius = side * HALF + MARK_PADDING * pixel;
+    let gap = MARK_GAP * pixel;
+    let shown = layout.x.first..layout.x.first + layout.x.len;
+    let mut marks: Vec<&Mark<'_>> = marks
+        .iter()
+        .filter(|mark| shown.contains(&mark.point))
+        .collect();
+    marks.sort_by_key(|mark| mark.point);
+    let mut free = f32::NEG_INFINITY;
+    for mark in marks {
+        let x = layout.x.center(mark.point);
+        let extent = series.extent_at(mark.point);
+        let Some(low) = extent.iter().copied().reduce(f64::min) else {
+            continue;
+        };
+        if x - radius < free {
+            continue;
+        }
+        free = x + radius;
+        let high = extent.iter().copied().fold(low, f64::max);
+        let under = y.y_of(low) + gap + radius;
+        let center = match under + radius <= y.top + y.height {
+            true => under,
+            false => y.y_of(high) - gap - radius,
+        };
+        let disc = VectorPath::circle(Point::new(x, center), radius);
+        frame.fill_path(&disc, theme.color(ThemeToken::Raised));
+        let corner = ((x - side * HALF).round(), (center - side * HALF).round());
+        let at = Rect::new(corner.0, corner.1, side, side);
+        frame.draw_icon(mark.icon, at, theme.color(mark.tone));
+    }
+}
+
 /// Draws the point card of point `cursor`: the point's label, then each
 /// named series of `panes` and what it reads there in its pane's unit, a
-/// line for each of a candle's prices, on a raised floating box. It follows the `pointer` over the data as a tooltip does, below
+/// line for each of a candle's prices, then what happened there, on a
+/// raised floating box. It follows the `pointer` over the data as a tooltip does, below
 /// and to the right of it unless there is no room there; with no pointer
 /// (the keyboard moved the crosshair) it sits at the top of the data
 /// beside the crosshair.
@@ -710,7 +817,10 @@ fn draw_point_card<A>(
         plot.label_of(cursor),
         ThemeToken::Foreground.into(),
     ));
-    let mut lines = vec![title];
+    let mut lines = vec![CardLine {
+        icon: plot.label_icon.map(|icon| (icon, ThemeToken::Muted)),
+        text: title,
+    }];
     for pane in panes {
         for series in &pane.pane.series {
             let Some(name) = series.name else {
@@ -728,17 +838,31 @@ fn draw_point_card<A>(
                         ThemeToken::Muted.into(),
                     ));
                 }
-                lines.push(line);
+                lines.push(CardLine {
+                    icon: reading.icon,
+                    text: line,
+                });
             }
         }
     }
+    let happened = plot.marks.iter().filter(|mark| mark.point == cursor);
+    lines.extend(happened.map(|mark| CardLine {
+        icon: Some((mark.icon, mark.tone)),
+        text: StyledText::new().with(Span::new(mark.text, ThemeToken::Foreground.into())),
+    }));
     let widest = lines
         .iter()
-        .map(|line| styled_label_width(frame, theme, line))
+        .map(|line| styled_label_width(frame, theme, &line.text))
         .fold(0.0, f32::max);
     let space = label_space(frame, theme);
     let padding = (space * CARD_PADDING_SPACES).round();
-    let width = (widest + 2.0 * padding).ceil();
+    // One line's icon indents them all, so the words start in a column.
+    let side = (metrics.height * CARD_ICON_SHARE).round();
+    let indent = match lines.iter().any(|line| line.icon.is_some()) {
+        true => side + space,
+        false => 0.0,
+    };
+    let width = (indent + widest + 2.0 * padding).ceil();
     let height = lines.len() as f32 * metrics.height + 2.0 * padding;
     let gap = space * CARD_GAP_SPACES;
     let data = layout.data;
@@ -756,10 +880,15 @@ fn draw_point_card<A>(
     frame.draw_box(card, &style);
     for (row, line) in lines.iter().enumerate() {
         let origin = Point::new(
-            card.x + padding,
+            card.x + padding + indent,
             card.y + padding + row as f32 * metrics.height,
         );
-        draw_styled_label(frame, theme, line, origin, card);
+        if let Some((icon, tone)) = line.icon {
+            let top = (origin.y + (metrics.height - side) * HALF).round();
+            let at = Rect::new((card.x + padding).round(), top, side, side);
+            frame.draw_icon(icon, at, theme.color(tone));
+        }
+        draw_styled_label(frame, theme, &line.text, origin, card);
     }
 }
 
