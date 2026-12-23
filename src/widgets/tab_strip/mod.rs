@@ -33,7 +33,8 @@
 //! color while it waits on the user ([`TabStrip::set_attention`]), or a
 //! symbol or a spinner of its own color, with a count in its corner, for a
 //! state of the app's own ([`TabStrip::set_badge`]); the pointer over the
-//! tab brings the close button back.
+//! tab brings the close button back. A line through its title says what it
+//! shows is gone ([`TabStrip::set_struck`]).
 //!
 //! A strip in a pane that does not have the focus, as one of several
 //! editor groups, says so with [`TabStrip::set_focused`]: its active tab
@@ -318,6 +319,9 @@ struct Tab {
     line: Option<ThemeToken>,
     /// Whether it holds unsaved changes, which shows a dot.
     modified: bool,
+    /// Why its title is struck through, for screen readers, or `None` for
+    /// a title that is not.
+    struck: Option<String>,
     /// The text shown on the tab.
     title: String,
 }
@@ -758,6 +762,14 @@ impl TabStrip {
         self.update_tab(id, |tab| tab.line = color)
     }
 
+    /// Strikes the title of tab `id` through, `why` telling screen readers
+    /// what the line means (`Not on disk`), or takes the line away with
+    /// `None`: for a tab whose file or page is gone. Returns whether the tab
+    /// exists.
+    pub fn set_struck(&mut self, id: TabId, why: Option<String>) -> bool {
+        self.update_tab(id, |tab| tab.struck = why)
+    }
+
     /// Says whether the strip's window has the focus: while it does not,
     /// the active tab's accent line is dimmed. Ask for a redraw after.
     pub fn set_window_active(&mut self, active: bool) {
@@ -1065,7 +1077,17 @@ impl TabStrip {
             slot.body.height,
         );
         let title = title_label(tab, text_color);
-        draw_styled_label(frame, theme, &title, slot.title_origin, clip);
+        let title_width = draw_styled_label(frame, theme, &title, slot.title_origin, clip);
+        if tab.struck.is_some() && !icon_only {
+            let metrics = frame.cell_metrics();
+            let line = Rect::new(
+                slot.title_origin.x,
+                slot.title_origin.y + metrics.strikethrough_top(),
+                title_width,
+                metrics.line_thickness(),
+            );
+            frame.fill_rect_over_text(line, text_color);
+        }
         if let Some(rect) = shifted_spinner {
             self.draw_spinner(frame, theme, rect, slot.title_origin.y);
         } else if tab.busy && !icon_only && !(is_hovered && show_close) {
@@ -1415,8 +1437,10 @@ impl TabStrip {
                 .map_or_else(Rect::default, |slot| slot.body);
             let mut node = Node::new(AccessRole::Tab);
             node.set_label(tab.title.as_str());
-            if let Some(badge) = &tab.badge {
-                node.set_description(badge.name.as_str());
+            let badge = tab.badge.as_ref().map(|badge| badge.name.as_str());
+            let notes: Vec<&str> = badge.into_iter().chain(tab.struck.as_deref()).collect();
+            if !notes.is_empty() {
+                node.set_description(notes.join(", "));
             }
             node.set_selected(self.active == Some(index));
             node.add_action(Action::Click);
@@ -2010,6 +2034,7 @@ impl Tab {
             id,
             line: None,
             modified: false,
+            struck: None,
             title,
         }
     }
@@ -2206,6 +2231,7 @@ mod tests {
     use crate::app::access::find_node;
     use crate::app::offscreen;
     use crate::base::theme::{LabelFont, Theme};
+    use crate::widgets::label::label_width;
 
     /// A strip with tabs titled `a`, `b`, `c`; `c` is active.
     fn strip() -> (TabStrip, [TabId; 3]) {
@@ -2762,6 +2788,37 @@ mod tests {
     }
 
     #[test]
+    fn test_a_struck_tab_s_title_has_a_line_through_it_and_no_other_does() {
+        let theme = Theme::dark();
+        let mut strip = TabStrip::new();
+        // Spaces hold no glyph, so only the line can color their middle.
+        let [gone, _, _] = ["a      a", "b      b", "c"].map(|title| strip.push(title));
+        assert!(strip.set_struck(gone, Some("Not on disk".to_string())));
+        assert!(!strip.set_struck(TabId(99), None), "no such tab");
+        let area = Rect::new(0.0, 0.0, 480.0, 80.0);
+        let mut line = (0.0, 0.0);
+        let Some(drawn) = offscreen::render(480, 80, |frame| {
+            strip.draw(frame, area, &theme);
+            let metrics = frame.cell_metrics();
+            line = (
+                label_width(frame, &theme, "a   "),
+                metrics.strikethrough_top(),
+            );
+        }) else {
+            return;
+        };
+        let slots = &strip.layout.as_ref().expect("drawn").slots;
+        let middle = |index: usize| {
+            let origin = slots[index].title_origin;
+            (origin.x + line.0, origin.y + line.1 + 0.5)
+        };
+        let (x, y) = middle(0);
+        drawn.assert_pixel(x, y, theme.muted, "the line, in the title's color");
+        let (x, y) = middle(1);
+        drawn.assert_pixel(x, y, theme.surface, "no line through a tab still there");
+    }
+
+    #[test]
     fn test_a_waiting_tab_shows_an_accent_dot_over_its_modified_one() {
         let theme = Theme::dark();
         let (mut strip, [a, _, _]) = strip();
@@ -2998,10 +3055,13 @@ mod tests {
     }
 
     #[test]
-    fn test_screen_readers_hear_what_a_tab_s_badge_means() {
+    fn test_screen_readers_hear_what_a_tab_s_badge_and_struck_title_mean() {
         let id = FocusId::new("tabs");
-        let (mut strip, [a, _, _]) = strip();
+        let (mut strip, [a, b, _]) = strip();
         strip.set_badge(a, Some(square_badge(ThemeToken::Busy, 2)));
+        for tab in [a, b] {
+            strip.set_struck(tab, Some("Not on disk".to_string()));
+        }
         let mut frame = offscreen::plain_frame(600, 100);
         strip.draw(
             &mut frame,
@@ -3010,8 +3070,9 @@ mod tests {
         );
         strip.access(&mut frame, id);
         let update = frame.access.tree_update("t");
-        let tab = find_node(&update, id.child(a.0)).expect("described");
-        assert_eq!(tab.description(), Some("Two shells running"));
+        let said = |tab: TabId| find_node(&update, id.child(tab.0)).and_then(Node::description);
+        assert_eq!(said(a), Some("Two shells running, Not on disk"));
+        assert_eq!(said(b), Some("Not on disk"));
     }
 
     #[test]
