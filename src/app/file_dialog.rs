@@ -7,10 +7,13 @@
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::thread;
 
 use rfd::{AsyncFileDialog, FileHandle};
+use winit::window::Window;
 
+use super::super::platform::waker::Waker;
 use super::super::platform::window_id::WindowId;
 use super::application::AppContext;
 
@@ -167,6 +170,31 @@ impl FileDialog {
         window: WindowId,
         message: impl FnOnce(Vec<PathBuf>) -> M + Send + 'static,
     ) {
+        self.start(cx.window_handle(window), cx.waker(), message);
+    }
+
+    /// Shows the dialog as [`FileDialog::show`] does but over no window in
+    /// particular, its answer sent through `waker`: for an app of
+    /// `misty::view`, which holds the waker its [`App::start`] was given.
+    /// Call it from the event loop's thread, as every hook of the app is.
+    ///
+    /// [`App::start`]: crate::App::start
+    pub fn show_through<M: Send + 'static>(
+        self,
+        waker: &Waker<M>,
+        message: impl FnOnce(Vec<PathBuf>) -> M + Send + 'static,
+    ) {
+        self.start(None, waker.clone(), message);
+    }
+
+    /// Shows the dialog over `parent`, if any, `waker` sending what
+    /// `message` makes of the answer.
+    fn start<M: Send + 'static>(
+        self,
+        parent: Option<Arc<Window>>,
+        waker: Waker<M>,
+        message: impl FnOnce(Vec<PathBuf>) -> M + Send + 'static,
+    ) {
         let mut dialog = AsyncFileDialog::new();
         if let Some(title) = self.title {
             dialog = dialog.set_title(title);
@@ -180,7 +208,7 @@ impl FileDialog {
         for filter in self.filters {
             dialog = dialog.add_filter(filter.name, &filter.extensions);
         }
-        if let Some(parent) = cx.window_handle(window) {
+        if let Some(parent) = parent {
             dialog = dialog.set_parent(parent.as_ref());
         }
         // Started here, on the main thread, as macOS requires; only the
@@ -203,7 +231,6 @@ impl FileDialog {
                 Box::pin(async move { paths(pending.await.into_iter()) })
             }
         };
-        let waker = cx.waker();
         // A system that cannot start a thread drops the dialog's answer.
         let _ = thread::Builder::new()
             .name(DIALOG_THREAD.to_owned())

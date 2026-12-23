@@ -214,6 +214,8 @@ pub enum HeaderStyle {
 pub struct TableColumn {
     /// Where the cells' text sits in the column.
     align: TextAlign,
+    /// What a tooltip under its title says it means, or `None` for none.
+    help: Option<Cow<'static, str>>,
     /// Whether it is left out of the table, as a column chooser hides one.
     hidden: bool,
     /// Whether it stretches to take the width the other columns leave.
@@ -518,6 +520,7 @@ impl TableColumn {
     pub fn new(title: impl Into<String>, width: f32) -> Self {
         Self {
             align: TextAlign::Start,
+            help: None,
             hidden: false,
             is_fill: false,
             min_width: DEFAULT_MIN_WIDTH,
@@ -531,6 +534,16 @@ impl TableColumn {
     /// best at the end).
     pub fn with_align(self, align: TextAlign) -> Self {
         Self { align, ..self }
+    }
+
+    /// This column saying what it means, `help`, in a tooltip once the
+    /// pointer rests on its title, and to screen readers with the title:
+    /// for a title that is an abbreviation or a term of art.
+    pub fn with_help(self, help: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            help: Some(help.into()),
+            ..self
+        }
     }
 
     /// This column stretching (`true`) to take the width the other columns
@@ -1104,6 +1117,30 @@ impl Table {
         table_response(self.list.handle_event(input, cx))
     }
 
+    /// Where each title with help shows as last drawn, with its help.
+    pub(crate) fn tips(&self) -> Vec<(Rect, String)> {
+        let Some(layout) = &self.layout else {
+            return Vec::new();
+        };
+        let (frozen, scrolled) = layout.column_clips(layout.header);
+        let header = layout.header;
+        layout
+            .spans()
+            .zip(&self.columns)
+            .enumerate()
+            .filter(|(_, (_, column))| !column.hidden)
+            .filter_map(|(index, ((left, right), column))| {
+                let help = column.help.as_ref()?;
+                let title = Rect::new(left, header.y, right - left, header.height);
+                let clip = match index < layout.frozen {
+                    true => frozen,
+                    false => scrolled,
+                };
+                Some((title.intersection(&clip)?, help.clone().into_owned()))
+            })
+            .collect()
+    }
+
     /// A left press at the pointer, when it is over the header: grabs a
     /// column border, or asks to sort by the column clicked. `None` when
     /// the pointer is not over the header.
@@ -1601,6 +1638,9 @@ impl Table {
             }
             let mut node = Node::new(Role::ColumnHeader);
             node.set_label(column.title());
+            if let Some(help) = &column.help {
+                node.set_description(&**help);
+            }
             node.set_column_index(index);
             if let Some(sort) = self.sort.filter(|sort| sort.column == index) {
                 node.set_sort_direction(match sort.direction {

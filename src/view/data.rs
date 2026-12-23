@@ -97,7 +97,7 @@ pub struct Table<'a, A, S: ?Sized> {
     /// The column of the app's cell cursor, or `None` for none.
     cell_cursor: Option<usize>,
     /// The columns, left to right.
-    columns: &'a [TableColumn],
+    columns: Cow<'a, [TableColumn]>,
     /// The row the app's cursor is on.
     cursor: usize,
     /// How many leading rows and columns stay in place.
@@ -854,7 +854,7 @@ impl<A: 'static, S: TableSource + ?Sized> Spec<A> for Table<'_, A, S> {
     fn props<'b>(&'b self, _name: Option<&'b str>) -> TableProps<'b> {
         TableProps {
             cell_cursor: self.cell_cursor,
-            columns: self.columns,
+            columns: &self.columns,
             frozen: self.frozen,
             rows: RowsProps {
                 count: self.rows.row_count(),
@@ -899,6 +899,10 @@ impl<A: 'static, S: TableSource + ?Sized> Spec<A> for Table<'_, A, S> {
 
     fn describe(&self, widget: &TableBox, frame: &mut Frame, id: FocusId) {
         widget.table.access(frame, id, self.rows);
+    }
+
+    fn tips(&self, widget: &TableBox) -> Vec<(Rect, String)> {
+        widget.table.tips()
     }
 
     fn act(
@@ -1973,14 +1977,16 @@ pub fn list<'a, A, S: ListSource + ?Sized>(rows: &'a S, cursor: usize) -> List<'
 /// it. Its rows take a list's keys and pointer; dragging a border between
 /// titles resizes a column, a click on a title asks to sort by it
 /// ([`Table::on_sort`]), and columns wider than the table scroll sideways.
+/// The columns are the app's own, lent, or made for the element, as an app
+/// giving them the widths it saved does.
 pub fn table<'a, A, S: TableSource + ?Sized>(
     rows: &'a S,
-    columns: &'a [TableColumn],
+    columns: impl Into<Cow<'a, [TableColumn]>>,
     cursor: usize,
 ) -> Table<'a, A, S> {
     Table {
         cell_cursor: None,
-        columns,
+        columns: columns.into(),
         cursor,
         frozen: (0, 0),
         header_style: HeaderStyle::Ruled,
@@ -2294,6 +2300,29 @@ mod tests {
         window.press("G");
         assert_eq!(window.app().cursor, 9, "the count named the row");
         assert_eq!(window.app().keys.count(), None);
+    }
+
+    #[test]
+    fn test_a_title_with_help_shows_it_once_the_pointer_rests_there() {
+        let mut window = window(|probe| {
+            let columns = vec![
+                TableColumn::new("Name", 120.0),
+                TableColumn::new("Size", 80.0).with_help("Bytes on disk"),
+            ];
+            column([table(&probe.rows, columns, probe.cursor).into()])
+        });
+        let says = |window: &TreeWindow<Probe>| {
+            window
+                .drawn_text()
+                .iter()
+                .any(|line| line.contains("Bytes on disk"))
+        };
+        window.send(&Input::PointerMoved(Point::new(20.0, 8.0)));
+        window.advance(Duration::from_secs(1));
+        assert!(!says(&window), "the name needs no help");
+        window.send(&Input::PointerMoved(Point::new(150.0, 8.0)));
+        window.advance(Duration::from_secs(1));
+        assert!(says(&window));
     }
 
     #[test]
