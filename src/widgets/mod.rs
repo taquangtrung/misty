@@ -7,6 +7,7 @@
 //! the functions of [`view`](crate::view) instead.
 
 pub(crate) mod action_menu;
+pub(crate) mod age_label;
 pub(crate) mod band;
 pub(crate) mod breadcrumb;
 pub(crate) mod button;
@@ -101,6 +102,7 @@ pub use self::title_bar::{
 pub use action_menu::{
     ActionMenu, ActionMenuCommand, ActionMenuResponse, ActionMenuRow, ActionMenuSwitch, SwitchKind,
 };
+pub use age_label::{AgeLabel, AgeLabelProps};
 pub use breadcrumb::{Breadcrumb, BreadcrumbProps, BreadcrumbResponse, Crumb};
 pub use button::{Button, ButtonProps, ButtonResponse, ButtonVariant};
 pub use checkbox::{Checkbox, CheckboxProps, CheckboxResponse};

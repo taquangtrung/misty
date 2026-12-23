@@ -6,7 +6,7 @@
 use std::cell::Cell;
 #[cfg(any(test, feature = "testing"))]
 use std::time::Duration;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 thread_local! {
     /// The time a test holds this thread's clock at, or `None` while it
@@ -22,6 +22,13 @@ thread_local! {
 /// system's otherwise.
 pub(crate) fn now() -> Instant {
     HELD.with(Cell::get).unwrap_or_else(Instant::now)
+}
+
+/// The date and time now, as far from the system's as a held clock is, so
+/// what tells how long ago a moment was steps with a test's clock too.
+pub(crate) fn system_now() -> SystemTime {
+    let ahead = now().saturating_duration_since(Instant::now());
+    SystemTime::now() + ahead
 }
 
 /// Holds this thread's clock, at the time now if it was not held, and

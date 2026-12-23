@@ -65,7 +65,8 @@
 //!   and [`status_bar`] the app's status line. The tabs, their order, the
 //!   active tab, and a split's ratio are the app's, changed through
 //!   callbacks (`on_activate`, `on_move`, `on_resize`).
-//! - **Text:** [`text`] draws a line in one or more colors.
+//! - **Text:** [`text`] draws a line in one or more colors, and [`age`]
+//!   how long ago a moment was, kept true as time passes.
 //! - **Layers:** [`Element::overlay`](crate::Element::overlay) draws a
 //!   layer over the window while the element shows: a [`dialog`], the
 //!   [`toasts`] of the app's notifier, a [`picker`] filtering rows as
@@ -89,6 +90,7 @@
 //!   [`Element::id`](crate::Element::id) names it, and dropped when the id
 //!   is no longer built.
 
+pub(crate) mod age;
 pub(crate) mod app;
 pub(crate) mod bars;
 pub(crate) mod breadcrumb;
@@ -124,6 +126,7 @@ pub(crate) mod store;
 pub(crate) mod tile_grid;
 pub(crate) mod treemap;
 
+pub use age::{Age, age};
 pub use bars::{
     DraggedTab, Split, StatusBar, Tab, TabStrip, TitleBar, split, status_bar, tab, tab_strip,
     title_bar,

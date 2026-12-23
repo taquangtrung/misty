@@ -54,6 +54,17 @@ const PLACE_CLOSE: char = '}';
 /// word is added.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct Strings {
+    /// How long ago a moment some days past was: a template, `{0}` taking
+    /// the days.
+    pub age_days: Cow<'static, str>,
+    /// How long ago a moment some hours past was: a template, `{0}` taking
+    /// the hours.
+    pub age_hours: Cow<'static, str>,
+    /// How long ago a moment some minutes past was: a template, `{0}`
+    /// taking the minutes.
+    pub age_minutes: Cow<'static, str>,
+    /// How long ago a moment less than a minute past was.
+    pub age_now: Cow<'static, str>,
     /// A breadcrumb's name, for screen readers.
     pub breadcrumb: Cow<'static, str>,
     /// The button that stops capturing a key in the settings page's
@@ -202,6 +213,10 @@ impl Strings {
     /// The words in English: the built-in themes' strings.
     pub const fn english() -> Self {
         Self {
+            age_days: Cow::Borrowed("{0}d ago"),
+            age_hours: Cow::Borrowed("{0}h ago"),
+            age_minutes: Cow::Borrowed("{0}m ago"),
+            age_now: Cow::Borrowed("just now"),
             breadcrumb: Cow::Borrowed("Breadcrumb"),
             cancel: Cow::Borrowed("Cancel"),
             close: Cow::Borrowed("Close"),
@@ -274,6 +289,10 @@ impl Strings {
     #[cfg(feature = "kdl")]
     pub(crate) fn named_mut(&mut self, name: &str) -> Option<&mut Cow<'static, str>> {
         match name {
+            "age-days" => Some(&mut self.age_days),
+            "age-hours" => Some(&mut self.age_hours),
+            "age-minutes" => Some(&mut self.age_minutes),
+            "age-now" => Some(&mut self.age_now),
             "breadcrumb" => Some(&mut self.breadcrumb),
             "cancel" => Some(&mut self.cancel),
             "close" => Some(&mut self.close),
@@ -439,6 +458,10 @@ mod tests {
     fn test_every_field_has_a_theme_file_name() {
         let mut strings = Strings::english();
         let names = [
+            "age-days",
+            "age-hours",
+            "age-minutes",
+            "age-now",
             "breadcrumb",
             "cancel",
             "close",
@@ -505,6 +528,10 @@ mod tests {
         }
         assert!(strings.named_mut("nope").is_none());
         let all_set = Strings {
+            age_days: "x".into(),
+            age_hours: "x".into(),
+            age_minutes: "x".into(),
+            age_now: "x".into(),
             breadcrumb: "x".into(),
             cancel: "x".into(),
             close: "x".into(),
