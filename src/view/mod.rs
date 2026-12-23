@@ -65,8 +65,9 @@
 //!   and [`status_bar`] the app's status line. The tabs, their order, the
 //!   active tab, and a split's ratio are the app's, changed through
 //!   callbacks (`on_activate`, `on_move`, `on_resize`).
-//! - **Text:** [`text`] draws a line in one or more colors, and [`age`]
-//!   how long ago a moment was, kept true as time passes.
+//! - **Text:** [`text`] draws a line in one or more colors, [`figures`] a
+//!   row of labelled values, and [`age`] how long ago a moment was, kept
+//!   true as time passes.
 //! - **Layers:** [`Element::overlay`](crate::Element::overlay) draws a
 //!   layer over the window while the element shows: a [`dialog`], the
 //!   [`toasts`] of the app's notifier, a [`picker`] filtering rows as
@@ -103,6 +104,7 @@ pub(crate) mod data;
 pub(crate) mod element;
 pub(crate) mod embed;
 pub(crate) mod fields;
+pub(crate) mod figures;
 pub(crate) mod floating;
 pub(crate) mod gallery;
 pub(crate) mod host;
@@ -148,6 +150,7 @@ pub use element::{
 };
 pub use embed::{HostedView, ScrollStep, ViewHost};
 pub use fields::{ColorField, KeyCapture, NamesField, color_field, key_capture, names_field};
+pub use figures::{Figure, figure, figures};
 pub use floating::{Floating, floating};
 pub use gallery::{Gallery, gallery};
 pub use launcher::search_launcher;
