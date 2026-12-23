@@ -70,6 +70,7 @@ pub(crate) mod title_bar;
 pub(crate) mod toast;
 pub(crate) mod toolbar;
 pub(crate) mod tooltip;
+pub(crate) mod trace;
 pub(crate) mod tree_view;
 pub(crate) mod viewport;
 
@@ -167,8 +168,8 @@ pub use select::{Select, SelectProps, SelectResponse};
 pub use slider::{NumberProps, Slider, SliderResponse};
 pub use stepper::{Stepper, StepperResponse};
 pub use table::{
-    CellBorder, CellBorders, CellRange, HeaderMenu, HeaderStyle, SortDirection, SortKey, Table,
-    TableCellStyle, TableCells, TableColumn, TableResponse, TableSource,
+    CellBorder, CellBorders, CellRange, CellTrend, HeaderMenu, HeaderStyle, SortDirection, SortKey,
+    Table, TableCellStyle, TableCells, TableColumn, TableResponse, TableSource,
 };
 pub use text_area::{TextArea, TextAreaProps, TextAreaResponse};
 pub use text_field::{TextField, TextFieldProps, TextFieldResponse};

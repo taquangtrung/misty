@@ -81,6 +81,7 @@ use super::label::{draw_styled_label, fit_label, styled_label_width};
 use super::list_keys::{CountedKey, ListKey, ListKeys, Read};
 use super::list_view::{List, ListResponse, RowDrop, RowsToDraw};
 use super::row_content::{RowContent, RowFont, draw_content_in};
+use super::trace::{draw_trace, trend_points};
 
 // ========================================================================
 // Constants
@@ -282,6 +283,18 @@ pub struct CellRange {
     pub rows: Range<usize>,
 }
 
+/// A line a [`Table`] draws across a cell, as [`TableSource::cell_trend`]
+/// gives it: a series between its own low and high, over a tint of its
+/// color.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CellTrend<'a> {
+    /// The theme color of the line.
+    pub tone: ThemeToken,
+    /// The series, in order across the cell; values that are not numbers
+    /// are left out.
+    pub values: &'a [f32],
+}
+
 /// Where a [`Table`] drew its cells this frame, handed to
 /// [`TableSource::draw_over`] to place what is drawn over them.
 #[derive(Clone, Copy, Debug)]
@@ -461,6 +474,14 @@ pub trait TableSource {
     /// default [`TableSource::cell_text`] in the foreground color.
     fn cell_content(&self, row: usize, column: usize) -> RowContent {
         RowContent::plain(self.cell_text(row, column))
+    }
+
+    /// The line drawn across the cell of `row` in `column`, in place of its
+    /// content, or `None` (the default) for the content. Asked only for
+    /// cells on screen, each frame; [`TableSource::cell_text`] still says
+    /// to screen readers what the line shows. A merged range draws none.
+    fn cell_trend(&self, _row: usize, _column: usize) -> Option<CellTrend<'_>> {
+        None
     }
 
     /// How the cell of `row` in `column` is drawn beyond its content: its
@@ -1764,6 +1785,11 @@ impl<S: TableSource + ?Sized> RowPainter<'_, S> {
                 right - left - 2.0 * self.padding,
                 self.line_height,
             );
+            if let Some(trend) = self.source.cell_trend(row, index) {
+                let points = trend_points(cell, trend.values);
+                draw_trace(frame, cell, &points, self.theme.color(trend.tone));
+                continue;
+            }
             let content = self.source.cell_content(row, index);
             draw_content_in(frame, &content, cell, align, self.theme, self.font);
         }
@@ -2640,6 +2666,36 @@ mod tests {
             )),
             "the right edge where the next cell starts: {lines:?}"
         );
+    }
+
+    #[test]
+    fn test_a_trend_draws_a_line_in_place_of_its_cells_text() {
+        /// One row: a name, and a trend.
+        struct Trends;
+
+        impl TableSource for Trends {
+            fn row_count(&self) -> usize {
+                1
+            }
+
+            fn cell_text(&self, _row: usize, column: usize) -> Cow<'_, str> {
+                Cow::Borrowed(["name", "rising"][column])
+            }
+
+            fn cell_trend(&self, _row: usize, column: usize) -> Option<CellTrend<'_>> {
+                (column == 1).then_some(CellTrend {
+                    tone: ThemeToken::Rise,
+                    values: &[1.0, 2.0],
+                })
+            }
+        }
+
+        let mut frame = offscreen::plain_frame(300, 200);
+        let area = Rect::new(0.0, 0.0, 300.0, 200.0);
+        table().lend(&Trends).draw(&mut frame, area, &Theme::dark());
+        let text = drawn_text(&frame);
+        assert!(text.iter().any(|line| line == "name"), "{text:?}");
+        assert!(!text.iter().any(|line| line == "rising"), "{text:?}");
     }
 
     #[test]
