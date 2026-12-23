@@ -187,6 +187,12 @@ impl PlotView {
         self.cursor
     }
 
+    /// How many points it shows up to the newest, or `None` once panned
+    /// back from it: what a choice of spans over the plot presses in.
+    pub fn newest_span(&self) -> Option<usize> {
+        self.end.is_none().then_some(self.span)
+    }
+
     /// The points shown of `count`.
     pub(crate) fn visible(&self, count: usize) -> Range<usize> {
         let Some(last) = count.checked_sub(1) else {
@@ -378,6 +384,8 @@ mod tests {
     fn test_panning_stops_at_either_end_and_follows_the_newest_again() {
         let view = PlotView::new(10).panned(-30, 100);
         assert_eq!(view.visible(100), 60..70);
+        assert_eq!(view.newest_span(), None, "it shows older ones");
+        assert_eq!(view.panned(30, 100).newest_span(), Some(10));
         assert_eq!(
             view.panned(-500, 100).visible(100),
             0..10,
