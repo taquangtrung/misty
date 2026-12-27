@@ -18,7 +18,7 @@ use smithay_client_toolkit::shell::xdg::window::{DecorationMode, Window, WindowC
 use smithay_client_toolkit::shm::Shm;
 use smithay_client_toolkit::subcompositor::SubcompositorState;
 
-use super::super::{CursorIcon, LogicalPosition, LogicalSize};
+use super::super::{ColorScheme, CursorIcon, LogicalPosition, LogicalSize};
 use super::popup::LogicalRect;
 use super::state::State;
 
@@ -35,6 +35,8 @@ pub(super) struct TitleBar {
     /// Whether the bar was pressed to move the window, which starts once the
     /// pointer moves, so a double click is not a move.
     held: bool,
+    /// Whether it is dark or light, as the user asked of apps.
+    scheme: ColorScheme,
     /// How the window was last shown.
     shown: WindowState,
     title: String,
@@ -61,6 +63,7 @@ impl TitleBar {
             capabilities: WindowManagerCapabilities::empty(),
             frame: None,
             held: false,
+            scheme: ColorScheme::Light,
             shown: WindowState::empty(),
             title: title.to_owned(),
             wanted,
@@ -90,7 +93,7 @@ impl TitleBar {
                     Arc::clone(drawing.compositor),
                     Arc::clone(subcompositor),
                     drawing.queue.clone(),
-                    FrameConfig::auto(),
+                    colors_of(self.scheme),
                 );
                 match made {
                     Ok(mut frame) => {
@@ -136,6 +139,17 @@ impl TitleBar {
     pub(super) fn set_scale(&mut self, scale_factor: f64) {
         if let Some(frame) = &mut self.frame {
             frame.set_scaling_factor(scale_factor);
+        }
+    }
+
+    /// Draws it for `scheme` from now on.
+    pub(super) fn set_scheme(&mut self, scheme: ColorScheme) {
+        if self.scheme == scheme {
+            return;
+        }
+        self.scheme = scheme;
+        if let Some(frame) = &mut self.frame {
+            frame.set_config(colors_of(scheme));
         }
     }
 
@@ -242,5 +256,17 @@ impl Debug for TitleBar {
             .field("title", &self.title)
             .field("wanted", &self.wanted)
             .finish_non_exhaustive()
+    }
+}
+
+// ========================================================================
+// Functions
+// ========================================================================
+
+/// The colors of a title bar in `scheme`.
+fn colors_of(scheme: ColorScheme) -> FrameConfig {
+    match scheme {
+        ColorScheme::Dark => FrameConfig::dark(),
+        ColorScheme::Light => FrameConfig::light(),
     }
 }

@@ -366,6 +366,9 @@ impl Window {
         });
     }
 
+    /// The window manager draws its title bar, in colors of its own.
+    pub(crate) fn set_scheme(&self, _scheme: ColorScheme) {}
+
     /// Names it `title`.
     pub(crate) fn set_title(&self, title: &str) {
         self.0.server.ask(|_| self.0.write_title(title));

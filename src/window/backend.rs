@@ -462,6 +462,11 @@ impl Window {
         inner!(Self, self, window => window.set_position(position));
     }
 
+    /// Has the title bar the backend draws, if it does, follow `scheme`.
+    pub(crate) fn set_scheme(&self, scheme: ColorScheme) {
+        inner!(Self, self, window => window.set_scheme(scheme));
+    }
+
     /// Names it `title`.
     pub(crate) fn set_title(&self, title: &str) {
         inner!(Self, self, window => window.set_title(title));

@@ -262,6 +262,11 @@ impl Window {
     /// Wayland lets no app place its windows.
     pub(crate) fn set_position(&self, _position: LogicalPosition<i32>) {}
 
+    /// Draws its title bar, where that is misty's, for `scheme`.
+    pub(crate) fn set_scheme(&self, scheme: ColorScheme) {
+        self.0.title_bar().set_scheme(scheme);
+    }
+
     /// Names it `title`.
     pub(crate) fn set_title(&self, title: &str) {
         self.0.toplevel.set_title(title);

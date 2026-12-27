@@ -205,6 +205,9 @@ impl Window {
         self.0.set_outer_position(position);
     }
 
+    /// The system follows the user's settings itself.
+    pub(crate) fn set_scheme(&self, _scheme: ColorScheme) {}
+
     /// Names it `title`.
     pub(crate) fn set_title(&self, title: &str) {
         self.0.set_title(title);

@@ -224,6 +224,7 @@ impl<A: Application> Runtime<A> {
         if self.appearance.color_scheme.is_none() {
             self.appearance.color_scheme = window.color_scheme().map(scheme_of);
         }
+        window.set_scheme(title_bar_scheme(self.appearance));
         let surface = WindowSurface::new(
             &shared.gpu,
             surface,
@@ -681,6 +682,9 @@ impl<A: Application> Runtime<A> {
             return;
         }
         self.appearance = appearance;
+        for open in &self.windows {
+            open.window.set_scheme(title_bar_scheme(appearance));
+        }
         let input = Input::AppearanceChanged(appearance);
         let ids: Vec<WindowId> = self.windows.iter().map(|open| open.id).collect();
         for id in ids {
@@ -995,6 +999,15 @@ fn scheme_of(scheme: window::ColorScheme) -> ColorScheme {
     match scheme {
         window::ColorScheme::Dark => ColorScheme::Dark,
         window::ColorScheme::Light => ColorScheme::Light,
+    }
+}
+
+/// The scheme title bars are drawn in for `appearance`: light, as desktops
+/// draw theirs, unless the user asked for dark.
+fn title_bar_scheme(appearance: Appearance) -> window::ColorScheme {
+    match appearance.color_scheme {
+        Some(ColorScheme::Dark) => window::ColorScheme::Dark,
+        Some(ColorScheme::Light) | None => window::ColorScheme::Light,
     }
 }
 
