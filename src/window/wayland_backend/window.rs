@@ -26,6 +26,7 @@ use super::super::{
 use super::popup::LogicalRect;
 use super::state::State;
 use super::text_input::TextWish;
+use super::title_bar::TitleBar;
 
 // ========================================================================
 // Data Structures
@@ -41,11 +42,13 @@ pub(super) struct Surface {
     /// The connection, which lends the display's handle.
     pub(super) backend: Backend,
     /// Makes the region the window covers whole.
-    pub(super) compositor: CompositorState,
+    pub(super) compositor: Arc<CompositorState>,
     /// Reports the window's scale, where the compositor has fractional ones.
     pub(super) fractional_scale: Option<WpFractionalScaleV1>,
     /// The window's name.
     pub(super) id: WindowId,
+    /// The smallest its content may be.
+    pub(super) min_size: Option<LogicalSize<u32>>,
     /// The last press on any window, which a move or resize must name.
     pub(super) press: Arc<Mutex<Option<Press>>>,
     /// The queue the window's events come through.
@@ -54,6 +57,9 @@ pub(super) struct Surface {
     pub(super) status: Mutex<Status>,
     /// The window as Wayland has it.
     pub(super) toplevel: xdg::Window,
+    /// The title bar, where misty draws it. After the toplevel, so that is
+    /// destroyed first and takes the bar off the screen with it.
+    pub(super) title_bar: Mutex<TitleBar>,
     /// Shows a buffer of physical pixels at the window's logical size.
     pub(super) viewport: Option<WpViewport>,
 }
@@ -254,6 +260,7 @@ impl Window {
     /// Names it `title`.
     pub(crate) fn set_title(&self, title: &str) {
         self.0.toplevel.set_title(title);
+        self.0.title_bar().set_title(title);
     }
 
     /// Whether what is left transparent shows the desktop.
@@ -289,6 +296,13 @@ impl Surface {
         self.status.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The title bar, held as [`Surface::status`] is and never with it.
+    pub(super) fn title_bar(&self) -> MutexGuard<'_, TitleBar> {
+        self.title_bar
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// The Wayland surface the window draws to.
     pub(super) fn wl_surface(&self) -> &WlSurface {
         self.toplevel.wl_surface()
@@ -304,16 +318,26 @@ impl Surface {
             ..
         } = *self.status();
         let (width, height) = (size.width as i32, size.height as i32);
-        self.toplevel
-            .xdg_surface()
-            .set_window_geometry(0, 0, width, height);
+        let mut title_bar = self.title_bar();
+        title_bar.resize(size);
+        let whole = title_bar.around(size);
+        self.toplevel.xdg_surface().set_window_geometry(
+            whole.position.x,
+            whole.position.y,
+            whole.size.width,
+            whole.size.height,
+        );
+        if let Some(min_size) = self.min_size {
+            let LogicalSize { width, height } = title_bar.around(min_size).size.cast();
+            self.toplevel.set_min_size(Some((width, height)));
+        }
         match &self.viewport {
             Some(viewport) => viewport.set_destination(width, height),
             None => self.wl_surface().set_buffer_scale(scale_factor as i32),
         }
         let covered = match transparent {
             true => None,
-            false => Region::new(&self.compositor).ok(),
+            false => Region::new(&*self.compositor).ok(),
         };
         if let Some(region) = &covered {
             region.add(0, 0, width, height);
@@ -323,7 +347,7 @@ impl Surface {
     }
 
     /// The last press, if there has been one.
-    fn last_press(&self) -> Option<Press> {
+    pub(super) fn last_press(&self) -> Option<Press> {
         let press = self.press.lock().unwrap_or_else(PoisonError::into_inner);
         press.clone()
     }

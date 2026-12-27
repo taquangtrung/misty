@@ -6,9 +6,9 @@ use std::fs::File;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::FileExt;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
+use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, SurfaceData};
 use smithay_client_toolkit::globals::GlobalData;
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::client::globals::GlobalList;
@@ -26,6 +26,8 @@ use smithay_client_toolkit::reexports::protocols::wp::fractional_scale::v1::clie
 use smithay_client_toolkit::reexports::protocols::wp::text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3;
 use smithay_client_toolkit::reexports::protocols::wp::viewporter::client::wp_viewport::{self, WpViewport};
 use smithay_client_toolkit::reexports::protocols::wp::viewporter::client::wp_viewporter::{self, WpViewporter};
+use smithay_client_toolkit::reexports::csd_frame::{self, FrameAction, FrameClick};
+use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::seat::pointer::{
     BTN_BACK, BTN_EXTRA, BTN_FORWARD, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, BTN_SIDE, PointerData, PointerEvent,
@@ -38,9 +40,10 @@ use smithay_client_toolkit::shell::xdg::XdgShell;
 use smithay_client_toolkit::shell::xdg::popup::{Popup, PopupConfigure, PopupHandler};
 use smithay_client_toolkit::shell::xdg::window::{self as xdg, WindowConfigure, WindowHandler};
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
+use smithay_client_toolkit::subcompositor::SubcompositorState;
 use smithay_client_toolkit::{
     delegate_compositor, delegate_output, delegate_pointer, delegate_registry, delegate_seat,
-    delegate_shm, delegate_touch, delegate_xdg_popup, delegate_xdg_shell, delegate_xdg_window, registry_handlers,
+    delegate_shm, delegate_subcompositor, delegate_touch, delegate_xdg_popup, delegate_xdg_shell, delegate_xdg_window, registry_handlers,
 };
 
 use super::super::{
@@ -50,6 +53,7 @@ use super::super::{
 use super::keyboard::Keyboard;
 use super::popup::{PopupStatus, PopupSurface};
 use super::text_input::TextInput;
+use super::title_bar::Drawing;
 use super::window::{Press, Surface};
 
 // ========================================================================
@@ -68,7 +72,7 @@ const FIRST_BUTTON: u32 = BTN_LEFT;
 
 /// What the compositor offers and has said.
 pub(super) struct State {
-    pub(super) compositor: CompositorState,
+    pub(super) compositor: Arc<CompositorState>,
     /// What happened and is still to be handed on, oldest first.
     pub(super) events: VecDeque<(WindowId, WindowEvent)>,
     /// The fingers down, each with where it last was.
@@ -87,6 +91,8 @@ pub(super) struct State {
     seats: SeatState,
     pub(super) shell: XdgShell,
     shm: Shm,
+    /// Puts a title bar beside a window, where the compositor can.
+    subcompositor: Option<Arc<SubcompositorState>>,
     /// The line to the user's input method, where the compositor has one.
     pub(super) text_input: Option<TextInput>,
     text_inputs: Option<ZwpTextInputManagerV3>,
@@ -98,6 +104,8 @@ pub(super) struct State {
 
 /// The pointer and the window it is over.
 struct PointerOver {
+    /// The shape the title bar gives it, while it is over one.
+    bar_cursor: Option<CursorIcon>,
     /// The shape it has, or `None` when it must be set again.
     cursor: Option<CursorIcon>,
     pointer: ThemedPointer,
@@ -124,8 +132,11 @@ impl State {
         globals: &GlobalList,
         queue: &QueueHandle<Self>,
     ) -> Result<Self, SystemError> {
+        let compositor = CompositorState::bind(globals, queue)?;
+        let subcompositor =
+            SubcompositorState::bind(compositor.wl_compositor().clone(), globals, queue);
         Ok(Self {
-            compositor: CompositorState::bind(globals, queue)?,
+            compositor: Arc::new(compositor),
             events: VecDeque::new(),
             fingers: Vec::new(),
             fractional_scales: globals.bind(queue, 1..=1, GlobalData).ok(),
@@ -139,6 +150,7 @@ impl State {
             seats: SeatState::new(globals, queue),
             shell: XdgShell::bind(globals, queue)?,
             shm: Shm::bind(globals, queue)?,
+            subcompositor: subcompositor.ok().map(Arc::new),
             text_input: None,
             text_inputs: globals.bind(queue, 1..=1, GlobalData).ok(),
             touch: None,
@@ -182,10 +194,14 @@ impl State {
 
     /// Gives the pointer the shape its window asks for, where it changed.
     pub(super) fn apply_cursor(&mut self, connection: &Connection) {
-        let Some(id) = self.pointer.as_ref().and_then(|over| over.window) else {
+        let Some(over) = &self.pointer else {
             return;
         };
-        let Some(wanted) = self.window(id).map(|window| window.status().cursor) else {
+        let wanted = over.bar_cursor.or_else(|| {
+            let window = self.window(over.window?)?;
+            Some(window.status().cursor)
+        });
+        let Some(wanted) = wanted else {
             return;
         };
         if let Some(over) = &mut self.pointer
@@ -235,6 +251,99 @@ impl State {
         Some((self.window(popup.owner)?, popup.position()))
     }
 
+    /// Has the title bar `event` of `pointer` happened on, if it is on one,
+    /// do what it asks. The app hears only of what comes of it.
+    fn point_at_title_bar(&mut self, pointer: &WlPointer, event: &PointerEvent) {
+        let window = event
+            .surface
+            .data::<SurfaceData>()
+            .and_then(SurfaceData::parent_surface)
+            .and_then(|parent| self.window_of(parent));
+        let Some(window) = window else {
+            return;
+        };
+        match event.kind {
+            PointerEventKind::Enter { .. } => {
+                let cursor =
+                    window
+                        .title_bar()
+                        .point(&event.surface, event.position, Duration::ZERO);
+                if let Some(over) = &mut self.pointer {
+                    over.bar_cursor = cursor;
+                    over.cursor = None;
+                }
+            }
+            PointerEventKind::Leave { .. } => {
+                window.title_bar().leave();
+                if let Some(over) = &mut self.pointer {
+                    over.bar_cursor = None;
+                }
+            }
+            PointerEventKind::Motion { time } => {
+                let (cursor, moves) = {
+                    let mut title_bar = window.title_bar();
+                    let time = Duration::from_millis(time.into());
+                    let cursor = title_bar.point(&event.surface, event.position, time);
+                    (cursor, title_bar.take_move())
+                };
+                if let Some(over) = &mut self.pointer {
+                    over.bar_cursor = cursor;
+                }
+                if moves && let Some(press) = window.last_press() {
+                    window.toplevel.move_(&press.seat, press.serial);
+                }
+            }
+            PointerEventKind::Press {
+                button,
+                serial,
+                time,
+            } => {
+                if let Some(data) = pointer.data::<PointerData>() {
+                    self.note_press(data.seat(), serial);
+                }
+                self.click_title_bar(&window, button, true, time);
+            }
+            PointerEventKind::Release { button, time, .. } => {
+                self.click_title_bar(&window, button, false, time);
+            }
+            PointerEventKind::Axis { .. } => {}
+        }
+    }
+
+    /// Does what the title bar of `window` asks for when `button` is
+    /// `pressed` or let go on it.
+    fn click_title_bar(&mut self, window: &Surface, button: u32, pressed: bool, time: u32) {
+        let click = match button {
+            BTN_LEFT => FrameClick::Normal,
+            BTN_RIGHT => FrameClick::Alternate,
+            _ => return,
+        };
+        let time = Duration::from_millis(time.into());
+        let action = window.title_bar().click(click, pressed, time);
+        let toplevel = &window.toplevel;
+        match action {
+            Some(FrameAction::Close) => {
+                self.events
+                    .push_back((window.id, WindowEvent::CloseRequested));
+            }
+            Some(FrameAction::Maximize) => toplevel.set_maximized(),
+            Some(FrameAction::Minimize) => toplevel.set_minimized(),
+            Some(FrameAction::Resize(edge)) => {
+                if let (Some(press), Some(edge)) = (window.last_press(), edge_of(edge)) {
+                    toplevel.resize(&press.seat, press.serial, edge);
+                }
+            }
+            Some(FrameAction::ShowMenu(x, y)) => {
+                if let Some(press) = window.last_press() {
+                    toplevel.show_window_menu(&press.seat, press.serial, (x, y));
+                }
+            }
+            Some(FrameAction::UnMaximize) => toplevel.unset_maximized(),
+            // A move waits for the pointer to.
+            _ => {}
+        }
+    }
+
     /// The open popup `popup` is.
     fn popup_of(&self, popup: &Popup) -> Option<Arc<PopupSurface>> {
         self.open_popups().find(|open| open.popup == *popup)
@@ -254,6 +363,7 @@ impl State {
             status.redraw = true;
             status.waiting = false;
         }
+        window.title_bar().set_scale(scale_factor);
         window.apply_size();
         self.events
             .push_back((window.id, WindowEvent::ScaleFactorChanged(scale_factor)));
@@ -309,7 +419,7 @@ impl WindowHandler for State {
     fn configure(
         &mut self,
         _: &Connection,
-        _: &QueueHandle<Self>,
+        queue: &QueueHandle<Self>,
         window: &xdg::Window,
         configure: WindowConfigure,
         _: u32,
@@ -317,20 +427,34 @@ impl WindowHandler for State {
         let Some(window) = self.window_of(window.wl_surface()) else {
             return;
         };
+        let scale_factor = window.status().scale_factor;
+        let drawing = Drawing {
+            compositor: &self.compositor,
+            queue,
+            shm: &self.shm,
+            subcompositor: self.subcompositor.as_ref(),
+        };
         let (width, height) = configure.new_size;
-        let changed = {
+        let (reshaped, height) = {
+            let mut title_bar = window.title_bar();
+            let reshaped = title_bar.follow(&window.toplevel, &configure, scale_factor, &drawing);
+            (reshaped, height.map(|height| title_bar.below(height.get())))
+        };
+        let resized = {
             let mut status = window.status();
             // Answered with a frame, whatever changed, and at once.
             status.redraw = true;
             status.waiting = false;
             status.configure(
-                (width.map(u32::from), height.map(u32::from)),
+                (width.map(u32::from), height),
                 configure.is_maximized(),
                 configure.is_fullscreen(),
             )
         };
-        if changed {
+        if resized || reshaped {
             window.apply_size();
+        }
+        if resized {
             self.events.push_back((window.id, WindowEvent::Resized));
         }
     }
@@ -448,6 +572,7 @@ impl SeatHandler for State {
                 match pointer {
                     Ok(pointer) => {
                         self.pointer = Some(PointerOver {
+                            bar_cursor: None,
                             cursor: None,
                             pointer,
                             window: None,
@@ -512,6 +637,7 @@ impl PointerHandler for State {
     ) {
         for event in events {
             let Some((window, surface)) = self.target_of(&event.surface) else {
+                self.point_at_title_bar(pointer, event);
                 continue;
             };
             let position = moved_by(event.position, surface);
@@ -520,6 +646,7 @@ impl PointerHandler for State {
                 PointerEventKind::Enter { .. } => {
                     if let Some(over) = &mut self.pointer {
                         // The compositor forgets the shape between windows.
+                        over.bar_cursor = None;
                         over.cursor = None;
                         over.window = Some(window.id);
                     }
@@ -796,6 +923,7 @@ delegate_pointer!(State);
 delegate_registry!(State);
 delegate_seat!(State);
 delegate_shm!(State);
+delegate_subcompositor!(State);
 delegate_touch!(State);
 delegate_xdg_shell!(State);
 delegate_xdg_popup!(State);
@@ -817,6 +945,21 @@ fn moved_by(position: (f64, f64), surface: LogicalPosition<i32>) -> (f64, f64) {
         position.0 + f64::from(surface.x),
         position.1 + f64::from(surface.y),
     )
+}
+
+/// `edge` as a resize names it.
+fn edge_of(edge: csd_frame::ResizeEdge) -> Option<ResizeEdge> {
+    match edge {
+        csd_frame::ResizeEdge::Bottom => Some(ResizeEdge::Bottom),
+        csd_frame::ResizeEdge::BottomLeft => Some(ResizeEdge::BottomLeft),
+        csd_frame::ResizeEdge::BottomRight => Some(ResizeEdge::BottomRight),
+        csd_frame::ResizeEdge::Left => Some(ResizeEdge::Left),
+        csd_frame::ResizeEdge::Right => Some(ResizeEdge::Right),
+        csd_frame::ResizeEdge::Top => Some(ResizeEdge::Top),
+        csd_frame::ResizeEdge::TopLeft => Some(ResizeEdge::TopLeft),
+        csd_frame::ResizeEdge::TopRight => Some(ResizeEdge::TopRight),
+        _ => None,
+    }
 }
 
 /// The button of the kernel's `code`.

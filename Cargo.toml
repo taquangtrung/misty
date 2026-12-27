@@ -35,7 +35,7 @@ kdl = ["dep:kdl"]
 markdown = ["dep:pulldown-cmark"]
 notify = ["dep:notify-rust"]
 # Experimental: misty's own window layer over Wayland, used instead of winit when `MISTY_WINDOW=own`.
-own-window = ["dep:accesskit_unix", "dep:kbvm", "dep:raw-window-handle", "dep:rustix", "dep:smithay-client-toolkit", "dep:wayland-backend"]
+own-window = ["dep:accesskit_unix", "dep:kbvm", "dep:raw-window-handle", "dep:rustix", "dep:sctk-adwaita", "dep:smithay-client-toolkit", "dep:wayland-backend"]
 plot = []
 serde = ["dep:serde"]
 single-instance = ["dep:interprocess"]
@@ -81,7 +81,8 @@ accesskit_unix = { version = "0.24", optional = true }
 kbvm = { version = "0.2", features = ["compose"], optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 rustix = { version = "1", features = ["event"], optional = true }
-# The version winit 0.30 uses, so only one is built.
+# The versions winit 0.30 uses, so only one of each is built.
+sctk-adwaita = { version = "0.10", optional = true }
 smithay-client-toolkit = { version = "0.19", default-features = false, optional = true }
 wayland-backend = { version = "0.3", features = ["client_system", "dlopen", "rwh_06"], optional = true }
 

@@ -1845,6 +1845,7 @@ dependencies = [
  "resvg",
  "rfd",
  "rustix 1.1.6",
+ "sctk-adwaita",
  "serde",
  "smithay-client-toolkit",
  "syntactic",

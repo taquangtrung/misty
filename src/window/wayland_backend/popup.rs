@@ -292,6 +292,12 @@ mod tests {
         assert_eq!(within(item), rect(4, 100, 192, 24));
         assert_eq!(within(rect(50, 390, 60, 20)), rect(0, 0, 10, 10));
         assert_eq!(within(rect(900, 900, 5, 5)), rect(199, 299, 1, 1));
+        let under_title_bar = rect(0, -35, 640, 515);
+        assert_eq!(
+            rect(10, 20, 30, 24).within(under_title_bar.position, under_title_bar.size),
+            rect(10, 55, 30, 24),
+            "counted from the top of the title bar"
+        );
         let pointer = LogicalRect::covering(
             PhysicalPosition::new(30.0, 45.0),
             PhysicalSize::new(0.0, 0.0),

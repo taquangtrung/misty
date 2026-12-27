@@ -23,13 +23,13 @@ use smithay_client_toolkit::shell::xdg::window::WindowDecorations;
 use wayland_backend::client::Backend;
 
 use super::super::{
-    AccessRequest, CursorIcon, LogicalPosition, LogicalSize, LoopHandler, Monitor,
-    PhysicalPosition, PhysicalSize, PopupAttributes, SystemError, WindowAttributes, WindowEvent,
-    WindowId, backend,
+    AccessRequest, CursorIcon, LogicalSize, LoopHandler, Monitor, PhysicalPosition, PhysicalSize,
+    PopupAttributes, SystemError, WindowAttributes, WindowEvent, WindowId, backend,
 };
 use super::popup::{LogicalRect, PopupStatus, PopupSurface, positioner};
 use super::state::State;
 use super::text_input::TextWish;
+use super::title_bar::TitleBar;
 use super::window::{Status, Surface};
 use super::{PopupWindow, RawEvent, Window};
 
@@ -244,7 +244,9 @@ impl Client {
         let state = self.state.borrow();
         let mut redraws = Vec::new();
         for window in state.surfaces() {
+            let shows_with_frame = window.title_bar().draw();
             let mut status = window.status();
+            status.redraw |= shows_with_frame;
             if status.wants_drawing() {
                 status.redraw = false;
                 redraws.push(window.id);
@@ -260,7 +262,7 @@ impl State {
         !self.events.is_empty()
             || self
                 .surfaces()
-                .any(|window| window.status().wants_drawing())
+                .any(|window| window.status().wants_drawing() || window.title_bar().is_dirty())
     }
 }
 
@@ -306,9 +308,6 @@ impl ActiveLoop<'_> {
         if let Some(app_id) = &attributes.app_id {
             toplevel.set_app_id(app_id.as_str());
         }
-        if let Some(min_size) = attributes.min_size {
-            toplevel.set_min_size(Some((min_size.width, min_size.height)));
-        }
         if attributes.maximized {
             toplevel.set_maximized();
         }
@@ -317,9 +316,10 @@ impl ActiveLoop<'_> {
         client.last_window.set(id);
         let surface = Arc::new(Surface {
             backend: client.connection.backend(),
-            compositor: state.compositor.clone(),
+            compositor: Arc::clone(&state.compositor),
             fractional_scale,
             id: WindowId::from(id),
+            min_size: attributes.min_size,
             press: Arc::clone(&state.press),
             queue: handle,
             status: Mutex::new(Status {
@@ -336,6 +336,7 @@ impl ActiveLoop<'_> {
                 transparent: attributes.transparent,
                 waiting: false,
             }),
+            title_bar: Mutex::new(TitleBar::new(&attributes.title, attributes.decorations)),
             toplevel,
             viewport,
         });
@@ -375,10 +376,7 @@ impl ActiveLoop<'_> {
         let (parent_surface, parent_rect) = match &over {
             Some((popup, rect)) => (popup.popup.xdg_surface(), *rect),
             None => {
-                let rect = LogicalRect {
-                    position: LogicalPosition::new(0, 0),
-                    size: size.cast(),
-                };
+                let rect = parent.0.title_bar().around(size);
                 (parent.0.toplevel.xdg_surface(), rect)
             }
         };
