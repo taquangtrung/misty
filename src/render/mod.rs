@@ -17,6 +17,7 @@ pub(crate) mod app_fonts;
 mod corner_mask;
 mod desktop_font;
 pub(crate) mod draw;
+mod drawable;
 pub(crate) mod font;
 pub(crate) mod gpu;
 pub(crate) mod grid;

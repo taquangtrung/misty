@@ -938,6 +938,7 @@ mod tests {
     use crate::base::styled::StyledText;
     use crate::base::theme::{Theme, ThemeToken};
     use crate::render::draw::RunStyle;
+    use crate::render::drawable;
     use crate::render::paragraph::Paragraph;
 
     /// Wide, emoji, Hebrew, and Arabic text, each with the cells it takes.
@@ -1001,9 +1002,9 @@ mod tests {
         }
     }
 
-    /// The families the fallback sets `text` in on the grid, a glyph each,
-    /// to say which font failed to draw it.
-    fn families_of(text: &str) -> Vec<String> {
+    /// The fonts the fallback sets `text` in on the grid, a glyph each, with
+    /// their tables and the tables' lengths, to say which failed to draw it.
+    fn fonts_of(text: &str) -> Vec<String> {
         let mut fonts = Fonts::new();
         let runs = [TextRun {
             color: Rgb::new(0, 0, 0),
@@ -1024,7 +1025,19 @@ mod tests {
             .layout_runs()
             .flat_map(|run| run.glyphs.iter())
             .filter_map(|glyph| fonts.font_system.db().face(glyph.font_id))
-            .map(|face| face.post_script_name.clone())
+            .map(|face| {
+                let tables = fonts
+                    .font_system
+                    .db()
+                    .with_face_data(face.id, |data, index| {
+                        let tables = drawable::tables(data, index).unwrap_or_default();
+                        let tables = tables
+                            .iter()
+                            .map(|(tag, length)| format!("{} {length}", tag.escape_ascii()));
+                        tables.collect::<Vec<_>>().join(", ")
+                    });
+                format!("{} ({})", face.post_script_name, tables.unwrap_or_default())
+            })
             .collect()
     }
 
@@ -1177,7 +1190,7 @@ mod tests {
             assert!(
                 !snapshot.is_plain(rect, background),
                 "{text} drew no glyphs, set in {:?}",
-                families_of(text)
+                fonts_of(text)
             );
         }
     }
@@ -1205,7 +1218,10 @@ mod tests {
         let line = snapshot.metrics().height;
         for (index, text) in samples.iter().enumerate() {
             let rect = Rect::new(4.0, 4.0 + index as f32 * line, 190.0, line);
-            assert!(!snapshot.is_plain(rect, background), "{text} drew glyphs");
+            assert!(
+                !snapshot.is_plain(rect, background),
+                "{text} drew no glyphs"
+            );
         }
     }
 

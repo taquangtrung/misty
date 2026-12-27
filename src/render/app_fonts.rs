@@ -22,6 +22,7 @@ use glyphon::fontdb::{Database, Source};
 use thiserror::Error;
 
 use super::desktop_font;
+use super::drawable;
 use super::inline_font;
 #[cfg(test)]
 use super::test_fonts;
@@ -167,6 +168,11 @@ pub(crate) fn font_system() -> (FontSystem, Synced) {
 fn system_fonts() -> &'static SystemFonts {
     SYSTEM_FONTS.get_or_init(|| {
         let (locale, mut db) = FontSystem::new().into_locale_and_db();
+        // Only macOS installs fonts misty cannot draw, and looking into
+        // every font file takes a while.
+        if cfg!(target_os = "macos") {
+            drawable::retain(&mut db);
+        }
         db.load_font_source(Source::Binary(Arc::new(inline_font::font_data())));
         #[cfg(test)]
         test_fonts::load(&mut db);
