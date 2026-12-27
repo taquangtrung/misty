@@ -940,6 +940,7 @@ impl<I: Copy> Widget for Menu<I> {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::Ime(_) => MenuResponse::Ignored,
         }

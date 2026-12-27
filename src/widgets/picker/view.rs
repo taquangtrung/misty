@@ -665,6 +665,7 @@ impl<O, P> Picker<O, P> {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost
             | Input::Ime(_)
@@ -745,6 +746,7 @@ impl<O, P> Picker<O, P> {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost
             | Input::Ime(_)
@@ -1429,6 +1431,7 @@ impl<O, P> Widget for Picker<O, P> {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost
             | Input::PointerButton(_)

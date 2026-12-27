@@ -531,6 +531,7 @@ impl<T: Clone> Dialog<T> {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost
             | Input::Ime(_)
@@ -790,6 +791,7 @@ impl<T: Clone> Widget for Dialog<T> {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost
             | Input::Ime(_)

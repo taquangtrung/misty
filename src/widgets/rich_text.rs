@@ -97,6 +97,7 @@ use super::document::{
 };
 use super::find::{Find, find_all};
 use super::scroll_view::{ScrollView, TRACK_WIDTH};
+use super::text_drag::{HeldText, TextDrag};
 use super::text_field::{Clicks, TRIPLE_CLICK};
 
 // ========================================================================
@@ -177,6 +178,8 @@ pub struct RichText {
     drawn: Option<Drawn>,
     /// Whether a left press is held, selecting as it moves.
     dragging: bool,
+    /// The drags of its selection.
+    text_drag: TextDrag,
     /// The search, when there is one.
     find: Option<Find<Match>>,
     /// Whether the app gave the view the keyboard.
@@ -1568,6 +1571,21 @@ impl RichText {
     /// writing a selection made to the primary selection once the button
     /// is let go.
     fn handle_pointer(&mut self, input: &Input, cx: &mut EventCx<'_>) -> RichTextResponse {
+        match self.text_drag.follow(input) {
+            Some(HeldText::Clicked(point)) => {
+                if let Some(pos) = self.pos_at(self.to_content(point)) {
+                    self.start_selection(point, pos, false);
+                }
+                return self.release(point);
+            }
+            Some(HeldText::Dragged) => {
+                let text = self.selected_text();
+                self.text_drag.start(text.as_deref(), cx);
+                return RichTextResponse::Handled;
+            }
+            Some(HeldText::Held) => return RichTextResponse::Handled,
+            None => {}
+        }
         let selecting = self.dragging && !matches!(input, Input::Wheel(_));
         // Paged, nothing scrolls: the wheel is the app's to turn pages by.
         if !selecting && self.paged.is_none() && !self.scroll.handle(input, cx).is_ignored() {
@@ -1575,9 +1593,11 @@ impl RichText {
         }
         let response = match input {
             Input::PointerButton(button) => match (button.button, button.pressed) {
-                (PointerButton::Left, true) => {
-                    self.press(button.position, button.mods.contains(Mods::SHIFT))
-                }
+                (PointerButton::Left, true) => self.press(
+                    button.position,
+                    button.mods.contains(Mods::SHIFT),
+                    cx.can_drag_text(),
+                ),
                 (PointerButton::Left, false) => self.release(button.position),
                 (PointerButton::Right, true) => self.context_press(button.position),
                 (
@@ -1601,6 +1621,7 @@ impl RichText {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::Ime(_)
             | Input::Key(_)
@@ -1612,8 +1633,9 @@ impl RichText {
         response
     }
 
-    /// A left press at `point`, with Shift held when `shift`.
-    fn press(&mut self, point: Point, shift: bool) -> RichTextResponse {
+    /// A left press at `point`, with Shift held when `shift`: one on the
+    /// selection is held to drag it where the desktop `can_drag`.
+    fn press(&mut self, point: Point, shift: bool, can_drag: bool) -> RichTextResponse {
         let Some(drawn) = self.drawn.filter(|_| self.pane_at(point).is_some()) else {
             return RichTextResponse::Ignored;
         };
@@ -1624,23 +1646,40 @@ impl RichText {
         self.clicks = Some(clicks);
         self.goal_x = None;
         self.pending_link = None;
+        let on_selection = !shift
+            && clicks.count == 1
+            && self.selection().is_some_and(|range| range.contains(&pos));
+        if self
+            .text_drag
+            .press(point, on_selection, drawn.scale_factor, can_drag)
+        {
+            return RichTextResponse::Handled;
+        }
         let text = &self.texts[pos.block];
         let (anchor, focus) = match clicks.count {
             1 => {
-                self.dragging = true;
-                match (shift, self.selection) {
-                    (true, Some(selection)) => (selection.anchor, pos),
-                    (true, None) | (false, _) => {
-                        self.pending_link = self.link_at(point).map(str::to_owned);
-                        (pos, pos)
-                    }
-                }
+                self.start_selection(point, pos, shift);
+                return RichTextResponse::Handled;
             }
             TRIPLE_CLICK => positions(pos.block, 0..text.len()),
             _ => positions(pos.block, word_range(text, pos.offset)),
         };
         self.selection = Some(Selection { anchor, focus });
         RichTextResponse::Handled
+    }
+
+    /// Starts selecting from `pos`, pressed at `point`, or extends the
+    /// selection to it when `shift`.
+    fn start_selection(&mut self, point: Point, pos: RichTextPos, shift: bool) {
+        self.dragging = true;
+        let anchor = match (shift, self.selection) {
+            (true, Some(selection)) => selection.anchor,
+            (true, None) | (false, _) => {
+                self.pending_link = self.link_at(point).map(str::to_owned);
+                pos
+            }
+        };
+        self.selection = Some(Selection { anchor, focus: pos });
     }
 
     /// A right press at `point`: the place under it, for a context menu,
@@ -2340,6 +2379,7 @@ impl Widget for RichText {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::Ime(_) => RichTextResponse::Ignored,
         };
@@ -2353,6 +2393,7 @@ impl Widget for RichText {
     /// when they are taller than it, unless it is hidden), scrolled, with the search's matches
     /// and the selection filled behind their text.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
+        self.text_drag.note_drawn(self.selection().is_some(), theme);
         if self.style.emphasis != theme.emphasis && self.document.is_some() {
             self.set_style(FlowStyle {
                 emphasis: theme.emphasis,
@@ -2697,6 +2738,7 @@ fn word_range(text: &str, offset: usize) -> Range<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::context::WindowAction;
     use crate::app::offscreen;
     use crate::base::color::Rgb;
     use crate::base::key::parse_key;
@@ -4010,5 +4052,30 @@ mod tests {
             "scrolled to it: {top} {}",
             kept.block
         );
+    }
+
+    #[test]
+    fn test_a_click_on_a_selected_link_follows_it_and_a_drag_from_it_does_not() {
+        let mut window = still(400, 120);
+        let mut view = view(&window);
+        let on_link = point_of(&view, 1, 7);
+        let elsewhere = point_of(&view, 0, 2);
+        view.set_focused(true);
+        window.feed(&mut view, &primary('a'));
+        draw(&mut view, &window);
+        window.feed(&mut view, &press(on_link));
+        window.take_actions();
+        window.feed(&mut view, &Input::PointerMoved(elsewhere));
+        let actions = window.take_actions();
+        let is_out = |action: &WindowAction| matches!(action, WindowAction::DragOut(_));
+        assert!(actions.iter().any(is_out));
+        let link = RichTextResponse::Link("misty:link".to_owned());
+        assert_ne!(window.feed(&mut view, &release(elsewhere)), link);
+        assert!(view.selected_text().is_some(), "kept once it was dragged");
+        // As a press long after the last.
+        view.clicks = None;
+        window.feed(&mut view, &press(on_link));
+        assert_eq!(window.feed(&mut view, &release(on_link)), link);
+        assert_eq!(view.selected_text(), None);
     }
 }

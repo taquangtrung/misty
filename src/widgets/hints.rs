@@ -265,6 +265,7 @@ impl Widget for Hints {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::Ime(_)
             | Input::PointerButton(_)

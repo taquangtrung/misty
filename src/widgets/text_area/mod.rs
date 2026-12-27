@@ -72,6 +72,7 @@ use super::super::render::icon::logical;
 use super::super::render::measurer::ParagraphMeasurer;
 use super::super::render::paragraph::{Paragraph, ParagraphFont, ParagraphLayout};
 use super::label::{fit_proportional, styled_paragraph};
+use super::text_drag::{HeldText, TextDrag};
 use super::text_field::line::{Edit, LineEdit};
 use super::text_field::{
     BORDER, CARET_WIDTH, Clicks, PADDING_Y, PLACEHOLDER_COLOR, TEXT_COLOR, TRIPLE_CLICK,
@@ -147,6 +148,8 @@ pub struct TextArea {
     scroll_x: f32,
     /// The text laid out in the proportional font at the last frame.
     shaped: Option<Shaped>,
+    /// The drags of its selection and of text over it.
+    text_drag: TextDrag,
     /// The version of the app's text last synced, or `None` before the
     /// first [`Control::sync`].
     version: Option<u64>,
@@ -264,6 +267,7 @@ impl TextArea {
             scroll_row: 0,
             scroll_x: 0.0,
             shaped: None,
+            text_drag: TextDrag::default(),
             version: None,
         }
     }
@@ -582,6 +586,17 @@ impl TextArea {
         input: &Input,
         cx: &mut EventCx<'_>,
     ) -> TextAreaResponse {
+        if let Some(held) = self.text_drag.follow(input) {
+            match held {
+                HeldText::Clicked(point) => {
+                    self.edit.move_to(self.offset_at(point), false);
+                }
+                HeldText::Dragged => self.text_drag.start(self.edit.selected_text(), cx),
+                HeldText::Held => {}
+            }
+            cx.request_redraw();
+            return TextAreaResponse::Handled;
+        }
         let response = match input {
             Input::PointerButton(button) => {
                 self.pointer = Some(button.position);
@@ -589,7 +604,7 @@ impl TextArea {
                     (PointerButton::Left, true) => match self.pointer_point() {
                         Some(point) => {
                             let shift = button.mods.contains(Mods::SHIFT);
-                            self.press_at(point, clock::now(), shift)
+                            self.press_at(point, clock::now(), shift, cx.can_drag_text())
                         }
                         None => TextAreaResponse::Ignored,
                     },
@@ -615,10 +630,18 @@ impl TextArea {
                 }
             }
             Input::PointerLeft => {
+                self.text_drag.land_at(None, cx);
                 self.hover(None);
                 TextAreaResponse::Ignored
             }
+            Input::TextDropped(dropped) => match dropped.position {
+                Some(point) if self.is_over(point) => self.take_drop(point, &dropped.text),
+                Some(_) | None => TextAreaResponse::Ignored,
+            },
             Input::PointerMoved(point) => {
+                let landing = (cx.is_text_dragged_over() && self.is_over(*point))
+                    .then(|| self.offset_at(*point));
+                self.text_drag.land_at(landing, cx);
                 self.hover(Some(*point));
                 self.drag_to(*point)
             }
@@ -702,8 +725,48 @@ impl TextArea {
         self.pointer.filter(|&point| area.contains(point))
     }
 
-    /// A left press at `point` at `now`, with Shift held when `shift`.
-    fn press_at(&mut self, point: Point, now: Instant, shift: bool) -> TextAreaResponse {
+    /// Whether `point` is over it as last drawn.
+    fn is_over(&self, point: Point) -> bool {
+        self.layout
+            .is_some_and(|layout| layout.area.contains(point))
+    }
+
+    /// Takes `text`, dropped at `point`, where it landed, and selects it:
+    /// its own selection is moved there, anything else is typed.
+    fn take_drop(&mut self, point: Point, text: &str) -> TextAreaResponse {
+        let mut offset = self.offset_at(point);
+        let selection = self.edit.selection();
+        if self
+            .text_drag
+            .is_moved_by_drop(text, self.edit.selected_text())
+            && let Some(selection) = selection
+        {
+            if (selection.start..=selection.end).contains(&offset) {
+                return TextAreaResponse::Handled;
+            }
+            self.edit.delete_backward();
+            if offset > selection.end {
+                offset -= selection.len();
+            }
+        }
+        self.edit.move_to(offset, false);
+        let response = response_of(self.edit.insert(text));
+        let end = self.edit.caret();
+        self.edit.move_to(offset, false);
+        self.edit.move_to(end, true);
+        self.follow_caret = true;
+        response
+    }
+
+    /// A left press at `point` at `now`, with Shift held when `shift`: one
+    /// on the selection is held to drag it where the desktop `can_drag`.
+    fn press_at(
+        &mut self,
+        point: Point,
+        now: Instant,
+        shift: bool,
+        can_drag: bool,
+    ) -> TextAreaResponse {
         let Some(layout) = self.layout else {
             return TextAreaResponse::Ignored;
         };
@@ -712,6 +775,18 @@ impl TextArea {
         self.goal = None;
         self.follow_caret = true;
         let offset = self.offset_at(point);
+        let on_selection = !shift
+            && clicks.count == 1
+            && self
+                .edit
+                .selection()
+                .is_some_and(|range| range.contains(&offset));
+        if self
+            .text_drag
+            .press(point, on_selection, layout.scale_factor, can_drag)
+        {
+            return TextAreaResponse::Handled;
+        }
         match clicks.count {
             1 => {
                 self.edit.move_to(offset, shift);
@@ -742,6 +817,27 @@ impl TextArea {
         self.edit.move_to(offset, true);
         self.follow_caret = true;
         TextAreaResponse::Handled
+    }
+
+    /// Where the caret before `offset` would be, its top left corner, as
+    /// last drawn; `None` out of sight.
+    fn place_of(&self, offset: usize) -> Option<Point> {
+        let layout = self.layout?;
+        let lines = self.lines();
+        let row = wrap::row_of(&lines.rows, offset);
+        let shown = row.checked_sub(self.scroll_row)?;
+        let across = lines.x_at(row, offset);
+        let x = match lines.layout {
+            Some(_) => across - self.scroll_x,
+            None => (across - self.scroll_col as f32) * layout.metrics.width,
+        };
+        let is_in_sight = shown < layout.rows && (0.0..=layout.text.width).contains(&x);
+        is_in_sight.then(|| {
+            Point::new(
+                layout.text.x + x,
+                layout.text.y + shown as f32 * layout.metrics.height,
+            )
+        })
     }
 
     /// The char boundary of the text nearest `point`, as last drawn: in the
@@ -1117,6 +1213,7 @@ impl Widget for TextArea {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost
             | Input::PointerButton(_)
@@ -1168,6 +1265,12 @@ impl Widget for TextArea {
         if let Some(layout) = &mut self.layout {
             layout.caret = caret_area;
         }
+        self.text_drag
+            .note_drawn(self.edit.selection().is_some(), theme);
+        if let Some(at) = self.text_drag.landing().and_then(|at| self.place_of(at)) {
+            let width = logical(CARET_WIDTH, scale_factor);
+            frame.fill_rect_over_text(Rect::new(at.x, at.y, width, metrics.height), theme.accent);
+        }
         let caret_shown = self
             .preedit
             .as_ref()
@@ -1196,6 +1299,7 @@ impl Widget for TextArea {
         if !focused {
             self.preedit = None;
             self.dragging = false;
+            self.text_drag.release();
         }
     }
 
@@ -1331,7 +1435,7 @@ mod tests {
     use crate::app::offscreen;
     use crate::base::color::Rgba;
     use crate::base::key::parse_key;
-    use crate::input::event::{ButtonInput, WheelInput};
+    use crate::input::event::{ButtonInput, TextInput, WheelInput};
     use crate::testing::{TestWindow, ui_text};
 
     /// The primary modifier with `c`: Ctrl+`c`, or Cmd+`c` on macOS.
@@ -1673,5 +1777,21 @@ mod tests {
             !snapshot.contains_color(past, theme.selection),
             "only its glyphs"
         );
+    }
+
+    #[test]
+    fn test_text_dropped_on_a_scrolled_area_lands_on_the_line_under_the_pointer() {
+        let mut window = TestWindow::keyboard_first(400, 300);
+        let mut area = TextArea::with_text("a\nb\nc\nd\ne\nf").with_monospace_font();
+        let (_, cell) = draw(&mut area, 10.0, 3.0);
+        assert_eq!(area.scroll_row, 3, "at the caret, on the last line");
+        let dropped = Input::TextDropped(TextInput {
+            position: Some(Point::new(0.2 * cell.width, 1.5 * cell.height)),
+            text: "x\ny".into(),
+        });
+        let answer = window.feed(&mut area, &dropped);
+        assert_eq!(answer, TextAreaResponse::Changed);
+        assert_eq!(area.text(), "a\nb\nc\nd\nx\nye\nf");
+        assert_eq!(area.edit.selected_text(), Some("x\ny"));
     }
 }

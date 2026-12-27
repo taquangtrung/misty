@@ -56,7 +56,7 @@ use super::super::{
     CursorIcon, LogicalPosition, LogicalSize, PhysicalPosition, PointerButton, SystemError, Touch,
     TouchPhase, WheelDelta, WindowEvent, WindowId,
 };
-use super::drag::{DragOut, FileDrag};
+use super::drag::{DragOut, DragOver};
 use super::popup::{PopupStatus, PopupSurface};
 use super::text_input::TextInput;
 use super::title_bar::Drawing;
@@ -84,7 +84,7 @@ pub(super) struct State {
     pub(super) drag_target: Option<DataDevice>,
     pub(super) data_devices: Option<DataDeviceManagerState>,
     /// The files dragged over a window.
-    pub(super) drag: Option<FileDrag>,
+    pub(super) drag: Option<DragOver>,
     /// What happened and is still to be handed on, oldest first.
     pub(super) events: VecDeque<(WindowId, WindowEvent)>,
     /// What is dragged out of a window.

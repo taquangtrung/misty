@@ -247,6 +247,7 @@ impl Slider {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost
             | Input::Ime(_)
@@ -327,6 +328,7 @@ impl Widget for Slider {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::Ime(_)
             | Input::PointerButton(_)

@@ -722,6 +722,7 @@ impl TileGrid {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost
             | Input::Ime(_)
@@ -1024,6 +1025,7 @@ impl<S: TileSource + ?Sized> Widget for Lent<'_, TileGrid, &S> {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost
             | Input::Ime(_)

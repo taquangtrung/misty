@@ -228,6 +228,7 @@ impl RegionBox {
             Input::AppearanceChanged(_)
             | Input::CloseRequested
             | Input::FileHoverCancelled
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::Ime(_)
             | Input::Key(_)

@@ -1,10 +1,9 @@
-//! Files dragged over a window from other apps and dropped on it, and files
-//! and text dragged out of one into them.
+//! Files and text dragged over a window from other apps and dropped on it,
+//! and dragged out of one into them.
 
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::OwnedFd;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 
@@ -21,10 +20,8 @@ use smithay_client_toolkit::reexports::client::protocol::wl_surface::WlSurface;
 use smithay_client_toolkit::reexports::client::{Connection, Proxy as _, QueueHandle};
 use smithay_client_toolkit::shell::WaylandSurface as _;
 
-use super::super::linux::FILE_LIST;
-use super::super::{
-    DragData, DragLabel, LogicalPosition, PointerButton, WindowEvent, WindowId, parse_uri_list,
-};
+use super::super::linux::kind_wanted;
+use super::super::{DragData, DragLabel, LogicalPosition, PointerButton, WindowEvent, WindowId};
 use super::drag_icon::{DragIcon, IconSurface};
 use super::state::{State, moved_by, physical};
 use super::window::Surface;
@@ -33,28 +30,31 @@ use super::window::Surface;
 // Constants
 // ========================================================================
 
-/// How much of a list is read at once, in bytes.
+/// How much of a drag is read at once, in bytes.
 const CHUNK: usize = 16 * 1024;
 
-/// The longest list taken, in bytes: more than any real drag, and an end to
-/// one that has none.
-const LONGEST_LIST: usize = 16 * 1024 * 1024;
+/// The most taken of a drag, in bytes: more than any real one holds, and an
+/// end to one that has none.
+const MOST_BYTES: usize = 16 * 1024 * 1024;
 
 // ========================================================================
 // Data Structures
 // ========================================================================
 
-/// Files dragged over a window.
-pub(super) struct FileDrag {
-    /// What was read of their list.
+/// Something dragged over a window.
+pub(super) struct DragOver {
+    /// What was read of it.
     bytes: Vec<u8>,
-    /// What was dropped, once it was; the list may come after.
+    /// What it holds, once read whole: `Some(None)` when that is nothing.
+    contents: Option<Option<DragData>>,
+    /// The offer that was dropped, once it was; the rest of what it holds
+    /// may come after.
     dropped: Option<DragOffer>,
-    /// The files, once their list was read whole.
-    files: Option<Vec<PathBuf>>,
-    /// Where the list comes from, until read whole.
-    pub(super) list: Option<ReadPipe>,
-    /// Where the surface they are over is in the window.
+    /// The kind it is read as.
+    kind: &'static str,
+    /// Where it is read from, until read whole.
+    pub(super) pipe: Option<ReadPipe>,
+    /// Where the surface it is over is in the window.
     surface: LogicalPosition<i32>,
     window: WindowId,
 }
@@ -72,27 +72,27 @@ pub(super) struct DragOut {
 }
 
 // ========================================================================
-// FileDrag Implementations
+// DragOver Implementations
 // ========================================================================
 
-impl FileDrag {
-    /// Reads what has come of the list, and says whether that was all.
+impl DragOver {
+    /// Reads what has come of it, and says whether that was all.
     fn read(&mut self) -> bool {
-        let Some(list) = &mut self.list else {
+        let Some(pipe) = &mut self.pipe else {
             return false;
         };
         let mut chunk = [0; CHUNK];
-        match list.read(&mut chunk) {
-            Ok(length) if length > 0 && self.bytes.len() < LONGEST_LIST => {
+        match pipe.read(&mut chunk) {
+            Ok(length) if length > 0 && self.bytes.len() < MOST_BYTES => {
                 self.bytes.extend_from_slice(&chunk[..length]);
                 return false;
             }
             Err(error) if error.kind() == ErrorKind::Interrupted => return false,
             Ok(_) => {}
-            Err(error) => log::warn!("the files dragged are not all known: {error}"),
+            Err(error) => log::warn!("what is dragged is not all known: {error}"),
         }
-        self.list = None;
-        self.files = Some(parse_uri_list(&String::from_utf8_lossy(&self.bytes)));
+        self.pipe = None;
+        self.contents = Some(DragData::read(self.kind, &self.bytes));
         true
     }
 }
@@ -102,8 +102,8 @@ impl FileDrag {
 // ========================================================================
 
 impl State {
-    /// Reads what has come of the list of the files dragged, once there is
-    /// something to read, and tells the window of them when it is whole.
+    /// Reads what has come of what is dragged, once there is something to
+    /// read, and tells the window of it when it is whole.
     pub(super) fn read_drag(&mut self) {
         let Some(drag) = &mut self.drag else {
             return;
@@ -111,9 +111,17 @@ impl State {
         if !drag.read() {
             return;
         }
-        let hovered = drag.files.iter().flatten().cloned();
-        let told = hovered.map(|file| (drag.window, WindowEvent::FileHovered(file)));
-        self.events.extend(told);
+        let window = drag.window;
+        match drag.contents.as_ref().and_then(Option::as_ref) {
+            Some(DragData::Files(files)) => {
+                let hovered = files.iter().cloned().map(WindowEvent::FileHovered);
+                self.events.extend(hovered.map(|event| (window, event)));
+            }
+            Some(DragData::Text(_)) => {
+                self.events.push_back((window, WindowEvent::TextHovered));
+            }
+            None => {}
+        }
         self.finish_drop();
     }
 
@@ -167,30 +175,39 @@ impl State {
         }
     }
 
-    /// Hands the files dropped to the window, once both the drop and their
-    /// list have come.
+    /// Hands what was dropped to the window, once both the drop and what it
+    /// holds have come.
     fn finish_drop(&mut self) {
-        let ready = |drag: &mut FileDrag| drag.dropped.is_some() && drag.files.is_some();
+        let ready = |drag: &mut DragOver| drag.dropped.is_some() && drag.contents.is_some();
         let Some(drag) = self.drag.take_if(ready) else {
             return;
         };
-        let files = drag.files.unwrap_or_default();
+        let contents = drag.contents.flatten();
         if let Some(offer) = drag.dropped {
             // Ending a drop no one took is an error.
-            if !files.is_empty() && !offer.selected_action.is_empty() {
+            if contents.is_some() && !offer.selected_action.is_empty() {
                 offer.finish();
             }
             offer.destroy();
         }
-        let dropped = files.into_iter().map(WindowEvent::FileDropped);
-        self.events
-            .extend(dropped.map(|event| (drag.window, event)));
+        match contents {
+            Some(DragData::Files(files)) => {
+                let dropped = files.into_iter().map(WindowEvent::FileDropped);
+                self.events
+                    .extend(dropped.map(|event| (drag.window, event)));
+            }
+            Some(DragData::Text(text)) => {
+                let dropped = WindowEvent::TextDropped(text);
+                self.events.push_back((drag.window, dropped));
+            }
+            None => {}
+        }
         // The pointer itself says where it is next.
         self.events
             .push_back((drag.window, WindowEvent::PointerLeft));
     }
 
-    /// Lets go of files that went elsewhere.
+    /// Lets go of what went elsewhere.
     fn cancel_drag(&mut self) {
         if let Some(drag) = self.drag.take() {
             let events = [WindowEvent::FileHoverCancelled, WindowEvent::PointerLeft];
@@ -198,8 +215,8 @@ impl State {
         }
     }
 
-    /// Tells the window the files are over that they are at `position` on
-    /// its surface: the pointer says nothing itself while it drags.
+    /// Tells the window something is dragged over that it is at `position`
+    /// on its surface: the pointer says nothing itself while it drags.
     fn move_drag(&mut self, position: (f64, f64)) {
         let Some(drag) = &self.drag else {
             return;
@@ -227,33 +244,34 @@ impl DataDeviceHandler for State {
         y: f64,
         surface: &WlSurface,
     ) {
-        // One dropped before whose list never came.
+        // One dropped before that never came whole.
         self.cancel_drag();
         let Some(offer) = drag_offer(device) else {
             return;
         };
-        let has_files =
-            offer.with_mime_types(|types| types.iter().any(|offered| offered == FILE_LIST));
-        let target = self.target_of(surface).filter(|_| has_files);
-        let Some((window, surface)) = target else {
+        let kind = offer.with_mime_types(|types| {
+            kind_wanted(|kind| types.iter().any(|offered| offered == kind))
+        });
+        let (Some((window, surface)), Some(kind)) = (self.target_of(surface), kind) else {
             offer.accept_mime_type(offer.serial, None);
             return;
         };
-        offer.accept_mime_type(offer.serial, Some(FILE_LIST.to_owned()));
+        offer.accept_mime_type(offer.serial, Some(kind.to_owned()));
         offer.set_actions(DndAction::Copy, DndAction::Copy);
-        match offer.receive(FILE_LIST.to_owned()) {
-            Ok(list) => {
-                self.drag = Some(FileDrag {
+        match offer.receive(kind.to_owned()) {
+            Ok(pipe) => {
+                self.drag = Some(DragOver {
                     bytes: Vec::new(),
+                    contents: None,
                     dropped: None,
-                    files: None,
-                    list: Some(list),
+                    kind,
+                    pipe: Some(pipe),
                     surface,
                     window: window.id,
                 });
                 self.move_drag((x, y));
             }
-            Err(error) => log::warn!("the files dragged are unknown: {error}"),
+            Err(error) => log::warn!("what is dragged is unknown: {error}"),
         }
     }
 

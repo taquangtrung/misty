@@ -518,6 +518,8 @@ impl FocusTree {
     ///   widget under it (hiding the ring), and the widget that took it
     ///   keeps the pointer until the button is released, so a drag goes on
     ///   past its edges.
+    ///   Text dropped goes the same way, and focuses the widget that took
+    ///   it.
     /// - **The window gaining or losing focus**, or files dragged over it
     ///   being taken away, reach every registered widget, then come back
     ///   unhandled for the app as well; a close request and an appearance
@@ -551,6 +553,7 @@ impl FocusTree {
             Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::PointerButton(_)
+            | Input::TextDropped(_)
             | Input::Wheel(_) => self.route_pointer(input, &mut deliver),
             Input::AppearanceChanged(_) | Input::CloseRequested => Route::Unhandled,
         }
@@ -663,6 +666,9 @@ impl FocusTree {
             if deliver(id, input) {
                 if pressed {
                     self.captured = Some(id);
+                }
+                if matches!(input, Input::TextDropped(_)) {
+                    self.press(point);
                 }
                 return Route::Delivered(id);
             }

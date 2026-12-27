@@ -18,6 +18,8 @@ The first release whose changes are recorded here; the [README](README.md) says 
 - Let menus, select lists, tooltips, cards, completion lists, and anchored pickers extend past the window's edge on Linux, shadow included.
 - Add `Element::drag_files`, to drag files out of a window into other apps on Linux.
 - Add `Element::drag_text`, to drag text out the same way.
+- Drag selected text out of text fields, text areas, code views, and rich text, and drop text into fields and areas, on Linux.
+- Add `Input::TextDropped`, `EventCx::drag_text`, and `EventCx::is_text_dragged_over`, for a widget of your own to do the same.
 - Add `Widget::drags_at`, for a widget to say where a finger drags rather than scrolls.
 
 ### Changed

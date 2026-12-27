@@ -280,6 +280,12 @@ impl TestWindow {
         asked
     }
 
+    /// Has text dragged over the window, until it is dropped or leaves.
+    #[cfg(test)]
+    pub(crate) fn drag_text_over(&mut self) {
+        self.input.note_text_over();
+    }
+
     /// What was asked of the window system since the last call, in order.
     #[cfg(test)]
     pub(crate) fn take_actions(&mut self) -> Vec<WindowAction> {
@@ -353,6 +359,7 @@ impl TestWindow {
             physical_key: self.physical_key,
             pointer: self.input.pointer(),
             reduced_motion: self.reduced_motion,
+            text_over: self.input.is_text_over(),
         }
     }
 

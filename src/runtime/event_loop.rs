@@ -752,6 +752,7 @@ impl OpenWindow {
             pointer: self.input.pointer(),
             // The context fills it in from the app's override and settings.
             reduced_motion: false,
+            text_over: self.input.is_text_over(),
         }
     }
 

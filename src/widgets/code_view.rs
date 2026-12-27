@@ -54,6 +54,7 @@ use super::super::render::icon::logical;
 use super::find::{Find, find_all};
 use super::flow_list::ScrollAlign;
 use super::scroll_view::ScrollView;
+use super::text_drag::{HeldText, TextDrag};
 
 // ========================================================================
 // Constants
@@ -126,6 +127,8 @@ pub struct CodeView {
     scroll: ScrollView,
     /// The text.
     text: String,
+    /// The drags of its selection.
+    text_drag: TextDrag,
     /// Whether long lines wrap (soft wrap) instead of scrolling sideways.
     wrap: bool,
 }
@@ -726,6 +729,22 @@ impl CodeView {
     /// extends the selection with Shift), a drag selects, and the rest
     /// goes to the scroll.
     fn handle_pointer(&mut self, input: &Input, cx: &mut EventCx<'_>) -> CodeViewResponse {
+        match self.text_drag.follow(input) {
+            Some(HeldText::Clicked(point)) => {
+                if let Some(offset) = self.offset_at(point) {
+                    self.anchor = Some(offset);
+                    self.cursor = offset;
+                }
+                return CodeViewResponse::Moved;
+            }
+            Some(HeldText::Dragged) => {
+                let text = self.selected_text().map(str::to_owned);
+                self.text_drag.start(text.as_deref(), cx);
+                return CodeViewResponse::Handled;
+            }
+            Some(HeldText::Held) => return CodeViewResponse::Handled,
+            None => {}
+        }
         let over_text = |point: Point| self.drawn.is_some_and(|drawn| drawn.text.contains(point));
         match input {
             Input::PointerButton(button)
@@ -736,6 +755,19 @@ impl CodeView {
                 let Some(offset) = self.offset_at(button.position) else {
                     return CodeViewResponse::Ignored;
                 };
+                let on_selection = button.mods != Mods::SHIFT
+                    && self
+                        .selection()
+                        .is_some_and(|range| range.contains(&offset));
+                let scale_factor = self.drawn.map_or(1.0, |drawn| drawn.scale_factor);
+                if self.text_drag.press(
+                    button.position,
+                    on_selection,
+                    scale_factor,
+                    cx.can_drag_text(),
+                ) {
+                    return CodeViewResponse::Handled;
+                }
                 match button.mods == Mods::SHIFT {
                     true => {
                         self.anchor.get_or_insert(self.cursor);
@@ -951,6 +983,7 @@ impl Widget for CodeView {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost
             | Input::Ime(_)
@@ -968,6 +1001,7 @@ impl Widget for CodeView {
     /// Draws the view over `area` in `theme`'s colors: the gutter at the
     /// left, the rows in sight, and the scrollbars.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
+        self.text_drag.note_drawn(self.selection().is_some(), theme);
         let metrics = frame.cell_metrics();
         let gutter = self.gutter_cells() as f32 * metrics.width;
         let text_width = (area.width - gutter).max(0.0);
@@ -1093,11 +1127,13 @@ fn row_breaks(line: &str, cols: usize) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::context::WindowAction;
     use crate::app::offscreen;
     use crate::base::color::Rgb;
     use crate::base::key::parse_key;
     use crate::input::event::ButtonInput;
     use crate::testing::{TestWindow, drawn_text, ui_text};
+    use crate::window::DragData;
 
     const SOURCE: &str = "fn main() {\n\tlet x = 1;\n}\n";
 
@@ -1349,5 +1385,32 @@ mod tests {
             ),
             "the selection"
         );
+    }
+
+    #[test]
+    fn test_a_drag_from_the_selection_takes_its_lines_out_and_a_click_drops_it() {
+        let mut window = TestWindow::keyboard_first(400, 300);
+        let mut view = CodeView::new(SOURCE);
+        draw(&window, &mut view);
+        view.set_focused(true);
+        window.feed(&mut view, &primary('a'));
+        draw(&window, &mut view);
+        let (inside, far) = (cell(&view, 0, 4), cell(&view, 2, 1));
+        let press = Input::PointerButton(ButtonInput::press(PointerButton::Left, inside));
+        window.feed(&mut view, &press);
+        window.take_actions();
+        window.feed(&mut view, &Input::PointerMoved(far));
+        let actions = window.take_actions();
+        let out = actions.into_iter().find_map(|action| match action {
+            WindowAction::DragOut(drag) => Some((drag.data, drag.label)),
+            _ => None,
+        });
+        let whole = DragData::Text(SOURCE.to_owned());
+        assert_eq!(out, Some((whole, "fn main() {".to_owned())));
+        assert_eq!(view.selected_text(), Some(SOURCE), "kept while it is out");
+        let release = Input::PointerButton(ButtonInput::release(PointerButton::Left, inside));
+        window.feed(&mut view, &press);
+        window.feed(&mut view, &release);
+        assert_eq!((view.selected_text(), view.cursor), (None, 4));
     }
 }

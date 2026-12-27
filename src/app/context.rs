@@ -83,6 +83,8 @@ pub(crate) struct WindowState {
     pub(crate) pointer: Option<Point>,
     /// Whether widgets cut their animations short.
     pub(crate) reduced_motion: bool,
+    /// Whether text is dragged over the window.
+    pub(crate) text_over: bool,
 }
 
 /// What an app and its widgets asked for in one callback.
@@ -361,6 +363,35 @@ impl<'a> EventCx<'a> {
             let window = Rect::new(0.0, 0.0, width as f32, height as f32);
             !window.contains(point)
         })
+    }
+
+    /// Whether [`EventCx::drag_text`] can drag text.
+    pub(crate) fn can_drag_text(&self) -> bool {
+        self.state.drag_limits.is_some()
+    }
+
+    /// Has the left press under way drag `text`, which any app can take,
+    /// this one included ([`Input::TextDropped`](crate::Input::TextDropped)),
+    /// with its first line beside the pointer in `theme`'s look. The
+    /// window hears the button let go at once. Whether it does: on Windows
+    /// and macOS it does not yet.
+    pub fn drag_text(&mut self, text: &str, theme: &Theme) -> bool {
+        let can_drag = self.can_drag_text() && !text.is_empty();
+        if can_drag {
+            let line = text.lines().map(str::trim).find(|line| !line.is_empty());
+            self.drag_out(DragOut {
+                data: DragData::Text(text.to_owned()),
+                label: line.unwrap_or_default().to_owned(),
+                theme: theme.clone(),
+            });
+        }
+        can_drag
+    }
+
+    /// Whether the pointer's moves are those of text dragged over the
+    /// window, for a widget that takes text to show where it would land.
+    pub fn is_text_dragged_over(&self) -> bool {
+        self.state.text_over
     }
 
     /// Has the drag under way go on outside the window, as `drag`.

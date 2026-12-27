@@ -31,7 +31,7 @@ use super::popup::{Popup, PopupSide};
 
 /// How far the pointer must move with the button held before a press
 /// becomes a drag, in logical pixels.
-const DRAG_THRESHOLD: f32 = 4.0;
+pub(super) const DRAG_THRESHOLD: f32 = 4.0;
 
 /// The widest a drag label shows before it is cut with an ellipsis, in
 /// [`label_space`](super::label::label_space) units.
@@ -191,6 +191,7 @@ impl<P: Clone> Drag<P> {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::Ime(_)
             | Input::Key(_)
@@ -317,6 +318,7 @@ impl FileDrop {
             Input::KeyReleased(_)
             | Input::AppearanceChanged(_)
             | Input::CloseRequested
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost
             | Input::Ime(_)

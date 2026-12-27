@@ -23,7 +23,7 @@ pub(crate) enum WindowEvent {
     CloseRequested,
     /// A file was dropped on it.
     FileDropped(PathBuf),
-    /// The files dragged over it left or were let go elsewhere.
+    /// What was dragged over it left or was let go elsewhere.
     FileHoverCancelled,
     /// A file is dragged over it.
     FileHovered(PathBuf),
@@ -57,6 +57,12 @@ pub(crate) enum WindowEvent {
     ScaleFactorChanged(f64),
     /// The user now wants light or dark windows.
     SchemeChanged(ColorScheme),
+    /// Text was dropped on it.
+    #[cfg(target_os = "linux")]
+    TextDropped(String),
+    /// Text is dragged over it.
+    #[cfg(target_os = "linux")]
+    TextHovered,
     /// A finger did something on it.
     Touched(Touch),
     /// The wheel turned.

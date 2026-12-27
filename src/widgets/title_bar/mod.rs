@@ -712,6 +712,7 @@ impl TitleBar {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost
             | Input::Ime(_)
@@ -836,6 +837,7 @@ impl Widget for TitleBar {
             | Input::Ime(_)
             | Input::Key(_)
             | Input::PointerButton(_)
+            | Input::TextDropped(_)
             | Input::Wheel(_) => TitleBarResponse::Ignored,
         }
     }

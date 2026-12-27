@@ -29,7 +29,7 @@ use super::super::{
     Modifiers, Monitor, PhysicalPosition, PhysicalSize, PointerButton, SystemError, Touch,
     TouchPhase, WheelDelta, WindowEvent,
 };
-use super::drag::FileDrag;
+use super::drag::DragOver;
 use super::drag_out::DragOut;
 use super::popup::PopupSurface;
 use super::scroll::ScrollAxes;
@@ -70,7 +70,7 @@ const WHEEL_RIGHT: u32 = 7;
 /// What the server has said.
 pub(super) struct State {
     /// What is dragged over a window from another app.
-    pub(super) drag: Option<FileDrag>,
+    pub(super) drag: Option<DragOver>,
     /// What happened and is still to be handed on, oldest first, each with
     /// the number of its window.
     pub(super) events: VecDeque<(u32, WindowEvent)>,

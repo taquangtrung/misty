@@ -72,7 +72,8 @@ pub enum Input {
     /// A file dragged in from another app came over the window; one input
     /// for each file of the drag.
     FileHovered(FileInput),
-    /// The files dragged over the window left it, or the drag was given up.
+    /// The files or the text dragged over the window left it, or the drag
+    /// was given up.
     FileHoverCancelled,
     /// The window gained the keyboard.
     FocusGained,
@@ -95,6 +96,12 @@ pub enum Input {
     PointerLeft,
     /// The pointer moved to this position in the window.
     PointerMoved(Point),
+    /// Text dragged in from another app, or from this one, was dropped on
+    /// the window. While it is dragged over the window the pointer's moves
+    /// tell where, and
+    /// [`EventCx::is_text_dragged_over`](crate::EventCx::is_text_dragged_over)
+    /// says that they do. Linux only for now.
+    TextDropped(TextInput),
     /// The wheel or a touchpad scrolled.
     Wheel(WheelInput),
 }
@@ -123,6 +130,15 @@ pub struct FileInput {
     pub path: PathBuf,
     /// Where the pointer was last seen in the window.
     pub position: Option<Point>,
+}
+
+/// Text dropped on the window, and where.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextInput {
+    /// Where the pointer was last seen in the window.
+    pub position: Option<Point>,
+    /// The text, its lines ended by line feeds.
+    pub text: String,
 }
 
 /// What the input method did.
@@ -214,6 +230,8 @@ pub(crate) struct InputReader {
     pointer: Option<Point>,
     /// Whether the last key pressed is a repeat of a key held down.
     repeat: bool,
+    /// Whether text is dragged over the window.
+    text_over: bool,
 }
 
 // ========================================================================
@@ -226,6 +244,7 @@ impl Input {
     pub fn position(&self) -> Option<Point> {
         match self {
             Self::FileDropped(file) | Self::FileHovered(file) => file.position,
+            Self::TextDropped(text) => text.position,
             Self::PointerButton(button) => Some(button.position),
             Self::PointerMoved(position) => Some(*position),
             Self::Wheel(wheel) => Some(wheel.position),
@@ -251,6 +270,7 @@ impl Input {
             | Self::FileDropped(_)
             | Self::FileHovered(_)
             | Self::FileHoverCancelled
+            | Self::TextDropped(_)
             | Self::FocusGained
             | Self::FocusLost
             | Self::Ime(_)
@@ -270,6 +290,7 @@ impl Input {
             | Self::FileDropped(_)
             | Self::FileHovered(_)
             | Self::FileHoverCancelled
+            | Self::TextDropped(_)
             | Self::FocusGained
             | Self::FocusLost
             | Self::Ime(_)
@@ -291,6 +312,7 @@ impl Input {
             | Self::FileDropped(_)
             | Self::FileHovered(_)
             | Self::FileHoverCancelled
+            | Self::TextDropped(_)
             | Self::FocusGained
             | Self::FocusLost
             | Self::Ime(_)
@@ -373,6 +395,17 @@ impl InputReader {
         self.repeat
     }
 
+    /// Whether text is dragged over the window.
+    pub(crate) fn is_text_over(&self) -> bool {
+        self.text_over
+    }
+
+    /// Notes that text is dragged over the window.
+    #[cfg(test)]
+    pub(crate) fn note_text_over(&mut self) {
+        self.text_over = true;
+    }
+
     /// Where the last key pressed or released sits, if misty names the
     /// place.
     pub(crate) fn physical_key(&self) -> Option<PhysicalKey> {
@@ -413,7 +446,11 @@ impl InputReader {
                 }
             }
             Input::Wheel(WheelInput { mods, .. }) => self.mods = *mods,
-            Input::PointerLeft => self.pointer = None,
+            Input::PointerLeft => {
+                self.pointer = None;
+                self.text_over = false;
+            }
+            Input::FileHoverCancelled | Input::TextDropped(_) => self.text_over = false,
             Input::PointerMoved(position) => {
                 self.pointer = Some(*position);
                 self.last_position = *position;
@@ -422,7 +459,6 @@ impl InputReader {
             | Input::CloseRequested
             | Input::FileDropped(_)
             | Input::FileHovered(_)
-            | Input::FileHoverCancelled
             | Input::FocusGained
             | Input::Ime(ImeInput::Enabled)
             | Input::Key(_)
@@ -453,6 +489,16 @@ impl InputReader {
             WindowEvent::Focused(false) => Input::FocusLost,
             WindowEvent::FileHovered(path) => Input::FileHovered(self.file(path)),
             WindowEvent::FileHoverCancelled => Input::FileHoverCancelled,
+            #[cfg(target_os = "linux")]
+            WindowEvent::TextDropped(text) => Input::TextDropped(TextInput {
+                position: self.pointer,
+                text: text.clone(),
+            }),
+            #[cfg(target_os = "linux")]
+            WindowEvent::TextHovered => {
+                self.text_over = true;
+                return None;
+            }
             WindowEvent::Ime(ime) => Input::Ime(ime_of(ime)),
             WindowEvent::Key(event) if !(self.composing || event.synthetic) => {
                 if event.pressed {

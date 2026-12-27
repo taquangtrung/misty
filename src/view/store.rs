@@ -1533,6 +1533,7 @@ impl Store {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost
             | Input::Ime(_)
@@ -3732,7 +3733,7 @@ mod tests {
     use crate::base::key::{Key, KeyCode, Mods, parse_key};
     use crate::base::notice::{Notice, Notifier, Severity};
     use crate::base::theme::ThemeToken;
-    use crate::input::event::{ButtonInput, PointerButton};
+    use crate::input::event::{ButtonInput, PointerButton, TextInput};
     use crate::render::layout::Justify;
     use crate::render::paragraph::Paragraph;
     use crate::testing::{TreeWindow, access_tree};
@@ -4110,6 +4111,36 @@ mod tests {
         let mut window = self::window(300, alt_drag);
         drag_holding(&mut window, from, from, Mods::ALT);
         assert_eq!(window.app().value, 7.0, "released where pressed, a click");
+    }
+
+    #[test]
+    fn test_text_dropped_on_a_field_is_typed_there_and_focuses_it() {
+        /// Something else to focus, and a field of the probe's name.
+        fn form(probe: &Probe) -> Element<'_, Probe> {
+            column([
+                button("Other").into(),
+                text_field(&probe.name)
+                    .on_change(|probe: &mut Probe, name| probe.name = name)
+                    .into(),
+            ])
+        }
+        let mut window = window(300, form);
+        let tree = access_tree(window.frame(), "t");
+        let field = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::TextInput)
+            .and_then(|(_, node)| node.bounds())
+            .expect("the field described");
+        let dropped = Input::TextDropped(TextInput {
+            position: Some(Point::new(field.x0 as f32 + 5.0, field.y0 as f32 + 5.0)),
+            text: "dropped".into(),
+        });
+        window.send(&dropped);
+        assert_eq!(window.app().name, "dropped");
+        window.press("<end>");
+        window.type_text("!");
+        assert_eq!(window.app().name, "dropped!", "it has the keyboard");
     }
 
     #[test]

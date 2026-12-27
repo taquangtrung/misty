@@ -154,7 +154,7 @@ impl<T: 'static> EventLoop<T> {
                 false => earliest(deadline, state.keys.next_repeat()),
             };
             let connection = guard.connection_fd();
-            let files = state.drag.as_ref().and_then(|drag| drag.list.as_ref());
+            let files = state.drag.as_ref().and_then(|drag| drag.pipe.as_ref());
             let mut sources = vec![connection.as_fd(), self.mailbox.as_fd()];
             sources.extend(files.map(AsFd::as_fd));
             let ready = sleep(&sources, deadline)?;

@@ -84,6 +84,7 @@ use super::super::render::icon::{Icon, logical};
 use super::super::render::image::Svg;
 use super::super::render::paragraph::{Paragraph, ParagraphLayout};
 use super::label::{draw_label, fit_proportional, label_space, label_width, styled_paragraph};
+use super::text_drag::{HeldText, TextDrag};
 use crate::base::cursor::CursorIcon;
 
 use line::{Case, Edit, LineEdit};
@@ -200,6 +201,8 @@ pub struct TextField {
     /// Whether it is a search field: a magnifying glass at its left, and a
     /// button clearing the text at its right while there is any.
     search: bool,
+    /// The drags of its selection and of text over it.
+    text_drag: TextDrag,
 }
 
 /// What became of a key or event offered to a [`TextField`].
@@ -547,6 +550,17 @@ impl TextField {
         input: &Input,
         cx: &mut EventCx<'_>,
     ) -> TextFieldResponse {
+        if let Some(held) = self.text_drag.follow(input) {
+            match held {
+                HeldText::Clicked(point) => {
+                    self.line.move_to(self.offset_at(point), false);
+                }
+                HeldText::Dragged => self.text_drag.start(self.line.selected_text(), cx),
+                HeldText::Held => {}
+            }
+            cx.request_redraw();
+            return TextFieldResponse::Handled;
+        }
         let response = match input {
             Input::PointerButton(button) => {
                 self.pointer = Some(button.position);
@@ -558,7 +572,7 @@ impl TextField {
                     (PointerButton::Left, true) => match self.pointer_point() {
                         Some(point) => {
                             let shift = button.mods.contains(Mods::SHIFT);
-                            self.press_at(point, clock::now(), shift)
+                            self.press_at(point, clock::now(), shift, cx.can_drag_text())
                         }
                         None => TextFieldResponse::Ignored,
                     },
@@ -584,13 +598,21 @@ impl TextField {
                 }
             }
             Input::PointerLeft => {
+                self.text_drag.land_at(None, cx);
                 if self.pointer.is_some_and(|point| self.over_clear(point)) {
                     cx.request_redraw();
                 }
                 self.hover(None);
                 TextFieldResponse::Ignored
             }
+            Input::TextDropped(dropped) => match dropped.position {
+                Some(point) if self.is_over(point) => self.take_drop(point, &dropped.text),
+                Some(_) | None => TextFieldResponse::Ignored,
+            },
             Input::PointerMoved(point) => {
+                let landing = (cx.is_text_dragged_over() && self.is_over(*point))
+                    .then(|| self.offset_at(*point));
+                self.text_drag.land_at(landing, cx);
                 // The clear button lights under the pointer.
                 let was = self.pointer.is_some_and(|point| self.over_clear(point));
                 if was != self.over_clear(*point) {
@@ -664,8 +686,48 @@ impl TextField {
         self.pointer.filter(|&point| area.contains(point))
     }
 
-    /// A left press at `point` at `now`, with Shift held when `shift`.
-    fn press_at(&mut self, point: Point, now: Instant, shift: bool) -> TextFieldResponse {
+    /// Whether `point` is over it as last drawn.
+    fn is_over(&self, point: Point) -> bool {
+        self.layout
+            .as_ref()
+            .is_some_and(|layout| layout.area.contains(point))
+    }
+
+    /// Takes `text`, dropped at `point`, where it landed, and selects it:
+    /// its own selection is moved there, anything else is typed.
+    fn take_drop(&mut self, point: Point, text: &str) -> TextFieldResponse {
+        let mut offset = self.offset_at(point);
+        let selection = self.line.selection();
+        if self
+            .text_drag
+            .is_moved_by_drop(text, self.line.selected_text())
+            && let Some(selection) = selection
+        {
+            if (selection.start..=selection.end).contains(&offset) {
+                return TextFieldResponse::Handled;
+            }
+            self.line.delete_backward();
+            if offset > selection.end {
+                offset -= selection.len();
+            }
+        }
+        self.line.move_to(offset, false);
+        let response = response_of(self.line.insert(text));
+        let end = self.line.caret();
+        self.line.move_to(offset, false);
+        self.line.move_to(end, true);
+        response
+    }
+
+    /// A left press at `point` at `now`, with Shift held when `shift`: one
+    /// on the selection is held to drag it where the desktop `can_drag`.
+    fn press_at(
+        &mut self,
+        point: Point,
+        now: Instant,
+        shift: bool,
+        can_drag: bool,
+    ) -> TextFieldResponse {
         let Some(scale_factor) = self.layout.as_ref().map(|layout| layout.scale_factor) else {
             return TextFieldResponse::Ignored;
         };
@@ -673,6 +735,19 @@ impl TextField {
         self.clicks = Some(clicks);
         let count = clicks.count;
         let offset = self.offset_at(point);
+        let on_selection = !shift
+            && count == 1
+            && !self.masked
+            && self
+                .line
+                .selection()
+                .is_some_and(|range| range.contains(&offset));
+        if self
+            .text_drag
+            .press(point, on_selection, scale_factor, can_drag)
+        {
+            return TextFieldResponse::Handled;
+        }
         match count {
             1 => {
                 self.line.move_to(offset, shift);
@@ -702,6 +777,28 @@ impl TextField {
         }
         self.line.move_to(offset, true);
         TextFieldResponse::Handled
+    }
+
+    /// Where the caret before `offset` would be across the window, as last
+    /// drawn; `None` out of sight.
+    fn x_of(&self, offset: usize) -> Option<f32> {
+        let layout = self.layout.as_ref()?;
+        let masked = self.masked_line();
+        let line = masked.as_ref().unwrap_or(&self.line);
+        let offset = match self.masked {
+            true => masked_offset(self.line.text(), offset),
+            false => offset,
+        };
+        let x = match &layout.glyphs {
+            Some(shown) => shown.glyphs.caret_rect(offset).x,
+            None => {
+                let cells = line.cells_to(offset) as f32 - self.scroll as f32;
+                layout.text.x + cells * layout.metrics.width
+            }
+        };
+        (layout.text.x..=layout.text.x + layout.text.width)
+            .contains(&x)
+            .then_some(x)
     }
 
     /// The char boundary of the text nearest `point`, as last drawn.
@@ -1047,6 +1144,7 @@ impl Widget for TextField {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost
             | Input::PointerButton(_)
@@ -1086,6 +1184,12 @@ impl Widget for TextField {
             scale_factor,
             text: room,
         });
+        self.text_drag
+            .note_drawn(self.line.selection().is_some(), theme);
+        if let Some(x) = self.text_drag.landing().and_then(|at| self.x_of(at)) {
+            let width = logical(CARET_WIDTH, scale_factor);
+            frame.fill_rect_over_text(Rect::new(x, room.y, width, room.height), theme.accent);
+        }
         let caret_shown = self
             .preedit
             .as_ref()
@@ -1115,6 +1219,7 @@ impl Widget for TextField {
         if !focused {
             self.preedit = None;
             self.dragging = false;
+            self.text_drag.release();
         }
     }
 
@@ -1587,11 +1692,12 @@ mod tests {
 
     use super::*;
     use crate::app::access::find_node;
+    use crate::app::context::WindowAction;
     use crate::app::offscreen;
     use crate::base::color::Rgba;
     use crate::base::key::parse_key;
     use crate::base::theme::Shape;
-    use crate::input::event::{ButtonInput, Composition};
+    use crate::input::event::{ButtonInput, Composition, TextInput};
     use crate::testing::{TestWindow, drawn_text};
 
     /// A field holding `text` as if drawn 10 cells wide of 10 by 20
@@ -1868,14 +1974,14 @@ mod tests {
         let mut field = drawn("foo bar baz");
         let start = Instant::now();
         let at = |cells: f32| Point::new(cells * 10.0, 10.0);
-        field.press_at(at(5.2), start, false);
+        field.press_at(at(5.2), start, false, false);
         assert_eq!((field.line.caret(), field.selection()), (5, None));
-        field.press_at(at(5.2), start + Duration::from_millis(100), false);
+        field.press_at(at(5.2), start + Duration::from_millis(100), false, false);
         assert_eq!(field.selection(), Some(4..7), "a double click selects bar");
-        field.press_at(at(5.2), start + Duration::from_millis(200), false);
+        field.press_at(at(5.2), start + Duration::from_millis(200), false, false);
         assert_eq!(field.selection(), Some(0..11), "a triple click selects all");
-        field.press_at(at(1.0), start + Duration::from_secs(2), false);
-        field.press_at(at(9.0), start + Duration::from_secs(4), true);
+        field.press_at(at(1.0), start + Duration::from_secs(2), false, false);
+        field.press_at(at(9.0), start + Duration::from_secs(4), true, false);
         assert_eq!(
             field.selection(),
             Some(1..9),
@@ -1886,7 +1992,7 @@ mod tests {
     #[test]
     fn test_a_drag_selects_from_the_press_and_stops_on_release() {
         let mut field = drawn("foo bar baz");
-        field.press_at(Point::new(20.0, 10.0), Instant::now(), false);
+        field.press_at(Point::new(20.0, 10.0), Instant::now(), false, false);
         assert_eq!(
             field.drag_to(Point::new(60.0, 10.0)),
             TextFieldResponse::Handled
@@ -1943,7 +2049,7 @@ mod tests {
             field.scroll, 21,
             "the caret after the last x on the last column"
         );
-        field.press_at(Point::new(width * 0.2, 10.0), Instant::now(), false);
+        field.press_at(Point::new(width * 0.2, 10.0), Instant::now(), false, false);
         assert_eq!(field.line.caret(), 21, "the first cell drawn");
     }
 
@@ -2070,6 +2176,85 @@ mod tests {
                 "written once the button is let go"
             );
         }
+    }
+
+    /// A left press at `at`, moves to `to`, and the drags it asked for.
+    fn drag_from(window: &mut TestWindow, field: &mut TextField, at: Point, to: Point) -> usize {
+        let press = ButtonInput::press(PointerButton::Left, at);
+        window.feed(field, &Input::PointerButton(press));
+        window.feed(field, &Input::PointerMoved(to));
+        let actions = window.take_actions();
+        let drags = actions
+            .iter()
+            .filter(|action| matches!(action, WindowAction::DragOut(_)));
+        drags.count()
+    }
+
+    #[test]
+    fn test_the_selection_is_dragged_and_a_drop_moves_or_types_it() {
+        let mut window = TestWindow::keyboard_first(400, 300);
+        let area = Rect::new(0.0, 0.0, 300.0, 20.0);
+        let mut field = TextField::with_text("one two three").with_monospace_font();
+        let draw = |field: &mut TextField, window: &TestWindow| {
+            field.draw(&mut window.frame(), area, &Theme::dark());
+        };
+        draw(&mut field, &window);
+        let cell = window.frame().cell_metrics().width;
+        let at = |column: f32| Point::new(column * cell, 10.0);
+        let drop = |text: &str, column: f32| {
+            Input::TextDropped(TextInput {
+                position: Some(at(column)),
+                text: text.into(),
+            })
+        };
+        assert_eq!(drag_from(&mut window, &mut field, at(0.0), at(4.0)), 0);
+        let release = ButtonInput::release(PointerButton::Left, at(4.0));
+        window.feed(&mut field, &Input::PointerButton(release));
+        assert_eq!(field.line.selected_text(), Some("one "));
+        draw(&mut field, &window);
+        // As a press long after the last.
+        field.clicks = None;
+        assert_eq!(drag_from(&mut window, &mut field, at(1.2), at(9.0)), 1);
+        assert_eq!(field.line.selected_text(), Some("one "), "still selected");
+        window.drag_text_over();
+        window.feed(&mut field, &Input::PointerMoved(at(8.0)));
+        assert_eq!(field.text_drag.landing(), Some(8), "shown where it lands");
+        window.feed(&mut field, &drop("one ", 8.0));
+        assert_eq!(field.text(), "two one three", "its own text moves");
+        assert_eq!(field.line.selected_text(), Some("one "));
+        assert_eq!(field.text_drag.landing(), None);
+        window.feed(&mut field, &drop("one ", 0.0));
+        assert_eq!(field.text(), "one two one three", "another's is typed");
+        let outside = Input::TextDropped(TextInput {
+            position: Some(Point::new(10.0, 200.0)),
+            text: "no".into(),
+        });
+        let answer = window.feed(&mut field, &outside);
+        assert_eq!(answer, TextFieldResponse::Ignored);
+    }
+
+    #[test]
+    fn test_a_click_on_the_selection_places_the_caret_and_a_masked_one_is_kept() {
+        let mut window = TestWindow::keyboard_first(400, 300);
+        let area = Rect::new(0.0, 0.0, 300.0, 20.0);
+        let mut field = TextField::with_text("secret").with_monospace_font();
+        field.line.select_all();
+        field.draw(&mut window.frame(), area, &Theme::dark());
+        let cell = window.frame().cell_metrics().width;
+        let at = Point::new(3.1 * cell, 10.0);
+        let press = ButtonInput::press(PointerButton::Left, at);
+        window.feed(&mut field, &Input::PointerButton(press));
+        assert_eq!(field.line.selected_text(), Some("secret"));
+        let release = ButtonInput::release(PointerButton::Left, at);
+        window.feed(&mut field, &Input::PointerButton(release));
+        assert_eq!((field.line.selection(), field.line.caret()), (None, 3));
+        // As a press long after the last.
+        field.clicks = None;
+        field.set_masked(true);
+        field.line.select_all();
+        field.draw(&mut window.frame(), area, &Theme::dark());
+        let far = Point::new(200.0, 10.0);
+        assert_eq!(drag_from(&mut window, &mut field, at, far), 0, "a password");
     }
 
     #[test]

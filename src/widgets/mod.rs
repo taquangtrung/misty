@@ -63,6 +63,7 @@ pub(crate) mod stepper;
 pub(crate) mod tab_strip;
 pub(crate) mod table;
 pub(crate) mod text_area;
+mod text_drag;
 pub(crate) mod text_field;
 pub(crate) mod thumbnails;
 pub(crate) mod tile_grid;
