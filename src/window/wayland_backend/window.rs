@@ -23,7 +23,9 @@ use super::super::{
     ColorScheme, CursorIcon, IconPixels, LogicalPosition, LogicalSize, OptionAsAlt,
     PhysicalPosition, PhysicalSize, ResizeDirection, WindowId,
 };
+use super::popup::LogicalRect;
 use super::state::State;
+use super::text_input::TextWish;
 
 // ========================================================================
 // Data Structures
@@ -78,6 +80,8 @@ pub(super) struct Status {
     pub(super) scale_factor: f64,
     /// Its size.
     pub(super) size: LogicalSize<u32>,
+    /// Whether and where text is composed in it.
+    pub(super) text: TextWish,
     /// Whether what is left transparent shows the desktop.
     pub(super) transparent: bool,
     /// Whether the compositor has yet to show the last frame, so another
@@ -220,11 +224,18 @@ impl Window {
     /// A desktop finds a Wayland window's icon by its app's id.
     pub(crate) fn set_icon(&self, _icon: Option<&IconPixels>) {}
 
-    /// Not built: input methods.
-    pub(crate) fn set_ime_allowed(&self, _allowed: bool) {}
+    /// Lets an input method compose in it, told by the event loop.
+    pub(crate) fn set_ime_allowed(&self, allowed: bool) {
+        self.0.status().text.allowed = allowed;
+    }
 
-    /// Not built: input methods.
-    pub(crate) fn set_ime_area(&self, _position: PhysicalPosition<f32>, _size: PhysicalSize<f32>) {}
+    /// Has an input method keep its candidates beside the area of `size` at
+    /// `position`, told by the event loop.
+    pub(crate) fn set_ime_area(&self, position: PhysicalPosition<f32>, size: PhysicalSize<f32>) {
+        let mut status = self.0.status();
+        let area = LogicalRect::covering(position.cast(), size.cast(), status.scale_factor);
+        status.text.area = Some(area);
+    }
 
     /// Fills the desktop with it, or puts it back.
     pub(crate) fn set_maximized(&self, maximized: bool) {
@@ -401,6 +412,7 @@ mod tests {
             restored: size,
             scale_factor: 1.5,
             size,
+            text: TextWish::default(),
             transparent: false,
             waiting: false,
         }

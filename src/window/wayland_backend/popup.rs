@@ -16,8 +16,7 @@ use smithay_client_toolkit::shell::xdg::{XdgPositioner, XdgShell};
 use wayland_backend::client::Backend;
 
 use super::super::{
-    LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize, PopupAttributes, PopupEdge,
-    SystemError, WindowId,
+    LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize, PopupEdge, SystemError, WindowId,
 };
 use super::window::surface_handle;
 
@@ -170,11 +169,15 @@ impl Drop for PopupSurface {
 // ========================================================================
 
 impl LogicalRect {
-    /// What a popup with `attributes`, in pixels of `scale_factor` each
-    /// logical one, opens beside: never empty, which Wayland refuses.
-    pub(super) fn anchor_of(attributes: &PopupAttributes, scale_factor: f64) -> Self {
-        let position = attributes.anchor_position.to_logical::<f64>(scale_factor);
-        let size = attributes.anchor_size.to_logical::<f64>(scale_factor);
+    /// The area of `size` at `position`, in pixels of `scale_factor` each
+    /// logical one: never empty, which Wayland refuses.
+    pub(super) fn covering(
+        position: PhysicalPosition<f64>,
+        size: PhysicalSize<f64>,
+        scale_factor: f64,
+    ) -> Self {
+        let position = position.to_logical::<f64>(scale_factor);
+        let size = size.to_logical::<f64>(scale_factor);
         let (left, top) = (position.x.round(), position.y.round());
         let (right, bottom) = (
             (position.x + size.width).round(),
@@ -289,13 +292,12 @@ mod tests {
         assert_eq!(within(item), rect(4, 100, 192, 24));
         assert_eq!(within(rect(50, 390, 60, 20)), rect(0, 0, 10, 10));
         assert_eq!(within(rect(900, 900, 5, 5)), rect(199, 299, 1, 1));
-        let pointer = PopupAttributes {
-            anchor_position: PhysicalPosition::new(30.0, 45.0),
-            anchor_size: PhysicalSize::new(0.0, 0.0),
-            edge: PopupEdge::Below,
-            size: PhysicalSize::new(10.0, 10.0),
-        };
-        assert_eq!(LogicalRect::anchor_of(&pointer, 1.5), rect(20, 30, 1, 1));
+        let pointer = LogicalRect::covering(
+            PhysicalPosition::new(30.0, 45.0),
+            PhysicalSize::new(0.0, 0.0),
+            1.5,
+        );
+        assert_eq!(pointer, rect(20, 30, 1, 1));
         assert!(item.is_in(&menu) && !rect(0, 0, 10, 10).is_in(&menu));
     }
 }

@@ -29,6 +29,7 @@ use super::super::{
 };
 use super::popup::{LogicalRect, PopupStatus, PopupSurface, positioner};
 use super::state::State;
+use super::text_input::TextWish;
 use super::window::{Status, Surface};
 use super::{PopupWindow, RawEvent, Window};
 
@@ -162,6 +163,7 @@ impl<T: 'static> EventLoop<T> {
         }
         let mut state = client.state.borrow_mut();
         state.apply_cursor(&client.connection);
+        state.apply_text_wish();
         state.windows.retain(|window| window.strong_count() > 0);
         state.popups.retain(|popup| popup.strong_count() > 0);
     }
@@ -330,6 +332,7 @@ impl ActiveLoop<'_> {
                 restored: attributes.size,
                 scale_factor: 1.0,
                 size: attributes.size,
+                text: TextWish::default(),
                 transparent: attributes.transparent,
                 waiting: false,
             }),
@@ -357,7 +360,11 @@ impl ActiveLoop<'_> {
         let Status {
             scale_factor, size, ..
         } = *parent.0.status();
-        let anchor = LogicalRect::anchor_of(attributes, scale_factor);
+        let anchor = LogicalRect::covering(
+            attributes.anchor_position,
+            attributes.anchor_size,
+            scale_factor,
+        );
         // A submenu goes over the menu its item is in, not the window.
         let over = state
             .open_popups()

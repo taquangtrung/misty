@@ -23,6 +23,7 @@ use smithay_client_toolkit::reexports::client::protocol::wl_touch::WlTouch;
 use smithay_client_toolkit::reexports::client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 use smithay_client_toolkit::reexports::protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::{self, WpFractionalScaleManagerV1};
 use smithay_client_toolkit::reexports::protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{self, WpFractionalScaleV1};
+use smithay_client_toolkit::reexports::protocols::wp::text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3;
 use smithay_client_toolkit::reexports::protocols::wp::viewporter::client::wp_viewport::{self, WpViewport};
 use smithay_client_toolkit::reexports::protocols::wp::viewporter::client::wp_viewporter::{self, WpViewporter};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
@@ -48,6 +49,7 @@ use super::super::{
 };
 use super::keyboard::Keyboard;
 use super::popup::{PopupStatus, PopupSurface};
+use super::text_input::TextInput;
 use super::window::{Press, Surface};
 
 // ========================================================================
@@ -85,6 +87,9 @@ pub(super) struct State {
     seats: SeatState,
     pub(super) shell: XdgShell,
     shm: Shm,
+    /// The line to the user's input method, where the compositor has one.
+    pub(super) text_input: Option<TextInput>,
+    text_inputs: Option<ZwpTextInputManagerV3>,
     touch: Option<WlTouch>,
     pub(super) viewporter: Option<WpViewporter>,
     /// The open windows, each gone once the app dropped it.
@@ -134,6 +139,8 @@ impl State {
             seats: SeatState::new(globals, queue),
             shell: XdgShell::bind(globals, queue)?,
             shm: Shm::bind(globals, queue)?,
+            text_input: None,
+            text_inputs: globals.bind(queue, 1..=1, GlobalData).ok(),
             touch: None,
             viewporter: globals.bind(queue, 1..=1, GlobalData).ok(),
             windows: Vec::new(),
@@ -192,8 +199,26 @@ impl State {
         }
     }
 
+    /// Tells the input method what the window with the text focus wants,
+    /// where it changed.
+    pub(super) fn apply_text_wish(&mut self) {
+        let Some(id) = self.text_input.as_ref().and_then(TextInput::focus) else {
+            return;
+        };
+        let Some(wish) = self.window(id).map(|window| window.status().text) else {
+            return;
+        };
+        let event = self
+            .text_input
+            .as_mut()
+            .and_then(|input| input.follow(wish));
+        if let Some(event) = event {
+            self.events.push_back((id, WindowEvent::Ime(event)));
+        }
+    }
+
     /// The open window drawing to `surface`.
-    fn window_of(&self, surface: &WlSurface) -> Option<Arc<Surface>> {
+    pub(super) fn window_of(&self, surface: &WlSurface) -> Option<Arc<Surface>> {
         self.surfaces()
             .find(|window| window.wl_surface() == surface)
     }
@@ -406,6 +431,10 @@ impl SeatHandler for State {
         match capability {
             Capability::Keyboard if self.keyboard.is_none() => {
                 self.keyboard = Some(seat.get_keyboard(queue, seat.clone()));
+                self.text_input = self
+                    .text_inputs
+                    .as_ref()
+                    .map(|manager| TextInput::new(manager, &seat, queue));
             }
             Capability::Pointer if self.pointer.is_none() => {
                 let surface = self.compositor.create_surface(queue);
@@ -450,6 +479,9 @@ impl SeatHandler for State {
                 if let Some(keyboard) = self.keyboard.take() {
                     keyboard.release();
                     self.keys.leave();
+                }
+                if let Some(text_input) = self.text_input.take() {
+                    text_input.destroy();
                 }
             }
             Capability::Pointer => {
