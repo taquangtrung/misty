@@ -48,6 +48,14 @@ impl SyntaxColors {
         self.colors.insert(name.into(), color);
     }
 
+    /// These colors, each changed by `change`.
+    pub(crate) fn map(mut self, change: impl Fn(Rgb) -> Rgb) -> Self {
+        for color in self.colors.values_mut() {
+            *color = change(*color);
+        }
+        self
+    }
+
     /// The color of text highlighted as `name`: its own color, else that
     /// of its longest prefix of whole dotted parts given one; `None` when
     /// neither has a color, for plain text.

@@ -375,12 +375,17 @@ mod tests {
     }
 
     #[test]
-    fn test_every_role_s_hover_and_press_read_on_every_surface_of_both_themes() {
+    fn test_every_role_s_hover_and_press_read_on_every_surface_of_every_theme() {
         let pressed = Interaction {
             pressed: true,
             ..Interaction::default()
         };
-        for theme in [Theme::dark(), Theme::light()] {
+        for theme in [
+            Theme::dark(),
+            Theme::light(),
+            Theme::dark().with_high_contrast(),
+            Theme::light().with_high_contrast(),
+        ] {
             for role in [Role::Control, Role::Item, Role::Quiet, Role::Danger] {
                 let rest = theme.look(role, Interaction::default(), 1.0);
                 for (state, interaction) in [("hovered", hovered()), ("pressed", pressed)] {

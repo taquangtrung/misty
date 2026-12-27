@@ -42,16 +42,21 @@ pub enum ColorScheme {
 impl Appearance {
     /// The built-in theme that follows this appearance: [`Theme::light`]
     /// when the user asked for light apps, [`Theme::dark`] otherwise, in
-    /// the user's accent color when they picked one. High contrast and
-    /// reduced motion are left to the app.
+    /// the user's accent color when they picked one, and in high contrast
+    /// ([`Theme::with_high_contrast`]) when they asked for it. Misty's
+    /// widgets follow reduced motion on their own.
     pub fn theme(&self) -> Theme {
         let theme = match self.color_scheme {
             Some(ColorScheme::Light) => Theme::light(),
             Some(ColorScheme::Dark) | None => Theme::dark(),
         };
-        match self.accent {
+        let theme = match self.accent {
             Some(accent) => Theme { accent, ..theme },
             None => theme,
+        };
+        match self.high_contrast {
+            true => theme.with_high_contrast(),
+            false => theme,
         }
     }
 }
@@ -85,5 +90,10 @@ mod tests {
                 ..Theme::light()
             }
         );
+        let high = Appearance {
+            high_contrast: true,
+            ..accented
+        };
+        assert_eq!(high.theme(), accented.theme().with_high_contrast());
     }
 }

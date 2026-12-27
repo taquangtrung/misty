@@ -120,7 +120,12 @@ const LIGHT_ANSI: [Rgb; ANSI_COLORS] = [
     Rgb::new(0xbc, 0xc0, 0xcc),
 ];
 
-/// The dark theme's background, shared by the theme and its palette.
+/// Where the bright ANSI colors start, after the normal ones.
+const ANSI_BRIGHT: usize = 8;
+
+/// Where white is among the normal, and among the bright, ANSI colors.
+const ANSI_WHITE: usize = 7;
+
 /// How far toward the background an unfocused view's selected row is
 /// blended, where the theme names no color for it.
 const INACTIVE_SHARE: f32 = 0.5;
@@ -129,6 +134,7 @@ const INACTIVE_SHARE: f32 = 0.5;
 /// the theme names no color for it.
 const BUSY_SHARE: f32 = 0.3;
 
+/// The dark theme's background, shared by the theme and its palette.
 const DARK_BACKGROUND: Rgb = Rgb::new(0x1e, 0x1e, 0x2e);
 
 /// The dark theme's foreground, shared by the theme and its palette.
@@ -145,6 +151,21 @@ const LIGHT_FOREGROUND: Rgb = Rgb::new(0x4c, 0x4f, 0x69);
 
 /// The light theme's cursor color, shared by the theme and its palette.
 const LIGHT_CURSOR: Rgb = Rgb::new(0xdc, 0x8a, 0x78);
+
+/// The contrast a high contrast theme's text has on what it is drawn on:
+/// WCAG's strictest level (AAA). A fill that keeps it under black or white
+/// text stands out from the opposite background by 3, WCAG's level for the
+/// parts of a control.
+const HIGH_CONTRAST_TEXT: f32 = 7.0;
+
+/// The contrast of its text that is also drawn on the selected row (muted
+/// text, matched characters) from the background: enough to keep WCAG's
+/// level for text (4.5) on that row.
+const HIGH_CONTRAST_ROW_TEXT: f32 = 14.0;
+
+/// How far toward the text color the line the cursor is on is, in a high
+/// contrast theme.
+const HIGH_CONTRAST_LINE_SHARE: f32 = 0.15;
 
 /// How opaque the built-in themes' modal backdrop is, out of 255.
 const BACKDROP_ALPHA: u8 = 140;
@@ -626,6 +647,76 @@ impl Theme {
         }
     }
 
+    /// This theme in high contrast, for a user who asked for it: text black
+    /// on white, or white on black where the theme's text is the lighter;
+    /// every other color kept, but moved toward the text color until it
+    /// reads; and borders in the text color. Fonts, shape, and words stay
+    /// the theme's. [`Appearance::theme`](crate::Appearance::theme) gives
+    /// the built-in themes this way when the user asks for high contrast;
+    /// an app with a theme of its own calls it where
+    /// [`Appearance::high_contrast`](crate::Appearance::high_contrast) is
+    /// set.
+    pub fn with_high_contrast(self) -> Self {
+        let (black, white) = (Rgb::new(0, 0, 0), Rgb::new(0xff, 0xff, 0xff));
+        let is_dark = self.foreground.contrast(black) > self.background.contrast(black);
+        let (background, foreground) = match is_dark {
+            true => (black, white),
+            false => (white, black),
+        };
+        let text = |color: Rgb| color.standing_out(background, HIGH_CONTRAST_TEXT, foreground);
+        let row_text =
+            |color: Rgb| color.standing_out(background, HIGH_CONTRAST_ROW_TEXT, foreground);
+        // A fill under text in the foreground.
+        let fill = |color: Rgb| color.standing_out(foreground, HIGH_CONTRAST_TEXT, background);
+        let control = fill(foreground);
+        let selected = fill(self.accent);
+        let mut palette = self.palette;
+        for (index, color) in palette.colors.iter_mut().take(ANSI_COLORS).enumerate() {
+            // Black and white, normal and bright, are backgrounds as often as
+            // text: only the hues between are moved.
+            if !matches!(index % ANSI_BRIGHT, 0 | ANSI_WHITE) {
+                *color = text(*color);
+            }
+        }
+        Self {
+            accent: text(self.accent),
+            background,
+            background_alpha: u8::MAX,
+            border: foreground,
+            busy: self.busy.map(text),
+            control,
+            cursor: foreground,
+            cursor_line: background.mix(foreground, HIGH_CONTRAST_LINE_SHARE),
+            danger: text(self.danger),
+            data: text(self.data),
+            fall: text(self.fall),
+            foreground,
+            inactive_selected_row: None,
+            match_text: row_text(self.match_text),
+            muted: row_text(self.muted),
+            on_danger: background,
+            palette,
+            processes: text(self.processes),
+            raised: background,
+            rise: text(self.rise),
+            running: text(self.running),
+            scrollbar: text(self.scrollbar),
+            scrollbar_hover: foreground,
+            search_current: text(self.search_current),
+            search_match: fill(self.search_match),
+            section_heading: text(self.section_heading),
+            selected_border: None,
+            selected_row: selected,
+            selection: selected,
+            series: self.series.map(text),
+            subtasks: text(self.subtasks),
+            surface: background,
+            syntax: self.syntax.map(text),
+            warning: text(self.warning),
+            ..self
+        }
+    }
+
     /// This theme as a view without the keyboard is drawn in: its selected
     /// row in [`Theme::inactive_selected_row`] and its selected outline in
     /// [`Theme::border`], so the selection stays in sight but says the keys
@@ -1052,6 +1143,59 @@ mod tests {
                 "{theme:?}"
             );
         }
+    }
+
+    #[test]
+    fn test_high_contrast_reads_everywhere_and_keeps_the_side_and_the_look() {
+        const TEXT_ON_ROW: f32 = 4.5;
+        const PART: f32 = 2.9;
+        for theme in [Theme::dark(), Theme::light()] {
+            let high = Theme {
+                accent: theme.background,
+                ..theme.clone()
+            }
+            .with_high_contrast();
+            assert_eq!(
+                brightness(high.foreground) > brightness(high.background),
+                brightness(theme.foreground) > brightness(theme.background)
+            );
+            let base = high.background;
+            let mut texts = vec![
+                high.accent,
+                high.data,
+                high.fall,
+                high.match_text,
+                high.muted,
+                high.processes,
+                high.rise,
+                high.running,
+                high.section_heading,
+                high.subtasks,
+                high.warning,
+                high.palette.indexed(1),
+            ];
+            texts.extend(high.series);
+            texts.extend(["comment", "string"].map(|name| high.syntax.color(name).unwrap()));
+            for color in texts {
+                assert!(color.contrast(base) >= HIGH_CONTRAST_TEXT, "{color:?}");
+            }
+            for fill in [high.control, high.selected_row, high.selection] {
+                assert!(high.foreground.contrast(fill) >= HIGH_CONTRAST_TEXT);
+                assert!(high.muted.contrast(fill) >= TEXT_ON_ROW, "{fill:?}");
+                assert!(high.match_text.contrast(fill) >= TEXT_ON_ROW);
+            }
+            assert!(high.control.contrast(base) >= PART, "a button is seen");
+            assert!(high.on_danger.contrast(high.danger) >= HIGH_CONTRAST_TEXT);
+            assert_eq!(
+                (high.shape, high.label_font),
+                (theme.shape, theme.label_font)
+            );
+        }
+        // The user's hue is kept where it can be.
+        let high = Theme::dark().with_high_contrast();
+        assert_eq!(high.accent, Theme::dark().accent, "it read already");
+        assert!(high.selected_row.contrast(high.background) >= PART);
+        assert!(high.selected_row.b > high.selected_row.r, "still blue");
     }
 
     #[test]

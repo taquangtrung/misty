@@ -80,6 +80,10 @@ tray-icon = { version = "0.24", default-features = false, optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 interprocess = { version = "2", default-features = false, optional = true }
+windows-sys = { version = "0.61", features = ["Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSWorkspace"] }
 
 # The examples below run their headless tests with `cargo test` (feature `testing`).
 [[example]]

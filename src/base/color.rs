@@ -42,6 +42,10 @@ const SRGB_OFFSET: f32 = 0.055;
 /// defines it.
 const LUMINANCE_WEIGHTS: [f32; 3] = [0.2126, 0.7152, 0.0722];
 
+/// How many shades between two colors are tried for one that stands out:
+/// each a channel can have.
+const CONTRAST_STEPS: u32 = 255;
+
 /// What WCAG adds to both luminances of a contrast ratio, standing for the
 /// glare of a real screen.
 const CONTRAST_FLARE: f32 = 0.05;
@@ -134,6 +138,16 @@ impl Rgb {
     pub fn contrast(self, other: Self) -> f32 {
         let (a, b) = (self.luminance(), other.luminance());
         (a.max(b) + CONTRAST_FLARE) / (a.min(b) + CONTRAST_FLARE)
+    }
+
+    /// This color, moved toward `end` only as far as it takes to stand out
+    /// from `base` by a contrast of `least`; `end` itself where nothing
+    /// before it does.
+    pub(crate) fn standing_out(self, base: Self, least: f32, end: Self) -> Self {
+        (0..CONTRAST_STEPS)
+            .map(|step| self.mix(end, step as f32 / CONTRAST_STEPS as f32))
+            .find(|color| color.contrast(base) >= least)
+            .unwrap_or(end)
     }
 
     /// The relative luminance, from 0 (black) to 1 (white).

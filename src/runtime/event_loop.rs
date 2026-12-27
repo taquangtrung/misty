@@ -817,6 +817,13 @@ impl<A: Application> ApplicationHandler<UserEvent<A::Message>> for Runtime<A> {
             self.follow_appearance(event_loop, appearance);
             return;
         }
+        if let WindowEvent::Focused(true) = event {
+            let appearance = appearance::refresh(self.appearance);
+            self.follow_appearance(event_loop, appearance);
+        }
+        let Some(open) = self.windows.iter_mut().find(|open| open.id == id) else {
+            return;
+        };
         if let Some(input) = open.input.read(&event, open.window.scale_factor()) {
             self.call_app(event_loop, |app, cx| app.input(cx, id, &input));
         }
