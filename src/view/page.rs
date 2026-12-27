@@ -682,8 +682,11 @@ impl<'a, A: 'static> From<SectionHeader<'a, A>> for Element<'a, A> {
                 false => CLOSED_CHEVRON,
             };
             parts.push(
+                // No narrower than its glyph, which some systems' fonts draw
+                // wider: a line cut short of its one glyph shows nothing.
                 Element::from(ui(glyph).muted().scale(header.scale))
-                    .width(Extent::Px(SECTION_HEADER_CHEVRON_PX)),
+                    .min_width(Extent::Px(SECTION_HEADER_CHEVRON_PX))
+                    .shrink(0.0),
             );
         }
         if let Some(leading) = header.leading {
@@ -1616,6 +1619,31 @@ mod tests {
         fn theme(&self) -> &Theme {
             &self.theme
         }
+    }
+
+    /// An app showing a header whose chevron is wider than the room it is
+    /// lined up in, as some systems' fonts draw it at any size.
+    struct WideChevron {
+        theme: Theme,
+    }
+
+    impl App for WideChevron {
+        fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            column([section_header("Staged").open(true).scale(4.0).into()])
+        }
+
+        fn theme(&self) -> &Theme {
+            &self.theme
+        }
+    }
+
+    #[test]
+    fn test_a_section_header_s_chevron_wider_than_its_room_still_shows() {
+        let app = WideChevron {
+            theme: Theme::dark(),
+        };
+        let drawn = TreeWindow::new(app, "header", 600, 200).drawn_text();
+        assert!(drawn.iter().any(|text| text == OPEN_CHEVRON), "{drawn:?}");
     }
 
     #[test]
