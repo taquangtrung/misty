@@ -297,6 +297,15 @@ impl Widget for Slider {
     type Output = ();
     type Response = SliderResponse;
 
+    /// The whole slider: a finger moves the knob.
+    fn drags_at(&self, point: Point) -> bool {
+        self.enabled
+            && self
+                .layout
+                .as_ref()
+                .is_some_and(|layout| layout.area.contains(point))
+    }
+
     /// Reacts to `input`: keys as the module documentation lists, while
     /// focused; a press on the slider jumps and drags the knob. A disabled
     /// slider ignores everything. Asks for a redraw whenever it used the

@@ -157,6 +157,16 @@ pub trait Widget {
     fn cursor_at(&self, _point: Point) -> Option<CursorIcon> {
         None
     }
+
+    /// Whether a finger that lands at `point`, in window coordinates, and
+    /// moves drags what the widget has there, as a pointer with its left
+    /// button held does, rather than scrolling: true over a slider or a
+    /// chart to pan. Asked once as the finger lands. The default goes by
+    /// [`Widget::cursor_at`]: true where the shape is a grab, a move, or a
+    /// resize.
+    fn drags_at(&self, point: Point) -> bool {
+        self.cursor_at(point).is_some_and(CursorIcon::is_handle)
+    }
 }
 
 // ========================================================================

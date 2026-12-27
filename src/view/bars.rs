@@ -624,6 +624,10 @@ impl Widget for TitleBox {
         self.bar.cursor_at(point)
     }
 
+    fn drags_at(&self, point: Point) -> bool {
+        self.bar.drags_at(point)
+    }
+
     /// While its buttons have the keyboard, Enter or Space presses the one
     /// the keyboard is on (the menu button asks for its menu) and Left and
     /// Right move between them, wrapping; everything else goes to the bar:

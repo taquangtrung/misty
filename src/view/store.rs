@@ -1277,6 +1277,24 @@ impl Store {
         })
     }
 
+    /// Whether a finger moved from `point` drags what the last frame drew
+    /// there rather than scrolling it.
+    pub(crate) fn drags_at(&self, point: Point) -> bool {
+        let mut under = self
+            .shapes
+            .iter()
+            .rev()
+            .filter(|shaped| shaped.rect.contains(point));
+        let answer = under.find_map(|shaped| {
+            let drags = self
+                .widgets
+                .stored(shaped.id)
+                .is_some_and(|widget| widget.drags_at(point));
+            (drags || !shaped.through).then_some(drags)
+        });
+        answer.unwrap_or(false)
+    }
+
     /// Where the focused text element's caret was drawn in the last
     /// frame, which the input method follows, or `None` when no focused
     /// element takes text.
@@ -2750,7 +2768,7 @@ impl Store {
         }
         let region = region_id(node.id);
         if let Some(kept) = self.widgets.get::<RegionBox>(region) {
-            kept.place(rect, extras.cursor);
+            kept.place(rect, extras);
         }
         if extras.lights_on_hover() {
             self.lights.push((rect, region));
@@ -4116,6 +4134,26 @@ mod tests {
                 .access_name("Card"),
             name_field(probe),
         ])
+    }
+
+    #[test]
+    fn test_a_finger_drags_what_is_there_to_be_dragged_and_scrolls_the_rest() {
+        let mut grabbed = window(200, grabbed);
+        let card = grabbed.center(Role::Button, "Card");
+        let field = grabbed.center(Role::TextInput, "");
+        assert!(grabbed.store().drags_at(card));
+        assert!(!grabbed.store().drags_at(field), "a field scrolls the page");
+        let mut sliding = window(200, |probe| {
+            column([
+                slider(RANGE, probe.value)
+                    .on_change(|probe: &mut Probe, value| probe.value = value)
+                    .into(),
+                still_and_lit(probe),
+            ])
+        });
+        let knob = sliding.center(Role::Slider, "");
+        assert!(sliding.store().drags_at(knob), "past the arrow it shows");
+        assert!(!sliding.store().drags_at(Point::new(knob.x, 199.0)));
     }
 
     #[test]

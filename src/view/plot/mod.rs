@@ -398,6 +398,12 @@ impl<A> Widget for PlotBox<A> {
     type Output = ();
     type Response = Handled;
 
+    /// The data, which a drag pans.
+    fn drags_at(&self, point: Point) -> bool {
+        self.layout
+            .is_some_and(|layout| layout.data.contains(point))
+    }
+
     /// Uses nothing: the plot element works out its inputs itself.
     fn handle(&mut self, _input: &Input, _cx: &mut EventCx<'_>) -> Handled {
         Handled(false)

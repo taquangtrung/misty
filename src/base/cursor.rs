@@ -75,3 +75,46 @@ pub enum CursorIcon {
     /// What is under the pointer can be zoomed out.
     ZoomOut,
 }
+
+// ========================================================================
+// CursorIcon Implementations
+// ========================================================================
+
+impl CursorIcon {
+    /// Whether the shape says that what is under the pointer is moved or
+    /// resized by dragging it.
+    pub(crate) fn is_handle(self) -> bool {
+        match self {
+            Self::ColResize
+            | Self::EResize
+            | Self::EwResize
+            | Self::Grab
+            | Self::Grabbing
+            | Self::Move
+            | Self::NResize
+            | Self::NeResize
+            | Self::NeswResize
+            | Self::NsResize
+            | Self::NwResize
+            | Self::NwseResize
+            | Self::RowResize
+            | Self::SResize
+            | Self::SeResize
+            | Self::SwResize
+            | Self::WResize => true,
+            Self::Alias
+            | Self::ContextMenu
+            | Self::Copy
+            | Self::Crosshair
+            | Self::Default
+            | Self::Help
+            | Self::NotAllowed
+            | Self::Pointer
+            | Self::Progress
+            | Self::Text
+            | Self::Wait
+            | Self::ZoomIn
+            | Self::ZoomOut => false,
+        }
+    }
+}

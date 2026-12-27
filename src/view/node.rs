@@ -115,6 +115,9 @@ pub(crate) trait Stored: Any {
 
     /// The pointer's shape over `point` ([`Widget::cursor_at`]).
     fn cursor_at(&self, point: Point) -> Option<CursorIcon>;
+
+    /// Whether a finger at `point` drags ([`Widget::drags_at`]).
+    fn drags_at(&self, point: Point) -> bool;
 }
 
 /// A control builder: the widget it keeps in the store, and how its props,
@@ -457,6 +460,10 @@ impl<W: Widget + 'static> Stored for W {
 
     fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
         Widget::cursor_at(self, point)
+    }
+
+    fn drags_at(&self, point: Point) -> bool {
+        Widget::drags_at(self, point)
     }
 }
 

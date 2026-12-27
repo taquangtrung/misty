@@ -368,6 +368,10 @@ impl<A, W: Widget> Widget for Embedded<A, W> {
         self.widget.cursor_at(point)
     }
 
+    fn drags_at(&self, point: Point) -> bool {
+        self.widget.drags_at(point)
+    }
+
     fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> Used {
         Used(!self.widget.handle(input, cx).is_ignored())
     }
@@ -551,6 +555,12 @@ impl<A, W: Widget> Widget for HeldBox<A, W> {
 
     fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
         self.widget.upgrade()?.borrow().cursor_at(point)
+    }
+
+    fn drags_at(&self, point: Point) -> bool {
+        self.widget
+            .upgrade()
+            .is_some_and(|widget| widget.borrow().drags_at(point))
     }
 
     /// Uses nothing: the held element hands the widget its inputs itself.

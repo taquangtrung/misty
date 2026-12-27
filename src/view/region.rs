@@ -53,6 +53,9 @@ pub(crate) struct RegionBox {
     /// modifiers took landed, and the modifiers held, until it starts a
     /// drag or is released as a click.
     held_click: Option<(Point, Mods)>,
+    /// Whether it is dragged by the pointer
+    /// ([`Element::on_pointer_drag`](crate::view::Element::on_pointer_drag)).
+    drags: bool,
     /// Whether it has the keyboard.
     focused: bool,
     /// Whether the pointer is over it.
@@ -94,10 +97,12 @@ pub(crate) struct RegionCx<'c, 'w> {
 // ========================================================================
 
 impl RegionBox {
-    /// Notes that it was drawn at `rect`.
-    pub(crate) fn place(&mut self, rect: Rect, cursor: Option<CursorIcon>) {
+    /// Notes that the region of the element with `extras` was drawn at
+    /// `rect`.
+    pub(crate) fn place<A>(&mut self, rect: Rect, extras: &Extras<'_, A>) {
         self.rect = rect;
-        self.cursor = cursor;
+        self.cursor = extras.cursor;
+        self.drags = extras.on_pointer_drag.is_some();
     }
 
     /// Hands `input` to the region of the element with `extras`: a press
@@ -382,6 +387,12 @@ impl Widget for RegionBox {
     fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
         self.cursor
             .filter(|_| self.dragging_from.is_some() || self.rect.contains(point))
+    }
+
+    /// Its whole element, when the pointer drags it.
+    fn drags_at(&self, point: Point) -> bool {
+        self.drags && self.rect.contains(point)
+            || self.cursor_at(point).is_some_and(CursorIcon::is_handle)
     }
 
     fn set_focused(&mut self, focused: bool) {

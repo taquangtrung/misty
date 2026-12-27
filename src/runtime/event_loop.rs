@@ -610,6 +610,24 @@ impl<A: Application> Runtime<A> {
         }
     }
 
+    /// Hands `input`, one of those a touch of window `id` made, to the app,
+    /// what lasts between inputs brought up to it first, as each is a step
+    /// of its own.
+    fn touch_app(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        id: WindowId,
+        input: &Input,
+        scale_factor: f64,
+    ) {
+        // The window may have closed on the input before.
+        let Some(open) = self.windows.iter_mut().find(|open| open.id == id) else {
+            return;
+        };
+        open.input.follow_touch(input, scale_factor);
+        self.call_app(event_loop, |app, cx| app.input(cx, id, input));
+    }
+
     /// Takes `appearance` as the user's settings and, when it differs from
     /// what they were, tells the app through every open window.
     fn follow_appearance(&mut self, event_loop: &ActiveEventLoop, appearance: Appearance) {
@@ -824,7 +842,17 @@ impl<A: Application> ApplicationHandler<UserEvent<A::Message>> for Runtime<A> {
         let Some(open) = self.windows.iter_mut().find(|open| open.id == id) else {
             return;
         };
-        if let Some(input) = open.input.read(&event, open.window.scale_factor()) {
+        let scale_factor = open.window.scale_factor();
+        if let WindowEvent::Touch(touch) = event {
+            let app = &self.app;
+            let drags =
+                |point| survive(&mut self.panics, || app.drags_at(id, point)).unwrap_or(false);
+            for input in open.input.read_touch(&touch, scale_factor, drags) {
+                self.touch_app(event_loop, id, &input, scale_factor);
+            }
+            return;
+        }
+        if let Some(input) = open.input.read(&event, scale_factor) {
             self.call_app(event_loop, |app, cx| app.input(cx, id, &input));
         }
     }

@@ -84,6 +84,13 @@ impl<A: App> Application for TreeRunner<A> {
             .unwrap_or_default()
     }
 
+    /// Whether a finger drags what the window's view drew under `point`.
+    fn drags_at(&self, window: WindowId, point: Point) -> bool {
+        self.stores
+            .get(&window)
+            .is_some_and(|store| store.drags_at(point))
+    }
+
     fn key_scheme(&self) -> KeyScheme {
         self.app.key_scheme()
     }

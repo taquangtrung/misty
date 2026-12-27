@@ -158,6 +158,17 @@ pub trait Application: 'static {
         CursorIcon::Default
     }
 
+    /// Whether a finger that lands at `point` of `window` and moves drags
+    /// what is there rather than scrolling it, from the widget there
+    /// ([`Widget::drags_at`]). The default goes by
+    /// [`Application::cursor_at`]: true where the shape is a grab, a move,
+    /// or a resize.
+    ///
+    /// [`Widget::drags_at`]: crate::Widget::drags_at
+    fn drags_at(&self, window: WindowId, point: Point) -> bool {
+        self.cursor_at(window, point).is_handle()
+    }
+
     /// Draws the next frame of `window` into `frame`, describing it to
     /// screen readers on the way (see [`AccessAction`](crate::AccessAction)).
     fn render(&mut self, window: WindowId, frame: &mut Frame);

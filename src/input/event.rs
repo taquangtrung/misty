@@ -13,6 +13,12 @@
 //! window system made up (X11 replays held keys on focus) left out.
 //! Positions are in physical pixels from the window's top left corner.
 //!
+//! Touch comes as the pointer and the wheel, so every widget takes it: a
+//! tap is a click, a finger held half a second and lifted a right click, a
+//! finger moved the wheel (or a drag, from something there to be dragged,
+//! as [`Widget::drags_at`](crate::Widget::drags_at) says, or once held),
+//! and two fingers pinched the wheel with Ctrl held (Cmd on macOS).
+//!
 //! Window-system events with no input meaning (a resize, a scale change,
 //! a redraw) are the runtime's: it resizes the surface and redraws.
 
@@ -20,13 +26,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
-use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{self, ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 
 use super::super::base::appearance::Appearance;
 use super::super::base::clock;
 use super::super::base::geometry::Point;
 use super::super::base::key::{Key, Mods, PhysicalKey};
 use super::click::ClickCounter;
+use super::touch::{Gestures, Touch, TouchPhase};
 use super::winit_keys;
 
 // ========================================================================
@@ -197,6 +204,8 @@ pub(crate) struct InputReader {
     /// Where the pointer was last seen, even after it left, for a release
     /// that ends a drag outside the window.
     last_position: Point,
+    /// The fingers on the window.
+    gestures: Gestures,
     /// The modifier keys held.
     mods: Mods,
     /// Where the last key pressed or released sits, if misty names the
@@ -425,10 +434,18 @@ impl InputReader {
     /// The input `event`, on a display scaled by `scale_factor`, means, or
     /// `None` when it means none (a key release, a modifier change, a
     /// resize). What lasts between events is updated either way.
+    /// A touch means none here: [`InputReader::read_touch`] reads it.
     pub(crate) fn read(&mut self, event: &WindowEvent, scale_factor: f64) -> Option<Input> {
+        // A mouse press or losing the keyboard ends what a finger did: a
+        // window moved by its title bar, say, never hears it lifted.
+        if let WindowEvent::MouseInput { .. } | WindowEvent::Focused(false) = event {
+            self.gestures.forget();
+        }
         let input = match event {
             WindowEvent::CloseRequested => Input::CloseRequested,
             WindowEvent::CursorLeft { .. } => Input::PointerLeft,
+            // X11 moves the pointer with the first finger as well.
+            WindowEvent::CursorMoved { .. } if self.gestures.is_touching() => return None,
             WindowEvent::CursorMoved { position, .. } => {
                 Input::PointerMoved(Point::new(position.x as f32, position.y as f32))
             }
@@ -459,6 +476,15 @@ impl InputReader {
                 position: self.last_position,
                 pressed: *state == ElementState::Pressed,
             }),
+            WindowEvent::PinchGesture { delta, .. } => {
+                let notch = self.gestures.magnify(*delta as f32)?;
+                // Not followed: nobody holds the key the wheel comes with.
+                return Some(Input::Wheel(WheelInput {
+                    delta: WheelDelta::Lines(Point::new(0.0, notch)),
+                    mods: self.mods | Mods::PRIMARY,
+                    position: self.last_position,
+                }));
+            }
             WindowEvent::MouseWheel { delta, .. } => Input::Wheel(WheelInput {
                 delta: wheel_of(*delta),
                 mods: self.mods,
@@ -468,6 +494,43 @@ impl InputReader {
         };
         self.follow_at(&input, clock::now(), scale_factor);
         Some(input)
+    }
+
+    /// Updates what lasts between events with `input`, one a touch made, as
+    /// it is handed on: the modifiers held stay the keyboard's, whatever a
+    /// pinch's wheel comes with.
+    pub(crate) fn follow_touch(&mut self, input: &Input, scale_factor: f64) {
+        let mods = self.mods;
+        self.follow_at(input, clock::now(), scale_factor);
+        self.mods = mods;
+    }
+
+    /// The inputs `touch` makes, in order, on a display scaled by
+    /// `scale_factor`, each to follow with [`InputReader::follow_touch`];
+    /// `drags` says whether a finger landing at a point
+    /// drags what is there rather than scrolling it.
+    pub(crate) fn read_touch(
+        &mut self,
+        touch: &event::Touch,
+        scale_factor: f64,
+        drags: impl FnOnce(Point) -> bool,
+    ) -> Vec<Input> {
+        let position = Point::new(touch.location.x as f32, touch.location.y as f32);
+        let phase = match touch.phase {
+            event::TouchPhase::Cancelled => TouchPhase::Cancelled,
+            event::TouchPhase::Ended => TouchPhase::Ended,
+            event::TouchPhase::Moved => TouchPhase::Moved,
+            event::TouchPhase::Started => TouchPhase::Started,
+        };
+        let touch = Touch {
+            drags: phase == TouchPhase::Started && drags(position),
+            id: touch.id,
+            mods: self.mods,
+            phase,
+            position,
+            scale_factor,
+        };
+        self.gestures.follow(touch, clock::now())
     }
 
     /// `path`, dragged in, with where the pointer was last seen.
@@ -668,6 +731,45 @@ mod tests {
         reader.read(&preedit("か"), 1.0);
         reader.read(&WindowEvent::Ime(Ime::Commit("か".to_owned())), 1.0);
         assert!(!reader.composing);
+    }
+
+    #[test]
+    fn test_a_finger_the_window_lost_gives_way_to_the_mouse() {
+        let mut reader = InputReader::default();
+        let landed = event::Touch {
+            device_id: DeviceId::dummy(),
+            phase: event::TouchPhase::Started,
+            location: PhysicalPosition::new(5.0, 6.0),
+            force: None,
+            id: 1,
+        };
+        let inputs = reader.read_touch(&landed, 1.0, |_| false);
+        assert_eq!(inputs, [Input::PointerMoved(Point::new(5.0, 6.0))]);
+        assert_eq!(
+            reader.read(&moved(9.0, 9.0), 1.0),
+            None,
+            "the finger's own move, told twice"
+        );
+        reader.read(&pressed(), 1.0);
+        assert!(reader.read(&moved(9.0, 9.0), 1.0).is_some());
+    }
+
+    #[test]
+    fn test_a_pinch_s_wheel_holds_no_key_down() {
+        let mut reader = InputReader::default();
+        let grown = WindowEvent::PinchGesture {
+            device_id: DeviceId::dummy(),
+            delta: 0.3,
+            phase: event::TouchPhase::Moved,
+        };
+        let input = reader.read(&grown, 1.0).expect("a notch");
+        let Input::Wheel(wheel) = &input else {
+            panic!("{input:?}");
+        };
+        assert_eq!(wheel.mods, Mods::PRIMARY, "zooming");
+        assert_eq!(reader.mods(), Mods::NONE);
+        reader.follow_touch(&input, 1.0);
+        assert_eq!(reader.mods(), Mods::NONE, "the next tap is no Ctrl+click");
     }
 
     #[test]

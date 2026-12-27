@@ -194,6 +194,13 @@ impl<S: HostedView> ViewHost<S> {
         self.store.cursor_at(point)
     }
 
+    /// Whether a finger moved from `point`, in window coordinates, drags
+    /// what the view drew there rather than scrolling it, for the app to
+    /// answer [`Application::drags_at`](crate::Application::drags_at) with.
+    pub fn drags_at(&self, point: Point) -> bool {
+        self.store.drags_at(point)
+    }
+
     /// The app's parts ([`Element::app_region`](crate::Element::app_region))
     /// the view last drew, top first: those over `point`, or every one for
     /// `None`, as for a key. A modal layer leaves out every part under it.

@@ -105,7 +105,7 @@ static DESKTOP_TIME: AtomicU64 = AtomicU64::new(0);
 /// The longest gap between two presses that still makes a double click:
 /// the desktop's, once the runtime read it, else half a second, so a test
 /// counts clicks alike on every machine.
-fn double_click_time() -> Duration {
+pub(crate) fn double_click_time() -> Duration {
     match DESKTOP_TIME.load(Ordering::Relaxed) {
         0 => DOUBLE_CLICK_TIME,
         millis => Duration::from_millis(millis),

@@ -773,6 +773,14 @@ impl Widget for TitleBar {
         }
     }
 
+    /// Its drag region, which moves the window, and the window's border.
+    fn drags_at(&self, point: Point) -> bool {
+        matches!(
+            self.hit_test(point),
+            Some(TitleBarHit::Drag | TitleBarHit::Resize(_))
+        )
+    }
+
     /// Reacts to `input`: hover and pointer shapes, button
     /// clicks, moving and resizing the window, double-click to maximize,
     /// and keeping the focused state current (the maximized state comes
