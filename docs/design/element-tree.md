@@ -152,7 +152,7 @@ Give it an id with `.id(..)` naming what it shows.
 3. The store syncs each element's props into its id's widget, creating widgets for new ids and dropping those for missing ids.
 4. `FocusTree` dispatches the input against the rectangles the last layout stored, and the widget answers.
 5. A changed value queues its `on_change` call; an unused key goes to `App::key`.
-6. The tree is dropped, the queued calls run on `&mut app`, and the window redraws: rebuild, lay out, draw, describe.
+6. The tree is dropped, the queued calls run on `&mut app`, and the window redraws: rebuild, lay out, draw, describe. A pointer move that ran no callback and changed no widget draws nothing.
 
 Rebuilding on every input and every frame is affordable because elements are small borrowed structs; the heavy state stays in the store, and big data stays lent. The benchmark harness (`make bench`) gets a tree case to keep this honest.
 

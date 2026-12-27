@@ -272,6 +272,14 @@ impl TestWindow {
         asked
     }
 
+    /// Whether a redraw at a later time was asked for since the last call.
+    #[cfg(test)]
+    pub(crate) fn take_scheduled(&mut self) -> bool {
+        let asked = !self.requests.scheduled.is_empty();
+        self.requests.scheduled.clear();
+        asked
+    }
+
     /// What was asked of the window system since the last call, in order.
     #[cfg(test)]
     pub(crate) fn take_actions(&mut self) -> Vec<WindowAction> {

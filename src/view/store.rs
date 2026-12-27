@@ -298,6 +298,8 @@ pub(crate) struct Store {
     holding: Vec<FocusId>,
     /// The element the left button went down on, while it is held.
     pressed: Option<FocusId>,
+    /// Whether what lights changed since the last redraw asked for.
+    relit: bool,
     /// Where the pointer was last, to find what lights under it again
     /// once the layout changes beneath a still pointer.
     pointer: Option<Point>,
@@ -934,12 +936,19 @@ impl Store {
         input: &Input,
         mut cx: EventCx<'_>,
     ) -> (Asks, bool) {
-        cx.request_redraw();
+        // A pointer passing over what does not react to it leaves the
+        // window as it was; any other input may change anything.
+        let mut changed = !matches!(input, Input::PointerMoved(_))
+            || self.drag.is_dragging()
+            || self.control_drag.is_some()
+            || self.inspector.is_on();
         if let Some(asks) = self.hints_input(host, input, &mut cx) {
+            cx.request_redraw();
             return (asks, true);
         }
-        self.follow_tooltip(input);
+        changed |= self.follow_tooltip(input);
         self.follow_light(input);
+        changed |= std::mem::take(&mut self.relit);
         self.file_drop.handle_event(input);
         // Esc, and the window losing the keyboard, cancel a drag between
         // elements, whatever has the focus.
@@ -947,6 +956,7 @@ impl Store {
         if self.drag.is_dragging() && (escape || *input == Input::FocusLost) {
             self.drag.cancel();
             if escape {
+                cx.request_redraw();
                 return (Asks::default(), true);
             }
         }
@@ -1013,6 +1023,7 @@ impl Store {
                     let answer = region.handle(extras, input, &mut rcx);
                     calls.extend(answer.calls);
                     dropped = dropped.take().or(answer.dropped);
+                    changed |= answer.used;
                     return answer.used;
                 }
                 match &node.kind {
@@ -1023,6 +1034,7 @@ impl Store {
                         let answer = control.handle(widget, input, &mut cx);
                         calls.extend(answer.call);
                         close |= answer.close;
+                        changed |= answer.drag.is_some();
                         match answer.drag {
                             Some(ControlDrag::Moving(moving)) => *control_drag = Some(moving),
                             Some(ControlDrag::Dropped(dropped_here)) => {
@@ -1100,6 +1112,9 @@ impl Store {
         let ran = !calls.is_empty();
         for call in calls {
             call(host.state());
+        }
+        if changed || ran {
+            cx.request_redraw();
         }
         // A key moving the focus is used only where there is a focus to
         // move.
@@ -1308,7 +1323,13 @@ impl Store {
             cx.request_redraw();
         }
         let tooltip = Widget::about_to_wait(&mut self.tooltip, cx);
+        if std::mem::take(&mut self.relit) {
+            cx.request_redraw();
+        }
         let fade = self.light.next_frame(clock::now());
+        if let Some(next) = fade {
+            cx.request_redraw_at(next);
+        }
         [stepped, due, tooltip, fade].into_iter().flatten().min()
     }
 
@@ -1416,6 +1437,7 @@ impl Store {
             Some((&hover, holding)) => (Some(hover), holding.to_vec()),
             None => (None, Vec::new()),
         };
+        self.relit |= holding != self.holding || hover != self.hover;
         self.holding = holding;
         if hover != self.hover {
             self.hover = hover;
@@ -1426,7 +1448,8 @@ impl Store {
     /// Shows the tooltip of the element under the pointer after `input`
     /// moved it, hides it when the pointer left, and puts it away for a
     /// press, a scroll, or a key until the pointer rests on something else.
-    fn follow_tooltip(&mut self, input: &Input) {
+    /// Returns whether one that was showing is gone.
+    fn follow_tooltip(&mut self, input: &Input) -> bool {
         match input {
             Input::PointerMoved(point) => {
                 let tip = self.tips[self.tips_covered..]
@@ -1434,19 +1457,16 @@ impl Store {
                     .rev()
                     .find(|(rect, _)| rect.contains(*point));
                 match tip {
-                    Some((rect, help)) => self.tooltip.hover(*rect, help.as_str()),
-                    None => {
-                        self.tooltip.leave();
+                    Some((rect, help)) => {
+                        self.tooltip.hover(*rect, help.as_str());
+                        false
                     }
+                    None => self.tooltip.leave(),
                 }
             }
-            Input::PointerLeft => {
-                self.tooltip.leave();
-            }
+            Input::PointerLeft => self.tooltip.leave(),
             // Put away, and kept away while the pointer rests where it was.
-            Input::Key(_) | Input::PointerButton(_) | Input::Wheel(_) => {
-                self.tooltip.dismiss();
-            }
+            Input::Key(_) | Input::PointerButton(_) | Input::Wheel(_) => self.tooltip.dismiss(),
             Input::AppearanceChanged(_)
             | Input::CloseRequested
             | Input::FileDropped(_)
@@ -1455,7 +1475,7 @@ impl Store {
             | Input::FocusGained
             | Input::FocusLost
             | Input::Ime(_)
-            | Input::KeyReleased(_) => {}
+            | Input::KeyReleased(_) => false,
         }
     }
 
@@ -5245,6 +5265,48 @@ mod tests {
                 .any(|line| line.starts_with("word") && line.ends_with('\u{2026}')),
             "{lines:?}"
         );
+    }
+
+    /// A text above a button.
+    fn still_and_lit(_probe: &Probe) -> Element<'_, Probe> {
+        column([
+            text("Nothing reacts here").into(),
+            button("Go").on_click(|_: &mut Probe| {}).into(),
+        ])
+    }
+
+    #[test]
+    fn test_a_pointer_move_redraws_only_when_it_changes_something() {
+        let mut window = window(200, still_and_lit);
+        let button = window.center(Role::Button, "Go");
+        let mut redraws = |x: f32, y: f32| {
+            window.take_requests();
+            window.send(&Input::PointerMoved(Point::new(x, y)));
+            window.take_requests().0
+        };
+        redraws(5.0, 5.0);
+        assert!(!redraws(9.0, 5.0), "over a text that does not react");
+        assert!(redraws(button.x, button.y), "onto the button");
+        assert!(!redraws(button.x + 1.0, button.y), "along it");
+        assert!(redraws(9.0, 5.0), "off it");
+    }
+
+    #[test]
+    fn test_a_light_fades_out_whole_with_the_pointer_at_rest() {
+        let mut window = window(200, |_| {
+            column([Element::from(text("Row")).on_press(|_: &mut Probe, _| {})])
+        });
+        window.advance(Duration::ZERO);
+        window.send(&Input::PointerMoved(Point::new(5.0, 5.0)));
+        window.send(&Input::PointerMoved(Point::new(5.0, 190.0)));
+        window.take_requests();
+        window.advance(Duration::from_millis(1));
+        let (_, later) = window.take_requests();
+        assert!(later, "a frame is asked for with no other input");
+        window.advance(Duration::from_secs(5));
+        window.take_requests();
+        window.advance(Duration::from_millis(1));
+        assert_eq!(window.take_requests(), (false, false), "then it rests");
     }
 
     #[test]

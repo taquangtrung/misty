@@ -521,6 +521,13 @@ impl<A: App> TreeWindow<A> {
         &mut self.store
     }
 
+    /// Whether a redraw was asked for since the last call: at once, and at
+    /// a later time.
+    #[cfg(test)]
+    pub(crate) fn take_requests(&mut self) -> (bool, bool) {
+        (self.window.take_redraw(), self.window.take_scheduled())
+    }
+
     /// The tree drawn again and read back as pixels, for misty's own
     /// tests of how elements look, or `None` when no GPU adapter can draw
     /// it.

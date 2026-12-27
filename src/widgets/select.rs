@@ -443,10 +443,11 @@ impl<T: Clone> Select<T> {
                 self.open_or_ignored()
             }
             Input::PointerMoved(_) => {
+                let was_highlighted = self.highlighted;
                 if let Some(index) = self.option_under_pointer() {
                     self.highlighted = index;
                 }
-                if was_hovered != self.is_hovered() {
+                if was_hovered != self.is_hovered() || was_highlighted != self.highlighted {
                     cx.request_redraw();
                 }
                 self.open_or_ignored()
@@ -1113,6 +1114,13 @@ mod tests {
         let (x, y) = (light.x + 5.0, light.y + light.height / 2.0);
         window.feed(&mut select, &Input::PointerMoved(Point::new(x, y)));
         assert_eq!(select.highlighted, 1, "hover highlights");
+        window.take_redraw();
+        let first = rows[0];
+        let up = Point::new(first.x + 5.0, first.y + first.height / 2.0);
+        window.feed(&mut select, &Input::PointerMoved(up));
+        assert!(window.take_redraw(), "each option it moves to is drawn");
+        window.feed(&mut select, &Input::PointerMoved(up));
+        assert!(!window.take_redraw(), "and nothing more while it stays");
         assert_eq!(
             window.feed(&mut select, &click(x, y)),
             SelectResponse::Changed("light")

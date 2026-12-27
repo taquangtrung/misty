@@ -110,7 +110,9 @@ pub trait Widget {
     /// Reacts to `input`, asking `cx` for what it needs: pointer inputs
     /// over the widget, keys and input method text while the app gives it
     /// the keyboard, and the window losing focus. A widget offered an
-    /// input that is not its own answers that it ignored it.
+    /// input that is not its own answers that it ignored it. A pointer move
+    /// that changes what it draws needs [`EventCx::request_redraw`]: a view
+    /// draws no frame for a move nothing reacted to.
     fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> Self::Response;
 
     /// Draws the widget into `area` of `frame` in `theme`'s colors. A

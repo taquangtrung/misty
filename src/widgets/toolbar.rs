@@ -801,7 +801,9 @@ impl<I: Copy + PartialEq> Widget for Toolbar<I> {
             | Input::PointerButton(_)
             | Input::Wheel(_) => ToolbarResponse::Ignored,
         };
-        if !response.is_ignored() {
+        // A move that changed what is lit asked for its own.
+        let moved = matches!(input, Input::PointerMoved(_));
+        if !response.is_ignored() && !moved {
             cx.request_redraw();
         }
         response

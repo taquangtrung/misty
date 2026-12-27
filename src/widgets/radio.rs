@@ -393,7 +393,9 @@ impl<T: Clone> Widget for RadioGroup<T> {
             | Input::PointerButton(_)
             | Input::Wheel(_) => RadioGroupResponse::Ignored,
         };
-        if !response.is_ignored() {
+        // A move that changed what is lit asked for its own.
+        let moved = matches!(input, Input::PointerMoved(_));
+        if !response.is_ignored() && !moved {
             cx.request_redraw();
         }
         response
