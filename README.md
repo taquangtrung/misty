@@ -90,7 +90,7 @@ Misty re-exports `wgpu` (`misty::wgpu`) for apps that render with the GPU themse
 
 Developed and tested on Linux. Windows and macOS are type-checked and built in CI, but not yet tried by hand. A window draws with Vulkan, Metal, or DX12, and falls back to OpenGL when none of them can.
 
-On Linux misty opens its windows itself, over Wayland or X11; elsewhere it uses winit. If a window misbehaves on Linux, run the app with `MISTY_WINDOW=winit` to use winit there too, and please report it. That way back stays for one release. On X11, `MISTY_X11_SCALE_FACTOR=1.5` sets the scale of an app's windows, and `randr` gives each display its own.
+On Linux misty opens its windows itself, over Wayland or X11; elsewhere it uses winit. On Windows, `MISTY_WINDOW=own` tries misty's own windows, which are to replace winit's there too. If a window misbehaves on Linux, run the app with `MISTY_WINDOW=winit` to use winit there too, and please report it. That way back stays for one release. On X11, `MISTY_X11_SCALE_FACTOR=1.5` sets the scale of an app's windows, and `randr` gives each display its own.
 
 ## License
 

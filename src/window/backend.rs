@@ -1,14 +1,17 @@
 //! The backend in use: on Linux misty's own, over Wayland or X11, whichever
-//! the desktop has, and winit's elsewhere or with `MISTY_WINDOW=winit` in
-//! the environment. Each type here is one of theirs, and each call is handed
+//! the desktop has, or winit's with `MISTY_WINDOW=winit` in the environment;
+//! on Windows winit's, or misty's own with `MISTY_WINDOW=own`; and elsewhere
+//! winit's. Each type here is one of theirs, and each call is handed
 //! on to it.
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::env;
 
 use accesskit::TreeUpdate;
 use winit::raw_window_handle::{self, HandleError, HasDisplayHandle, HasWindowHandle};
 
+#[cfg(target_os = "windows")]
+use super::windows_backend;
 use super::{
     ColorScheme, CursorIcon, DragData, DragLabel, IconPixels, LogicalPosition, LoopHandler,
     Monitor, OptionAsAlt, PhysicalPosition, PhysicalSize, PopupAttributes, ResizeDirection,
@@ -21,10 +24,12 @@ use super::{linux, wayland_backend, x11_backend};
 // Constants
 // ========================================================================
 
-/// The environment variable that chooses the backend, and its value for
-/// winit's.
-#[cfg(target_os = "linux")]
+/// The environment variable that chooses the backend, and its value for the
+/// one that is not the default: winit's on Linux, misty's own on Windows.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 const BACKEND_VARIABLE: &str = "MISTY_WINDOW";
+#[cfg(target_os = "windows")]
+const OWN_BACKEND: &str = "own";
 #[cfg(target_os = "linux")]
 const WINIT_BACKEND: &str = "winit";
 
@@ -42,6 +47,8 @@ const WAYLAND_VARIABLES: [&str; 2] = ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"];
 pub(crate) enum EventLoop<T: 'static> {
     #[cfg(target_os = "linux")]
     Wayland(wayland_backend::EventLoop<T>),
+    #[cfg(target_os = "windows")]
+    Windows(windows_backend::EventLoop<T>),
     Winit(winit_backend::EventLoop<T>),
     #[cfg(target_os = "linux")]
     X11(x11_backend::EventLoop<T>),
@@ -52,6 +59,8 @@ pub(crate) enum EventLoop<T: 'static> {
 pub(crate) enum ActiveLoop<'a> {
     #[cfg(target_os = "linux")]
     Wayland(wayland_backend::ActiveLoop<'a>),
+    #[cfg(target_os = "windows")]
+    Windows(windows_backend::ActiveLoop<'a>),
     Winit(winit_backend::ActiveLoop<'a>),
     #[cfg(target_os = "linux")]
     X11(x11_backend::ActiveLoop<'a>),
@@ -62,6 +71,8 @@ pub(crate) enum ActiveLoop<'a> {
 pub(crate) enum Proxy<T: 'static> {
     #[cfg(target_os = "linux")]
     Own(linux::Proxy<T>),
+    #[cfg(target_os = "windows")]
+    Own(windows_backend::Proxy<T>),
     Winit(winit_backend::Proxy<T>),
 }
 
@@ -70,6 +81,8 @@ pub(crate) enum Proxy<T: 'static> {
 pub(crate) enum DisplayHandle {
     #[cfg(target_os = "linux")]
     Wayland(wayland_backend::DisplayHandle),
+    #[cfg(target_os = "windows")]
+    Windows(windows_backend::DisplayHandle),
     Winit(winit_backend::DisplayHandle),
     #[cfg(target_os = "linux")]
     X11(x11_backend::DisplayHandle),
@@ -80,6 +93,8 @@ pub(crate) enum DisplayHandle {
 pub(crate) enum Window {
     #[cfg(target_os = "linux")]
     Wayland(wayland_backend::Window),
+    #[cfg(target_os = "windows")]
+    Windows(windows_backend::Window),
     Winit(winit_backend::Window),
     #[cfg(target_os = "linux")]
     X11(x11_backend::Window),
@@ -109,6 +124,8 @@ pub(crate) enum DragIcon {
 pub(crate) enum AccessAdapter {
     #[cfg(target_os = "linux")]
     Own(linux::AccessAdapter),
+    #[cfg(target_os = "windows")]
+    Own(windows_backend::AccessAdapter),
     Winit(winit_backend::AccessAdapter),
 }
 
@@ -117,6 +134,8 @@ pub(crate) enum AccessAdapter {
 pub(crate) enum RawEvent<'a> {
     #[cfg(target_os = "linux")]
     Own(linux::RawEvent<'a>),
+    #[cfg(target_os = "windows")]
+    Own(windows_backend::RawEvent<'a>),
     Winit(winit_backend::RawEvent<'a>),
 }
 
@@ -127,6 +146,8 @@ macro_rules! inner {
         match $of {
             #[cfg(target_os = "linux")]
             $type::Wayland($inner) => $body,
+            #[cfg(target_os = "windows")]
+            $type::Windows($inner) => $body,
             $type::Winit($inner) => $body,
             #[cfg(target_os = "linux")]
             $type::X11($inner) => $body,
@@ -149,6 +170,10 @@ impl<T: Send + 'static> EventLoop<T> {
                 false => Self::X11(x11_backend::EventLoop::new()?),
             });
         }
+        #[cfg(target_os = "windows")]
+        if env::var_os(BACKEND_VARIABLE).is_some_and(|name| name == OWN_BACKEND) {
+            return Ok(Self::Windows(windows_backend::EventLoop::new()?));
+        }
         Ok(Self::Winit(winit_backend::EventLoop::new()?))
     }
 
@@ -157,6 +182,8 @@ impl<T: Send + 'static> EventLoop<T> {
         match self {
             #[cfg(target_os = "linux")]
             Self::Wayland(event_loop) => Proxy::Own(event_loop.proxy()),
+            #[cfg(target_os = "windows")]
+            Self::Windows(event_loop) => Proxy::Own(event_loop.proxy()),
             Self::Winit(event_loop) => Proxy::Winit(event_loop.proxy()),
             #[cfg(target_os = "linux")]
             Self::X11(event_loop) => Proxy::Own(event_loop.proxy()),
@@ -182,6 +209,8 @@ impl ActiveLoop<'_> {
         Ok(match self {
             #[cfg(target_os = "linux")]
             Self::Wayland(event_loop) => Window::Wayland(event_loop.create_window(attributes)?),
+            #[cfg(target_os = "windows")]
+            Self::Windows(event_loop) => Window::Windows(event_loop.create_window(attributes)?),
             Self::Winit(event_loop) => Window::Winit(event_loop.create_window(attributes)?),
             #[cfg(target_os = "linux")]
             Self::X11(event_loop) => Window::X11(event_loop.create_window(attributes)?),
@@ -193,6 +222,8 @@ impl ActiveLoop<'_> {
         match self {
             #[cfg(target_os = "linux")]
             Self::Wayland(event_loop) => DisplayHandle::Wayland(event_loop.display()),
+            #[cfg(target_os = "windows")]
+            Self::Windows(event_loop) => DisplayHandle::Windows(event_loop.display()),
             Self::Winit(event_loop) => DisplayHandle::Winit(event_loop.display()),
             #[cfg(target_os = "linux")]
             Self::X11(event_loop) => DisplayHandle::X11(event_loop.display()),
@@ -214,6 +245,8 @@ impl ActiveLoop<'_> {
         match self {
             #[cfg(target_os = "linux")]
             Self::Wayland(_) | Self::X11(_) => true,
+            #[cfg(target_os = "windows")]
+            Self::Windows(_) => false,
             Self::Winit(_) => false,
         }
     }
@@ -249,6 +282,8 @@ impl ActiveLoop<'_> {
         match self {
             #[cfg(target_os = "linux")]
             Self::Wayland(_) | Self::X11(_) => true,
+            #[cfg(target_os = "windows")]
+            Self::Windows(_) => false,
             Self::Winit(_) => false,
         }
     }
@@ -305,7 +340,7 @@ impl<T: 'static> Proxy<T> {
     /// ended.
     pub(crate) fn send(&self, posted: T) -> Result<(), T> {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             Self::Own(proxy) => proxy.send(posted),
             Self::Winit(proxy) => proxy.send(posted),
         }
@@ -315,7 +350,7 @@ impl<T: 'static> Proxy<T> {
 impl<T: 'static> Clone for Proxy<T> {
     fn clone(&self) -> Self {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             Self::Own(proxy) => Self::Own(proxy.clone()),
             Self::Winit(proxy) => Self::Winit(proxy.clone()),
         }
@@ -351,6 +386,8 @@ impl Window {
         match self {
             #[cfg(target_os = "linux")]
             Self::Wayland(_) => true,
+            #[cfg(target_os = "windows")]
+            Self::Windows(_) => false,
             Self::Winit(_) => false,
             #[cfg(target_os = "linux")]
             Self::X11(window) => window.is_on_screen(),
@@ -634,10 +671,14 @@ impl AccessAdapter {
             (ActiveLoop::Wayland(_) | ActiveLoop::X11(_), window, Proxy::Own(proxy)) => {
                 Self::Own(linux::AccessAdapter::new(window.id(), proxy))
             }
+            #[cfg(target_os = "windows")]
+            (ActiveLoop::Windows(_), Window::Windows(window), Proxy::Own(proxy)) => {
+                Self::Own(windows_backend::AccessAdapter::new(window, proxy))
+            }
             (ActiveLoop::Winit(event_loop), Window::Winit(window), Proxy::Winit(proxy)) => {
                 Self::Winit(winit_backend::AccessAdapter::new(event_loop, window, proxy))
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             _ => unreachable!("a loop, its windows, and its proxies are of one backend"),
         }
     }
@@ -652,10 +693,12 @@ impl AccessAdapter {
                     adapter.follow_bounds(event, || window.bounds());
                 }
             }
+            #[cfg(target_os = "windows")]
+            (Self::Own(adapter), _, RawEvent::Own(event)) => adapter.follow(event),
             (Self::Winit(adapter), Window::Winit(window), RawEvent::Winit(event)) => {
                 adapter.follow(window, event);
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             _ => unreachable!("a window, its adapter, and its events are of one backend"),
         }
     }
@@ -663,7 +706,7 @@ impl AccessAdapter {
     /// Sends the tree `update` makes, if anything listens.
     pub(crate) fn update_if_active(&mut self, update: impl FnOnce() -> TreeUpdate) {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             Self::Own(adapter) => adapter.update_if_active(update),
             Self::Winit(adapter) => adapter.update_if_active(update),
         }

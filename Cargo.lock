@@ -1864,6 +1864,7 @@ version = "0.0.4"
 dependencies = [
  "accesskit",
  "accesskit_unix",
+ "accesskit_windows",
  "accesskit_winit",
  "arboard",
  "global-hotkey",
@@ -1897,6 +1898,8 @@ dependencies = [
  "unicode-width 0.2.3",
  "wayland-backend",
  "wgpu",
+ "windows",
+ "windows-core",
  "windows-sys 0.61.2",
  "winit",
  "x11rb 0.14.0",

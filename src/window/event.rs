@@ -58,10 +58,10 @@ pub(crate) enum WindowEvent {
     /// The user now wants light or dark windows.
     SchemeChanged(ColorScheme),
     /// Text was dropped on it.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     TextDropped(String),
     /// Text is dragged over it.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     TextHovered,
     /// A finger did something on it.
     Touched(Touch),

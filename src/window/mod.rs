@@ -17,6 +17,8 @@ mod linux;
 mod uri_list;
 #[cfg(target_os = "linux")]
 mod wayland_backend;
+#[cfg(target_os = "windows")]
+mod windows_backend;
 mod winit_backend;
 #[cfg(target_os = "linux")]
 mod x11_backend;
