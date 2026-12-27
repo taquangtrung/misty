@@ -37,6 +37,7 @@ The first release whose changes are recorded here; the [README](README.md) says 
 - Hide the tooltip of what is behind an open menu or select list.
 - Close an open `Menu` when its window loses the keyboard, as a `Select` does.
 - Show the desktop through see-through windows on macOS.
+- Show a window on macOS whose first frame the system lets nobody draw while it is hidden.
 
 ## [0.0.4]
 

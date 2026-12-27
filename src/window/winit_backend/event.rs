@@ -48,7 +48,8 @@ pub(super) fn event_of(event: &event::WindowEvent) -> WindowEvent {
         }),
         Raw::Moved(position) => WindowEvent::Moved(*position),
         Raw::PinchGesture { delta, .. } => WindowEvent::Pinched(*delta),
-        Raw::RedrawRequested => WindowEvent::RedrawRequested,
+        // macOS lets nothing be drawn on a window until it can be seen.
+        Raw::Occluded(false) | Raw::RedrawRequested => WindowEvent::RedrawRequested,
         Raw::Resized(_) => WindowEvent::Resized,
         Raw::ScaleFactorChanged { scale_factor, .. } => {
             WindowEvent::ScaleFactorChanged(*scale_factor)
@@ -60,7 +61,7 @@ pub(super) fn event_of(event: &event::WindowEvent) -> WindowEvent {
         | Raw::CursorEntered { .. }
         | Raw::Destroyed
         | Raw::DoubleTapGesture { .. }
-        | Raw::Occluded(_)
+        | Raw::Occluded(true)
         | Raw::PanGesture { .. }
         | Raw::RotationGesture { .. }
         | Raw::TouchpadPressure { .. } => WindowEvent::Other,

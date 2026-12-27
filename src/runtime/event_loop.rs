@@ -546,6 +546,8 @@ impl<A: Application> Runtime<A> {
         };
         open.send_access_tree(mem::take(&mut frame.access));
         let Some(texture) = open.surface.acquire_texture(&shared.gpu) else {
+            // macOS lets nothing be drawn on a window it does not show.
+            open.show_first();
             return;
         };
         let view = texture
@@ -586,13 +588,9 @@ impl<A: Application> Runtime<A> {
                 &font,
             );
         }
-        if !open.shown {
-            open.shown = true;
-            open.show();
-            // Some window systems drop what was presented while the window
-            // was unmapped; draw once more now that it is on screen.
-            open.window.request_redraw();
-        }
+        // Some window systems drop what was presented while the window was
+        // unmapped, so it is drawn once more now that it is on screen.
+        open.show_first();
         // What is under a still pointer may have moved.
         self.show_cursors();
     }
@@ -717,9 +715,13 @@ impl<A: Application> Runtime<A> {
 // ========================================================================
 
 impl OpenWindow {
-    /// Shows the window for the first time.
-    fn show(&self) {
-        show(&self.window, self.active);
+    /// Shows the window, if it was not yet, and has it drawn there.
+    fn show_first(&mut self) {
+        if !self.shown {
+            self.shown = true;
+            show(&self.window, self.active);
+            self.window.request_redraw();
+        }
     }
 
     /// Where the window is and how big, in logical pixels: where it goes
