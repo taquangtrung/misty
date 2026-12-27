@@ -4,6 +4,7 @@
 //!
 //! [`Application::render`]: crate::Application::render
 
+use std::cell::RefCell;
 use std::mem;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
@@ -35,6 +36,7 @@ use super::super::render::text_layout::{LineRun, lay_out_line};
 use super::super::render::texture::GpuTexture;
 use super::access::AccessTree;
 use super::focus::FocusId;
+use super::popup_places::PopupPlaces;
 
 // ========================================================================
 // Constants
@@ -122,6 +124,9 @@ pub struct Frame {
     metrics: CellMetrics,
     /// What is drawn over the base layer.
     pub(crate) overlay: DrawList,
+    /// The popups outside the window. Asked for while widgets measure,
+    /// which only borrows the frame.
+    pub(crate) popup_places: RefCell<PopupPlaces>,
     /// Every region drawn that takes a press, by its bounds and name, and
     /// whether it lights under the pointer, for a test to point at each
     /// ([`crate::testing::unlit_controls`]): some take only the pointer's
@@ -212,6 +217,7 @@ impl Frame {
             label_font: None,
             metrics,
             overlay: DrawList::default(),
+            popup_places: RefCell::default(),
             #[cfg(any(test, feature = "testing"))]
             pressables: Vec::new(),
             #[cfg(any(test, feature = "testing"))]

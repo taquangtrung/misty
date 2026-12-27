@@ -6,6 +6,7 @@
 //! titled strip from [`draw_frame_header`](super::popup_frame::draw_frame_header).
 
 use super::super::app::frame::{Frame, OpenBox};
+use super::super::app::popup_places::PopupRequest;
 use super::super::base::box_style::BoxStyle;
 use super::super::base::color::Rgb;
 use super::super::base::geometry::Rect;
@@ -13,6 +14,8 @@ use super::super::base::theme::{LabelFont, POPUP_TITLE_INSET_X, Shape, Theme};
 use super::super::render::font::CellMetrics;
 use super::super::render::icon::logical;
 use super::text_field::framed_height;
+
+pub use super::super::app::popup_places::PopupSide;
 
 // ========================================================================
 // Constants
@@ -51,21 +54,6 @@ pub(crate) const FIELD_TOP: f32 = 2.0;
 pub struct Popup {
     /// The whole box, border included.
     rect: Rect,
-}
-
-/// Which side of its anchor a popup opens on.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum PopupSide {
-    /// Above the anchor, left edges aligned, as a card over the word it
-    /// tells about. It flips below the anchor when only there it fits.
-    Above,
-    /// Below the anchor, left edges aligned, as a dropdown under a button
-    /// or a context menu at the pointer. It flips above the anchor when
-    /// only there it fits.
-    Below,
-    /// Right of the anchor, top edges aligned, as a submenu beside its
-    /// item. It flips left of the anchor when only there it fits.
-    Right,
 }
 
 // ========================================================================
@@ -119,6 +107,30 @@ impl Popup {
         Self {
             rect: Rect::new(x.max(window.x), y.max(window.y), width, height),
         }
+    }
+
+    /// A popup as [`Popup::new`] places it in `area`, or outside the window
+    /// where the window would cut it or lay it over its anchor and the
+    /// window system can show it there.
+    pub(crate) fn placed(
+        frame: &Frame,
+        anchor: Rect,
+        (width, height): (f32, f32),
+        side: PopupSide,
+        area: Rect,
+    ) -> Self {
+        let inside = Self::new(anchor, width, height, side, area);
+        if area != frame.bounds() {
+            return inside;
+        }
+        let request = PopupRequest {
+            anchor,
+            height,
+            side,
+            width,
+        };
+        let outside = frame.popup_places.borrow_mut().place(request, inside.rect);
+        outside.map_or(inside, Self::with_rect)
     }
 
     /// A popup filling `rect`, placed by its owner, for an app that lays out

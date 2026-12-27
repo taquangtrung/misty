@@ -262,15 +262,8 @@ impl HasDisplayHandle for Window {
 }
 
 impl HasWindowHandle for Window {
-    #[allow(unsafe_code)]
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-        let surface = self.0.toplevel.wl_surface().id();
-        let pointer = NonNull::new(surface.as_ptr().cast()).ok_or(HandleError::Unavailable)?;
-        let handle = RawWindowHandle::Wayland(WaylandWindowHandle::new(pointer));
-        // SAFETY: the pointer is a `wl_surface` libwayland made, destroyed
-        // only when the toplevel is, which this window keeps for as long as
-        // the handle borrows it.
-        Ok(unsafe { WindowHandle::borrow_raw(handle) })
+        surface_handle(self.0.toplevel.wl_surface())
     }
 }
 
@@ -372,6 +365,20 @@ impl Status {
         }
         changed
     }
+}
+
+// ========================================================================
+// Functions
+// ========================================================================
+
+/// The handle of `surface`, which its owner destroys only when dropped.
+#[allow(unsafe_code)]
+pub(super) fn surface_handle(surface: &WlSurface) -> Result<WindowHandle<'_>, HandleError> {
+    let pointer = NonNull::new(surface.id().as_ptr().cast()).ok_or(HandleError::Unavailable)?;
+    let handle = RawWindowHandle::Wayland(WaylandWindowHandle::new(pointer));
+    // SAFETY: the pointer is a `wl_surface` libwayland made, alive while the
+    // window or popup owning it is, which the handle's lifetime borrows.
+    Ok(unsafe { WindowHandle::borrow_raw(handle) })
 }
 
 // ========================================================================

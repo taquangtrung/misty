@@ -16,6 +16,7 @@ use super::super::app::application::{AppContext, Application, OpenView};
 use super::super::app::context::{Requests, WindowAction, WindowState};
 use super::super::app::frame::Frame;
 use super::super::app::hang::HangPhase;
+use super::super::app::popup_places::PopupPlaces;
 use super::super::app::window::{
     Position, ShowPolicy, Size, WindowGeometry, WindowOptions, icon_pixels, monitors,
 };
@@ -43,8 +44,17 @@ use super::super::window::{
     LoopHandler, PhysicalPosition, PhysicalSize, Proxy, RawEvent, Window, WindowEvent,
 };
 use super::guard::{PanicRate, survive};
+use super::popups::PopupWindows;
 use super::restart::{Place, Restart};
 use super::watchdog::{self, Beat, Busy};
+
+// ========================================================================
+// Constants
+// ========================================================================
+
+/// How many times one frame is drawn to find where its popups go: more than
+/// any nest of submenus is deep.
+const MAX_POPUP_TRIES: usize = 8;
 
 // ========================================================================
 // Data Structures
@@ -133,6 +143,8 @@ struct OpenWindow {
     normal_size: PhysicalSize<u32>,
     /// The size of a cell in `font` at the window's scale factor.
     metrics: CellMetrics,
+    /// The popups outside the window, closed before it.
+    popups: PopupWindows,
     /// The window's pipelines.
     renderer: Renderer,
     /// Whether the window has been made visible.
@@ -261,6 +273,7 @@ impl<A: Application> Runtime<A> {
             metrics,
             normal_position: window.outer_position(),
             normal_size,
+            popups: PopupWindows::default(),
             renderer,
             shown,
             surface,
@@ -306,6 +319,8 @@ impl<A: Application> Runtime<A> {
                 Some(surface) => Ok(surface),
                 None => gpu.create_surface(Arc::clone(&open.window)),
             };
+            // Drawn with the lost GPU; the next frame opens them again.
+            open.popups.close();
             let size = open.window.inner_size();
             let transparent = open.surface.is_blending();
             let surface = surface.and_then(|surface| {
@@ -455,16 +470,10 @@ impl<A: Application> Runtime<A> {
         }
     }
 
-    /// Has the app build a frame of window `id` and presents it, showing
-    /// the window after its first frame if it is still hidden. A frame
-    /// whose `render` panicked is not presented.
-    fn draw_frame(&mut self, event_loop: ActiveLoop<'_>, id: WindowId) {
-        let Some(open) = self.find(id) else {
-            return;
-        };
-        let Some(shared) = &self.shared else {
-            return;
-        };
+    /// An empty frame of window `id` as it is now; `None` once it closed.
+    fn new_frame(&self, event_loop: ActiveLoop<'_>, id: WindowId) -> Option<Frame> {
+        let open = self.find(id)?;
+        let shared = self.shared.as_ref()?;
         let (width, height) = open.surface.size();
         let scale_factor = open.window.scale_factor();
         let mut frame = Frame::new(
@@ -491,11 +500,42 @@ impl<A: Application> Runtime<A> {
             frame.set_corner_radius((f32::from(radius) * scale_factor as f32).round());
         }
         frame.set_reduced_motion(self.reduced_motion());
-        let app = &mut self.app;
-        if let Err(why) = survive(&mut self.panics, || app.render(id, &mut frame)) {
-            self.call_app(event_loop, |app, cx| app.on_panic(cx, &why));
-            return;
+        if event_loop.opens_popups() {
+            frame.popup_places = PopupPlaces::new(open.popups.places()).into();
         }
+        Some(frame)
+    }
+
+    /// Has the app build a frame of window `id` and presents it, showing
+    /// the window after its first frame if it is still hidden. A frame
+    /// whose `render` panicked is not presented.
+    fn draw_frame(&mut self, event_loop: ActiveLoop<'_>, id: WindowId) {
+        let mut tries = 0;
+        let mut frame = loop {
+            let Some(mut frame) = self.new_frame(event_loop, id) else {
+                return;
+            };
+            let app = &mut self.app;
+            if let Err(why) = survive(&mut self.panics, || app.render(id, &mut frame)) {
+                self.call_app(event_loop, |app, cx| app.on_panic(cx, &why));
+                return;
+            }
+            let Some(shared) = &self.shared else {
+                return;
+            };
+            let Some(open) = self.windows.iter_mut().find(|open| open.id == id) else {
+                return;
+            };
+            let asked = frame.popup_places.take().into_asked();
+            let opened = open
+                .popups
+                .follow(event_loop, &shared.gpu, &open.window, &asked);
+            tries += 1;
+            // Drawn again where the popups that opened are.
+            if !opened || tries == MAX_POPUP_TRIES {
+                break frame;
+            }
+        };
         let Some(shared) = &mut self.shared else {
             return;
         };
@@ -520,13 +560,20 @@ impl<A: Application> Runtime<A> {
             clear: open.surface.clear_color(frame.clear_color),
             corner_radius: frame.corner_radius(),
             layers: [&frame.draw, &frame.overlay],
-            size: (width, height),
+            size: open.surface.size(),
             view: &view,
         };
         open.renderer
             .render(&shared.gpu, &mut lock(&shared.fonts), &font, target);
         open.window.pre_present_notify();
         shared.gpu.queue.present(texture);
+        open.popups.draw(
+            &shared.gpu,
+            &mut open.renderer,
+            &mut lock(&shared.fonts),
+            &font,
+            &frame.overlay,
+        );
         if !open.shown {
             open.shown = true;
             open.show();

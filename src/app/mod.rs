@@ -26,6 +26,7 @@ pub(crate) mod ime;
 pub(crate) mod notify;
 #[cfg(any(test, feature = "testing"))]
 pub(crate) mod offscreen;
+pub(crate) mod popup_places;
 #[cfg(feature = "single-instance")]
 pub(crate) mod single_instance;
 #[cfg(feature = "tray")]

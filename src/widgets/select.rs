@@ -776,8 +776,8 @@ impl<T: Clone> Widget for Select<T> {
             ListLayout::new(
                 self.options.len(),
                 widest,
-                area,
-                window,
+                |size| Popup::placed(frame, area, size, PopupSide::Below, window),
+                area.width,
                 metrics,
                 label_space(frame, theme),
                 &theme.shape,
@@ -879,8 +879,8 @@ impl<T> Response for SelectResponse<T> {
 
 impl ListLayout {
     /// The layout of a list of `count` options whose widest label is
-    /// `widest` pixels, opened below `field` (above when only there it
-    /// fits) inside `window`, at least as wide as `field`, in cells of
+    /// `widest` pixels, in the box `place` finds for its size, at least
+    /// `min_width` wide, in cells of
     /// `metrics`, its padding in [`label_space`] units of `space` pixels,
     /// and a box of `shape` on a display scaled by `scale_factor`;
     /// unscrolled.
@@ -888,8 +888,8 @@ impl ListLayout {
     fn new(
         count: usize,
         widest: f32,
-        field: Rect,
-        window: Rect,
+        place: impl FnOnce((f32, f32)) -> Popup,
+        min_width: f32,
         metrics: CellMetrics,
         space: f32,
         shape: &Shape,
@@ -899,9 +899,9 @@ impl ListLayout {
         let padding_y = logical(LIST_PADDING_Y, scale_factor);
         let inset = Popup::inset(shape, scale_factor);
         let padding = (PADDING_SPACES * space).round();
-        let width = (widest + 2.0 * (padding + inset)).ceil().max(field.width);
+        let width = (widest + 2.0 * (padding + inset)).ceil().max(min_width);
         let height = count as f32 * row_height + 2.0 * (padding_y + inset);
-        let popup = Popup::new(field, width, height, PopupSide::Below, window);
+        let popup = place((width, height));
         let inside = popup.content(shape, scale_factor);
         let content = Rect::new(
             inside.x,

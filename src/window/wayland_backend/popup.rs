@@ -1,0 +1,301 @@
+//! A popup over an `xdg_popup`, which the compositor places beside its
+//! anchor and keeps on the display.
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use raw_window_handle::{
+    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
+};
+use smithay_client_toolkit::reexports::client::protocol::wl_surface::WlSurface;
+use smithay_client_toolkit::reexports::protocols::wp::viewporter::client::wp_viewport::WpViewport;
+use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner::{
+    Anchor, ConstraintAdjustment, Gravity,
+};
+use smithay_client_toolkit::shell::xdg::popup::Popup;
+use smithay_client_toolkit::shell::xdg::{XdgPositioner, XdgShell};
+use wayland_backend::client::Backend;
+
+use super::super::{
+    LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize, PopupAttributes, PopupEdge,
+    SystemError, WindowId,
+};
+use super::window::surface_handle;
+
+// ========================================================================
+// Data Structures
+// ========================================================================
+
+/// A popup open over a window, closed when dropped.
+#[derive(Debug)]
+pub(crate) struct PopupWindow(pub(super) Arc<PopupSurface>);
+
+/// What a popup shares with the event loop.
+#[derive(Debug)]
+pub(super) struct PopupSurface {
+    /// The connection, which lends the display's handle.
+    pub(super) backend: Backend,
+    /// The window it belongs to, which gets its input.
+    pub(super) owner: WindowId,
+    /// Where the surface it is placed over is in that window.
+    pub(super) parent_position: LogicalPosition<i32>,
+    /// The popup as Wayland has it.
+    pub(super) popup: Popup,
+    /// The scale of the window it belongs to, which it is drawn at.
+    pub(super) scale_factor: f64,
+    /// What the compositor said of it.
+    pub(super) status: Mutex<PopupStatus>,
+    /// Shows a buffer of physical pixels at the popup's logical size.
+    pub(super) viewport: Option<WpViewport>,
+}
+
+/// What the compositor said of a popup.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum PopupStatus {
+    /// It closed the popup.
+    Closed,
+    /// It placed the popup.
+    Open(LogicalRect),
+    /// Nothing yet.
+    Waiting,
+}
+
+/// A place in a window's logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct LogicalRect {
+    pub(super) position: LogicalPosition<i32>,
+    pub(super) size: LogicalSize<i32>,
+}
+
+// ========================================================================
+// PopupWindow Implementations
+// ========================================================================
+
+impl PopupWindow {
+    /// Its size.
+    pub(crate) fn inner_size(&self) -> PhysicalSize<u32> {
+        let size = self
+            .0
+            .rect()
+            .map_or(LogicalSize::new(1, 1), |rect| rect.size);
+        size.to_physical(self.0.scale_factor)
+    }
+
+    /// Whether the compositor still shows it.
+    pub(crate) fn is_open(&self) -> bool {
+        self.0.rect().is_some()
+    }
+
+    /// Where its top left corner is in the window it belongs to.
+    pub(crate) fn position(&self) -> PhysicalPosition<i32> {
+        self.0.position().to_physical(self.0.scale_factor)
+    }
+}
+
+impl HasDisplayHandle for PopupWindow {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        self.0.backend.display_handle()
+    }
+}
+
+impl HasWindowHandle for PopupWindow {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        surface_handle(self.0.popup.wl_surface())
+    }
+}
+
+// ========================================================================
+// PopupSurface Implementations
+// ========================================================================
+
+impl PopupSurface {
+    /// What the compositor said of it, for one use; a panic while it was
+    /// held left it usable.
+    pub(super) fn status(&self) -> MutexGuard<'_, PopupStatus> {
+        self.status.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The Wayland surface the popup draws to.
+    pub(super) fn wl_surface(&self) -> &WlSurface {
+        self.popup.wl_surface()
+    }
+
+    /// Where it is in the window it belongs to, while it is open.
+    pub(super) fn rect(&self) -> Option<LogicalRect> {
+        match *self.status() {
+            PopupStatus::Open(rect) => Some(rect),
+            PopupStatus::Closed | PopupStatus::Waiting => None,
+        }
+    }
+
+    /// Where its top left corner is in the window it belongs to.
+    pub(super) fn position(&self) -> LogicalPosition<i32> {
+        self.rect()
+            .map_or(self.parent_position, |rect| rect.position)
+    }
+
+    /// Takes the place the compositor gave it, `position` over its parent
+    /// and `size`, and tells the compositor, with the next frame, how its
+    /// buffer is scaled.
+    pub(super) fn configure(&self, position: (i32, i32), size: (i32, i32)) {
+        let (width, height) = (size.0.max(1), size.1.max(1));
+        let rect = LogicalRect {
+            position: LogicalPosition::new(
+                self.parent_position.x + position.0,
+                self.parent_position.y + position.1,
+            ),
+            size: LogicalSize::new(width, height),
+        };
+        *self.status() = PopupStatus::Open(rect);
+        self.popup
+            .xdg_surface()
+            .set_window_geometry(0, 0, width, height);
+        match &self.viewport {
+            Some(viewport) => viewport.set_destination(width, height),
+            None => self.wl_surface().set_buffer_scale(self.scale_factor as i32),
+        }
+    }
+}
+
+impl Drop for PopupSurface {
+    /// Lets go of what hangs on the surface before the surface itself.
+    fn drop(&mut self) {
+        if let Some(viewport) = &self.viewport {
+            viewport.destroy();
+        }
+    }
+}
+
+// ========================================================================
+// LogicalRect Implementations
+// ========================================================================
+
+impl LogicalRect {
+    /// What a popup with `attributes`, in pixels of `scale_factor` each
+    /// logical one, opens beside: never empty, which Wayland refuses.
+    pub(super) fn anchor_of(attributes: &PopupAttributes, scale_factor: f64) -> Self {
+        let position = attributes.anchor_position.to_logical::<f64>(scale_factor);
+        let size = attributes.anchor_size.to_logical::<f64>(scale_factor);
+        let (left, top) = (position.x.round(), position.y.round());
+        let (right, bottom) = (
+            (position.x + size.width).round(),
+            (position.y + size.height).round(),
+        );
+        Self {
+            position: LogicalPosition::new(left as i32, top as i32),
+            size: LogicalSize::new(
+                ((right - left) as i32).max(1),
+                ((bottom - top) as i32).max(1),
+            ),
+        }
+    }
+
+    /// Whether its middle lies in `other`.
+    pub(super) fn is_in(&self, other: &Self) -> bool {
+        let x = self.position.x + self.size.width / 2;
+        let y = self.position.y + self.size.height / 2;
+        (other.position.x..other.position.x + other.size.width).contains(&x)
+            && (other.position.y..other.position.y + other.size.height).contains(&y)
+    }
+
+    /// The part of it in a surface of `size` at `position`, in that
+    /// surface's coordinates and never empty: Wayland wants an anchor
+    /// inside the surface a popup is placed over.
+    fn within(&self, position: LogicalPosition<i32>, size: LogicalSize<i32>) -> Self {
+        let clamp = |start: i32, length: i32, from: i32, room: i32| {
+            let first = (start - from).clamp(0, (room - 1).max(0));
+            let last = (start - from + length).clamp(first + 1, room.max(first + 1));
+            (first, last - first)
+        };
+        let (x, width) = clamp(self.position.x, self.size.width, position.x, size.width);
+        let (y, height) = clamp(self.position.y, self.size.height, position.y, size.height);
+        Self {
+            position: LogicalPosition::new(x, y),
+            size: LogicalSize::new(width, height),
+        }
+    }
+}
+
+// ========================================================================
+// Functions
+// ========================================================================
+
+/// Says to the compositor of `shell` where a popup of `size` goes: at
+/// `edge` of `anchor`, which is in the coordinates of the window it belongs
+/// to, over the surface at `parent` there; on the opposite edge, moved, or
+/// made shorter where the display ends.
+pub(super) fn positioner(
+    shell: &XdgShell,
+    edge: PopupEdge,
+    anchor: LogicalRect,
+    parent: LogicalRect,
+    size: LogicalSize<i32>,
+) -> Result<XdgPositioner, SystemError> {
+    let positioner = XdgPositioner::new(shell)?;
+    let anchor = anchor.within(parent.position, parent.size);
+    positioner.set_anchor_rect(
+        anchor.position.x,
+        anchor.position.y,
+        anchor.size.width,
+        anchor.size.height,
+    );
+    positioner.set_size(size.width.max(1), size.height.max(1));
+    let (corner, gravity, flip) = match edge {
+        PopupEdge::Above => (
+            Anchor::TopLeft,
+            Gravity::TopRight,
+            ConstraintAdjustment::FlipY,
+        ),
+        PopupEdge::Below => (
+            Anchor::BottomLeft,
+            Gravity::BottomRight,
+            ConstraintAdjustment::FlipY,
+        ),
+        PopupEdge::Right => (
+            Anchor::TopRight,
+            Gravity::BottomRight,
+            ConstraintAdjustment::FlipX,
+        ),
+    };
+    positioner.set_anchor(corner);
+    positioner.set_gravity(gravity);
+    positioner.set_constraint_adjustment(
+        flip | ConstraintAdjustment::SlideX
+            | ConstraintAdjustment::SlideY
+            | ConstraintAdjustment::ResizeY,
+    );
+    Ok(positioner)
+}
+
+// ========================================================================
+// Tests
+// ========================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(x: i32, y: i32, width: i32, height: i32) -> LogicalRect {
+        LogicalRect {
+            position: LogicalPosition::new(x, y),
+            size: LogicalSize::new(width, height),
+        }
+    }
+
+    #[test]
+    fn test_an_anchor_is_kept_in_its_surface_and_never_empty() {
+        let menu = rect(100, 400, 200, 300);
+        let within = |anchor: LogicalRect| anchor.within(menu.position, menu.size);
+        let item = rect(104, 500, 192, 24);
+        assert_eq!(within(item), rect(4, 100, 192, 24));
+        assert_eq!(within(rect(50, 390, 60, 20)), rect(0, 0, 10, 10));
+        assert_eq!(within(rect(900, 900, 5, 5)), rect(199, 299, 1, 1));
+        let pointer = PopupAttributes {
+            anchor_position: PhysicalPosition::new(30.0, 45.0),
+            anchor_size: PhysicalSize::new(0.0, 0.0),
+            edge: PopupEdge::Below,
+            size: PhysicalSize::new(10.0, 10.0),
+        };
+        assert_eq!(LogicalRect::anchor_of(&pointer, 1.5), rect(20, 30, 1, 1));
+        assert!(item.is_in(&menu) && !rect(0, 0, 10, 10).is_in(&menu));
+    }
+}

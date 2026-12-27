@@ -12,8 +12,8 @@ use winit::raw_window_handle::{self, HandleError, HasDisplayHandle, HasWindowHan
 use super::wayland_backend as own;
 use super::{
     ColorScheme, CursorIcon, IconPixels, LogicalPosition, LoopHandler, Monitor, OptionAsAlt,
-    PhysicalPosition, PhysicalSize, ResizeDirection, SystemError, WindowAttributes, WindowId,
-    winit_backend,
+    PhysicalPosition, PhysicalSize, PopupAttributes, ResizeDirection, SystemError,
+    WindowAttributes, WindowId, winit_backend,
 };
 
 // ========================================================================
@@ -70,6 +70,14 @@ pub(crate) enum Window {
     #[cfg(all(feature = "own-window", target_os = "linux"))]
     Own(own::Window),
     Winit(winit_backend::Window),
+}
+
+/// A popup open over a window, outside it where it needs to be, and closed
+/// when dropped, the last opened first. Only misty's own backend has any.
+#[derive(Debug)]
+pub(crate) enum PopupWindow {
+    #[cfg(all(feature = "own-window", target_os = "linux"))]
+    Own(own::PopupWindow),
 }
 
 /// Shows one window's accessibility tree to assistive technologies.
@@ -163,6 +171,32 @@ impl ActiveLoop<'_> {
     /// The displays there are now.
     pub(crate) fn monitors(self) -> Vec<Monitor> {
         inner!(Self, self, event_loop => event_loop.monitors())
+    }
+
+    /// Whether [`ActiveLoop::open_popup`] can open any.
+    pub(crate) fn opens_popups(self) -> bool {
+        match self {
+            #[cfg(all(feature = "own-window", target_os = "linux"))]
+            Self::Own(_) => true,
+            Self::Winit(_) => false,
+        }
+    }
+
+    /// Opens a popup with `attributes` over `parent`, whose pointer and
+    /// touch input comes as the parent's, in the parent's coordinates. It
+    /// shows with its first frame and leaves the keyboard where it is.
+    pub(crate) fn open_popup(
+        self,
+        parent: &Window,
+        attributes: &PopupAttributes,
+    ) -> Result<PopupWindow, SystemError> {
+        match (self, parent) {
+            #[cfg(all(feature = "own-window", target_os = "linux"))]
+            (Self::Own(event_loop), Window::Own(parent)) => {
+                Ok(PopupWindow::Own(event_loop.open_popup(parent, attributes)?))
+            }
+            _ => Err(format!("no popup is open here ({attributes:?})").into()),
+        }
     }
 }
 
@@ -362,6 +396,49 @@ impl HasDisplayHandle for Window {
 impl HasWindowHandle for Window {
     fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, HandleError> {
         inner!(Self, self, window => window.window_handle())
+    }
+}
+
+// ========================================================================
+// PopupWindow Implementations
+// ========================================================================
+
+/// What `$body` makes of the backend's own popup inside `$of`.
+macro_rules! inner_popup {
+    ($of:expr, $inner:ident => $body:expr) => {
+        match *$of {
+            #[cfg(all(feature = "own-window", target_os = "linux"))]
+            PopupWindow::Own(ref $inner) => $body,
+        }
+    };
+}
+
+impl PopupWindow {
+    /// Its size.
+    pub(crate) fn inner_size(&self) -> PhysicalSize<u32> {
+        inner_popup!(self, popup => popup.inner_size())
+    }
+
+    /// Whether the window system still shows it.
+    pub(crate) fn is_open(&self) -> bool {
+        inner_popup!(self, popup => popup.is_open())
+    }
+
+    /// Where its top left corner is in the window it belongs to.
+    pub(crate) fn position(&self) -> PhysicalPosition<i32> {
+        inner_popup!(self, popup => popup.position())
+    }
+}
+
+impl HasDisplayHandle for PopupWindow {
+    fn display_handle(&self) -> Result<raw_window_handle::DisplayHandle<'_>, HandleError> {
+        inner_popup!(self, popup => popup.display_handle())
+    }
+}
+
+impl HasWindowHandle for PopupWindow {
+    fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, HandleError> {
+        inner_popup!(self, popup => popup.window_handle())
     }
 }
 

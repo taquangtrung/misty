@@ -69,7 +69,7 @@ pub struct SolidFill {
 /// any kind. Each kind is kept in a list of its own, and `order` says how
 /// the lists interleave, so the renderer paints consecutive draws of one
 /// kind as one batch ([`DrawList::batches`]).
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct DrawList {
     /// Lines and marks over text: underlines, strikethroughs, thin cursors.
     decorations: Vec<Quad>,

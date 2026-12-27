@@ -963,7 +963,7 @@ impl<I: Copy> Widget for Menu<I> {
         let mut layout = MenuLayout::new(
             &self.entries,
             anchor,
-            area,
+            |anchor, size, side| Popup::placed(frame, anchor, size, side, area),
             space,
             line,
             &theme.shape,
@@ -1152,8 +1152,8 @@ impl<I> From<MenuItem<I>> for MenuEntry<I> {
 // ========================================================================
 
 impl MenuLayout {
-    /// The layout of `entries` opened at `anchor` inside `window`, its
-    /// gaps in [`label_space`] units of `space` pixels, and a box of
+    /// The layout of `entries` opened at `anchor` in the box `place`
+    /// finds for its size, its gaps in [`label_space`] units of `space` pixels, and a box of
     /// `shape` on a display scaled by
     /// `scale_factor`, each label `line` tall and as wide as `measure`
     /// says, in pixels. An item is a label's line and the shape's row
@@ -1162,7 +1162,7 @@ impl MenuLayout {
     fn new<I>(
         entries: &[MenuEntry<I>],
         anchor: MenuAnchor,
-        window: Rect,
+        place: impl FnOnce(Rect, (f32, f32), PopupSide) -> Popup,
         space: f32,
         line: f32,
         shape: &Shape,
@@ -1213,7 +1213,7 @@ impl MenuLayout {
         // The popup moves as little as it can to stay inside the window,
         // and is cut to the window's height when taller: its rows then
         // scroll inside its padding.
-        let popup = Popup::new(anchor.rect, width, height, anchor.side, window);
+        let popup = place(anchor.rect, (width, height), anchor.side);
         let content = popup.content(shape, scale_factor);
         let viewport = Rect::new(
             content.x,
@@ -1321,6 +1321,11 @@ mod tests {
 
     const WINDOW: Rect = Rect::new(0.0, 0.0, 800.0, 600.0);
 
+    /// The box of a popup that has only the window.
+    fn place_in_window(anchor: Rect, size: (f32, f32), side: PopupSide) -> Popup {
+        Popup::new(anchor, size.0, size.1, side, WINDOW)
+    }
+
     /// `Open` (Ctrl+O), a separator, `Save` (disabled), `Quit`.
     fn entries() -> Vec<MenuEntry<u8>> {
         vec![
@@ -1345,7 +1350,7 @@ mod tests {
         MenuLayout::new(
             &entries(),
             anchor,
-            WINDOW,
+            place_in_window,
             METRICS.width,
             METRICS.height,
             &Shape::GRID,
@@ -1472,7 +1477,7 @@ mod tests {
         let layout = MenuLayout::new(
             &entries(),
             anchor,
-            WINDOW,
+            place_in_window,
             METRICS.width,
             METRICS.height,
             &roomy,
@@ -2132,7 +2137,7 @@ mod tests {
             MenuLayout::new(
                 entries,
                 anchor,
-                WINDOW,
+                place_in_window,
                 METRICS.width,
                 METRICS.height,
                 &Shape::GRID,

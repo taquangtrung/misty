@@ -17,16 +17,20 @@ use smithay_client_toolkit::globals::GlobalData;
 use smithay_client_toolkit::reexports::client::globals::registry_queue_init;
 use smithay_client_toolkit::reexports::client::{Connection, EventQueue, backend::WaylandError};
 use smithay_client_toolkit::shell::WaylandSurface;
+use smithay_client_toolkit::shell::xdg::XdgSurface;
+use smithay_client_toolkit::shell::xdg::popup::Popup;
 use smithay_client_toolkit::shell::xdg::window::WindowDecorations;
 use wayland_backend::client::Backend;
 
 use super::super::{
-    AccessRequest, CursorIcon, LoopHandler, Monitor, PhysicalPosition, PhysicalSize, SystemError,
-    WindowAttributes, WindowEvent, WindowId, backend,
+    AccessRequest, CursorIcon, LogicalPosition, LogicalSize, LoopHandler, Monitor,
+    PhysicalPosition, PhysicalSize, PopupAttributes, SystemError, WindowAttributes, WindowEvent,
+    WindowId, backend,
 };
+use super::popup::{LogicalRect, PopupStatus, PopupSurface, positioner};
 use super::state::State;
 use super::window::{Status, Surface};
-use super::{RawEvent, Window};
+use super::{PopupWindow, RawEvent, Window};
 
 // ========================================================================
 // Data Structures
@@ -159,6 +163,7 @@ impl<T: 'static> EventLoop<T> {
         let mut state = client.state.borrow_mut();
         state.apply_cursor(&client.connection);
         state.windows.retain(|window| window.strong_count() > 0);
+        state.popups.retain(|popup| popup.strong_count() > 0);
     }
 
     /// Sleeps until there is something to deliver or `deadline` comes, and
@@ -336,6 +341,78 @@ impl ActiveLoop<'_> {
             queue.roundtrip(&mut state)?;
         }
         Ok(Window(surface))
+    }
+
+    /// Opens a popup with `attributes` over `parent`, returning once the
+    /// compositor has placed it. It shows with its first frame.
+    pub(crate) fn open_popup(
+        self,
+        parent: &Window,
+        attributes: &PopupAttributes,
+    ) -> Result<PopupWindow, SystemError> {
+        let client = self.0;
+        let mut queue = client.queue.borrow_mut();
+        let mut state = client.state.borrow_mut();
+        let handle = queue.handle();
+        let Status {
+            scale_factor, size, ..
+        } = *parent.0.status();
+        let anchor = LogicalRect::anchor_of(attributes, scale_factor);
+        // A submenu goes over the menu its item is in, not the window.
+        let over = state
+            .open_popups()
+            .filter(|popup| popup.owner == parent.0.id)
+            .filter_map(|popup| popup.rect().map(|rect| (popup, rect)))
+            .filter(|(_, rect)| anchor.is_in(rect))
+            .last();
+        let (parent_surface, parent_rect) = match &over {
+            Some((popup, rect)) => (popup.popup.xdg_surface(), *rect),
+            None => {
+                let rect = LogicalRect {
+                    position: LogicalPosition::new(0, 0),
+                    size: size.cast(),
+                };
+                (parent.0.toplevel.xdg_surface(), rect)
+            }
+        };
+        // Rounded up, so nothing at the edge is cut.
+        let mut size: LogicalSize<i32> = LogicalSize::<f64>::new(
+            (attributes.size.width / scale_factor).ceil(),
+            (attributes.size.height / scale_factor).ceil(),
+        )
+        .cast();
+        if let Some((width, height)) = state.largest_display() {
+            size.width = size.width.min(width);
+            size.height = size.height.min(height);
+        }
+        let positioner = positioner(&state.shell, attributes.edge, anchor, parent_rect, size)?;
+        let surface = state.compositor.create_surface(&handle);
+        let viewport = state
+            .viewporter
+            .as_ref()
+            .map(|viewporter| viewporter.get_viewport(&surface, &handle, GlobalData));
+        let popup = Popup::from_surface(
+            Some(parent_surface),
+            &positioner,
+            &handle,
+            surface,
+            &state.shell,
+        )?;
+        popup.wl_surface().commit();
+        let popup = Arc::new(PopupSurface {
+            backend: client.connection.backend(),
+            owner: parent.0.id,
+            parent_position: parent_rect.position,
+            popup,
+            scale_factor,
+            status: Mutex::new(PopupStatus::Waiting),
+            viewport,
+        });
+        state.popups.push(Arc::downgrade(&popup));
+        while *popup.status() == PopupStatus::Waiting {
+            queue.roundtrip(&mut state)?;
+        }
+        Ok(PopupWindow(popup))
     }
 
     /// The connection to the compositor.

@@ -34,11 +34,12 @@ use smithay_client_toolkit::seat::touch::{TouchData, TouchHandler};
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shell::xdg::XdgShell;
+use smithay_client_toolkit::shell::xdg::popup::{Popup, PopupConfigure, PopupHandler};
 use smithay_client_toolkit::shell::xdg::window::{self as xdg, WindowConfigure, WindowHandler};
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{
     delegate_compositor, delegate_output, delegate_pointer, delegate_registry, delegate_seat,
-    delegate_shm, delegate_touch, delegate_xdg_shell, delegate_xdg_window, registry_handlers,
+    delegate_shm, delegate_touch, delegate_xdg_popup, delegate_xdg_shell, delegate_xdg_window, registry_handlers,
 };
 
 use super::super::{
@@ -46,6 +47,7 @@ use super::super::{
     WheelDelta, WindowEvent, WindowId,
 };
 use super::keyboard::Keyboard;
+use super::popup::{PopupStatus, PopupSurface};
 use super::window::{Press, Surface};
 
 // ========================================================================
@@ -75,6 +77,8 @@ pub(super) struct State {
     pub(super) keys: Keyboard,
     pub(super) outputs: OutputState,
     pointer: Option<PointerOver>,
+    /// The open popups, each gone once the app dropped it.
+    pub(super) popups: Vec<Weak<PopupSurface>>,
     /// The last press on any window.
     pub(super) press: Arc<Mutex<Option<Press>>>,
     registry: RegistryState,
@@ -99,6 +103,8 @@ struct PointerOver {
 struct Finger {
     id: i32,
     position: PhysicalPosition<f64>,
+    /// Where the surface it went down on is in the window.
+    surface: LogicalPosition<i32>,
     window: WindowId,
 }
 
@@ -122,6 +128,7 @@ impl State {
             keys: Keyboard::default(),
             outputs: OutputState::new(globals, queue),
             pointer: None,
+            popups: Vec::new(),
             press: Arc::default(),
             registry: RegistryState::new(globals),
             seats: SeatState::new(globals, queue),
@@ -141,6 +148,20 @@ impl State {
     /// The open windows.
     pub(super) fn surfaces(&self) -> impl Iterator<Item = Arc<Surface>> {
         self.windows.iter().filter_map(Weak::upgrade)
+    }
+
+    /// The open popups, in the order opened.
+    pub(super) fn open_popups(&self) -> impl Iterator<Item = Arc<PopupSurface>> {
+        self.popups.iter().filter_map(Weak::upgrade)
+    }
+
+    /// The logical width and height no display is larger than, once the
+    /// compositor has said.
+    pub(super) fn largest_display(&self) -> Option<(i32, i32)> {
+        self.outputs
+            .outputs()
+            .filter_map(|output| self.outputs.info(&output)?.logical_size)
+            .reduce(|largest, size| (largest.0.max(size.0), largest.1.max(size.1)))
     }
 
     /// Adds the repeat of the key held down, when it is due at `now`.
@@ -175,6 +196,23 @@ impl State {
     fn window_of(&self, surface: &WlSurface) -> Option<Arc<Surface>> {
         self.surfaces()
             .find(|window| window.wl_surface() == surface)
+    }
+
+    /// The window that gets the input of `surface`, its own or that of a
+    /// popup of its, and where the surface is in it.
+    fn target_of(&self, surface: &WlSurface) -> Option<(Arc<Surface>, LogicalPosition<i32>)> {
+        if let Some(window) = self.window_of(surface) {
+            return Some((window, LogicalPosition::new(0, 0)));
+        }
+        let popup = self
+            .open_popups()
+            .find(|popup| popup.wl_surface() == surface)?;
+        Some((self.window(popup.owner)?, popup.position()))
+    }
+
+    /// The open popup `popup` is.
+    fn popup_of(&self, popup: &Popup) -> Option<Arc<PopupSurface>> {
+        self.open_popups().find(|open| open.popup == *popup)
     }
 
     /// Takes `scale_factor` for the window drawing to `surface`.
@@ -213,6 +251,7 @@ impl State {
         if let Some(position) = position
             && let Some(window) = self.window(self.fingers[index].window)
         {
+            let position = moved_by(position, self.fingers[index].surface);
             self.fingers[index].position = physical(&window, position);
         }
         let finger = &self.fingers[index];
@@ -268,6 +307,29 @@ impl WindowHandler for State {
         if changed {
             window.apply_size();
             self.events.push_back((window.id, WindowEvent::Resized));
+        }
+    }
+}
+
+impl PopupHandler for State {
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        popup: &Popup,
+        config: PopupConfigure,
+    ) {
+        if let Some(popup) = self.popup_of(popup) {
+            popup.configure(config.position, (config.width, config.height));
+        }
+    }
+
+    fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup) {
+        if let Some(popup) = self.popup_of(popup) {
+            *popup.status() = PopupStatus::Closed;
+            if let Some(window) = self.window(popup.owner) {
+                window.status().redraw = true;
+            }
         }
     }
 }
@@ -417,10 +479,11 @@ impl PointerHandler for State {
         events: &[PointerEvent],
     ) {
         for event in events {
-            let Some(window) = self.window_of(&event.surface) else {
+            let Some((window, surface)) = self.target_of(&event.surface) else {
                 continue;
             };
-            let moved = WindowEvent::PointerMoved(physical(&window, event.position));
+            let position = moved_by(event.position, surface);
+            let moved = WindowEvent::PointerMoved(physical(&window, position));
             let told = match event.kind {
                 PointerEventKind::Enter { .. } => {
                     if let Some(over) = &mut self.pointer {
@@ -483,7 +546,7 @@ impl TouchHandler for State {
         id: i32,
         position: (f64, f64),
     ) {
-        let Some(window) = self.window_of(&surface) else {
+        let Some((window, surface)) = self.target_of(&surface) else {
             return;
         };
         if let Some(data) = touch.data::<TouchData>() {
@@ -491,7 +554,8 @@ impl TouchHandler for State {
         }
         self.fingers.push(Finger {
             id,
-            position: physical(&window, position),
+            position: physical(&window, moved_by(position, surface)),
+            surface,
             window: window.id,
         });
         self.touched(id, TouchPhase::Started, None);
@@ -702,6 +766,7 @@ delegate_seat!(State);
 delegate_shm!(State);
 delegate_touch!(State);
 delegate_xdg_shell!(State);
+delegate_xdg_popup!(State);
 delegate_xdg_window!(State);
 
 // ========================================================================
@@ -712,6 +777,14 @@ delegate_xdg_window!(State);
 /// the window is drawn with.
 fn physical(window: &Surface, position: (f64, f64)) -> PhysicalPosition<f64> {
     LogicalPosition::<f64>::from(position).to_physical(window.status().scale_factor)
+}
+
+/// `position` on a surface that is at `surface` in its window, there.
+fn moved_by(position: (f64, f64), surface: LogicalPosition<i32>) -> (f64, f64) {
+    (
+        position.0 + f64::from(surface.x),
+        position.1 + f64::from(surface.y),
+    )
 }
 
 /// The button of the kernel's `code`.

@@ -11,7 +11,7 @@ use wgpu::DeviceType;
 use wgpu::{
     Adapter, Backends, Device, DeviceDescriptor, DeviceLostReason, DownlevelFlags, Instance,
     InstanceDescriptor, PowerPreference, Queue, RequestAdapterError, RequestAdapterOptions,
-    Surface, TextureFormat, TextureUsages,
+    Surface, SurfaceTarget, TextureFormat, TextureUsages,
 };
 
 use super::super::platform::error::Error;
@@ -238,8 +238,11 @@ impl GpuContext {
         }
     }
 
-    /// A surface for `window`, a window opened after the first.
-    pub(crate) fn create_surface(&self, window: Arc<Window>) -> Result<Surface<'static>, Error> {
+    /// A surface for `window`, a window opened after the first or a popup.
+    pub(crate) fn create_surface(
+        &self,
+        window: impl Into<SurfaceTarget<'static>>,
+    ) -> Result<Surface<'static>, Error> {
         self.instance
             .create_surface(window)
             .map_err(Error::create_surface)

@@ -5,7 +5,7 @@
 //! crate of its own.
 //!
 //! A backend provides [`EventLoop`], [`ActiveLoop`], [`Proxy`],
-//! [`DisplayHandle`], [`Window`], [`AccessAdapter`], and [`RawEvent`], and
+//! [`DisplayHandle`], [`Window`], [`PopupWindow`] where it has popups, [`AccessAdapter`], and [`RawEvent`], and
 //! calls a [`LoopHandler`].
 
 mod attributes;
@@ -17,10 +17,11 @@ mod wayland_backend;
 mod winit_backend;
 
 pub(crate) use attributes::{
-    ColorScheme, IconPixels, Monitor, OptionAsAlt, ResizeDirection, SystemError, WindowAttributes,
+    ColorScheme, IconPixels, Monitor, OptionAsAlt, PopupAttributes, PopupEdge, ResizeDirection,
+    SystemError, WindowAttributes,
 };
 pub(crate) use backend::{
-    AccessAdapter, ActiveLoop, DisplayHandle, EventLoop, Proxy, RawEvent, Window,
+    AccessAdapter, ActiveLoop, DisplayHandle, EventLoop, PopupWindow, Proxy, RawEvent, Window,
 };
 pub(crate) use event::{
     AccessRequest, ImeEvent, KeyEvent, KeyName, Modifiers, PointerButton, Touch, TouchPhase,

@@ -258,7 +258,7 @@ impl Widget for Tooltip {
         let height = lines.len() as f32 * metrics.height + 2.0 * (padding_y + inset);
         let popup = match self.placement {
             TooltipPlacement::Below => {
-                Popup::new(hover.anchor, width, height, PopupSide::Below, area)
+                Popup::placed(frame, hover.anchor, (width, height), PopupSide::Below, area)
             }
             TooltipPlacement::CenteredAbove => {
                 let anchor = hover.anchor;
@@ -270,7 +270,7 @@ impl Widget for Tooltip {
                 // The anchor widened to the tooltip and the gap, so the popup
                 // opens over it, or under it where only there it fits.
                 let spaced = Rect::new(x, anchor.y - gap, width, anchor.height + 2.0 * gap);
-                Popup::new(spaced, width, height, PopupSide::Above, area)
+                Popup::placed(frame, spaced, (width, height), PopupSide::Above, area)
             }
             TooltipPlacement::CenteredBelow => {
                 let anchor = hover.anchor;
@@ -280,7 +280,7 @@ impl Widget for Tooltip {
                     .round()
                     .clamp(area.x, right);
                 let spaced = Rect::new(x, anchor.y - gap, width, anchor.height + 2.0 * gap);
-                Popup::new(spaced, width, height, PopupSide::Below, area)
+                Popup::placed(frame, spaced, (width, height), PopupSide::Below, area)
             }
         };
         let open = popup.open(frame, theme);

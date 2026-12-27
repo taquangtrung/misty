@@ -45,6 +45,31 @@ pub(crate) struct WindowAttributes {
     pub(crate) transparent: bool,
 }
 
+/// What to open a popup with, in the pixels of the window it belongs to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PopupAttributes {
+    /// The top left corner of what it opens beside.
+    pub(crate) anchor_position: PhysicalPosition<f64>,
+    /// The size of what it opens beside.
+    pub(crate) anchor_size: PhysicalSize<f64>,
+    /// The edge of that it opens at, or at the opposite one when only there
+    /// the display has room.
+    pub(crate) edge: PopupEdge,
+    /// The size it would have, given less where the display is smaller.
+    pub(crate) size: PhysicalSize<f64>,
+}
+
+/// The edge of its anchor a popup opens at.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PopupEdge {
+    /// Over it, left edges aligned.
+    Above,
+    /// Under it, left edges aligned.
+    Below,
+    /// Beside it, top edges aligned.
+    Right,
+}
+
 /// A picture for a window: four bytes, red, green, blue, and alpha, per
 /// pixel.
 #[derive(Clone, Debug, PartialEq)]
