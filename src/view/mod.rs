@@ -62,9 +62,9 @@
 //!   buttons, drag region, and resize border, and a menu button and
 //!   menubar asking the app for its menus), [`tab_strip`] the app's
 //!   [`tab`]s, [`split`] two elements beside a divider the user drags,
-//!   and [`status_bar`] the app's status line. The tabs, their order, the
-//!   active tab, and a split's ratio are the app's, changed through
-//!   callbacks (`on_activate`, `on_move`, `on_resize`).
+//!   and [`status_bar`] the app's status line. The tabs, their order, and
+//!   the active tab are the app's, changed through callbacks
+//!   (`on_activate`, `on_move`).
 //! - **Text:** [`text`] draws a line in one or more colors, [`figures`] a
 //!   row of labelled values, and [`age`] how long ago a moment was, kept
 //!   true as time passes.
@@ -86,10 +86,12 @@
 //!   the keyboard, and a scrolling container scrolls the control it
 //!   focuses into view. Keys a control leaves go to the scrolling
 //!   container around it, then to [`App::key`](crate::App::key).
-//! - **State:** a control's own state (a caret, a scroll offset) is kept
-//!   by misty under the element's id, its place in the tree unless
-//!   [`Element::id`](crate::Element::id) names it, and dropped when the id
-//!   is no longer built.
+//! - **State:** a control's own state (a caret, a scroll offset) and where
+//!   the user put things (a column's width, a split's divider, a floating
+//!   panel) are kept by misty under the element's id, its place in the tree
+//!   unless [`Element::id`](crate::Element::id) names it, and dropped when
+//!   the id is no longer built. A callback reports each move for an app
+//!   that saves it.
 
 pub(crate) mod age;
 pub(crate) mod app;

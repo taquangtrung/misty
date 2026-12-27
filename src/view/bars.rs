@@ -48,6 +48,9 @@ use super::props::Payload;
 // Constants
 // ========================================================================
 
+/// The ratio of a split whose sides are as large as each other.
+const EVEN_RATIO: f32 = 0.5;
+
 /// The child of a title bar's id its menu button is described as, by
 /// [`TitleBar::access`](title_bar::TitleBar::access)'s numbering.
 const MENU_NODE: u64 = 0;
@@ -349,8 +352,13 @@ pub(crate) struct SplitBox {
     area: Rect,
     /// How its two sides are placed.
     axis: Axis,
+    /// The ratio the app gave last, which moves the divider only when it
+    /// changes.
+    given: Option<f32>,
     /// Whether the pointer holds its divider.
     held: bool,
+    /// The ratio it shows: the app's, or where the user dragged it.
+    ratio: f32,
     /// Physical pixels per logical pixel in the last frame drawn.
     scale_factor: f64,
     /// Its one split.
@@ -1232,10 +1240,16 @@ impl Response for TabsReply {
 impl<A> Split<'_, A> {
     /// What runs on the app's state, with the new ratio (the share of the
     /// area the first element takes, between 0.1 and 0.9), on each move
-    /// of the pointer dragging the divider: store it. Without one the
-    /// divider stays where the app put it.
+    /// of the pointer dragging the divider: save it. Without one misty
+    /// alone keeps it.
     pub fn on_resize(mut self, apply: impl Fn(&mut A, f32) + 'static) -> Self {
         self.parts.on_resize = Some(Rc::new(apply));
+        self
+    }
+
+    /// The split with its divider fixed where the app puts it.
+    pub fn pinned(mut self) -> Self {
+        self.parts.pinned = true;
         self
     }
 }
@@ -1256,7 +1270,9 @@ impl SplitBox {
         Self {
             area: Rect::default(),
             axis: Axis::Horizontal,
+            given: None,
             held: false,
+            ratio: EVEN_RATIO,
             scale_factor: 1.0,
             split: None,
             tree: SplitTree::new(),
@@ -1264,8 +1280,9 @@ impl SplitBox {
         }
     }
 
-    /// Takes the app's `axis` and `ratio`, splitting the tree again when
-    /// the axis changed.
+    /// Takes the app's `axis`, splitting the tree again when it changed,
+    /// and its `ratio` when it is another than it gave last, so the
+    /// divider stays where the user dragged it.
     pub(crate) fn sync(&mut self, axis: Axis, ratio: f32) {
         if self.split.is_none() || axis != self.axis {
             let mut tree = SplitTree::new();
@@ -1279,8 +1296,12 @@ impl SplitBox {
             self.axis = axis;
             self.held = false;
         }
+        if self.given != Some(ratio) {
+            self.given = Some(ratio);
+            self.ratio = ratio;
+        }
         if let Some(split) = self.split {
-            self.tree.set_ratio(split, ratio);
+            self.tree.set_ratio(split, self.ratio);
         }
     }
 
@@ -1308,7 +1329,10 @@ impl SplitBox {
                 self.held = button.pressed && used;
                 (used, None)
             }
-            Input::PointerMoved(point) if self.held => (used, Some(self.ratio_at(*point))),
+            Input::PointerMoved(point) if self.held => {
+                self.ratio = self.ratio_at(*point);
+                (used, Some(self.ratio))
+            }
             _ => (used, None),
         }
     }
@@ -1321,7 +1345,7 @@ impl SplitBox {
             .layout(self.area, thickness)
             .dividers
             .first()
-            .map_or(0.5, |divider| divider.ratio_at(point))
+            .map_or(EVEN_RATIO, |divider| divider.ratio_at(point))
     }
 }
 
@@ -1653,9 +1677,11 @@ pub fn tab_strip<'a, A, K: Clone>(
 /// `first` and `second` sharing the room their parent leaves, placed as
 /// `axis` says (side by side for [`Axis::Horizontal`], one above the other
 /// for [`Axis::Vertical`]), the first taking `ratio` of it (held between
-/// 0.1 and 0.9), a divider between them. The ratio is the app's: dragging
-/// the divider runs [`Split::on_resize`] on each move. Either side may be
-/// another split, for nested panes.
+/// 0.1 and 0.9), a divider between them. Misty keeps where the user drags
+/// the divider, and `ratio` moves it again only when the app changes it;
+/// [`Split::on_resize`] reports each move for the app to save, and
+/// [`Split::pinned`] fixes the divider. Either side may be another split,
+/// for nested panes.
 pub fn split<'a, A>(
     axis: Axis,
     ratio: f32,
@@ -1667,6 +1693,7 @@ pub fn split<'a, A>(
             axis,
             children: vec![first.into(), second.into()],
             on_resize: None,
+            pinned: false,
             ratio,
         },
     }
@@ -2181,7 +2208,7 @@ mod tests {
     }
 
     #[test]
-    fn test_nested_splits_lay_out_three_panes_and_a_fixed_ratio_holds() {
+    fn test_nested_splits_lay_out_three_panes_and_a_pinned_divider_holds() {
         let mut window = window(|probe| {
             split(
                 Axis::Horizontal,
@@ -2189,6 +2216,7 @@ mod tests {
                 button("A"),
                 split(Axis::Vertical, 0.5, button("B"), button("C")),
             )
+            .pinned()
             .into()
         });
         let (a, b, c) = (
@@ -2202,7 +2230,30 @@ mod tests {
         );
         let middle = WIDTH as f32 / 2.0;
         window.drag(Point::new(middle, 300.0), Point::new(600.0, 300.0));
-        assert_eq!(window.app().ratio, 0.5, "no on_resize, no move");
+        assert_eq!(window.center(Role::Button, "A"), a, "pinned, no move");
+    }
+
+    #[test]
+    fn test_a_divider_stays_where_it_is_dragged_until_the_app_changes_the_ratio() {
+        let mut window = window(|probe| {
+            split(
+                Axis::Horizontal,
+                probe.ratio,
+                button("Left"),
+                button("Right"),
+            )
+            .into()
+        });
+        let middle = WIDTH as f32 / 2.0;
+        let start = window.center(Role::Button, "Right");
+        window.drag(Point::new(middle, 200.0), Point::new(600.0, 200.0));
+        let dragged = window.center(Role::Button, "Right");
+        assert!(dragged.x > start.x, "{dragged:?} after {start:?}");
+        window.update(|probe| probe.log.push("another change".into()));
+        assert_eq!(window.center(Role::Button, "Right"), dragged);
+        window.update(|probe| probe.ratio = 0.25);
+        let moved = window.center(Role::Button, "Right");
+        assert!(moved.x < start.x, "{moved:?} after {start:?}");
     }
 
     #[test]

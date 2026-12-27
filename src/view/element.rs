@@ -20,6 +20,7 @@ use super::super::input::event::WheelInput;
 use super::super::render::layout::{Align, Justify};
 use super::super::widgets::drag::FileDropped;
 use super::controls::Callback;
+use super::floating::Floating;
 use super::lazy::LazySource;
 use super::node::{Call, Node};
 use super::props::{
@@ -146,6 +147,9 @@ pub(crate) enum Kind<'a, A> {
     Container(Container<'a, A>),
     /// A control, its widget kept in the store.
     Control(Box<dyn Node<A> + 'a>),
+    /// A panel the user moves, its elements built once the store has
+    /// handed it the place it keeps.
+    Floating(Box<Floating<'a, A>>),
     /// Two elements side by side or one above the other, a divider
     /// between them.
     Split(SplitParts<'a, A>),
@@ -173,7 +177,10 @@ pub(crate) struct SplitParts<'a, A> {
     pub(crate) children: Vec<Element<'a, A>>,
     /// What dragging the divider runs, with the new ratio.
     pub(crate) on_resize: Option<Callback<A, f32>>,
-    /// The share of the area, less the divider, the first element takes.
+    /// Whether the divider stays where the app puts it.
+    pub(crate) pinned: bool,
+    /// The share of the area, less the divider, the first element takes
+    /// until the user drags the divider.
     pub(crate) ratio: f32,
 }
 

@@ -6,12 +6,12 @@
 //! Alt+Shift and an arrow move its right or bottom edge a step. Made into
 //! an [`Element`] it is a plain box, for a layer the app builds itself.
 //!
-//! Its place is the app's, in logical pixels from the top left of the
-//! area the window's tree is drawn in: [`Floating::place`] puts it there,
-//! and [`Floating::on_place`] reports where each move of the pointer
-//! dragging its header or an edge takes it, held inside the area and to
-//! [`Floating::min_size`], for the app to store and hand back. Until the
-//! app gives a place it is centered, [`Floating::size`] in size.
+//! It starts centered, [`Floating::size`] in size, and misty keeps where
+//! the user takes it until it goes, held inside the area the window's tree
+//! is drawn in and to [`Floating::min_size`]. [`Floating::on_place`]
+//! reports each move, in logical pixels from the area's top left, for the
+//! app to save, and [`Floating::place`] puts the panel where the app says.
+//! [`Floating::pinned`] makes one that stays put.
 //!
 //! The body takes the room under the header; make it scroll
 //! ([`Element::scroll`]) when it may not fit. [`Floating::on_close`] puts
@@ -20,6 +20,8 @@
 //! action last, as desktops place it), and [`Floating::footer`] puts the
 //! app's own elements at its left.
 
+use std::borrow::Cow;
+use std::cell::Cell;
 use std::rc::Rc;
 
 use super::super::app::access::AccessAction;
@@ -82,21 +84,47 @@ pub struct Floating<'a, A> {
     header_line: bool,
     /// What its close button's tooltip says, if anything.
     close_tip: Option<&'a str>,
-    /// The smallest it is resized to, in logical pixels.
-    min_size: (f32, f32),
+    /// The name the app gave it, if any.
+    id: Option<Cow<'a, str>>,
     /// What its close button runs, if it has one.
     on_close: Option<Callback<A, ()>>,
-    /// What a move or a resize runs, with the new place.
-    on_place: Option<Callback<A, Rect>>,
-    /// Where the app put it, if it did.
-    place: Option<Rect>,
-    /// Its share (0 to 1) of the area across and down until the app gives
-    /// it a place, in place of `size`, if the app said.
-    share: Option<(f32, f32)>,
-    /// Its size until the app gives it a place.
-    size: (f32, f32),
+    /// Where it is, and how it is moved and resized.
+    placing: Placing<A>,
     /// What its header says.
     title: &'a str,
+}
+
+/// Where a panel is, and how it is moved and resized.
+struct Placing<A> {
+    /// What misty keeps of it between rebuilds.
+    kept: PlaceSlot,
+    /// The smallest it is resized to, in logical pixels.
+    min_size: (f32, f32),
+    /// What a move or a resize runs, with the new place.
+    on_place: Option<Callback<A, Rect>>,
+    /// Whether the app keeps the user from moving and resizing it.
+    pinned: bool,
+    /// Where the app put it, if it did.
+    place: Option<Rect>,
+    /// Its share (0 to 1) of the area across and down until it is moved,
+    /// in place of `size`, if the app said.
+    share: Option<(f32, f32)>,
+    /// Its size until it is moved.
+    size: (f32, f32),
+}
+
+/// What a panel's callbacks and the store share of where the user took it.
+pub(crate) type PlaceSlot = Rc<Cell<KeptPlace>>;
+
+/// What misty keeps of a panel between rebuilds.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct KeptPlace {
+    /// How far the handle held by the drag under way is from the panel's
+    /// top left, in logical pixels.
+    grip: Option<Point>,
+    /// Where the user took the panel, in logical pixels, unless the app
+    /// places it.
+    place: Option<Rect>,
 }
 
 /// A panel's header as an element: every popup's header
@@ -138,39 +166,51 @@ struct Sides {
 // ========================================================================
 
 impl<'a, A> Floating<'a, A> {
-    /// The panel at `place`, in logical pixels from the area's top left:
-    /// where the app stored the last [`Floating::on_place`]. `None`
-    /// centers it.
-    pub fn place(self, place: Option<Rect>) -> Self {
-        Self { place, ..self }
+    /// The panel at `place`, in logical pixels from the area's top left,
+    /// whatever misty keeps: the last [`Floating::on_place`] the app
+    /// stored. Without [`Floating::on_place`] it stays there. `None`
+    /// leaves the place to misty: centered until the user moves it.
+    pub fn place(mut self, place: Option<Rect>) -> Self {
+        self.placing.place = place;
+        self
+    }
+
+    /// The panel fixed where it is: the user neither moves nor resizes
+    /// it, and Alt and the arrows go on to the app.
+    pub fn pinned(mut self) -> Self {
+        self.placing.pinned = true;
+        self
+    }
+
+    /// The panel named `name`, as [`Element::id`] names an element: two
+    /// panels shown in turn over one element each keep their own place.
+    pub fn id(self, name: impl Into<Cow<'a, str>>) -> Self {
+        Self {
+            id: Some(name.into()),
+            ..self
+        }
     }
 
     /// The panel `width` by `height` logical pixels while it has no
     /// place. Without one it is 480 by 360.
-    pub fn size(self, width: f32, height: f32) -> Self {
-        Self {
-            size: (width, height),
-            ..self
-        }
+    pub fn size(mut self, width: f32, height: f32) -> Self {
+        self.placing.size = (width, height);
+        self
     }
 
     /// The panel a `width` and `height` share (0 to 1) of the area while
     /// it has no place, growing and shrinking with the window, in place
     /// of [`Floating::size`]: a popup over the whole window.
-    pub fn share(self, width: f32, height: f32) -> Self {
-        Self {
-            share: Some((width.clamp(0.0, 1.0), height.clamp(0.0, 1.0))),
-            ..self
-        }
+    pub fn share(mut self, width: f32, height: f32) -> Self {
+        self.placing.share = Some((width.clamp(0.0, 1.0), height.clamp(0.0, 1.0)));
+        self
     }
 
     /// The panel resized no smaller than `width` by `height` logical
     /// pixels. Without one, 160 by 96.
-    pub fn min_size(self, width: f32, height: f32) -> Self {
-        Self {
-            min_size: (width, height),
-            ..self
-        }
+    pub fn min_size(mut self, width: f32, height: f32) -> Self {
+        self.placing.min_size = (width, height);
+        self
     }
 
     /// What runs on the app's state when the user presses the close
@@ -231,18 +271,24 @@ impl<'a, A> Floating<'a, A> {
 
     /// What runs on the app's state, with the panel's new place, on each
     /// move of the pointer dragging its header or an edge, and each key
-    /// moving or resizing it: store it and hand it to [`Floating::place`].
-    /// Without one the panel stays put.
-    pub fn on_place(self, apply: impl Fn(&mut A, Rect) + 'static) -> Self {
-        Self {
-            on_place: Some(Rc::new(apply)),
-            ..self
-        }
+    /// moving or resizing it: save it, and hand it to [`Floating::place`]
+    /// to open the panel there again. Without one misty alone keeps it.
+    pub fn on_place(mut self, apply: impl Fn(&mut A, Rect) + 'static) -> Self {
+        self.placing.on_place = Some(Rc::new(apply));
+        self
+    }
+
+    /// Where the panel's place is kept, for the store to carry over from
+    /// one rebuild to the next.
+    pub(crate) fn slot(&self) -> PlaceSlot {
+        Rc::clone(&self.placing.kept)
     }
 }
 
-impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
-    fn from(panel: Floating<'a, A>) -> Self {
+impl<'a, A: 'static> Floating<'a, A> {
+    /// The elements that draw the panel in `area`, in logical pixels, once
+    /// the store has put what it keeps in the panel's slot.
+    pub(crate) fn build(self, area: Rect) -> Element<'a, A> {
         let Floating {
             actions,
             body,
@@ -250,15 +296,14 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
             footer,
             header: app_header,
             header_line,
-            min_size,
+            id: _,
             on_close,
-            on_place,
-            place,
-            share,
-            size,
+            placing,
             title,
-        } = panel;
-        let (width, height) = place.map_or(size, |place| (place.width, place.height));
+        } = self;
+        placing.yield_to_app();
+        let place = placing.placed(area);
+        let (width, height) = place.map_or(placing.size, |place| (place.width, place.height));
         // Every popup's header, as a picker's heading is: its height, title,
         // line, and close button the frame's.
         let frame_header = Element::new(Kind::Control(Box::new(Header {
@@ -275,17 +320,10 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
             Some(app_header) => row([app_header.grow(1.0), frame_header]).align(Align::Stretch),
             None => frame_header,
         };
-        let resizable = on_place.is_some();
+        let movable = placing.is_movable();
         let edge = Extent::Px(EDGE);
-        let header = match resizable {
-            true => grab(
-                header,
-                Handle::Header,
-                place,
-                (width, height),
-                min_size,
-                &on_place,
-            ),
+        let header = match movable {
+            true => grab(header, Handle::Header, &placing),
             false => header,
         };
         let footer = (footer.is_some() || !actions.is_empty()).then(|| {
@@ -304,20 +342,11 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
             .background(ThemeToken::Raised)
             .border(ThemeToken::Border)
             .lifted();
-        let boxed = match resizable {
+        let boxed = match movable {
             // The edges it is resized by ring the box unseen, outside its
             // line, as a desktop window's do: the box looks as a fixed one.
             true => {
-                let grip = |sides, part: Element<'a, A>| {
-                    grab(
-                        part,
-                        Handle::Sides(sides),
-                        place,
-                        (width, height),
-                        min_size,
-                        &on_place,
-                    )
-                };
+                let grip = |sides, part: Element<'a, A>| grab(part, Handle::Sides(sides), &placing);
                 let across = |sides| grip(sides, column(Vec::new()).height(edge).grow(1.0));
                 let down = |sides| grip(sides, column(Vec::new()).width(edge));
                 let corner = |sides| grip(sides, column(Vec::new()).width(edge).height(edge));
@@ -338,7 +367,7 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
             false => visible,
         };
         let filler = || column(Vec::new()).grow(1.0);
-        if let (None, Some((across, down))) = (place, share) {
+        if let (None, Some((across, down))) = (place, placing.share) {
             let boxed = boxed
                 .width(Extent::Fraction(across))
                 .height(Extent::Fraction(1.0));
@@ -365,22 +394,32 @@ impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
     }
 }
 
+impl<'a, A: 'static> From<Floating<'a, A>> for Element<'a, A> {
+    fn from(mut panel: Floating<'a, A>) -> Self {
+        let id = panel.id.take();
+        let element = Element::new(Kind::Floating(Box::new(panel)));
+        match id {
+            Some(id) => element.id(id),
+            None => element,
+        }
+    }
+}
+
 impl<'a, A: 'static> From<Floating<'a, A>> for Overlay<'a, A> {
     fn from(panel: Floating<'a, A>) -> Self {
-        let (on_close, on_place) = (panel.on_close.clone(), panel.on_place.clone());
-        let (place, size, min_size) = (panel.place, panel.size, panel.min_size);
-        let size = place.map_or(size, |place| (place.width, place.height));
+        let (on_close, placing) = (panel.on_close.clone(), panel.placing.clone());
         let on_key = move |key: Key, area: Rect, scale: f64| -> Option<Call<A>> {
             if key == Key::new(KeyCode::Esc, Mods::NONE) {
                 let on_close = on_close.clone()?;
                 return Some(Box::new(move |app: &mut A| on_close(app, ())));
             }
-            let on_place = on_place.clone()?;
-            let scale = scale as f32;
-            let area = Rect::new(0.0, 0.0, area.width / scale, area.height / scale);
-            let current = place.unwrap_or_else(|| centered(area, size));
-            let stepped = stepped(current, key, area, min_size)?;
-            Some(Box::new(move |app: &mut A| on_place(app, stepped)))
+            if !placing.is_movable() {
+                return None;
+            }
+            let area = logical_area(area, scale);
+            let stepped = stepped(placing.current(area), key, area, placing.min_size)?;
+            let placing = placing.clone();
+            Some(Box::new(move |app: &mut A| placing.settle(app, stepped)))
         };
         let mut layer = overlay(Element::from(panel)).modal();
         layer.on_key = Some(Rc::new(on_key));
@@ -452,6 +491,97 @@ impl<A: 'static> Spec<A> for Header<'_, A> {
 }
 
 // ========================================================================
+// Placing Implementations
+// ========================================================================
+
+impl<A> Placing<A> {
+    /// Whether the user moves and resizes the panel: not one pinned, nor
+    /// one the app places without hearing of moves.
+    fn is_movable(&self) -> bool {
+        !self.pinned && (self.place.is_none() || self.on_place.is_some())
+    }
+
+    /// Drops the place misty keeps while the app gives one, so the panel
+    /// is centered again once the app gives none.
+    fn yield_to_app(&self) {
+        if self.place.is_some() {
+            self.kept.set(KeptPlace {
+                place: None,
+                ..self.kept.get()
+            });
+        }
+    }
+
+    /// Where the app or the user put the panel, if either did. A kept
+    /// place is held inside `area`, so a window made smaller does not
+    /// leave the panel out of reach.
+    fn placed(&self, area: Rect) -> Option<Rect> {
+        self.place
+            .or_else(|| self.kept.get().place.map(|place| held_inside(place, area)))
+    }
+
+    /// Where the panel is in `area`.
+    fn current(&self, area: Rect) -> Rect {
+        self.placed(area).unwrap_or_else(|| {
+            let size = self.share.map_or(self.size, |(across, down)| {
+                (area.width * across, area.height * down)
+            });
+            centered(area, size)
+        })
+    }
+
+    /// Keeps `place` as where the user took the panel, and tells the app.
+    fn settle(&self, app: &mut A, place: Rect) {
+        self.kept.set(KeptPlace {
+            place: Some(place),
+            ..self.kept.get()
+        });
+        if let Some(on_place) = &self.on_place {
+            on_place(app, place);
+        }
+    }
+
+    /// Moves or resizes the panel as `drag` of `handle` says.
+    fn follow(&self, app: &mut A, handle: Handle, drag: &PointerDrag) {
+        let area = logical_area(drag.area, drag.scale);
+        let current = self.current(area);
+        let kept = self.kept.get();
+        // A click leaves the panel as it is, centered if it was.
+        if kept.grip.is_none() && drag.point == drag.start {
+            return;
+        }
+        // Measured once a drag: the panel moves on before the handle is
+        // drawn again.
+        let grip = kept.grip.unwrap_or_else(|| {
+            let scale = drag.scale as f32;
+            Point::new(
+                (drag.origin.x - drag.area.x) / scale - current.x,
+                (drag.origin.y - drag.area.y) / scale - current.y,
+            )
+        });
+        self.kept.set(KeptPlace {
+            grip: (!drag.done).then_some(grip),
+            ..kept
+        });
+        self.settle(
+            app,
+            dragged(current, handle, grip, drag, area, self.min_size),
+        );
+    }
+}
+
+/// By hand, since a derive would ask the app's state to be `Clone`.
+impl<A> Clone for Placing<A> {
+    fn clone(&self) -> Self {
+        Self {
+            kept: Rc::clone(&self.kept),
+            on_place: self.on_place.clone(),
+            ..*self
+        }
+    }
+}
+
+// ========================================================================
 // Sides Implementations
 // ========================================================================
 
@@ -513,43 +643,39 @@ impl Sides {
 // ========================================================================
 
 /// A panel titled `title` holding `body`: centered over the area, 480 by
-/// 360 logical pixels, until [`Floating::place`] puts it elsewhere.
+/// 360 logical pixels, until the user moves or resizes it.
 pub fn floating<'a, A>(title: &'a str, body: impl Into<Element<'a, A>>) -> Floating<'a, A> {
     Floating {
         body: body.into(),
-        min_size: DEFAULT_MIN_SIZE,
         actions: Vec::new(),
         close_tip: None,
         footer: None,
         header: None,
         header_line: true,
+        id: None,
         on_close: None,
-        on_place: None,
-        place: None,
-        share: None,
-        size: DEFAULT_SIZE,
+        placing: Placing {
+            kept: PlaceSlot::default(),
+            min_size: DEFAULT_MIN_SIZE,
+            on_place: None,
+            pinned: false,
+            place: None,
+            share: None,
+            size: DEFAULT_SIZE,
+        },
         title,
     }
 }
 
-/// `part` of a panel at `place` (centered when `None`) and of `size`,
-/// dragged as `handle` says, each move running `on_place` with where it
-/// takes the panel. Nothing without `on_place`.
+/// `part` of the panel `placing` places, dragged as `handle` says.
 fn grab<'a, A: 'static>(
     part: Element<'a, A>,
     handle: Handle,
-    place: Option<Rect>,
-    size: (f32, f32),
-    min_size: (f32, f32),
-    on_place: &Option<Callback<A, Rect>>,
+    placing: &Placing<A>,
 ) -> Element<'a, A> {
-    let Some(on_place) = on_place.clone() else {
-        return part;
-    };
+    let placing = placing.clone();
     let part = part.on_pointer_drag(move |app: &mut A, drag: PointerDrag| {
-        let area = logical_area(&drag);
-        let current = place.unwrap_or_else(|| centered(area, size));
-        on_place(app, dragged(current, handle, &drag, area, min_size));
+        placing.follow(app, handle, &drag);
     });
     match handle {
         Handle::Header => part,
@@ -563,10 +689,20 @@ fn tight_row<'a, A>(children: impl IntoIterator<Item = Element<'a, A>>) -> Eleme
     row(children).gap(Space::Px(0.0))
 }
 
-/// The area `drag` was drawn in, in logical pixels, at the origin.
-fn logical_area(drag: &PointerDrag) -> Rect {
-    let scale = drag.scale as f32;
-    Rect::new(0.0, 0.0, drag.area.width / scale, drag.area.height / scale)
+/// `area`, in physical pixels at `scale`, in logical pixels at the origin.
+pub(crate) fn logical_area(area: Rect, scale: f64) -> Rect {
+    let scale = scale as f32;
+    Rect::new(0.0, 0.0, area.width / scale, area.height / scale)
+}
+
+/// `place` moved to lie inside `area`, its size kept.
+fn held_inside(place: Rect, area: Rect) -> Rect {
+    Rect::new(
+        hold(place.x, 0.0, area.width - place.width),
+        hold(place.y, 0.0, area.height - place.height),
+        place.width,
+        place.height,
+    )
 }
 
 /// Where a panel of `size` centered in `area` is.
@@ -582,10 +718,12 @@ fn centered(area: Rect, (width, height): (f32, f32)) -> Rect {
 /// Where `drag` of `handle` takes a panel at `current`, inside `area` and
 /// no smaller than `min_size`. The handle's top left goes where the
 /// pointer is less where it was pressed on the handle, which holds however
-/// far the panel moved since the handle was drawn.
+/// far the panel moved since the handle was drawn; `grip` is how far the
+/// handle is from the panel's top left.
 fn dragged(
     current: Rect,
     handle: Handle,
+    grip: Point,
     drag: &PointerDrag,
     area: Rect,
     (min_width, min_height): (f32, f32),
@@ -599,14 +737,8 @@ fn dragged(
     let (mut right, mut bottom) = (left + current.width, top + current.height);
     match handle {
         Handle::Header => {
-            // The header sits inside the edges and the box's line, as far
-            // from the panel's top left as it was drawn.
-            let inset = Point::new(
-                (drag.origin.x - drag.area.x) / scale - current.x,
-                (drag.origin.y - drag.area.y) / scale - current.y,
-            );
-            left = hold(to.x - inset.x, 0.0, area.width - current.width);
-            top = hold(to.y - inset.y, 0.0, area.height - current.height);
+            left = hold(to.x - grip.x, 0.0, area.width - current.width);
+            top = hold(to.y - grip.y, 0.0, area.height - current.height);
             right = left + current.width;
             bottom = top + current.height;
         }
@@ -687,7 +819,7 @@ mod tests {
     use crate::testing::TreeWindow;
     use crate::view::element::text;
     use crate::view::{button, canvas};
-    use crate::{App, Element, Input, WindowId};
+    use crate::{App, ButtonInput, Element, Input, PointerButton, WindowId};
 
     /// An app showing one panel over its window, its place its own.
     struct Probe {
@@ -767,6 +899,169 @@ mod tests {
         fn theme(&self) -> &Theme {
             &self.theme
         }
+    }
+
+    thread_local! {
+        /// Where the bare panel's body was drawn last.
+        static BODY: Cell<Rect> = const { Cell::new(Rect::new(0.0, 0.0, 0.0, 0.0)) };
+    }
+
+    /// An app showing a panel it keeps no place for, as `dress` makes it.
+    struct Bare {
+        /// What it asks of the panel.
+        dress: fn(Floating<'static, Self>) -> Floating<'static, Self>,
+        /// Whether the panel shows.
+        shown: bool,
+        /// The colors it is drawn in.
+        theme: Theme,
+    }
+
+    impl App for Bare {
+        fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            let body = canvas(|_: &mut Frame, room: Rect, _: &Theme| {
+                BODY.with(|body| body.set(room));
+            });
+            let panel = (self.dress)(floating("Panel", body).size(200.0, 100.0));
+            let root = column(Vec::new()).grow(1.0);
+            match self.shown {
+                true => root.overlay(panel),
+                false => root,
+            }
+        }
+
+        fn theme(&self) -> &Theme {
+            &self.theme
+        }
+    }
+
+    /// A window 400 by 300 pixels showing a panel as `dress` makes it.
+    fn bare(dress: fn(Floating<'static, Bare>) -> Floating<'static, Bare>) -> TreeWindow<Bare> {
+        let bare = Bare {
+            dress,
+            shown: true,
+            theme: Theme::dark(),
+        };
+        TreeWindow::new(bare, "t", 400, 300)
+    }
+
+    /// Where the bare panel's body was drawn last.
+    fn body() -> Rect {
+        BODY.with(Cell::get)
+    }
+
+    /// `rect` moved by `x` and `y` and grown by `width` and `height`.
+    fn changed(rect: Rect, x: f32, y: f32, width: f32, height: f32) -> Rect {
+        Rect::new(
+            rect.x + x,
+            rect.y + y,
+            rect.width + width,
+            rect.height + height,
+        )
+    }
+
+    #[test]
+    fn test_a_panel_the_app_keeps_no_place_for_moves_and_resizes() {
+        let mut window = bare(|panel| panel);
+        let start = body();
+        // Centered, the panel spans 100..300 across and 100..200 down.
+        window.drag(Point::new(150.0, 112.0), Point::new(90.0, 62.0));
+        assert_eq!(body(), changed(start, -60.0, -50.0, 0.0, 0.0), "dragged");
+        window.press("M-<right>");
+        assert_eq!(body(), changed(start, -44.0, -50.0, 0.0, 0.0), "stepped");
+        window.press("M-S-<down>");
+        assert_eq!(body(), changed(start, -44.0, -50.0, 0.0, 16.0), "grown");
+        // Its bottom right corner is now at 256, 166.
+        window.drag(Point::new(253.0, 163.0), Point::new(273.0, 173.0));
+        assert_eq!(body(), changed(start, -44.0, -50.0, 20.0, 26.0), "resized");
+    }
+
+    #[test]
+    fn test_a_panel_sharing_the_area_keeps_its_size_when_moved() {
+        // 320 by 240 at 40, 30.
+        let mut window = bare(|panel| panel.share(0.8, 0.8));
+        let start = body();
+        window.drag(Point::new(150.0, 45.0), Point::new(160.0, 50.0));
+        assert_eq!(body(), changed(start, 10.0, 5.0, 0.0, 0.0));
+        let mut window = bare(|panel| panel.share(0.8, 0.8));
+        window.press("M-<right>");
+        assert_eq!(body(), changed(start, 16.0, 0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn test_a_click_on_the_header_leaves_a_panel_sharing_the_area() {
+        let mut window = bare(|panel| panel.share(0.8, 0.8));
+        let start = body();
+        window.click_at(Point::new(150.0, 45.0), PointerButton::Left);
+        window.resize(800, 300);
+        assert_eq!(body(), changed(start, 40.0, 0.0, 320.0, 0.0));
+    }
+
+    #[test]
+    fn test_a_pinned_panel_and_one_the_app_only_places_stay_put() {
+        let pinned: fn(Floating<'static, Bare>) -> _ = |panel| panel.pinned().on_place(|_, _| {});
+        let placed: fn(Floating<'static, Bare>) -> _ =
+            |panel| panel.place(Some(Rect::new(100.0, 100.0, 200.0, 100.0)));
+        for dress in [pinned, placed] {
+            let mut window = bare(dress);
+            let start = body();
+            window.drag(Point::new(150.0, 112.0), Point::new(90.0, 62.0));
+            window.drag(Point::new(299.0, 199.0), Point::new(350.0, 250.0));
+            window.press("M-<right>");
+            assert_eq!(body(), start);
+        }
+    }
+
+    #[test]
+    fn test_a_moved_panel_closed_and_shown_again_is_centered() {
+        let mut window = bare(|panel| panel);
+        let start = body();
+        window.press("M-<right>");
+        assert_ne!(body(), start);
+        window.update(|bare| bare.shown = false);
+        window.update(|bare| bare.shown = true);
+        assert_eq!(body(), start);
+    }
+
+    #[test]
+    fn test_a_moved_panel_stays_in_a_window_made_smaller_and_returns() {
+        let mut window = bare(|panel| panel);
+        window.drag(Point::new(150.0, 112.0), Point::new(390.0, 290.0));
+        let moved = body();
+        // The panel spans 200..400 across and 200..300 down.
+        window.resize(300, 220);
+        assert_eq!(body(), changed(moved, -100.0, -80.0, 0.0, 0.0));
+        window.resize(400, 300);
+        assert_eq!(body(), moved);
+        // A step goes on from where the panel shows, not from where it was.
+        window.resize(300, 220);
+        window.press("M-<left>");
+        assert_eq!(body(), changed(moved, -116.0, -80.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn test_a_panel_follows_every_move_of_a_drag_between_two_frames() {
+        let mut window = bare(|panel| panel);
+        let start = body();
+        let from = Point::new(150.0, 112.0);
+        window.send(&Input::PointerMoved(from));
+        let press = ButtonInput::press(PointerButton::Left, from);
+        window.send(&Input::PointerButton(press));
+        for x in [140.0, 130.0, 120.0] {
+            window.send_undrawn(&Input::PointerMoved(Point::new(x, 112.0)));
+        }
+        let release = ButtonInput::release(PointerButton::Left, Point::new(120.0, 112.0));
+        window.send(&Input::PointerButton(release));
+        assert_eq!(body(), changed(start, -30.0, 0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn test_a_panel_whose_place_the_app_takes_back_is_centered() {
+        let mut window = window(None);
+        let start = window.center(Role::Button, "Close");
+        window.press("M-<right>");
+        assert_ne!(window.center(Role::Button, "Close"), start);
+        window.update(|probe| probe.place = None);
+        assert_eq!(window.center(Role::Button, "Close"), start);
     }
 
     #[test]

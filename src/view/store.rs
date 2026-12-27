@@ -86,6 +86,7 @@ use super::element::{
     Direction, Dismissal, Element, Kind, LayerArea, LayerKeys, Lazy, MenuRequest, Overlay, Text,
 };
 use super::embed::ScrollStep;
+use super::floating::{PlaceSlot, logical_area};
 use super::host::{Host, WindowHost};
 use super::inspect::{FocusStanding, Inspected, Inspector, Part, draw_inspected};
 use super::kept::Kept;
@@ -261,6 +262,9 @@ pub(crate) struct Store {
     /// What each lazy column ([`lazy_column`](super::lazy_column)) keeps
     /// between frames, by id: the rows to build and how tall they are.
     lazies: HashMap<FocusId, LazyState>,
+    /// Where the user took each panel ([`floating`](super::floating())),
+    /// by id.
+    panels: HashMap<FocusId, PlaceSlot>,
     /// The rows each lazy column with an `on_shown` showed in the last
     /// frame, and those last reported, by id.
     rows_shown: HashMap<FocusId, Range<usize>>,
@@ -316,8 +320,6 @@ pub(crate) struct Store {
     traps: Vec<FocusId>,
 }
 
-/// A window's tree flattened: its elements in reading order, the base
-/// tree's first, then each layer's.
 /// One thing drawn that takes the pointer, as the store asks it the
 /// pointer's shape.
 struct Shaped {
@@ -343,6 +345,19 @@ impl Shaped {
     }
 }
 
+/// What the store keeps that a tree is flattened with.
+#[derive(Clone, Copy)]
+struct Remembered<'s> {
+    /// The area the tree is drawn in, in logical pixels at the origin.
+    area: Rect,
+    /// What each lazy column keeps, by id.
+    lazies: &'s HashMap<FocusId, LazyState>,
+    /// Where the user took each panel, by id.
+    panels: &'s HashMap<FocusId, PlaceSlot>,
+}
+
+/// A window's tree flattened: its elements in reading order, the base
+/// tree's first, then each layer's.
 struct Tree<'a, A> {
     /// The elements.
     flat: Vec<Flat<'a, A>>,
@@ -407,6 +422,8 @@ struct Flat<'a, A> {
     padding: (f32, f32),
     /// The index of its parent in the list.
     parent: Option<usize>,
+    /// Where its place is kept, if it is a panel.
+    slot: Option<PlaceSlot>,
     /// The help its tooltip shows, if it has one.
     tooltip: Option<Cow<'a, str>>,
 }
@@ -429,6 +446,8 @@ struct SplitShape<A> {
     axis: Axis,
     /// What dragging its divider runs.
     on_resize: Option<Callback<A, f32>>,
+    /// Whether its divider stays where the app puts it.
+    pinned: bool,
     /// The share the first child takes.
     ratio: f32,
 }
@@ -598,14 +617,16 @@ impl Store {
     /// Draws `view` into `area` of `frame` in `theme`: rebuilds the tree,
     /// lays it out, draws and describes it with its layers over it, then
     /// the tooltip and the focus ring.
-    pub(crate) fn render_view<A>(
+    pub(crate) fn render_view<A: 'static>(
         &mut self,
         view: Element<'_, A>,
         theme: &Theme,
         frame: &mut Frame,
         area: Rect,
     ) {
-        let tree = flatten(view, self.scope, &self.lazies);
+        self.area = area;
+        self.scale = Some(frame.scale_factor());
+        let tree = flatten(view, self.scope, self.remembered());
         self.sync(&tree);
         let flat = &tree.flat;
         frame.note_laid_out(flat.len());
@@ -728,8 +749,6 @@ impl Store {
         for (id, rect) in std::mem::take(&mut self.popups) {
             self.focus.register(id, rect);
         }
-        self.scale = Some(room.scale);
-        self.area = bounds;
         self.draw_drops(flat, frame, theme);
         // The inspector's card is where a tooltip would be.
         if !self.inspector.is_on() {
@@ -932,7 +951,7 @@ impl Store {
             }
         }
         let (route, calls, close, took_key, trap_passes) = {
-            let tree = flatten(host.view(), self.scope, &self.lazies);
+            let tree = flatten(host.view(), self.scope, self.remembered());
             self.sync(&tree);
             let flat = &tree.flat;
             let trap_passes = self.traps.last().is_some_and(|trap| {
@@ -1151,7 +1170,7 @@ impl Store {
             return (Asks::default(), true);
         }
         let call = {
-            let tree = flatten(host.view(), self.scope, &self.lazies);
+            let tree = flatten(host.view(), self.scope, self.remembered());
             self.sync(&tree);
             let range = self.trapped_range(&tree);
             let widgets = &mut self.widgets;
@@ -1271,7 +1290,14 @@ impl Store {
             .filter_map(|widget| widget.about_to_wait(cx))
             .min();
         let due = match self.ticking {
-            true => tick(host, self.scope, &self.lazies, &mut self.widgets, cx),
+            true => {
+                let remembered = Remembered {
+                    area: logical_area(self.area, self.scale.unwrap_or(1.0)),
+                    lazies: &self.lazies,
+                    panels: &self.panels,
+                };
+                tick(host, self.scope, remembered, &mut self.widgets, cx)
+            }
             false => None,
         };
         self.report_sizes(host, cx);
@@ -1295,7 +1321,7 @@ impl Store {
             return;
         }
         let calls: Vec<Call<H::State>> = {
-            let tree = flatten(host.view(), self.scope, &self.lazies);
+            let tree = flatten(host.view(), self.scope, self.remembered());
             tree.flat
                 .iter()
                 .filter_map(|node| {
@@ -1325,7 +1351,7 @@ impl Store {
             return;
         }
         let calls: Vec<Call<H::State>> = {
-            let tree = flatten(host.view(), self.scope, &self.lazies);
+            let tree = flatten(host.view(), self.scope, self.remembered());
             tree.flat
                 .iter()
                 .filter_map(|node| {
@@ -1502,6 +1528,15 @@ impl Store {
     // Syncing
     // --------------------------------------------------------------------
 
+    /// What a tree is flattened with, as last drawn.
+    fn remembered(&self) -> Remembered<'_> {
+        Remembered {
+            area: logical_area(self.area, self.scale.unwrap_or(1.0)),
+            lazies: &self.lazies,
+            panels: &self.panels,
+        }
+    }
+
     /// Brings the kept widgets in step with `tree`: makes a widget for each
     /// new id (or for an id now holding another kind of control), hands
     /// each its props, drops the widgets of ids not seen, opens and closes
@@ -1549,6 +1584,10 @@ impl Store {
             }
         }
         self.widgets.end_sync();
+        self.panels = flat
+            .iter()
+            .filter_map(|node| Some((node.id, Rc::clone(node.slot.as_ref()?))))
+            .collect();
         self.ticking = ticking;
         self.follow_traps(traps);
         if self.pending_focus.is_some() {
@@ -2352,7 +2391,7 @@ impl Store {
                 }
                 // Over its sides, for the divider's grab either side of it;
                 // a press in a side falls through to the elements there.
-                if shape.on_resize.is_some() {
+                if !shape.pinned {
                     self.focus.register_hit(node.id, rect);
                     self.shapes.push(Shaped {
                         id: node.id,
@@ -2837,10 +2876,10 @@ fn is_boxed<A>(node: &Flat<'_, A>) -> bool {
 
 /// The elements of the tree `root`, in reading order, each with its id,
 /// and then each layer's, a layer's own layers after it.
-fn flatten<'a, A>(
+fn flatten<'a, A: 'static>(
     root: Element<'a, A>,
     scope: Option<FocusId>,
-    lazies: &HashMap<FocusId, LazyState>,
+    remembered: Remembered<'_>,
 ) -> Tree<'a, A> {
     let mut flat = Vec::new();
     let mut pending = VecDeque::new();
@@ -2855,7 +2894,7 @@ fn flatten<'a, A>(
         root_id,
         None,
         scope,
-        lazies,
+        remembered,
     );
     let mut layers = Vec::new();
     while let Some(Pending {
@@ -2877,7 +2916,7 @@ fn flatten<'a, A>(
             anchor_id,
             None,
             scope,
-            lazies,
+            remembered,
         );
         layers.push(Layer {
             end: flat.len(),
@@ -2897,22 +2936,33 @@ fn flatten<'a, A>(
 /// `scope`), named `name` by a form label, and the elements inside it to
 /// `flat`, and the layers it was given to `pending`.
 #[allow(clippy::too_many_arguments)]
-fn push_flat<'a, A>(
+fn push_flat<'a, A: 'static>(
     flat: &mut Vec<Flat<'a, A>>,
     pending: &mut VecDeque<Pending<'a, A>>,
-    element: Element<'a, A>,
+    mut element: Element<'a, A>,
     parent: Option<usize>,
     index: usize,
     slot: u64,
     parent_id: FocusId,
     name: Option<&'a str>,
     scope: Option<FocusId>,
-    lazies: &HashMap<FocusId, LazyState>,
+    remembered: Remembered<'_>,
 ) {
     let id = match &element.id {
         Some(explicit) => scoped(scope, FocusId::new(explicit)),
         None => parent_id.child(slot),
     };
+    // A panel is the container its elements are built in, around the place
+    // kept for it.
+    let mut slot_kept = None;
+    if let Kind::Floating(panel) = element.kind {
+        let slot = panel.slot();
+        if let Some(kept) = remembered.panels.get(&id) {
+            slot.set(kept.get());
+        }
+        slot_kept = Some(slot);
+        element.kind = panel.build(remembered.area).kind;
+    }
     let (kind, children) = match element.kind {
         Kind::Container(container) => {
             let shape = Shape {
@@ -2925,12 +2975,14 @@ fn push_flat<'a, A>(
             };
             (FlatKind::Container(shape), container.children)
         }
-        Kind::Lazy(lazy) => lazy_rows(lazy, lazies.get(&id)),
+        Kind::Lazy(lazy) => lazy_rows(lazy, remembered.lazies.get(&id)),
+        Kind::Floating(_) => unreachable!("a panel builds a container"),
         Kind::Control(control) => (FlatKind::Control(control), Vec::new()),
         Kind::Split(parts) => {
             let shape = SplitShape {
                 axis: parts.axis,
                 on_resize: parts.on_resize,
+                pinned: parts.pinned,
                 ratio: parts.ratio,
             };
             (FlatKind::Split(shape), parts.children)
@@ -2954,6 +3006,7 @@ fn push_flat<'a, A>(
         order: element.order,
         padding: element.padding,
         parent,
+        slot: slot_kept,
         tooltip: element.tooltip,
     });
     for (slot, layer) in element.overlays.into_iter().enumerate() {
@@ -2993,7 +3046,7 @@ fn push_flat<'a, A>(
             id,
             name,
             scope,
-            lazies,
+            remembered,
         );
         flat[me].children.push(child_index);
     }
@@ -3058,13 +3111,13 @@ fn subtree_ids<A>(flat: &[Flat<'_, A>], index: usize) -> HashSet<FocusId> {
 fn tick<H: Host>(
     host: &mut H,
     scope: Option<FocusId>,
-    lazies: &HashMap<FocusId, LazyState>,
+    remembered: Remembered<'_>,
     widgets: &mut Kept,
     cx: &mut EventCx<'_>,
 ) -> Option<Instant> {
     let now = clock::now();
     let (calls, due) = {
-        let tree = flatten(host.view(), scope, lazies);
+        let tree = flatten(host.view(), scope, remembered);
         let mut calls: Vec<Call<H::State>> = Vec::new();
         let mut due = None;
         for node in &tree.flat {

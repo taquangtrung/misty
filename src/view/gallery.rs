@@ -196,7 +196,7 @@ impl<'a, A: 'static, S: TileSource + ?Sized> From<Gallery<'a, A, S>> for Overlay
         // A filter field's border sets the header off, as a picker's does.
         let filtered = body.query.is_some();
         let body = Element::new(Kind::Control(Box::new(body))).order(-1);
-        let panel = floating(title, body).share(SHARE.0, SHARE.1);
+        let panel = floating(title, body).share(SHARE.0, SHARE.1).pinned();
         let panel = match filtered {
             true => panel.without_header_line(),
             false => panel,
