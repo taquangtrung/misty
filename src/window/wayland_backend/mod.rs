@@ -7,6 +7,7 @@
 
 mod drag;
 mod event_loop;
+mod pinch;
 mod popup;
 mod raising;
 mod state;

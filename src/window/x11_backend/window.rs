@@ -15,7 +15,10 @@ use x11rb::connection::Connection;
 use x11rb::errors::ConnectionError;
 use x11rb::properties::{WmHints, WmSizeHints, WmSizeHintsSpecification};
 use x11rb::protocol::sync::{ConnectionExt as _, Counter, Int64};
-use x11rb::protocol::xinput::{ConnectionExt as _, Device, EventMask as InputEvents, XIEventMask};
+use x11rb::protocol::xinput::{
+    ConnectionExt as _, Device, EventMask as InputEvents, GESTURE_PINCH_BEGIN_EVENT,
+    GESTURE_PINCH_END_EVENT, GESTURE_PINCH_UPDATE_EVENT, XIEventMask,
+};
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt as _,
     CreateWindowAux, EventMask, Gravity, KeyButMask, PropMode, StackMode, UnmapNotifyEvent,
@@ -59,6 +62,13 @@ const NO_DECORATIONS: [u32; 5] = [2, 0, 0, 0, 0];
 const ALPHA_SHIFT: u32 = 24;
 const RED_SHIFT: u32 = 16;
 const GREEN_SHIFT: u32 = 8;
+
+/// The steps of a touchpad's pinch, which the server sends all or none of.
+const PINCH_EVENTS: [u16; 3] = [
+    GESTURE_PINCH_BEGIN_EVENT,
+    GESTURE_PINCH_UPDATE_EVENT,
+    GESTURE_PINCH_END_EVENT,
+];
 
 // ========================================================================
 // Data Structures
@@ -447,7 +457,7 @@ impl Surface {
                 &shown,
             )?
             .check()?;
-        select_pointer(connection, id)?;
+        select_pointer(server, id)?;
         let counter = match server.syncs {
             true => {
                 let counter = connection.generate_id()?;
@@ -825,22 +835,27 @@ pub(super) fn handle_of(id: &u32) -> Result<WindowHandle<'_>, HandleError> {
     Ok(unsafe { WindowHandle::borrow_raw(handle) })
 }
 
-/// Has the server send what the pointer and fingers do on the window `id`.
-pub(super) fn select_pointer(connection: &RustConnection, id: u32) -> Result<(), ConnectionError> {
+/// Has `server` send what the pointer and fingers do on the window `id`.
+pub(super) fn select_pointer(server: &Server, id: u32) -> Result<(), ConnectionError> {
+    let mut wanted = XIEventMask::BUTTON_PRESS
+        | XIEventMask::BUTTON_RELEASE
+        | XIEventMask::ENTER
+        | XIEventMask::LEAVE
+        | XIEventMask::MOTION
+        | XIEventMask::TOUCH_BEGIN
+        | XIEventMask::TOUCH_END
+        | XIEventMask::TOUCH_UPDATE;
+    // An older server refuses all of them for the ones it does not know.
+    if server.pinches {
+        for kind in PINCH_EVENTS {
+            wanted |= XIEventMask::from(1_u32 << kind);
+        }
+    }
     let events = InputEvents {
         deviceid: Device::ALL_MASTER.into(),
-        mask: vec![
-            XIEventMask::BUTTON_PRESS
-                | XIEventMask::BUTTON_RELEASE
-                | XIEventMask::ENTER
-                | XIEventMask::LEAVE
-                | XIEventMask::MOTION
-                | XIEventMask::TOUCH_BEGIN
-                | XIEventMask::TOUCH_END
-                | XIEventMask::TOUCH_UPDATE,
-        ],
+        mask: vec![wanted],
     };
-    connection.xinput_xi_select_events(id, &[events])?;
+    server.connection.xinput_xi_select_events(id, &[events])?;
     Ok(())
 }
 

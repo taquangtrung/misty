@@ -30,6 +30,9 @@ use super::super::{CursorIcon, Monitor, PhysicalPosition, PhysicalSize, SystemEr
 /// The first XInput version with touch, in its two parts.
 const INPUT_VERSION: (u16, u16) = (2, 2);
 
+/// The first XInput version with a touchpad's pinches, in its two parts.
+const PINCH_VERSION: (u16, u16) = (2, 4);
+
 /// The first RandR version that lists monitors, in its two parts.
 const MONITORS_VERSION: (u32, u32) = (1, 5);
 
@@ -116,6 +119,8 @@ pub(super) struct Server {
     gpu: XCBConnection,
     /// Whether the server can list its monitors.
     lists_monitors: bool,
+    /// Whether it tells of a touchpad's pinches.
+    pub(super) pinches: bool,
     pub(super) root: u32,
     pub(super) screen: usize,
     /// Whether a window can say when it has drawn itself at a new size.
@@ -150,9 +155,11 @@ impl Server {
         let (gpu, _) = XCBConnection::connect(None)?;
         let (connection, screen) = RustConnection::connect(None)?;
         let atoms = Atoms::new(&connection)?.reply()?;
-        let (major, minor) = INPUT_VERSION;
+        // The server answers with the lower of its version and this one.
+        let (major, minor) = PINCH_VERSION;
         let input = connection.xinput_xi_query_version(major, minor)?.reply()?;
-        if (input.major_version, input.minor_version) < INPUT_VERSION {
+        let version = (input.major_version, input.minor_version);
+        if version < INPUT_VERSION {
             return Err("the X server is too old: it lacks XInput 2.2".into());
         }
         let lists_monitors = connection
@@ -205,6 +212,7 @@ impl Server {
             cursors: Mutex::default(),
             gpu,
             lists_monitors,
+            pinches: version >= PINCH_VERSION,
             root,
             screen,
             syncs,

@@ -12,8 +12,8 @@ use x11rb::protocol::Event;
 use x11rb::protocol::randr::{ConnectionExt as _, NotifyMask};
 use x11rb::protocol::sync::Int64;
 use x11rb::protocol::xinput::{
-    ButtonPressEvent, ConnectionExt as _, Device, EventMask as InputEvents, PointerEventFlags,
-    TouchBeginEvent, XIEventMask,
+    ButtonPressEvent, ConnectionExt as _, Device, EventMask as InputEvents,
+    GesturePinchUpdateEvent, PointerEventFlags, TouchBeginEvent, XIEventMask,
 };
 use x11rb::protocol::xkb::{
     self, ConnectionExt as _, MapPart, PerClientFlag, SelectEventsAux, StateNotifyEvent,
@@ -24,7 +24,7 @@ use x11rb::protocol::xproto::{
     PropertyNotifyEvent,
 };
 
-use super::super::linux::Keyboard;
+use super::super::linux::{Keyboard, Pinch};
 use super::super::{
     Modifiers, Monitor, PhysicalPosition, PhysicalSize, PointerButton, SystemError, Touch,
     TouchPhase, WheelDelta, WindowEvent,
@@ -90,6 +90,8 @@ pub(super) struct State {
     /// The modifiers the window with the keyboard was last told.
     told_modifiers: Modifiers,
     pub(super) monitors: Vec<Monitor>,
+    /// Two fingers pinching a touchpad over a window.
+    pinch: Option<Pinch<u32>>,
     /// The open popups, each gone once the app dropped it.
     popups: Vec<Weak<PopupSurface>>,
     /// The keys down that the server repeats.
@@ -147,6 +149,7 @@ impl State {
             modifiers,
             told_modifiers: Modifiers::default(),
             monitors: server.monitors()?,
+            pinch: None,
             popups: Vec::new(),
             repeating: Vec::new(),
             scroll,
@@ -333,6 +336,12 @@ impl State {
                 self.read_scroll();
                 self.move_pointer(event.event, event.event_x, event.event_y);
             }
+            Event::XinputGesturePinchBegin(event) => {
+                let target = self.target_of(event.event);
+                self.pinch = target.map(|(window, _)| Pinch::over(window.id));
+            }
+            Event::XinputGesturePinchEnd(_) => self.pinch = None,
+            Event::XinputGesturePinchUpdate(event) => self.follow_pinch(event),
             Event::XinputLeave(event) => {
                 if let Some((window, _)) = self.target_of(event.event) {
                     self.tell(window.id, WindowEvent::PointerLeft);
@@ -557,6 +566,16 @@ impl State {
                 }
                 self.tell(window.id, WindowEvent::PointerButton(button, pressed));
             }
+        }
+    }
+
+    /// Follows the fingers of a pinch.
+    fn follow_pinch(&mut self, event: &GesturePinchUpdateEvent) {
+        if let Some(pinch) = &mut self.pinch
+            && let Some(grown) = pinch.step_to(f64::from(event.scale) / POINTER_UNIT)
+        {
+            let window = pinch.window;
+            self.tell(window, WindowEvent::Pinched(grown));
         }
     }
 

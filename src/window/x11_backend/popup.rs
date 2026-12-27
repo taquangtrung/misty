@@ -135,7 +135,7 @@ impl PopupSurface {
             place: Mutex::new(place),
             server: Arc::clone(server),
         };
-        select_pointer(connection, id)?;
+        select_pointer(server, id)?;
         connection.change_property32(
             PropMode::REPLACE,
             id,

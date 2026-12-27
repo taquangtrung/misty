@@ -24,6 +24,8 @@ use smithay_client_toolkit::reexports::client::protocol::wl_seat::WlSeat;
 use smithay_client_toolkit::reexports::client::protocol::wl_surface::WlSurface;
 use smithay_client_toolkit::reexports::client::protocol::wl_touch::WlTouch;
 use smithay_client_toolkit::reexports::client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
+use smithay_client_toolkit::reexports::protocols::wp::pointer_gestures::zv1::client::zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1;
+use smithay_client_toolkit::reexports::protocols::wp::pointer_gestures::zv1::client::zwp_pointer_gestures_v1::ZwpPointerGesturesV1;
 use smithay_client_toolkit::reexports::protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::{self, WpFractionalScaleManagerV1};
 use smithay_client_toolkit::reexports::protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{self, WpFractionalScaleV1};
 use smithay_client_toolkit::reexports::protocols::wp::text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3;
@@ -49,9 +51,10 @@ use smithay_client_toolkit::{
     delegate_shm, delegate_subcompositor, delegate_touch, delegate_xdg_popup, delegate_xdg_shell, delegate_xdg_window, registry_handlers,
 };
 
+use super::super::linux::{Keyboard, Pinch};
 use super::super::{
     CursorIcon, LogicalPosition, LogicalSize, PhysicalPosition, PointerButton, SystemError, Touch,
-    TouchPhase, WheelDelta, WindowEvent, WindowId, linux::Keyboard,
+    TouchPhase, WheelDelta, WindowEvent, WindowId,
 };
 use super::drag::{FileDrag, FilesOut};
 use super::popup::{PopupStatus, PopupSurface};
@@ -96,7 +99,12 @@ pub(super) struct State {
     /// compositor that the user is using the app.
     pub(super) last_used: Option<Press>,
     pub(super) outputs: OutputState,
+    /// Two fingers pinching a touchpad over a window.
+    pub(super) pinch: Option<Pinch<WindowId>>,
+    /// Tells of pinches, where the compositor does.
+    pinches: Option<ZwpPointerGesturePinchV1>,
     pointer: Option<PointerOver>,
+    pointer_gestures: Option<ZwpPointerGesturesV1>,
     /// The open popups, each gone once the app dropped it.
     pub(super) popups: Vec<Weak<PopupSurface>>,
     /// The last press on any window.
@@ -163,7 +171,10 @@ impl State {
             keys: Keyboard::default(),
             last_used: None,
             outputs: OutputState::new(globals, queue),
+            pinch: None,
+            pinches: None,
             pointer: None,
+            pointer_gestures: globals.bind(queue, 1..=1, GlobalData).ok(),
             popups: Vec::new(),
             press: Arc::default(),
             registry: RegistryState::new(globals),
@@ -605,6 +616,9 @@ impl SeatHandler for State {
                 );
                 match pointer {
                     Ok(pointer) => {
+                        self.pinches = self.pointer_gestures.as_ref().map(|gestures| {
+                            gestures.get_pinch_gesture(pointer.pointer(), queue, GlobalData)
+                        });
                         self.pointer = Some(PointerOver {
                             bar_cursor: None,
                             cursor: None,
@@ -644,6 +658,10 @@ impl SeatHandler for State {
                 }
             }
             Capability::Pointer => {
+                self.pinch = None;
+                if let Some(pinches) = self.pinches.take() {
+                    pinches.destroy();
+                }
                 if let Some(over) = self.pointer.take() {
                     over.pointer.pointer().release();
                 }
