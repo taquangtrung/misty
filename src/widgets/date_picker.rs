@@ -106,6 +106,7 @@ pub struct DatePicker {
 
 /// What became of an input offered to a [`DatePicker`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum DatePickerResponse {
     /// This day was chosen.
     Chosen(CalendarDate),

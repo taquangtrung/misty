@@ -50,6 +50,7 @@ pub struct ColorFieldProps<'a> {
 
 /// What became of an input offered to a [`ColorField`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum ColorFieldResponse {
     /// The user typed this color.
     Changed(Rgb),

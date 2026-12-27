@@ -4,6 +4,22 @@ Notable changes to misty are recorded here from 0.1.0 on, in the format of [Keep
 
 Before 0.1.0 the API changes freely and changes are not listed; the git history records them. A major version bump of `wgpu` or `accesskit`, which misty re-exports, is a misty breaking change.
 
+## [0.1.0]
+
+The first release whose changes are recorded here; the [README](README.md) says what misty has.
+
+### Added
+
+- Describe the texts of a view to screen readers.
+- Add `Theme::with_high_contrast`, which `Appearance::theme` uses when the user asks for high contrast.
+- Read high contrast and less motion from Windows and macOS.
+- Take touch: tap, scroll, drag, hold, and pinch.
+- Add `Widget::drags_at`, for a widget to say where a finger drags rather than scrolls.
+
+### Changed
+
+- **Breaking:** Mark the responses of `ColorField`, `DatePicker`, `KeyCapture`, and `NamesField` non-exhaustive; match with a `_` arm.
+
 ## [0.0.4]
 
 A pre-release; see the git history.

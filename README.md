@@ -43,7 +43,7 @@ fn main() -> Result<(), Error> {
 }
 ```
 
-Every item is at the crate root (`misty::Theme`, `misty::Rgba`) except the few namespaces of their own: `misty::picker`, `misty::layout`, `misty::testing`, and `misty::view`.
+Every item is at the crate root (`misty::Theme`, `misty::Rgba`) except those in a namespace of their own: `misty::view` (the functions that build elements), `misty::widgets`, `misty::grid`, `misty::picker`, `misty::layout`, and `misty::testing`.
 
 To build a real app step by step (a list, buttons, dialogs, keys, and tests that run without a display), follow [Getting started](https://github.com/taquangtrung/misty/blob/main/docs/getting-started.md).
 
@@ -54,9 +54,10 @@ More examples are in the repository's [`examples`](https://github.com/taquangtru
 - Window runtime: several windows, frameless windows with misty's own title bar, tabs, split panes, and a status bar.
 - Widgets: lists, tables, trees, text fields and areas, menus, dialogs, a command palette, key hints, toasts, a settings page, and form controls.
 - Keyboard: every widget takes the platform's keys, and an app opts into the Vim and Emacs keys with `KeyScheme`. A key notation (`C-x`, `<esc>`, `g g`) and a command registry keep each command's keys and report clashes. Misty resolves no app key presses itself, so an app picks its own keymap library.
-- Themes, with theme files in KDL and every built-in word translatable.
+- Touch: tap to click, move a finger to scroll or drag, hold to right click, and pinch to zoom.
+- Themes, light, dark, and high contrast as the user asks of their system, with theme files in KDL and every built-in word translatable.
 - Text: right-to-left and mixed text, and emoji and CJK falling back to whatever system font covers them; wrapped rich paragraphs, justified or aligned, with inline boxes for images and formulas, laid out on worker threads too.
-- Accessibility through AccessKit, built afresh every frame.
+- Accessibility through AccessKit: every control and text is described to screen readers, afresh every frame.
 - Headless tests: with the `testing` feature, feed widgets inputs and read back the text, accessibility tree, and pixels a frame drew, with no display.
 
 ## Cargo features

@@ -45,6 +45,7 @@ pub struct NamesFieldProps<'a> {
 
 /// What became of an input offered to a [`NamesField`].
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum NamesFieldResponse {
     /// The user changed the names to these.
     Changed(Vec<String>),

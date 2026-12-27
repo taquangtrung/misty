@@ -76,6 +76,7 @@ pub enum KeyEdit {
 
 /// What became of an input offered to a [`KeyCapture`].
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum KeyCaptureResponse {
     /// The user asked this of the command's keys.
     Changed(KeyEdit),

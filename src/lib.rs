@@ -16,7 +16,7 @@
 //! opens more, all sharing one GPU and one set of fonts. A window opens
 //! where its [`EventCx::geometry`] said it was when it closed, with
 //! [`WindowOptions::with_geometry`], and an app follows the user's light or
-//! dark, accent, and motion settings through [`AppContext::appearance`]
+//! dark, accent, high contrast, and motion settings through [`AppContext::appearance`]
 //! and [`Input::AppearanceChanged`]. A frameless window draws its own title bar
 //! with a [`TitleBar`](widgets::TitleBar), a [`TabStrip`](widgets::TabStrip) shows the app's tabs, a
 //! [`SplitView`](widgets::SplitView) its panes, and a [`StatusBar`](widgets::StatusBar) the app's state and
@@ -136,8 +136,9 @@
 //! screen readers.
 //!
 //! Every item is reachable at the crate root, `misty::Theme`, except the
-//! few that live in a namespace of their own: [`picker`], [`layout`],
-//! `testing`, and [`view`]. Misty re-exports two of its dependencies whole, [`wgpu`] for
+//! ones in a namespace of their own: [`view`] (the functions that build
+//! elements), [`widgets`], [`grid`] (the cell grid), [`picker`], [`layout`],
+//! and `testing`. Misty re-exports two of its dependencies whole, [`wgpu`] for
 //! apps that render with the GPU themselves and [`accesskit`] for the nodes
 //! apps describe to screen readers; a new major version of either is a
 //! breaking change of misty, released as one.

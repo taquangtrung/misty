@@ -49,7 +49,13 @@ fn main() -> Result<(), misty::Error> {
 }
 ```
 
-misty draws everything itself, on the GPU, so the window looks the same on every platform. `Theme::dark()` and `Theme::light()` are built in; a theme can also be read from a KDL file (the `kdl` feature).
+misty draws everything itself, on the GPU, so the window looks the same on every platform. `Theme::dark()` and `Theme::light()` are built in; a theme can also be read from a KDL file (the `kdl` feature). To follow the system instead (light or dark, the accent color, high contrast), keep the theme it asks for:
+
+```rust
+fn follow_appearance(&mut self, appearance: misty::Appearance) {
+    self.theme = appearance.theme();
+}
+```
 
 ## 3. State and the view
 
