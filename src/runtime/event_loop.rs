@@ -357,6 +357,7 @@ impl<A: Application> Runtime<A> {
                 geometry: open.geometry(),
                 id: open.id,
                 state: WindowState {
+                    drag_limits: event_loop.drags_files().then(|| open.surface.size()),
                     key_scheme: self.key_scheme,
                     ..open.state()
                 },
@@ -460,6 +461,9 @@ impl<A: Application> Runtime<A> {
                 (WindowAction::SetTitle(title), _) => {
                     open.window.set_title(&title);
                     open.title = title;
+                }
+                (WindowAction::DragFiles(files), _) => {
+                    event_loop.drag_files(&open.window, &files);
                 }
                 (action, _) => open.carry_out(action),
             }
@@ -726,6 +730,8 @@ impl OpenWindow {
     fn state(&self) -> WindowState {
         WindowState {
             clicks: self.input.click_count(),
+            // The runtime fills it in where the window system has drags.
+            drag_limits: None,
             key_repeat: self.input.key_repeat(),
             // The runtime fills it in from the app's choice.
             key_scheme: KeyScheme::STANDARD,
@@ -767,7 +773,8 @@ impl OpenWindow {
             WindowAction::ToggleMaximize => window.set_maximized(!window.is_maximized()),
             // Carried out with the shared GPU and fonts, or on the window's
             // own state, before any reach here.
-            WindowAction::SetFont(_)
+            WindowAction::DragFiles(_)
+            | WindowAction::SetFont(_)
             | WindowAction::SetUiFont(_)
             | WindowAction::SetTitle(_)
             | WindowAction::SetTransparent(_) => {}

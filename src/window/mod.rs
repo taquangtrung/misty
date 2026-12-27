@@ -33,6 +33,8 @@ pub(crate) use event::{
     WheelDelta, WindowEvent, WindowId,
 };
 pub(crate) use handler::LoopHandler;
+#[cfg(target_os = "linux")]
+pub(crate) use uri_list::format_uri_list;
 pub(crate) use uri_list::parse_uri_list;
 
 // Types from small crates of their own (`dpi` and `cursor-icon`), which any

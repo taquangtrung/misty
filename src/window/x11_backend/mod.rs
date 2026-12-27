@@ -6,6 +6,7 @@
 //! own, and an event it took in would wait there until the next.
 
 mod drag;
+mod drag_out;
 mod event_loop;
 mod popup;
 mod scroll;

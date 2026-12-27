@@ -5,6 +5,7 @@
 
 #[cfg(target_os = "linux")]
 use std::env;
+use std::path::PathBuf;
 
 use accesskit::TreeUpdate;
 use winit::raw_window_handle::{self, HandleError, HasDisplayHandle, HasWindowHandle};
@@ -197,6 +198,30 @@ impl ActiveLoop<'_> {
     /// The displays there are now.
     pub(crate) fn monitors(self) -> Vec<Monitor> {
         inner!(Self, self, event_loop => event_loop.monitors())
+    }
+
+    /// Whether [`ActiveLoop::drag_files`] can take files to other apps.
+    pub(crate) fn drags_files(self) -> bool {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::Wayland(_) | Self::X11(_) => true,
+            Self::Winit(_) => false,
+        }
+    }
+
+    /// Has the press held on `window` drag `files` to other apps, which copy
+    /// them where they are dropped. `window` hears the button's release at
+    /// once, and of the files as of any others while they are over it.
+    pub(crate) fn drag_files(self, window: &Window, files: &[PathBuf]) {
+        match (self, window) {
+            #[cfg(target_os = "linux")]
+            (Self::Wayland(event_loop), Window::Wayland(window)) => {
+                event_loop.drag_files(window, files);
+            }
+            #[cfg(target_os = "linux")]
+            (Self::X11(event_loop), Window::X11(window)) => event_loop.drag_files(window, files),
+            _ => log::debug!("{} files are dragged nowhere from here", files.len()),
+        }
     }
 
     /// Whether [`ActiveLoop::open_popup`] can open any.

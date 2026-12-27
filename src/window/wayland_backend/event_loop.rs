@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::fmt::{self, Debug, Formatter};
 use std::io::ErrorKind;
 use std::os::fd::AsFd;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -304,6 +305,11 @@ impl ActiveLoop<'_> {
             queue.roundtrip(&mut state)?;
         }
         Ok(Window(surface))
+    }
+
+    /// Has the press held on `window` drag `files` to other apps.
+    pub(crate) fn drag_files(self, window: &Window, files: &[PathBuf]) {
+        self.0.state.borrow_mut().drag_files_out(&window.0, files);
     }
 
     /// Opens a popup with `attributes` over `parent`, returning once the

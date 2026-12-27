@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::fmt::{self, Debug, Formatter};
 use std::os::fd::AsFd;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -201,6 +202,11 @@ impl ActiveLoop<'_> {
         let popup = Arc::new(PopupSurface::open(&parent.0, attributes)?);
         self.0.state.borrow_mut().add_popup(&popup);
         Ok(PopupWindow(popup))
+    }
+
+    /// Has the press held on `window` drag `files` to other apps.
+    pub(crate) fn drag_files(self, window: &Window, files: &[PathBuf]) {
+        self.0.state.borrow_mut().drag_files_out(window.0.id, files);
     }
 
     /// Moves and sizes `popup` as `attributes` over `parent` now say.

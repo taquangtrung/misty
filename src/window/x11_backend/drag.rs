@@ -21,7 +21,7 @@ use super::state::State;
 const HAS_LIST_OF_KINDS: u32 = 1;
 
 /// In the answer to a step, the bit that takes the files.
-const TAKES: u32 = 1;
+pub(super) const TAKES: u32 = 1;
 
 /// In the answer to a step, the bit asking to be told every one.
 const WANTS_EVERY_STEP: u32 = 2;
@@ -159,7 +159,7 @@ impl State {
                 true => (TAKES | WANTS_EVERY_STEP, atoms.XdndActionCopy),
                 false => (WANTS_EVERY_STEP, x11rb::NONE),
             };
-            answer(
+            tell_app(
                 server,
                 source,
                 atoms.XdndStatus,
@@ -194,7 +194,7 @@ impl State {
                 false => (TAKEN, atoms.XdndActionCopy),
             };
             let data = [drag.window, flags, action, 0, 0];
-            answer(server, drag.source, atoms.XdndFinished, data)
+            tell_app(server, drag.source, atoms.XdndFinished, data)
         });
         for file in files {
             self.tell(drag.window, WindowEvent::FileDropped(file));
@@ -220,11 +220,16 @@ impl State {
 // Functions
 // ========================================================================
 
-/// Answers `source`, where a drag comes from, with a message of `kind`.
-fn answer(server: &Server, source: u32, kind: u32, data: [u32; 5]) -> Result<(), ConnectionError> {
-    let message = ClientMessageEvent::new(32, source, kind, data);
+/// Tells `app`, the window at the other end of a drag, a step of `kind`.
+pub(super) fn tell_app(
+    server: &Server,
+    app: u32,
+    kind: u32,
+    data: [u32; 5],
+) -> Result<(), ConnectionError> {
+    let message = ClientMessageEvent::new(32, app, kind, data);
     server
         .connection
-        .send_event(false, source, EventMask::NO_EVENT, message)?;
+        .send_event(false, app, EventMask::NO_EVENT, message)?;
     Ok(())
 }

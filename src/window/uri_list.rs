@@ -1,6 +1,8 @@
 //! Lists of files as desktops pass them between apps, when copied and when
 //! dragged.
 
+#[cfg(target_os = "linux")]
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
 // ========================================================================
@@ -25,6 +27,27 @@ pub(crate) fn parse_uri_list(text: &str) -> Vec<PathBuf> {
             path_of(&percent_decode(path))
         })
         .collect()
+}
+
+/// `files` as a `text/uri-list`, one line each, those given from the current
+/// folder on named whole.
+#[cfg(target_os = "linux")]
+pub(crate) fn format_uri_list(files: &[PathBuf]) -> String {
+    let mut list = String::new();
+    for file in files {
+        let whole = std::path::absolute(file);
+        let path = whole.as_deref().unwrap_or(file);
+        list.push_str("file://");
+        for &byte in path.as_os_str().as_bytes() {
+            match byte {
+                b'/' | b'-' | b'.' | b'_' | b'~' => list.push(byte.into()),
+                byte if byte.is_ascii_alphanumeric() => list.push(byte.into()),
+                byte => list.push_str(&format!("%{byte:02X}")),
+            }
+        }
+        list.push_str("\r\n");
+    }
+    list
 }
 
 /// `text` with each `%XX` escape turned back into its byte.
@@ -91,5 +114,19 @@ mod tests {
                 PathBuf::from("/tmp/100%"),
             ]
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_a_list_of_files_names_them_whole_and_reads_back() {
+        let odd = PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/a b#%25\xff.txt"));
+        let list = format_uri_list(&[odd.clone(), "/x/\u{e9}".into()]);
+        assert_eq!(
+            list,
+            "file:///tmp/a%20b%23%2525%FF.txt\r\nfile:///x/%C3%A9\r\n"
+        );
+        assert_eq!(parse_uri_list(&list), [odd, "/x/\u{e9}".into()]);
+        let here = std::env::current_dir().unwrap().join("here");
+        assert_eq!(parse_uri_list(&format_uri_list(&["here".into()])), [here]);
     }
 }

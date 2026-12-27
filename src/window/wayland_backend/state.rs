@@ -53,7 +53,7 @@ use super::super::{
     CursorIcon, LogicalPosition, LogicalSize, PhysicalPosition, PointerButton, SystemError, Touch,
     TouchPhase, WheelDelta, WindowEvent, WindowId, linux::Keyboard,
 };
-use super::drag::FileDrag;
+use super::drag::{FileDrag, FilesOut};
 use super::popup::{PopupStatus, PopupSurface};
 use super::text_input::TextInput;
 use super::title_bar::Drawing;
@@ -78,12 +78,14 @@ pub(super) struct State {
     pub(super) activation: Option<ActivationState>,
     pub(super) compositor: Arc<CompositorState>,
     /// Has files dragged from other apps, once there is a pointer.
-    drag_target: Option<DataDevice>,
-    data_devices: Option<DataDeviceManagerState>,
+    pub(super) drag_target: Option<DataDevice>,
+    pub(super) data_devices: Option<DataDeviceManagerState>,
     /// The files dragged over a window.
     pub(super) drag: Option<FileDrag>,
     /// What happened and is still to be handed on, oldest first.
     pub(super) events: VecDeque<(WindowId, WindowEvent)>,
+    /// The files dragged out of a window.
+    pub(super) files_out: Option<FilesOut>,
     /// The fingers down, each with where it last was.
     fingers: Vec<Finger>,
     pub(super) fractional_scales: Option<WpFractionalScaleManagerV1>,
@@ -154,6 +156,7 @@ impl State {
             drag: None,
             drag_target: None,
             events: VecDeque::new(),
+            files_out: None,
             fingers: Vec::new(),
             fractional_scales: globals.bind(queue, 1..=1, GlobalData).ok(),
             keyboard: None,

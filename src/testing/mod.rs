@@ -345,6 +345,7 @@ impl TestWindow {
     fn state(&self) -> WindowState {
         WindowState {
             clicks: self.input.click_count(),
+            drag_limits: Some((self.width, self.height)),
             key_repeat: self.key_repeat,
             key_scheme: self.key_scheme,
             maximized: self.maximized,

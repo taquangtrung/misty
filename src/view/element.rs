@@ -7,6 +7,7 @@
 
 use std::any::Any;
 use std::borrow::Cow;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use super::super::base::cursor::CursorIcon;
@@ -764,6 +765,7 @@ impl<'a, A> Element<'a, A> {
     /// cancels it.
     pub fn drag_source<P: 'static>(mut self, payload: P, label: impl Into<Cow<'a, str>>) -> Self {
         self.extras().drag = Some(DragSource {
+            files: Vec::new(),
             label: label.into(),
             mods: None,
             payload: Rc::new(payload),
@@ -785,10 +787,24 @@ impl<'a, A> Element<'a, A> {
         label: impl Into<Cow<'a, str>>,
     ) -> Self {
         self.extras().drag = Some(DragSource {
+            files: Vec::new(),
             label: label.into(),
             mods: Some(mods),
             payload: Rc::new(payload),
         });
+        self
+    }
+
+    /// The files this drag source ([`Element::drag_source`]) stands for:
+    /// dragged past the window's edge they go on to the desktop, and the app
+    /// they are dropped on copies them, as a file manager or an editor does.
+    /// Back over the window they are files dragged in, for
+    /// [`Element::on_file_drop`]. On Windows and macOS the drag stays in the
+    /// window for now; on an element that is no drag source it does nothing.
+    pub fn drag_files(mut self, files: impl IntoIterator<Item = impl Into<PathBuf>>) -> Self {
+        if let Some(source) = self.extras().drag.as_mut() {
+            source.files = files.into_iter().map(Into::into).collect();
+        }
         self
     }
 

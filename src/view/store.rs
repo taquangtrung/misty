@@ -47,6 +47,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -193,6 +194,8 @@ pub(crate) struct Store {
     counts: HashMap<FocusId, usize>,
     /// The drag between elements under way, if any.
     drag: Drag<Payload>,
+    /// The files that drag gives another app when it leaves the window.
+    drag_files: Vec<PathBuf>,
     /// What the label following the drag says.
     drag_label: String,
     /// The drag between elements a control carries out itself (a tab
@@ -1016,6 +1019,7 @@ impl Store {
             let widgets = &mut self.widgets;
             let drag = &mut self.drag;
             let control_drag = &mut self.control_drag;
+            let drag_files = &mut self.drag_files;
             let drag_label = &mut self.drag_label;
             let scale = self.scale.unwrap_or(1.0);
             let area = self.area;
@@ -1032,6 +1036,7 @@ impl Store {
                         area,
                         cx: &mut cx,
                         drag: &mut *drag,
+                        drag_files: &mut *drag_files,
                         drag_label: &mut *drag_label,
                         scale,
                     };
@@ -1077,6 +1082,14 @@ impl Store {
                     FlatKind::Text(_) => false,
                 }
             });
+            if let Input::PointerMoved(point) = input
+                && self.drag.is_dragging()
+                && !self.drag_files.is_empty()
+                && cx.can_drag_out(*point)
+            {
+                self.drag.cancel();
+                cx.drag_files(std::mem::take(&mut self.drag_files));
+            }
             if let Some(dropped) = dropped
                 && let Some((rect, index)) =
                     self.drop_target(flat, dropped.position, &dropped.payload)
@@ -3675,6 +3688,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::app::context::WindowAction;
     use crate::base::confirmation::Confirmation;
     use crate::base::key::{Key, KeyCode, Mods, parse_key};
     use crate::base::notice::{Notice, Notifier, Severity};
@@ -4057,6 +4071,37 @@ mod tests {
         let mut window = self::window(300, alt_drag);
         drag_holding(&mut window, from, from, Mods::ALT);
         assert_eq!(window.app().value, 7.0, "released where pressed, a click");
+    }
+
+    #[test]
+    fn test_a_drag_with_files_goes_to_other_apps_past_the_windows_edge_only() {
+        /// Two sources dragged onto a target, the first one a file.
+        fn sources(_probe: &Probe) -> Element<'_, Probe> {
+            column([
+                Element::from(text("file").monospace())
+                    .drag_source(1_u8, "file")
+                    .drag_files(["/tmp/a.txt"]),
+                Element::from(text("other").monospace()).drag_source(2_u8, "other"),
+                Element::from(text("target").monospace())
+                    .grow(1.0)
+                    .drop_target(
+                        |_: &u8| true,
+                        |probe: &mut Probe, carried: u8, _| probe.value = f64::from(carried),
+                    ),
+            ])
+        }
+        let (file, other) = (Point::new(20.0, 8.0), Point::new(20.0, 30.0));
+        let (inside, outside) = (Point::new(20.0, 200.0), Point::new(20.0, -40.0));
+        let drag = |from, to| {
+            let mut window = window(300, sources);
+            window.take_actions();
+            drag_holding(&mut window, from, to, Mods::NONE);
+            (window.app().value, window.take_actions())
+        };
+        assert_eq!(drag(file, inside), (1.0, vec![]), "dropped on the target");
+        let out = WindowAction::DragFiles(vec!["/tmp/a.txt".into()]);
+        assert_eq!(drag(file, outside), (0.0, vec![out]), "once");
+        assert_eq!(drag(other, outside), (0.0, vec![]), "it has no files");
     }
 
     /// A slider storing its value in the probe's value.

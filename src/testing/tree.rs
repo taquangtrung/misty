@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 use accesskit::{Node, NodeId, Role};
 
 use super::super::app::access::AccessAction;
+#[cfg(test)]
+use super::super::app::context::WindowAction;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 #[cfg(test)]
@@ -525,6 +527,12 @@ impl<A: App> TreeWindow<A> {
     #[cfg(test)]
     pub(crate) fn take_requests(&mut self) -> (bool, bool) {
         (self.window.take_redraw(), self.window.take_scheduled())
+    }
+
+    /// What was asked of the window system since the last call, in order.
+    #[cfg(test)]
+    pub(crate) fn take_actions(&mut self) -> Vec<WindowAction> {
+        self.window.take_actions()
     }
 
     /// The tree drawn again and read back as pixels, for misty's own

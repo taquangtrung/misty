@@ -30,6 +30,7 @@ use super::super::{
     TouchPhase, WheelDelta, WindowEvent,
 };
 use super::drag::FileDrag;
+use super::drag_out::FilesOut;
 use super::popup::PopupSurface;
 use super::scroll::ScrollAxes;
 use super::server::Server;
@@ -73,10 +74,14 @@ pub(super) struct State {
     /// What happened and is still to be handed on, oldest first, each with
     /// the number of its window.
     pub(super) events: VecDeque<(u32, WindowEvent)>,
+    /// The files dragged out of a window.
+    pub(super) files_out: Option<FilesOut>,
     /// The window with the keyboard.
     focus: Option<u32>,
     /// The keys down, by the server's codes.
     held: Vec<u8>,
+    /// When the left button went down, while it is.
+    pub(super) held_since: Option<u32>,
     /// Whether the user changed the layout since it was read.
     is_keymap_old: bool,
     keys: Keyboard,
@@ -133,8 +138,10 @@ impl State {
         Ok(Self {
             drag: None,
             events: VecDeque::new(),
+            files_out: None,
             focus: None,
             held: Vec::new(),
+            held_since: None,
             is_keymap_old: true,
             keys,
             modifiers,
@@ -204,6 +211,7 @@ impl State {
     /// Lets go of the windows and popups the app dropped.
     pub(super) fn drop_closed(&mut self) {
         self.windows.retain(|window| window.strong_count() > 0);
+        self.drop_orphaned_files();
         let had_popups = !self.popups.is_empty();
         self.popups.retain(|popup| popup.strong_count() > 0);
         if had_popups && self.popups.is_empty() {
@@ -271,6 +279,9 @@ impl State {
     /// Takes in `event`.
     fn follow(&mut self, event: &Event) {
         self.note_held(event);
+        if self.follow_files_out(event) {
+            return;
+        }
         if self.text_input_did(|input| input.filter(event)) {
             return;
         }
@@ -541,6 +552,9 @@ impl State {
             }
             None => {
                 let button = button_of(event.detail);
+                if button == PointerButton::Left {
+                    self.held_since = pressed.then_some(event.time);
+                }
                 self.tell(window.id, WindowEvent::PointerButton(button, pressed));
             }
         }
@@ -799,7 +813,7 @@ fn keys_in(bits: &[u8]) -> Vec<u8> {
 }
 
 /// The button the server numbers `number`.
-fn button_of(number: u32) -> PointerButton {
+pub(super) fn button_of(number: u32) -> PointerButton {
     match number {
         1 => PointerButton::Left,
         2 => PointerButton::Middle,

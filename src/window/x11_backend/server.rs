@@ -62,6 +62,7 @@ x11rb::atom_manager! {
     /// The names the desktop's conventions give things.
     pub(super) Atoms: AtomsCookie {
         MANAGER,
+        TARGETS,
         TEXT_URI_LIST: b"text/uri-list",
         UTF8_STRING,
         WM_CHANGE_STATE,

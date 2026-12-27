@@ -36,7 +36,7 @@ use super::text_input::TextWish;
 // ========================================================================
 
 /// The version of the drag and drop protocol spoken.
-const DRAG_VERSION: u32 = 5;
+pub(super) const DRAG_VERSION: u32 = 5;
 
 /// What a window manager is told: to take a state away or give it, and that
 /// it is an app that asks, not a pager.
@@ -88,7 +88,7 @@ pub(super) struct Status {
     /// Whether it stays above other windows.
     above: bool,
     /// The shape the pointer has over the window.
-    cursor: CursorIcon,
+    pub(super) cursor: CursorIcon,
     /// Whether it has the keyboard.
     pub(super) focused: bool,
     /// How wide the frame around it is.

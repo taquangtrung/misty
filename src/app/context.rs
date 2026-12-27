@@ -7,6 +7,7 @@
 //! [`AppContext::event_cx`](crate::AppContext::event_cx), and a test from
 //! the `testing` feature's `TestWindow`.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -65,6 +66,9 @@ pub struct EventCx<'a> {
 pub(crate) struct WindowState {
     /// How many presses in a row the last pointer press made.
     pub(crate) clicks: u8,
+    /// The window's size in physical pixels, where files dragged past its
+    /// edge can go on to other apps.
+    pub(crate) drag_limits: Option<(u32, u32)>,
     /// Whether the key being handled is a repeat of a key held down.
     pub(crate) key_repeat: bool,
     /// Which keyboard conventions widgets follow, as the app chose.
@@ -121,6 +125,8 @@ pub(crate) struct NewWindow {
 pub(crate) enum WindowAction {
     /// Let the user move the window with the pointer.
     Drag,
+    /// Have the pointer's drag take these files to other apps.
+    DragFiles(Vec<PathBuf>),
     /// Raise the window and give it the keyboard focus.
     Focus,
     /// Minimize the window.
@@ -335,6 +341,20 @@ impl<'a> EventCx<'a> {
     /// or where the window system does not support it, nothing happens.
     pub fn drag_window(&mut self) {
         self.act(WindowAction::Drag);
+    }
+
+    /// Whether a drag at `point` is past the window's edge, where files can
+    /// go on to other apps.
+    pub(crate) fn can_drag_out(&self, point: Point) -> bool {
+        self.state.drag_limits.is_some_and(|(width, height)| {
+            let window = Rect::new(0.0, 0.0, width as f32, height as f32);
+            !window.contains(point)
+        })
+    }
+
+    /// Has the drag under way take `files` to the app it is dropped on.
+    pub(crate) fn drag_files(&mut self, files: Vec<PathBuf>) {
+        self.act(WindowAction::DragFiles(files));
     }
 
     /// Lets the user resize the window from `edge` with the pointer. Ask
