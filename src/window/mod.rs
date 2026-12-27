@@ -12,6 +12,7 @@ mod attributes;
 mod backend;
 mod event;
 mod handler;
+mod uri_list;
 #[cfg(all(feature = "own-window", target_os = "linux"))]
 mod wayland_backend;
 mod winit_backend;
@@ -28,6 +29,7 @@ pub(crate) use event::{
     WheelDelta, WindowEvent, WindowId,
 };
 pub(crate) use handler::LoopHandler;
+pub(crate) use uri_list::parse_uri_list;
 
 // Types from small crates of their own (`dpi` and `cursor-icon`), which any
 // backend can use, reached through winit while it brings them in.

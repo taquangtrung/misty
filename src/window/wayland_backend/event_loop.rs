@@ -162,8 +162,6 @@ impl<T: 'static> EventLoop<T> {
             client.tell(handler, window, &WindowEvent::RedrawRequested);
         }
         let mut state = client.state.borrow_mut();
-        state.apply_cursor(&client.connection);
-        state.apply_text_wish();
         state.windows.retain(|window| window.strong_count() > 0);
         state.popups.retain(|popup| popup.strong_count() > 0);
     }
@@ -174,6 +172,9 @@ impl<T: 'static> EventLoop<T> {
         let client = &self.client;
         let mut queue = client.queue.borrow_mut();
         let mut state = client.state.borrow_mut();
+        state.apply_cursor(&client.connection);
+        state.apply_text_wish();
+        state.apply_raises(&queue.handle());
         client.connection.flush().or_else(accept_full)?;
         // Without a guard there are events read already.
         if let Some(guard) = queue.prepare_read() {
@@ -185,15 +186,20 @@ impl<T: 'static> EventLoop<T> {
                 .map(|deadline| deadline.saturating_duration_since(Instant::now()))
                 .map(timespec);
             let connection = guard.connection_fd();
-            let mut waited = [
+            let files = state.drag.as_ref().and_then(|drag| drag.list.as_ref());
+            let mut waited = vec![
                 PollFd::new(&connection, PollFlags::IN),
                 PollFd::from_borrowed_fd(self.woken.as_fd(), PollFlags::IN),
             ];
+            waited.extend(files.map(|files| PollFd::new(files, PollFlags::IN)));
             match poll(&mut waited, timeout.as_ref()) {
                 Ok(_) | Err(Errno::INTR) => {}
                 Err(error) => return Err(error.into()),
             }
-            let [said, posted] = waited.map(|fd| !fd.revents().is_empty());
+            let has_come =
+                |index: usize| waited.get(index).is_some_and(|fd| !fd.revents().is_empty());
+            let (said, posted, files) = (has_come(0), has_come(1), has_come(2));
+            drop(waited);
             if said {
                 match guard.read() {
                     Ok(_) => {}
@@ -202,6 +208,9 @@ impl<T: 'static> EventLoop<T> {
             }
             if posted {
                 self.drain_wakes()?;
+            }
+            if files {
+                state.read_drag();
             }
         }
         queue.dispatch_pending(&mut state)?;
@@ -328,6 +337,7 @@ impl ActiveLoop<'_> {
                 focused: false,
                 fullscreen: false,
                 maximized: attributes.maximized,
+                raise: false,
                 redraw: false,
                 restored: attributes.size,
                 scale_factor: 1.0,
@@ -341,6 +351,9 @@ impl ActiveLoop<'_> {
             viewport,
         });
         state.windows.push(Arc::downgrade(&surface));
+        if id == 1 {
+            state.raise_first(&surface);
+        }
         while !surface.status().configured {
             queue.roundtrip(&mut state)?;
         }

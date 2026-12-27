@@ -8,7 +8,10 @@ use std::os::unix::fs::FileExt;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
+use smithay_client_toolkit::activation::ActivationState;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, SurfaceData};
+use smithay_client_toolkit::data_device_manager::DataDeviceManagerState;
+use smithay_client_toolkit::data_device_manager::data_device::DataDevice;
 use smithay_client_toolkit::globals::GlobalData;
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::client::globals::GlobalList;
@@ -47,9 +50,10 @@ use smithay_client_toolkit::{
 };
 
 use super::super::{
-    CursorIcon, LogicalPosition, PhysicalPosition, PointerButton, SystemError, Touch, TouchPhase,
-    WheelDelta, WindowEvent, WindowId,
+    CursorIcon, LogicalPosition, LogicalSize, PhysicalPosition, PointerButton, SystemError, Touch,
+    TouchPhase, WheelDelta, WindowEvent, WindowId,
 };
+use super::drag::FileDrag;
 use super::keyboard::Keyboard;
 use super::popup::{PopupStatus, PopupSurface};
 use super::text_input::TextInput;
@@ -72,7 +76,13 @@ const FIRST_BUTTON: u32 = BTN_LEFT;
 
 /// What the compositor offers and has said.
 pub(super) struct State {
+    pub(super) activation: Option<ActivationState>,
     pub(super) compositor: Arc<CompositorState>,
+    /// Has files dragged from other apps, once there is a pointer.
+    drag_target: Option<DataDevice>,
+    data_devices: Option<DataDeviceManagerState>,
+    /// The files dragged over a window.
+    pub(super) drag: Option<FileDrag>,
     /// What happened and is still to be handed on, oldest first.
     pub(super) events: VecDeque<(WindowId, WindowEvent)>,
     /// The fingers down, each with where it last was.
@@ -81,6 +91,9 @@ pub(super) struct State {
     /// The keyboard's object, let go of when the seat loses it.
     keyboard: Option<WlKeyboard>,
     pub(super) keys: Keyboard,
+    /// The last press of a key, button, or finger, which shows the
+    /// compositor that the user is using the app.
+    pub(super) last_used: Option<Press>,
     pub(super) outputs: OutputState,
     pointer: Option<PointerOver>,
     /// The open popups, each gone once the app dropped it.
@@ -136,12 +149,17 @@ impl State {
         let subcompositor =
             SubcompositorState::bind(compositor.wl_compositor().clone(), globals, queue);
         Ok(Self {
+            activation: ActivationState::bind(globals, queue).ok(),
             compositor: Arc::new(compositor),
+            data_devices: DataDeviceManagerState::bind(globals, queue).ok(),
+            drag: None,
+            drag_target: None,
             events: VecDeque::new(),
             fingers: Vec::new(),
             fractional_scales: globals.bind(queue, 1..=1, GlobalData).ok(),
             keyboard: None,
             keys: Keyboard::default(),
+            last_used: None,
             outputs: OutputState::new(globals, queue),
             pointer: None,
             popups: Vec::new(),
@@ -241,7 +259,10 @@ impl State {
 
     /// The window that gets the input of `surface`, its own or that of a
     /// popup of its, and where the surface is in it.
-    fn target_of(&self, surface: &WlSurface) -> Option<(Arc<Surface>, LogicalPosition<i32>)> {
+    pub(super) fn target_of(
+        &self,
+        surface: &WlSurface,
+    ) -> Option<(Arc<Surface>, LogicalPosition<i32>)> {
         if let Some(window) = self.window_of(surface) {
             return Some((window, LogicalPosition::new(0, 0)));
         }
@@ -370,11 +391,13 @@ impl State {
     }
 
     /// Notes a press on `seat`, which a window's move or resize must name.
-    fn note_press(&self, seat: &WlSeat, serial: u32) {
-        *self.press.lock().unwrap_or_else(PoisonError::into_inner) = Some(Press {
+    fn note_press(&mut self, seat: &WlSeat, serial: u32) {
+        let press = Press {
             seat: seat.clone(),
             serial,
-        });
+        };
+        self.last_used = Some(press.clone());
+        *self.press.lock().unwrap_or_else(PoisonError::into_inner) = Some(press);
     }
 
     /// Adds the step `phase` of the finger `id`, at `position` on its
@@ -435,10 +458,14 @@ impl WindowHandler for State {
             subcompositor: self.subcompositor.as_ref(),
         };
         let (width, height) = configure.new_size;
-        let (reshaped, height) = {
+        let (reshaped, height, bounds) = {
             let mut title_bar = window.title_bar();
             let reshaped = title_bar.follow(&window.toplevel, &configure, scale_factor, &drawing);
-            (reshaped, height.map(|height| title_bar.below(height.get())))
+            let height = height.map(|height| title_bar.below(height.get()));
+            let bounds = configure
+                .suggested_bounds
+                .map(|(width, height)| LogicalSize::new(width, title_bar.below(height)));
+            (reshaped, height, bounds)
         };
         let resized = {
             let mut status = window.status();
@@ -447,6 +474,7 @@ impl WindowHandler for State {
             status.waiting = false;
             status.configure(
                 (width.map(u32::from), height),
+                bounds,
                 configure.is_maximized(),
                 configure.is_fullscreen(),
             )
@@ -561,6 +589,10 @@ impl SeatHandler for State {
                     .map(|manager| TextInput::new(manager, &seat, queue));
             }
             Capability::Pointer if self.pointer.is_none() => {
+                self.drag_target = self
+                    .data_devices
+                    .as_ref()
+                    .map(|devices| devices.get_data_device(queue, &seat));
                 let surface = self.compositor.create_surface(queue);
                 let pointer = self.seats.get_pointer_with_theme(
                     queue,
@@ -613,6 +645,8 @@ impl SeatHandler for State {
                 if let Some(over) = self.pointer.take() {
                     over.pointer.pointer().release();
                 }
+                self.drag_target = None;
+                self.drag = None;
             }
             Capability::Touch => {
                 if let Some(touch) = self.touch.take() {
@@ -763,7 +797,7 @@ impl Dispatch<WlKeyboard, WlSeat> for State {
         state: &mut Self,
         _: &WlKeyboard,
         event: wl_keyboard::Event,
-        _: &WlSeat,
+        seat: &WlSeat,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
@@ -779,11 +813,18 @@ impl Dispatch<WlKeyboard, WlSeat> for State {
             }
             wl_keyboard::Event::Key {
                 key,
+                serial,
                 state: WEnum::Value(moved),
                 ..
             } => {
                 let told = match moved {
-                    KeyState::Pressed => state.keys.press(key, Instant::now()),
+                    KeyState::Pressed => {
+                        state.last_used = Some(Press {
+                            seat: seat.clone(),
+                            serial,
+                        });
+                        state.keys.press(key, Instant::now())
+                    }
                     _ => state.keys.release(key),
                 };
                 if let Some(id) = state.keys.focus {
@@ -935,12 +976,12 @@ delegate_xdg_window!(State);
 
 /// `position` on the surface of `window`, or a distance there, in the pixels
 /// the window is drawn with.
-fn physical(window: &Surface, position: (f64, f64)) -> PhysicalPosition<f64> {
+pub(super) fn physical(window: &Surface, position: (f64, f64)) -> PhysicalPosition<f64> {
     LogicalPosition::<f64>::from(position).to_physical(window.status().scale_factor)
 }
 
 /// `position` on a surface that is at `surface` in its window, there.
-fn moved_by(position: (f64, f64), surface: LogicalPosition<i32>) -> (f64, f64) {
+pub(super) fn moved_by(position: (f64, f64), surface: LogicalPosition<i32>) -> (f64, f64) {
     (
         position.0 + f64::from(surface.x),
         position.1 + f64::from(surface.y),

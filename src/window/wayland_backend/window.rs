@@ -78,6 +78,8 @@ pub(super) struct Status {
     pub(super) fullscreen: bool,
     /// Whether it fills the desktop.
     pub(super) maximized: bool,
+    /// Whether it is to be brought to the front, not yet asked for.
+    pub(super) raise: bool,
     /// Whether a redraw was asked for and not yet told.
     pub(super) redraw: bool,
     /// Its size when last neither maximized nor filling the screen.
@@ -206,8 +208,11 @@ impl Window {
         }
     }
 
-    /// Not built: Wayland wants an activation token for it.
-    pub(crate) fn focus(&self) {}
+    /// Brings it to the front with the keyboard, asked for by the event loop.
+    /// The compositor may only mark it as wanting attention.
+    pub(crate) fn focus(&self) {
+        self.0.status().raise = true;
+    }
 
     /// Minimizes it.
     pub(crate) fn minimize(&self) {
@@ -379,17 +384,21 @@ impl Status {
     /// Takes the state the compositor gives the window, its size `width` by
     /// `height` where it says one, and says whether the size changed. A
     /// window left to choose goes back to the size it had before it was
-    /// maximized.
+    /// maximized, as far as that fits in `bounds`.
     pub(super) fn configure(
         &mut self,
         (width, height): (Option<u32>, Option<u32>),
+        bounds: Option<LogicalSize<u32>>,
         maximized: bool,
         fullscreen: bool,
     ) -> bool {
-        let size = LogicalSize::new(
-            width.unwrap_or(self.restored.width),
-            height.unwrap_or(self.restored.height),
-        );
+        let own = bounds.map_or(self.restored, |bounds| {
+            LogicalSize::new(
+                self.restored.width.min(bounds.width),
+                self.restored.height.min(bounds.height),
+            )
+        });
+        let size = LogicalSize::new(width.unwrap_or(own.width), height.unwrap_or(own.height));
         let changed = size != self.size || !self.configured;
         self.configured = true;
         self.fullscreen = fullscreen;
@@ -432,6 +441,7 @@ mod tests {
             focused: false,
             fullscreen: false,
             maximized: false,
+            raise: false,
             redraw: false,
             restored: size,
             scale_factor: 1.5,
@@ -445,14 +455,30 @@ mod tests {
     #[test]
     fn test_a_window_goes_back_to_the_size_it_had_before_it_was_maximized() {
         let mut status = status();
-        assert!(status.configure((None, None), false, false), "first told");
+        assert!(
+            status.configure((None, None), None, false, false),
+            "first told"
+        );
         assert_eq!(status.size, LogicalSize::new(640, 480), "its own choice");
-        assert!(status.configure((Some(800), Some(500)), false, false));
-        assert!(status.configure((Some(1920), Some(1080)), true, false));
-        assert!(status.configure((Some(1920), Some(1100)), false, true));
-        assert!(status.configure((None, None), false, false));
+        assert!(status.configure((Some(800), Some(500)), None, false, false));
+        assert!(status.configure((Some(1920), Some(1080)), None, true, false));
+        assert!(status.configure((Some(1920), Some(1100)), None, false, true));
+        assert!(status.configure((None, None), None, false, false));
         assert_eq!(status.size, LogicalSize::new(800, 500));
-        assert!(!status.configure((None, None), false, false), "no change");
+        assert!(
+            !status.configure((None, None), None, false, false),
+            "no change"
+        );
+    }
+
+    #[test]
+    fn test_a_window_left_to_choose_stays_on_a_small_display() {
+        let mut status = status();
+        let bounds = Some(LogicalSize::new(1024, 400));
+        status.configure((None, None), bounds, false, false);
+        assert_eq!(status.size, LogicalSize::new(640, 400));
+        status.configure((Some(900), Some(500)), bounds, false, false);
+        assert_eq!(status.size, LogicalSize::new(900, 500), "told, not chosen");
     }
 
     #[test]
