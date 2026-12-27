@@ -51,6 +51,13 @@ impl DragIcon {
     pub(crate) fn is_over(&self) -> bool {
         self.0.is_over.load(Ordering::Relaxed)
     }
+
+    /// Whether what was drawn on it stays, so it needs drawing only once.
+    /// Drawn again after the drop it may wait for good: a compositor stops
+    /// asking for frames of what it no longer shows.
+    pub(crate) fn keeps_picture(&self) -> bool {
+        true
+    }
 }
 
 impl HasDisplayHandle for DragIcon {

@@ -19,6 +19,8 @@ use super::popups::present;
 
 /// A label on the screen.
 pub(crate) struct ShownLabel {
+    /// Whether it is on its surface already.
+    is_drawn: bool,
     /// What it shows.
     list: DrawList,
     /// Declared before `window` so it is dropped first.
@@ -41,6 +43,7 @@ impl ShownLabel {
         let (left, top) = (position.x as f32, position.y as f32);
         list.translate_since(DrawMarks::default(), -left, -top);
         Ok(Self {
+            is_drawn: false,
             list,
             surface,
             window,
@@ -52,7 +55,7 @@ impl ShownLabel {
         self.window.is_over()
     }
 
-    /// Draws it.
+    /// Draws it, unless it is still there as drawn before.
     pub(crate) fn draw(
         &mut self,
         gpu: &GpuContext,
@@ -60,7 +63,10 @@ impl ShownLabel {
         fonts: &mut Fonts,
         font: &ShapingFont<'_>,
     ) {
-        present(gpu, renderer, fonts, font, &mut self.surface, &self.list);
+        if self.is_drawn && self.window.keeps_picture() {
+            return;
+        }
+        self.is_drawn = present(gpu, renderer, fonts, font, &mut self.surface, &self.list);
     }
 }
 

@@ -597,6 +597,11 @@ impl DragIcon {
     pub(crate) fn is_over(&self) -> bool {
         inner_icon!(self, icon => icon.is_over())
     }
+
+    /// Whether what was drawn on it stays, so it needs drawing only once.
+    pub(crate) fn keeps_picture(&self) -> bool {
+        inner_icon!(self, icon => icon.keeps_picture())
+    }
 }
 
 impl HasDisplayHandle for DragIcon {

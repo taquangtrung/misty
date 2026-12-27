@@ -53,6 +53,12 @@ impl DragIcon {
     pub(crate) fn is_over(&self) -> bool {
         self.0.is_over.load(Ordering::Relaxed)
     }
+
+    /// Whether what was drawn on it stays, so it needs drawing only once.
+    /// Here what other windows or the screen's edge hid of it is lost.
+    pub(crate) fn keeps_picture(&self) -> bool {
+        false
+    }
 }
 
 impl HasDisplayHandle for DragIcon {

@@ -259,7 +259,8 @@ fn attributes_of(request: &PopupRequest, margin: f32) -> PopupAttributes {
     }
 }
 
-/// Shows `list` on `surface`, clear where nothing is drawn.
+/// Shows `list` on `surface`, clear where nothing is drawn, and says
+/// whether the surface could be drawn on.
 pub(crate) fn present(
     gpu: &GpuContext,
     renderer: &mut Renderer,
@@ -267,9 +268,9 @@ pub(crate) fn present(
     font: &ShapingFont<'_>,
     surface: &mut WindowSurface,
     list: &DrawList,
-) {
+) -> bool {
     let Some(texture) = surface.acquire_texture(gpu) else {
-        return;
+        return false;
     };
     let view = texture
         .texture
@@ -283,6 +284,7 @@ pub(crate) fn present(
     };
     renderer.render(gpu, fonts, font, target);
     gpu.queue.present(texture);
+    true
 }
 
 /// What a popup at `rect` shows of the overlay, its shadow drawn as far as
