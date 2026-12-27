@@ -1,11 +1,14 @@
 //! The desktop's settings on X11, of which the scale is used: the settings
-//! manager's (XSETTINGS), else the resource database's.
+//! manager's (XSETTINGS), else the resource database's. An environment
+//! variable goes before both.
+
+use std::env;
 
 use x11rb::protocol::xproto::{Atom, ChangeWindowAttributesAux, ConnectionExt, EventMask};
 use x11rb::resource_manager;
 
 use super::super::SystemError;
-use super::server::{Server, scale_at_dpi};
+use super::server::{Server, is_scale, scale_at_dpi};
 
 // ========================================================================
 // Constants
@@ -17,6 +20,12 @@ const DPI_UNIT: f64 = 1024.0;
 
 /// The resource that holds the dots per inch.
 const DPI_RESOURCE: &str = "Xft.dpi";
+
+/// The environment variables that hold the scale, or say that each display
+/// has its own; the second is winit's, which misty opened its windows with
+/// before.
+const SCALE_VARIABLES: [&str; 2] = ["MISTY_X11_SCALE_FACTOR", "WINIT_X11_SCALE_FACTOR"];
+const BY_DISPLAY: &str = "randr";
 
 /// The kinds of a setting's value.
 const NUMBER: u8 = 0;
@@ -39,12 +48,23 @@ const SERIAL_LENGTH: usize = 4;
 
 /// The desktop's settings, followed as they change.
 pub(super) struct Settings {
+    /// The scale the environment asks for, before the desktop's.
+    forced: Option<ForcedScale>,
     /// The window whose property holds them, while a manager runs.
     pub(super) holder: Option<u32>,
     /// The scale the user chose for every display, if they did.
     pub(super) scale: Option<f64>,
     /// The selection the settings manager owns.
     pub(super) selection: Atom,
+}
+
+/// The scale an environment variable asks for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ForcedScale {
+    /// The one of each display, whatever the desktop's settings say.
+    ByDisplay,
+    /// This one, on every display.
+    Fixed(f64),
 }
 
 /// Reads settings from first to last.
@@ -63,6 +83,7 @@ impl Settings {
         let name = format!("_XSETTINGS_S{}", server.screen);
         let selection = server.connection.intern_atom(false, name.as_bytes())?;
         let mut settings = Self {
+            forced: forced_scale(),
             holder: None,
             scale: None,
             selection: selection.reply()?.atom,
@@ -104,7 +125,11 @@ impl Settings {
                 .ok()
                 .flatten(),
         };
-        self.scale = dpi.and_then(scale_at_dpi);
+        self.scale = match self.forced {
+            Some(ForcedScale::ByDisplay) => None,
+            Some(ForcedScale::Fixed(scale)) => Some(scale),
+            None => dpi.and_then(scale_at_dpi),
+        };
         Ok(())
     }
 }
@@ -181,6 +206,28 @@ fn dpi_of(bytes: &[u8]) -> Option<f64> {
     None
 }
 
+/// The scale the environment asks for, if it does.
+fn forced_scale() -> Option<ForcedScale> {
+    let (name, value) = SCALE_VARIABLES
+        .iter()
+        .find_map(|name| Some((name, env::var(name).ok()?)))?;
+    let forced = parse_scale(&value);
+    if forced.is_none() {
+        log::warn!("{name} is ignored: set it to a number such as 1.5, or to {BY_DISPLAY}");
+    }
+    forced
+}
+
+/// The scale `value` asks for, or `None` when that is none.
+fn parse_scale(value: &str) -> Option<ForcedScale> {
+    let value = value.trim();
+    if value.eq_ignore_ascii_case(BY_DISPLAY) {
+        return Some(ForcedScale::ByDisplay);
+    }
+    let scale = value.parse().ok()?;
+    is_scale(scale).then_some(ForcedScale::Fixed(scale))
+}
+
 // ========================================================================
 // Tests
 // ========================================================================
@@ -218,6 +265,15 @@ mod tests {
         assert_eq!(dpi_of(&settings(&[theme, unset])), None);
         for length in 0..whole.len() {
             assert_eq!(dpi_of(&whole[..length]), None, "cut short at {length}");
+        }
+    }
+
+    #[test]
+    fn test_the_environment_asks_for_a_number_or_each_displays_own_scale() {
+        assert_eq!(parse_scale("1.5"), Some(ForcedScale::Fixed(1.5)));
+        assert_eq!(parse_scale(" randr "), Some(ForcedScale::ByDisplay));
+        for nonsense in ["", "big", "0", "-1", "NaN", "inf", "400"] {
+            assert_eq!(parse_scale(nonsense), None, "{nonsense}");
         }
     }
 }
