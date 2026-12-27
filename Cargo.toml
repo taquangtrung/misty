@@ -8,7 +8,7 @@ license = "MIT OR Apache-2.0"
 rust-version = "1.100"
 keywords = ["gui", "wgpu", "desktop", "widgets", "keyboard"]
 categories = ["gui"]
-include = ["CHANGELOG.md", "Cargo.toml", "LICENSE-APACHE", "LICENSE-MIT", "README.md", "examples/**/*.rs", "src/**/*.rs", "src/**/*.wgsl", "tests/**/*.rs"]
+include = ["CHANGELOG.md", "Cargo.toml", "LICENSE-APACHE", "LICENSE-MIT", "README.md", "examples/**/*.rs", "src/**/*.rs", "src/**/*.wgsl", "tests/**/*.rs", "tests/fonts/*"]
 repository = "https://github.com/taquangtrung/misty"
 
 [package.metadata.docs.rs]

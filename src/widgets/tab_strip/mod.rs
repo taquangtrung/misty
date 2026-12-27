@@ -3448,13 +3448,22 @@ mod tests {
                 })
             })
         };
+        // Where the spinner's glyph is set, not its pixels: the font it falls
+        // back to may draw dots too fine to reach its color.
+        let mut frame = offscreen::plain_frame(480, 80);
+        strip.draw(&mut frame, area, &theme);
+        let cell = frame.cell_metrics().width;
+        let spinner = frame
+            .draw
+            .text()
+            .iter()
+            .find(|segment| segment.runs.iter().any(|run| run.color == busy_color))
+            .expect("the spinner is drawn");
+        let middle = spinner.origin.x + cell / 2.0;
         assert!(
-            has_pixel(shifted, busy_color),
-            "spinner should draw left of the close button on hover"
-        );
-        assert!(
-            !has_pixel(slot.close, busy_color),
-            "spinner should not overlap the close button on hover"
+            middle >= shifted.x && middle < slot.close.x,
+            "the spinner at {middle} is left of the close button at {:?}",
+            slot.close
         );
         assert!(
             has_pixel(slot.close, theme.foreground),

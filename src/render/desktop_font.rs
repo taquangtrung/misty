@@ -40,6 +40,10 @@ const SYSTEM_FAMILIES: &[&str] = &["SF Pro Text", "SF Pro", "Helvetica Neue"];
 #[cfg(windows)]
 const SYSTEM_FAMILIES: &[&str] = &["Segoe UI"];
 
+/// The family misty's own tests set proportional text in, whatever the
+/// desktop's, so a layout measures the same on every machine.
+pub(super) const TEST_FAMILY: &str = "Misty Test Sans";
+
 /// Logical pixels in a point, at the 96 pixels an inch GNOME sizes fonts
 /// at.
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -62,7 +66,11 @@ const SYSTEM_SIZE: f32 = 14.0;
 /// The desktop's interface family as `db` names it, or `None` when the
 /// desktop names none that is installed.
 pub(crate) fn interface_family(db: &Database) -> Option<String> {
-    candidates().into_iter().find_map(|wanted| {
+    let wanted = match cfg!(test) {
+        true => vec![TEST_FAMILY.to_owned()],
+        false => candidates(),
+    };
+    wanted.into_iter().find_map(|wanted| {
         db.faces()
             .flat_map(|face| face.families.iter())
             .find(|(family, _)| family.eq_ignore_ascii_case(&wanted))

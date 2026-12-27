@@ -923,7 +923,7 @@ mod tests {
     use crate::view::element::column;
     use crate::view::props::{Extent, PointerDrag, Press};
     use crate::widgets::code_view::{CodeView, CodeViewResponse};
-    use crate::{App, AppCx, KeyCode, WindowId};
+    use crate::{App, AppCx, KeyCode, Mods, WindowId};
 
     /// An app showing a code view and a canvas, recording what reaches it.
     struct Probe {
@@ -1036,7 +1036,7 @@ mod tests {
         assert_eq!(window.app().cursor, Some(3));
         // The app's text reaches the view at the next rebuild.
         window.update(|probe| probe.source = "other".to_owned());
-        window.press("C-a");
+        window.send(&Input::Key(Key::new(KeyCode::Char('a'), Mods::PRIMARY)));
         assert_eq!(window.app().cursor, Some("other".len()));
     }
 

@@ -23,6 +23,8 @@ use thiserror::Error;
 
 use super::desktop_font;
 use super::inline_font;
+#[cfg(test)]
+use super::test_fonts;
 
 // ========================================================================
 // Constants
@@ -166,6 +168,8 @@ fn system_fonts() -> &'static SystemFonts {
     SYSTEM_FONTS.get_or_init(|| {
         let (locale, mut db) = FontSystem::new().into_locale_and_db();
         db.load_font_source(Source::Binary(Arc::new(inline_font::font_data())));
+        #[cfg(test)]
+        test_fonts::load(&mut db);
         // Proportional text in the desktop's own interface font, where the
         // desktop names one that is installed.
         let desktop_family = desktop_font::interface_family(&db);

@@ -1001,6 +1001,33 @@ mod tests {
         }
     }
 
+    /// The families the fallback sets `text` in on the grid, a glyph each,
+    /// to say which font failed to draw it.
+    fn families_of(text: &str) -> Vec<String> {
+        let mut fonts = Fonts::new();
+        let runs = [TextRun {
+            color: Rgb::new(0, 0, 0),
+            face: Face::default(),
+            style: RunStyle::default(),
+            text: text.to_owned(),
+        }];
+        let buffer = shape_text(
+            &mut fonts.font_system,
+            TEST_METRICS,
+            None,
+            &runs,
+            None,
+            true,
+            FaceWeights::default(),
+        );
+        buffer
+            .layout_runs()
+            .flat_map(|run| run.glyphs.iter())
+            .filter_map(|glyph| fonts.font_system.db().face(glyph.font_id))
+            .map(|face| face.post_script_name.clone())
+            .collect()
+    }
+
     #[test]
     fn test_text_near_a_rounded_clip_s_corner_is_cut_into_bands_that_skip_its_squares() {
         let round = RoundClip {
@@ -1147,7 +1174,11 @@ mod tests {
             assert_eq!(drawn, *cells, "{text} takes its cells");
             let top = 4.0 + index as f32 * metrics.height;
             let rect = Rect::new(4.0, top, *cells as f32 * metrics.width, metrics.height);
-            assert!(!snapshot.is_plain(rect, background), "{text} drew glyphs");
+            assert!(
+                !snapshot.is_plain(rect, background),
+                "{text} drew no glyphs, set in {:?}",
+                families_of(text)
+            );
         }
     }
 

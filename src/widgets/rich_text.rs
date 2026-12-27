@@ -2715,6 +2715,11 @@ mod tests {
         Input::Key(parse_key(spec).expect("a valid key"))
     }
 
+    /// The platform's command modifier with `c`: copy, or select all.
+    fn primary(c: char) -> Input {
+        Input::Key(Key::new(KeyCode::Char(c), Mods::PRIMARY))
+    }
+
     fn press(point: Point) -> Input {
         Input::PointerButton(ButtonInput::press(PointerButton::Left, point))
     }
@@ -2785,7 +2790,7 @@ mod tests {
             view.selected_text().as_deref(),
             Some("paragraph here.\nSee")
         );
-        let copied = window.feed(&mut view, &key("C-c"));
+        let copied = window.feed(&mut view, &primary('c'));
         assert_eq!(copied, RichTextResponse::Handled);
         assert_eq!(
             window
@@ -2800,7 +2805,7 @@ mod tests {
         );
         assert_eq!(view.selected_text(), None);
         assert_eq!(
-            window.feed(&mut view, &key("C-c")),
+            window.feed(&mut view, &primary('c')),
             RichTextResponse::Ignored,
             "nothing to copy"
         );
@@ -2848,7 +2853,7 @@ mod tests {
         assert_eq!(down.block, 2, "a paragraph further down");
         window.feed(&mut view, &key("S-<up>"));
         assert_eq!(view.selection.expect("a selection").focus.block, 1);
-        window.feed(&mut view, &key("C-a"));
+        window.feed(&mut view, &primary('a'));
         let all: Vec<String> = blocks().iter().map(Paragraph::text).collect();
         assert_eq!(view.selected_text(), Some(all.join("\n")));
     }

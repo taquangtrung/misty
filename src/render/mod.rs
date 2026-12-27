@@ -33,6 +33,8 @@ mod quad;
 mod shape_cache;
 pub(crate) mod surface;
 pub(crate) mod tessellate;
+#[cfg(test)]
+mod test_fonts;
 mod text;
 pub(crate) mod text_layout;
 mod text_raster;

@@ -765,6 +765,11 @@ mod tests {
         Input::Key(parse_key(spec).expect("a valid key"))
     }
 
+    /// The platform's command modifier with `c`: copy, or select all.
+    fn primary(c: char) -> Input {
+        Input::Key(Key::new(KeyCode::Char(c), Mods::PRIMARY))
+    }
+
     fn draw(window: &TestWindow, view: &mut HexView, bytes: &(impl ByteSource + ?Sized)) {
         let mut frame = window.frame();
         let bounds = frame.bounds();
@@ -818,12 +823,13 @@ mod tests {
         }
         assert_eq!(view.selection(), Some(0..5));
         assert_eq!(
-            window.feed(&mut view.lend(BYTES), &key("C-c")),
+            window.feed(&mut view.lend(BYTES), &primary('c')),
             HexViewResponse::Copied
         );
         let read = |window: &mut TestWindow| window.clipboard().read_text(ClipboardKind::Clipboard);
         assert_eq!(read(&mut window).as_deref(), Some("48 65 6c 6c 6f"));
-        window.feed(&mut view.lend(BYTES), &key("C-S-c"));
+        let copy_text = Input::Key(Key::new(KeyCode::Char('c'), Mods::PRIMARY | Mods::SHIFT));
+        window.feed(&mut view.lend(BYTES), &copy_text);
         assert_eq!(read(&mut window).as_deref(), Some("Hello"));
         window.feed(&mut view.lend(BYTES), &key("<down>"));
         assert_eq!(

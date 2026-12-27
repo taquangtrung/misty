@@ -769,7 +769,8 @@ mod tests {
             !attributes.visible,
             "the runtime shows it after making its accessibility adapter"
         );
-        assert!(!attributes.decorations);
+        // macOS keeps the system's frame, hidden, to round the corners.
+        assert_eq!(attributes.decorations, cfg!(target_os = "macos"));
     }
 
     #[test]

@@ -1105,6 +1105,11 @@ mod tests {
         Input::Key(parse_key(spec).expect("a valid key"))
     }
 
+    /// The platform's command modifier with `c`: copy, or select all.
+    fn primary(c: char) -> Input {
+        Input::Key(Key::new(KeyCode::Char(c), Mods::PRIMARY))
+    }
+
     /// `view` drawn over all of `window`, returning the frame.
     fn draw(window: &TestWindow, view: &mut CodeView) -> Frame {
         let mut frame = window.frame();
@@ -1233,7 +1238,7 @@ mod tests {
         );
         assert_eq!(view.selected_text(), Some("fn main() {\n\t"));
         assert_eq!(
-            window.feed(&mut view, &key("C-c")),
+            window.feed(&mut view, &primary('c')),
             CodeViewResponse::Copied
         );
         assert_eq!(
@@ -1249,7 +1254,7 @@ mod tests {
         );
         assert_eq!(view.selection(), None);
         assert_eq!(
-            window.feed(&mut view, &key("C-c")),
+            window.feed(&mut view, &primary('c')),
             CodeViewResponse::Ignored
         );
     }

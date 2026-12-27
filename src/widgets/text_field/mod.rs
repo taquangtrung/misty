@@ -1658,6 +1658,9 @@ mod tests {
 
     #[test]
     fn test_a_new_selection_goes_to_the_primary_selection_and_stays_after_it_is_dropped() {
+        if !HAS_PRIMARY_SELECTION {
+            return;
+        }
         let mut window = TestWindow::keyboard_first(400, 300);
         let mut field = TextField::with_text("report.txt");
         keys(
