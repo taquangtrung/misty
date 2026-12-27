@@ -1,6 +1,6 @@
 //! The layering rules of misty's modules, checked on the source: a module
 //! may import only from its own layer and the layers below it, only the
-//! window layer talks to `winit`, that layer imports no other, and the base
+//! `winit` backend talks to `winit`, the window layer imports no other, and the base
 //! layer imports no GPU, window, or other GUI crate. Tests inside a module
 //! may use anything. `unsafe` code stays in the few places that need it,
 //! each use with its reason.
@@ -21,9 +21,12 @@ const LAYERS: [&str; 9] = [
     "base", "window", "platform", "render", "input", "app", "widgets", "view", "runtime",
 ];
 
-/// The layer over the window system: the only one that may name `winit`,
-/// and one that knows nothing of the others, so it can leave the crate.
+/// The layer over the window system, which knows nothing of the others, so
+/// it can leave the crate.
 const WINDOW_LAYER: &str = "window";
+
+/// The one place that may name `winit`, so it can be taken out whole.
+const WINIT_PLACE: &str = "window/winit_backend/";
 
 /// The crates the base layer must not import, as their paths are written
 /// in code: everything misty depends on for drawing, windows, and input.
@@ -277,10 +280,10 @@ fn test_no_module_imports_from_a_layer_above_its_own() {
 }
 
 #[test]
-fn test_only_the_window_layer_names_winit() {
+fn test_only_the_winit_backend_names_winit() {
     let violations: Vec<String> = sources()
         .into_iter()
-        .filter(|source| source.module.first().is_none_or(|top| top != WINDOW_LAYER))
+        .filter(|source| !source.relative.starts_with(WINIT_PLACE))
         .filter(|source| source.code.contains("winit::"))
         .map(|source| source.relative)
         .collect();

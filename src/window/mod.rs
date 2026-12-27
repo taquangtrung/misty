@@ -31,6 +31,9 @@ mod winit_backend;
 #[cfg(target_os = "linux")]
 mod x11_backend;
 
+pub(crate) use cursor_icon::CursorIcon;
+pub(crate) use dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
+
 pub(crate) use attributes::{
     ColorScheme, DragData, DragLabel, IconPixels, Monitor, OptionAsAlt, PopupAttributes, PopupEdge,
     ResizeDirection, SystemError, WindowAttributes,
@@ -47,8 +50,3 @@ pub(crate) use handler::LoopHandler;
 #[cfg(target_os = "linux")]
 pub(crate) use uri_list::format_uri_list;
 pub(crate) use uri_list::parse_uri_list;
-
-// Types from small crates of their own (`dpi` and `cursor-icon`), which any
-// backend can use, reached through winit while it brings them in.
-pub(crate) use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
-pub(crate) use winit::window::CursorIcon;

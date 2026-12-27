@@ -8,7 +8,7 @@
 use std::env;
 
 use accesskit::TreeUpdate;
-use winit::raw_window_handle::{self, HandleError, HasDisplayHandle, HasWindowHandle};
+use raw_window_handle::{self, HandleError, HasDisplayHandle, HasWindowHandle};
 
 #[cfg(target_os = "macos")]
 use super::macos_backend;
