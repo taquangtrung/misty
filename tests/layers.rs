@@ -2,7 +2,8 @@
 //! may import only from its own layer and the layers below it, only the
 //! window layer talks to `winit`, that layer imports no other, and the base
 //! layer imports no GPU, window, or other GUI crate. Tests inside a module
-//! may use anything.
+//! may use anything. `unsafe` code stays in the few places that need it,
+//! each use with its reason.
 //!
 //! The layers, lowest first, are the top-level folders of `src`: `base`,
 //! `window`, `platform`, `render`, `input`, `app`, `widgets`, `view`, `runtime`; the
@@ -39,6 +40,20 @@ const GUI_CRATES: [&str; 10] = [
     "winit::",
 ];
 
+/// Where `unsafe` code may be, as the starts of paths under `src`: the
+/// window backends of the systems that need it for nearly every call, and
+/// the single files that need it for one.
+const UNSAFE_PLACES: [&str; 5] = [
+    "platform/appearance/windows.rs",
+    "window/macos_backend/",
+    "window/wayland_backend/window.rs",
+    "window/windows_backend/",
+    "window/x11_backend/window.rs",
+];
+
+/// How many lines above an `unsafe` its `// SAFETY:` comment may start.
+const SAFETY_REACH: usize = 8;
+
 /// What opens the tests of a module, after which anything goes.
 const TESTS_START: &str = "mod tests {";
 
@@ -54,6 +69,8 @@ struct Source {
     relative: String,
     /// Its code before its tests, comments left out.
     code: String,
+    /// All its text, as written.
+    text: String,
 }
 
 // ========================================================================
@@ -170,6 +187,7 @@ fn sources() -> Vec<Source> {
                 module,
                 relative,
                 code,
+                text,
             }
         })
         .collect()
@@ -185,9 +203,56 @@ fn names_any(source: &Source, crates: &[&str]) -> bool {
     })
 }
 
+/// The numbers of the lines of `text` holding `unsafe` code.
+fn unsafe_lines(text: &str) -> Vec<usize> {
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| !line.trim_start().starts_with("//"))
+        .filter(|(_, line)| {
+            line.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .any(|word| word == "unsafe")
+        })
+        .map(|(number, _)| number)
+        .collect()
+}
+
+/// Whether the `unsafe` on line `number` of `text` has its reason above it.
+fn has_safety_comment(text: &str, number: usize) -> bool {
+    text.lines()
+        .take(number)
+        .skip(number.saturating_sub(SAFETY_REACH))
+        .any(|line| line.trim_start().starts_with("// SAFETY:"))
+}
+
 // ========================================================================
 // Tests
 // ========================================================================
+
+#[test]
+fn test_unsafe_code_stays_in_its_places_with_its_reason() {
+    let mut violations = Vec::new();
+    for source in sources() {
+        let is_allowed = UNSAFE_PLACES
+            .iter()
+            .any(|place| source.relative.starts_with(place));
+        for number in unsafe_lines(&source.text) {
+            if !is_allowed {
+                violations.push(format!(
+                    "{}:{}: not a place for it",
+                    source.relative,
+                    number + 1
+                ));
+            } else if !has_safety_comment(&source.text, number) {
+                violations.push(format!(
+                    "{}:{}: no SAFETY comment",
+                    source.relative,
+                    number + 1
+                ));
+            }
+        }
+    }
+    assert!(violations.is_empty(), "{violations:#?}");
+}
 
 #[test]
 fn test_no_module_imports_from_a_layer_above_its_own() {

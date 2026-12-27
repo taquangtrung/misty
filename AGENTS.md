@@ -42,7 +42,7 @@ When a request or text uses a term loosely, work from what is meant and write th
 - Re-export every public item flat from `lib.rs`. Only `picker`, `layout`, `testing`, and `view` are namespaces.
 - Document every public item for a newcomer (`missing_docs` is denied).
 - Errors: `thiserror`, matched by variant, never by text; each message says how to fix its cause.
-- No `unsafe`, except a narrow `#[allow]` with a `// SAFETY:` comment.
+- No `unsafe`, except in `src/window/windows_backend/` and `src/window/macos_backend/`, whose systems need it, and in the few files `tests/layers.rs` lists. Every use has a `// SAFETY:` comment above it and a narrow `#[allow]`; keep it in small functions with safe signatures.
 
 ## Theme and text
 
