@@ -136,7 +136,7 @@ pub(super) fn watch(window: Handle) -> Result<()> {
 }
 
 /// What misty takes of `object`: its files, or else its text.
-fn read(object: &IDataObject) -> Option<DragData> {
+pub(super) fn read(object: &IDataObject) -> Option<DragData> {
     let files = read_as(object, CF_HDROP, |memory| files_of(HDROP(memory)));
     files
         .filter(|files| !files.is_empty())
@@ -198,7 +198,7 @@ fn text_of(memory: *mut std::ffi::c_void) -> String {
         }
         let units = std::slice::from_raw_parts(start, GlobalSize(memory) / size_of::<u16>());
         let text = units.split(|unit| *unit == 0).next().unwrap_or_default();
-        let text = String::from_utf16_lossy(text);
+        let text = String::from_utf16_lossy(text).replace("\r\n", "\n");
         // It fails to say that nothing holds the memory any more.
         let _ = GlobalUnlock(memory);
         text

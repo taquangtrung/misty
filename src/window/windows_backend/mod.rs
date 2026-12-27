@@ -3,6 +3,7 @@
 
 mod access;
 mod drag;
+mod drag_icon;
 mod event_loop;
 mod keyboard;
 mod mailbox;
@@ -15,6 +16,7 @@ mod text_input;
 mod window;
 
 pub(crate) use access::{AccessAdapter, RawEvent};
+pub(crate) use drag_icon::DragIcon;
 pub(crate) use event_loop::{ActiveLoop, DisplayHandle, EventLoop};
 pub(crate) use mailbox::Proxy;
 pub(crate) use popup::PopupWindow;

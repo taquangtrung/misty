@@ -2,7 +2,7 @@
 
 use std::ffi::c_void;
 
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWM_BB_BLURREGION, DWM_BB_ENABLE, DWM_BLURBEHIND, DWMWA_USE_IMMERSIVE_DARK_MODE,
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DWMWINDOWATTRIBUTE, DwmEnableBlurBehindWindow,
@@ -28,13 +28,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateIcon, CreateWindowExW, DestroyIcon, DestroyWindow, GWL_EXSTYLE, GWL_STYLE,
     GetClientRect, GetCursorPos, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HICON,
     HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
-    HTTOPRIGHT, HWND_TOP, ICON_BIG, ICON_SMALL, IsIconic, IsWindowVisible, IsZoomed, PostMessageW,
-    SC_KEYMENU, SET_WINDOW_POS_FLAGS, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
-    SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos,
-    SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WINDOWPLACEMENT, WM_NCLBUTTONDOWN,
-    WM_SETICON, WM_SYSCOMMAND, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_OVERLAPPEDWINDOW, WS_POPUP,
+    HTTOPRIGHT, HWND_TOP, ICON_BIG, ICON_SMALL, IsIconic, IsWindowVisible, IsZoomed, LWA_ALPHA,
+    PostMessageW, SC_KEYMENU, SET_WINDOW_POS_FLAGS, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
+    SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW,
+    SetWindowPlacement, SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE,
+    WINDOWPLACEMENT, WM_NCLBUTTONDOWN, WM_SETICON, WM_SYSCOMMAND, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
@@ -179,11 +179,27 @@ pub(crate) fn open_window(title: &str, on_top: bool) -> Result<Handle, SystemErr
 /// Opens a hidden window without a frame that stays above `owner` and is on
 /// no list of windows.
 pub(crate) fn open_popup(owner: Handle) -> Result<Handle, SystemError> {
+    open_frameless(WINDOW_EX_STYLE::default(), Some(owner))
+}
+
+/// Opens a hidden window without a frame that stays above all, and under
+/// which the pointer finds the others.
+pub(crate) fn open_label() -> Result<Handle, SystemError> {
+    let window = open_frameless(WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT, None)?;
+    // SAFETY: takes numbers only. It is shown only once it was told how
+    // much of it is to be seen: all.
+    let seen = unsafe { SetLayeredWindowAttributes(window.raw(), COLORREF(0), 255, LWA_ALPHA) };
+    note("a label", seen);
+    Ok(window)
+}
+
+/// Opens a hidden window without a frame that never takes the keyboard.
+fn open_frameless(look: WINDOW_EX_STYLE, owner: Option<Handle>) -> Result<Handle, SystemError> {
     // SAFETY: the class is registered, the owner one of this thread's, and
     // the window takes no parameter.
     let window = unsafe {
         CreateWindowExW(
-            WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            look | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
             WINDOW_CLASS,
             PCWSTR::null(),
             WS_POPUP,
@@ -191,7 +207,7 @@ pub(crate) fn open_popup(owner: Handle) -> Result<Handle, SystemError> {
             0,
             1,
             1,
-            Some(owner.raw()),
+            owner.map(Handle::raw),
             None,
             Some(instance()),
             None,
@@ -250,14 +266,20 @@ pub(crate) fn content_position(window: Handle) -> PhysicalPosition<i32> {
     PhysicalPosition::new(corner.x, corner.y)
 }
 
-/// Where the pointer is in `window`, or past its edges.
-pub(crate) fn pointer_in(window: Handle) -> (i32, i32) {
+/// Where the pointer is on the desktop.
+pub(crate) fn pointer_on_desktop() -> (i32, i32) {
     let mut pointer = POINT::default();
     // SAFETY: `pointer` is written to during the call only.
     note("the pointer's place", unsafe {
         GetCursorPos(&raw mut pointer)
     });
-    in_window(window.raw(), pointer.x, pointer.y)
+    (pointer.x, pointer.y)
+}
+
+/// Where the pointer is in `window`, or past its edges.
+pub(crate) fn pointer_in(window: Handle) -> (i32, i32) {
+    let (x, y) = pointer_on_desktop();
+    in_window(window.raw(), x, y)
 }
 
 /// Where `window` is on the desktop, its frame included.
@@ -487,14 +509,12 @@ pub(crate) fn take_hold(window: Handle, grip: Grip) {
         Grip::Edge(ResizeDirection::West) => HTLEFT,
         Grip::Title => HTCAPTION,
     };
-    let mut pointer = POINT::default();
-    // SAFETY: `pointer` is written to during the call only, and the message
-    // holds no pointer. It is posted, as Windows answers it only once the
-    // user lets go.
+    let (x, y) = pointer_on_desktop();
+    // SAFETY: the message holds no pointer. It is posted, as Windows answers
+    // it only once the user lets go.
     unsafe {
-        note("the pointer's place", GetCursorPos(&raw mut pointer));
         let _ = ReleaseCapture();
-        let at = (pointer.y as u16 as isize) << 16 | pointer.x as u16 as isize;
+        let at = (y as u16 as isize) << 16 | x as u16 as isize;
         let part = WPARAM(part as usize);
         let posted = PostMessageW(Some(window.raw()), WM_NCLBUTTONDOWN, part, LPARAM(at));
         note("a hold", posted);

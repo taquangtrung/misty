@@ -118,6 +118,8 @@ pub(crate) enum PopupWindow {
 pub(crate) enum DragIcon {
     #[cfg(target_os = "linux")]
     Wayland(wayland_backend::DragIcon),
+    #[cfg(target_os = "windows")]
+    Windows(windows_backend::DragIcon),
     #[cfg(target_os = "linux")]
     X11(x11_backend::DragIcon),
 }
@@ -248,7 +250,7 @@ impl ActiveLoop<'_> {
             #[cfg(target_os = "linux")]
             Self::Wayland(_) | Self::X11(_) => true,
             #[cfg(target_os = "windows")]
-            Self::Windows(_) => false,
+            Self::Windows(_) => true,
             Self::Winit(_) => false,
         }
     }
@@ -272,6 +274,10 @@ impl ActiveLoop<'_> {
             (Self::X11(event_loop), Window::X11(window)) => {
                 event_loop.drag_out(window, data, label).map(DragIcon::X11)
             }
+            #[cfg(target_os = "windows")]
+            (Self::Windows(event_loop), Window::Windows(window)) => event_loop
+                .drag_out(window, data, label)
+                .map(DragIcon::Windows),
             _ => {
                 log::debug!("nothing is dragged from here: {data:?}, {label:?}");
                 None
@@ -642,6 +648,8 @@ macro_rules! inner_icon {
         match *$of {
             #[cfg(target_os = "linux")]
             DragIcon::Wayland(ref $inner) => $body,
+            #[cfg(target_os = "windows")]
+            DragIcon::Windows(ref $inner) => $body,
             #[cfg(target_os = "linux")]
             DragIcon::X11(ref $inner) => $body,
         }

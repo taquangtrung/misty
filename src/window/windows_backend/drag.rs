@@ -1,15 +1,97 @@
-//! Files and text other apps drag over a window. The pointer is the drag's
-//! meanwhile, so its place comes with the drag.
+//! Files and text dragged between a window and other apps. The pointer is
+//! the drag's meanwhile, so its place comes with the drag.
 
-use super::super::{DragData, PhysicalPosition, WindowEvent};
+use std::sync::Arc;
+
+use super::super::{DragData, DragLabel, PhysicalPosition, PointerButton, WindowEvent};
+use super::DragIcon;
+use super::drag_icon::IconSurface;
 use super::event_loop::Client;
-use super::system::Handle;
+use super::system::{self, Handle};
+use super::window::Surface;
+
+// ========================================================================
+// Data Structures
+// ========================================================================
+
+/// A drag out of a window that begins with the end of the turn, as Windows
+/// keeps the thread until it is over.
+pub(super) struct DragOut {
+    data: DragData,
+    /// The label beside the pointer.
+    icon: Option<Arc<IconSurface>>,
+    /// The window it comes from.
+    source: Handle,
+}
 
 // ========================================================================
 // Client Implementations
 // ========================================================================
 
 impl Client {
+    // --------------------------------------------------------------------
+    // Out of a window
+    // --------------------------------------------------------------------
+
+    /// Has the press held on `source` drag `data` to other apps, with
+    /// `label` beside the pointer; nothing when none is held any more.
+    pub(super) fn drag_out(
+        &self,
+        source: &Surface,
+        data: &DragData,
+        label: &DragLabel,
+    ) -> Option<DragIcon> {
+        if !source.status().buttons.contains(&PointerButton::Left) {
+            return None;
+        }
+        // From here on the pointer is the drag's: letting go of it tells the
+        // window that the button is up.
+        system::release_pointer();
+        source.status().pointer = None;
+        self.add(source.handle, WindowEvent::PointerLeft);
+        let icon = IconSurface::open(label)
+            .inspect_err(|error| log::warn!("a drag has no label: {error}"))
+            .ok()
+            .map(Arc::new);
+        *self.drag_out.borrow_mut() = Some(DragOut {
+            data: data.clone(),
+            icon: icon.clone(),
+            source: source.handle,
+        });
+        icon.map(DragIcon)
+    }
+
+    /// Runs the drag a turn asked for, if it did, until it is over.
+    pub(super) fn run_drag_out(&self) {
+        let asked = self.drag_out.borrow_mut().take();
+        let Some(DragOut { data, icon, source }) = asked else {
+            return;
+        };
+        if system::is_left_button_down() {
+            if let Some(icon) = &icon {
+                icon.show();
+                // What was drawn while it was hidden may be lost.
+                if let Some(source) = self.surface(source) {
+                    source.status().redraw = true;
+                    self.wake();
+                }
+            }
+            let label = icon.clone();
+            system::drag_to_apps(&data, move || {
+                if let Some(label) = &label {
+                    label.follow_pointer();
+                }
+            });
+        }
+        if let Some(icon) = &icon {
+            icon.end();
+        }
+    }
+
+    // --------------------------------------------------------------------
+    // Over a window
+    // --------------------------------------------------------------------
+
     /// Follows `data`, if misty takes it, dragged into `window` at `place`.
     pub(super) fn follow_drag_in(&self, window: Handle, place: (i32, i32), data: Option<DragData>) {
         let hovered = match data {

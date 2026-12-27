@@ -2,6 +2,7 @@
 //! thread of the event loop. A window is named by a handle, which is a
 //! number: a call about a window that is gone fails and does nothing.
 
+mod drag_out;
 mod drop;
 mod input;
 mod messages;
@@ -36,18 +37,21 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, PCWSTR, w};
 
 use super::super::{Monitor, SystemError, WindowId};
+pub(super) use drag_out::drag_to_apps;
 pub(super) use input::{
     Composed, Finger, KEY_OF_INPUT_METHOD, KeyMessage, Typed, allow_fingers, allow_input_method,
-    character_of, enters_menu, has_alt_graph, hold_pointer, is_system_menu_chord, modifiers,
-    place_candidates, release_pointer, show_cursor, take_typed, watch_leave,
+    character_of, enters_menu, has_alt_graph, hold_pointer, is_left_button_down,
+    is_system_menu_chord, modifiers, place_candidates, release_pointer, show_cursor, take_typed,
+    watch_leave,
 };
 pub(super) use messages::{Answer, Message, WITHOUT_KEYBOARD};
 pub(super) use window::{
     Grip, Icon, Placement, Showing, accept_drawing, arrange_popup, close, color_scheme,
     content_position, cut_corners, fill_screen, inner_size, is_maximized, is_minimized,
-    leave_taskbar, move_to, open_popup, open_system_menu, open_window, outer_position, place,
-    placement, pointer_in, put_back, raise, room_around, round_corners, scale_factor, set_icon,
-    set_outer_size, set_scheme, set_title, set_transparent, show, take_hold, with_frame,
+    leave_taskbar, move_to, open_label, open_popup, open_system_menu, open_window, outer_position,
+    place, placement, pointer_in, pointer_on_desktop, put_back, raise, room_around, round_corners,
+    scale_factor, set_icon, set_outer_size, set_scheme, set_title, set_transparent, show,
+    take_hold, with_frame,
 };
 
 // ========================================================================

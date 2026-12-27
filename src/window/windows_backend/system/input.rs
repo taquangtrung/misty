@@ -13,7 +13,7 @@ use windows::Win32::UI::Input::Ime::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, GetKeyboardLayout, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, ReleaseCapture, SetCapture,
     TME_LEAVE, TRACKMOUSEEVENT, ToUnicodeEx, TrackMouseEvent, VIRTUAL_KEY, VK_CAPITAL, VK_CONTROL,
-    VK_F10, VK_LWIN, VK_MENU, VK_PROCESSKEY, VK_RMENU, VK_RWIN, VK_SHIFT, VK_SPACE,
+    VK_F10, VK_LBUTTON, VK_LWIN, VK_MENU, VK_PROCESSKEY, VK_RMENU, VK_RWIN, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::Input::Touch::{
     CloseTouchInputHandle, GetTouchInputInfo, HTOUCHINPUT, RegisterTouchWindow, TOUCHEVENTF_DOWN,
@@ -216,6 +216,11 @@ pub(crate) fn modifiers(has_alt_graph: bool) -> Modifiers {
 fn is_held(key: VIRTUAL_KEY) -> bool {
     // SAFETY: takes and gives numbers; below zero it is held.
     unsafe { GetKeyState(key.0.into()) < 0 }
+}
+
+/// Whether the left button of the mouse is held.
+pub(crate) fn is_left_button_down() -> bool {
+    is_held(VK_LBUTTON)
 }
 
 /// Whether `message` asks for the menu of a title bar.

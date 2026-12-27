@@ -14,15 +14,16 @@ use std::time::Instant;
 use raw_window_handle::{HandleError, HasDisplayHandle};
 
 use super::super::{
-    LoopHandler, Monitor, PopupAttributes, SystemError, WindowAttributes, WindowEvent, WindowId,
-    backend,
+    DragData, DragLabel, LoopHandler, Monitor, PopupAttributes, SystemError, WindowAttributes,
+    WindowEvent, WindowId, backend,
 };
+use super::drag::DragOut;
 use super::keyboard::Keyboard;
 use super::mailbox::{Mailbox, Posted};
 use super::popup::PopupSurface;
 use super::system::{self, Handle, Timer, Turns};
 use super::window::Surface;
-use super::{PopupWindow, Proxy, RawEvent, Window};
+use super::{DragIcon, PopupWindow, Proxy, RawEvent, Window};
 
 // ========================================================================
 // Data Structures
@@ -47,6 +48,8 @@ pub(crate) struct DisplayHandle;
 pub(super) struct Client {
     /// When the handler is to be called next, if nothing happens before.
     deadline: Cell<Option<Instant>>,
+    /// The drag to begin once this turn is over.
+    pub(super) drag_out: RefCell<Option<DragOut>>,
     /// What happened and was not handed on yet.
     events: RefCell<VecDeque<(WindowId, WindowEvent)>>,
     /// Whether the handler asked for the loop to end.
@@ -79,6 +82,7 @@ impl<T: 'static> EventLoop<T> {
         let hub = system::open_hub()?;
         let client = Rc::new(Client {
             deadline: Cell::default(),
+            drag_out: RefCell::default(),
             events: RefCell::default(),
             exiting: Cell::default(),
             hub,
@@ -109,6 +113,7 @@ impl<T: 'static> EventLoop<T> {
         client.turns.during(&mut turn, || {
             while !client.exiting.get() {
                 client.turns.take();
+                client.run_drag_out();
                 if client.exiting.get() {
                     break;
                 }
@@ -270,6 +275,17 @@ impl ActiveLoop<'_> {
         self.0.surfaces.borrow_mut().push(Arc::downgrade(&surface));
         surface.settle(attributes);
         Ok(Window(surface))
+    }
+
+    /// Has the press held on `window` drag `data` to other apps, with
+    /// `label` beside the pointer.
+    pub(crate) fn drag_out(
+        self,
+        window: &Window,
+        data: &DragData,
+        label: &DragLabel,
+    ) -> Option<DragIcon> {
+        self.0.drag_out(&window.0, data, label)
     }
 
     /// Opens a popup with `attributes` over `parent`, whose input comes as
