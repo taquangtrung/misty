@@ -4,7 +4,6 @@
 use std::cell::{Cell, RefCell};
 use std::fmt::{self, Debug, Formatter};
 use std::os::fd::AsFd;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -12,14 +11,14 @@ use x11rb::connection::Connection;
 
 use super::super::linux::{Mailbox, Posted, Proxy, RawEvent, sleep};
 use super::super::{
-    LoopHandler, Monitor, PhysicalPosition, PopupAttributes, SystemError, WindowAttributes,
-    WindowEvent, WindowId, backend,
+    DragData, DragLabel, LoopHandler, Monitor, PhysicalPosition, PopupAttributes, SystemError,
+    WindowAttributes, WindowEvent, WindowId, backend,
 };
 use super::popup::PopupSurface;
 use super::server::Server;
 use super::state::State;
 use super::window::Surface;
-use super::{DisplayHandle, PopupWindow, Window};
+use super::{DisplayHandle, DragIcon, PopupWindow, Window};
 
 // ========================================================================
 // Data Structures
@@ -204,9 +203,16 @@ impl ActiveLoop<'_> {
         Ok(PopupWindow(popup))
     }
 
-    /// Has the press held on `window` drag `files` to other apps.
-    pub(crate) fn drag_files(self, window: &Window, files: &[PathBuf]) {
-        self.0.state.borrow_mut().drag_files_out(window.0.id, files);
+    /// Has the press held on `window` drag `data` to other apps, with
+    /// `label` beside the pointer.
+    pub(crate) fn drag_out(
+        self,
+        window: &Window,
+        data: &DragData,
+        label: &DragLabel,
+    ) -> Option<DragIcon> {
+        let mut state = self.0.state.borrow_mut();
+        state.drag_out(window.0.id, data, label)
     }
 
     /// Moves and sizes `popup` as `attributes` over `parent` now say.

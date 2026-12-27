@@ -1,5 +1,5 @@
-//! Files dragged over a window from other apps and dropped on it, and dragged
-//! out of one into them.
+//! Files dragged over a window from other apps and dropped on it, and files
+//! and text dragged out of one into them.
 
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
@@ -21,18 +21,17 @@ use smithay_client_toolkit::reexports::client::protocol::wl_surface::WlSurface;
 use smithay_client_toolkit::reexports::client::{Connection, Proxy as _, QueueHandle};
 use smithay_client_toolkit::shell::WaylandSurface as _;
 
+use super::super::linux::FILE_LIST;
 use super::super::{
-    LogicalPosition, PointerButton, WindowEvent, WindowId, format_uri_list, parse_uri_list,
+    DragData, DragLabel, LogicalPosition, PointerButton, WindowEvent, WindowId, parse_uri_list,
 };
+use super::drag_icon::{DragIcon, IconSurface};
 use super::state::{State, moved_by, physical};
 use super::window::Surface;
 
 // ========================================================================
 // Constants
 // ========================================================================
-
-/// The kind of data a list of files is.
-const FILE_LIST: &str = "text/uri-list";
 
 /// How much of a list is read at once, in bytes.
 const CHUNK: usize = 16 * 1024;
@@ -60,11 +59,15 @@ pub(super) struct FileDrag {
     window: WindowId,
 }
 
-/// Files dragged out of a window, until the app they went to has them.
-pub(super) struct FilesOut {
-    /// Their list, as apps read it.
-    list: Arc<str>,
-    /// What the compositor asks for the list; the drag ends with it.
+/// What is dragged out of a window, until the app it went to has it.
+pub(super) struct DragOut {
+    /// What the app it is dropped on is given.
+    contents: Arc<str>,
+    /// The label beside the pointer.
+    icon: Arc<IconSurface>,
+    /// The kinds it can be asked for as.
+    kinds: &'static [&'static str],
+    /// What the compositor asks for it; the drag ends with it.
     source: DragSource,
 }
 
@@ -114,31 +117,54 @@ impl State {
         self.finish_drop();
     }
 
-    /// Has the press held on `window` drag `files` to other apps; nothing
-    /// where there was no press or the compositor has no drags.
-    pub(super) fn drag_files_out(&mut self, window: &Surface, files: &[PathBuf]) {
-        let (Some(devices), Some(device), Some(press)) =
-            (&self.data_devices, &self.drag_target, window.last_press())
-        else {
-            return;
-        };
-        let source =
-            devices.create_drag_and_drop_source(&window.queue, [FILE_LIST], DndAction::Copy);
-        source.start_drag(device, window.toplevel.wl_surface(), None, press.serial);
-        self.files_out = Some(FilesOut {
-            list: format_uri_list(files).into(),
+    /// Has the press held on `window` drag `data` to other apps, with
+    /// `label` beside the pointer; nothing where there was no press or the
+    /// compositor has no drags.
+    pub(super) fn drag_out(
+        &mut self,
+        window: &Surface,
+        data: &DragData,
+        label: &DragLabel,
+    ) -> Option<DragIcon> {
+        let (devices, device) = (self.data_devices.as_ref()?, self.drag_target.as_ref()?);
+        let press = window.last_press()?;
+        let queue = &window.queue;
+        let kinds = data.kinds().iter().copied();
+        let source = devices.create_drag_and_drop_source(queue, kinds, DndAction::Copy);
+        let scale_factor = window.status().scale_factor;
+        let backend = window.backend.clone();
+        let icon = Arc::new(IconSurface::new(
+            self,
+            queue,
+            backend,
+            label.size,
+            scale_factor,
+        ));
+        let origin = window.toplevel.wl_surface();
+        source.start_drag(device, origin, Some(&icon.surface), press.serial);
+        let out = DragOut {
+            contents: data.contents().into(),
+            icon: Arc::clone(&icon),
+            kinds: data.kinds(),
             source,
-        });
+        };
+        if let Some(before) = self.drag_out.replace(out) {
+            before.icon.end();
+        }
         // The compositor keeps the pointer and tells of no release.
         let release = WindowEvent::PointerButton(PointerButton::Left, false);
         self.events.push_back((window.id, release));
         self.events.push_back((window.id, WindowEvent::PointerLeft));
+        Some(DragIcon(icon))
     }
 
-    /// Lets go of the files dragged out as `source`: they were taken, or
-    /// went nowhere.
-    fn end_files_out(&mut self, source: &WlDataSource) {
-        self.files_out.take_if(|out| out.source.inner() == source);
+    /// Lets go of what was dragged out as `source`: it was taken, or went
+    /// nowhere.
+    fn end_drag_out(&mut self, source: &WlDataSource) {
+        let is_ended = |out: &mut DragOut| out.source.inner() == source;
+        if let Some(out) = self.drag_out.take_if(is_ended) {
+            out.icon.end();
+        }
     }
 
     /// Hands the files dropped to the window, once both the drop and their
@@ -298,28 +324,28 @@ impl DataSourceHandler for State {
         kind: String,
         pipe: WritePipe,
     ) {
-        if kind == FILE_LIST
-            && let Some(out) = self.files_out.as_ref()
+        if let Some(out) = self.drag_out.as_ref()
             && out.source.inner() == source
+            && out.kinds.contains(&kind.as_str())
         {
-            let list = Arc::clone(&out.list);
+            let contents = Arc::clone(&out.contents);
             // The app reading may be slow, or this one.
             thread::spawn(move || {
-                if let Err(error) = write_list(pipe.into(), &list) {
-                    log::warn!("the files dragged were not all told: {error}");
+                if let Err(error) = write_contents(pipe.into(), &contents) {
+                    log::warn!("what was dragged was not all told: {error}");
                 }
             });
         }
     }
 
     fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource) {
-        self.end_files_out(source);
+        self.end_drag_out(source);
     }
 
     fn dnd_dropped(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
 
     fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource) {
-        self.end_files_out(source);
+        self.end_drag_out(source);
     }
 
     fn action(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource, _: DndAction) {}
@@ -336,11 +362,11 @@ fn drag_offer(device: &WlDataDevice) -> Option<DragOffer> {
     device.data::<DataDeviceData>()?.drag_offer()
 }
 
-/// Writes `list` to `pipe`, waiting where the app at its other end is slow
+/// Writes `contents` to `pipe`, waiting where the app at its other end is slow
 /// to read.
-fn write_list(pipe: OwnedFd, list: &str) -> io::Result<()> {
+fn write_contents(pipe: OwnedFd, contents: &str) -> io::Result<()> {
     let mut pipe = File::from(pipe);
-    let mut left = list.as_bytes();
+    let mut left = contents.as_bytes();
     while !left.is_empty() {
         match pipe.write(left) {
             Ok(written) => left = &left[written..],

@@ -2,6 +2,7 @@
 //! the window system.
 
 use std::error::Error;
+use std::path::PathBuf;
 
 use super::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 
@@ -59,6 +60,25 @@ pub(crate) struct PopupAttributes {
     pub(crate) margin: f64,
     /// The size it would have, given less where the display is smaller.
     pub(crate) size: PhysicalSize<f64>,
+}
+
+/// What a drag gives the app it is dropped on.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum DragData {
+    /// Files, which the app copies.
+    Files(Vec<PathBuf>),
+    Text(String),
+}
+
+/// The label that follows the pointer during a drag between apps, measured
+/// from the pointer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DragLabel {
+    /// Where its box starts.
+    pub(crate) box_position: PhysicalPosition<i32>,
+    pub(crate) box_size: PhysicalSize<u32>,
+    /// How far it goes, its box and its shadow.
+    pub(crate) size: PhysicalSize<u32>,
 }
 
 /// The edge of its anchor a popup opens at.

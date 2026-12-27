@@ -127,9 +127,6 @@ impl PopupWindows {
             );
             let areas = areas_shown(rect, whole, &shown_elsewhere);
             shown_elsewhere.push(whole);
-            let Some(texture) = shown.surface.acquire_texture(gpu) else {
-                continue;
-            };
             let mut part = DrawList::default();
             for area in areas {
                 let mut cut = overlay.clone();
@@ -137,18 +134,7 @@ impl PopupWindows {
                 part.append(cut);
             }
             part.translate_since(DrawMarks::default(), -whole.x, -whole.y);
-            let view = texture
-                .texture
-                .create_view(&TextureViewDescriptor::default());
-            let target = FrameTarget {
-                clear: shown.surface.clear_color(CLEAR),
-                corner_radius: 0.0,
-                layers: [&part, &DrawList::default()],
-                size: shown.surface.size(),
-                view: &view,
-            };
-            renderer.render(gpu, fonts, font, target);
-            gpu.queue.present(texture);
+            present(gpu, renderer, fonts, font, &mut shown.surface, &part);
         }
     }
 
@@ -271,6 +257,32 @@ fn attributes_of(request: &PopupRequest, margin: f32) -> PopupAttributes {
         margin: margin.into(),
         size: PhysicalSize::new(width.into(), height.into()),
     }
+}
+
+/// Shows `list` on `surface`, clear where nothing is drawn.
+pub(crate) fn present(
+    gpu: &GpuContext,
+    renderer: &mut Renderer,
+    fonts: &mut Fonts,
+    font: &ShapingFont<'_>,
+    surface: &mut WindowSurface,
+    list: &DrawList,
+) {
+    let Some(texture) = surface.acquire_texture(gpu) else {
+        return;
+    };
+    let view = texture
+        .texture
+        .create_view(&TextureViewDescriptor::default());
+    let target = FrameTarget {
+        clear: surface.clear_color(CLEAR),
+        corner_radius: 0.0,
+        layers: [list, &DrawList::default()],
+        size: surface.size(),
+        view: &view,
+    };
+    renderer.render(gpu, fonts, font, target);
+    gpu.queue.present(texture);
 }
 
 /// What a popup at `rect` shows of the overlay, its shadow drawn as far as

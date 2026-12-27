@@ -6,6 +6,7 @@
 //! own, and an event it took in would wait there until the next.
 
 mod drag;
+mod drag_icon;
 mod drag_out;
 mod event_loop;
 mod popup;
@@ -16,6 +17,7 @@ mod state;
 mod text_input;
 mod window;
 
+pub(crate) use drag_icon::DragIcon;
 pub(crate) use event_loop::{ActiveLoop, EventLoop};
 pub(crate) use popup::PopupWindow;
 pub(crate) use server::DisplayHandle;

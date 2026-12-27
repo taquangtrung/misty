@@ -1,11 +1,11 @@
-//! Files dragged out of a window into other apps, by the XDND protocol: the
-//! window under the pointer is told each step in a message, and asks for the
-//! list of files itself.
+//! Files and text dragged out of a window into other apps, by the XDND
+//! protocol: the window under the pointer is told each step in a message,
+//! and asks for what is dragged itself.
 //!
 //! The press that began it keeps the pointer on the window until its release,
 //! wherever the pointer goes, so nothing needs to be grabbed.
 
-use std::path::PathBuf;
+use std::sync::Arc;
 
 use x11rb::protocol::xinput::{ButtonPressEvent, ButtonReleaseEvent};
 use x11rb::protocol::xproto::{
@@ -15,8 +15,9 @@ use x11rb::protocol::xproto::{
 use x11rb::protocol::{Event, xproto};
 use x11rb::wrapper::ConnectionExt as _;
 
-use super::super::{CursorIcon, PointerButton, WindowEvent, format_uri_list};
+use super::super::{CursorIcon, DragData, DragLabel, PointerButton, SystemError, WindowEvent};
 use super::drag::{TAKES, tell_app};
+use super::drag_icon::{DragIcon, IconSurface};
 use super::state::{State, button_of};
 use super::window::DRAG_VERSION;
 
@@ -38,14 +39,18 @@ const PIXEL_SHIFT: u32 = 16;
 // Data Structures
 // ========================================================================
 
-/// Files dragged out of a window.
+/// What is dragged out of a window.
 #[derive(Debug)]
-pub(super) struct FilesOut {
-    /// Their list, as apps read it.
-    list: String,
+pub(super) struct DragOut {
+    /// What the app it is dropped on is given.
+    contents: String,
+    /// The label beside the pointer.
+    icon: Option<Arc<IconSurface>>,
+    /// The kinds it can ask for that as, three at most.
+    kinds: Vec<u32>,
     /// When the pointer last did something, by the server's clock.
     time: u32,
-    /// The window they come from.
+    /// The window it comes from.
     source: u32,
     stage: Stage,
     /// The window under the pointer, where it takes drags at all.
@@ -58,18 +63,18 @@ enum Stage {
     /// The button is held.
     Held,
     /// It was let go of, and the target has not said yet whether it takes
-    /// the files.
+    /// what was dragged.
     Released,
-    /// The target was given them, and may still read their list.
+    /// The target was given it, and may still ask for it.
     Dropped,
 }
 
-/// A window files are dragged over.
+/// A window it is dragged over.
 #[derive(Clone, Copy, Debug)]
 struct Target {
     /// A place it is still to be told of, once it answered for the last.
     next: Option<u32>,
-    /// Whether it said it takes them.
+    /// Whether it said it takes what is dragged.
     takes: bool,
     /// Whether it still has to answer for the last place it was told.
     waiting: bool,
@@ -81,19 +86,31 @@ struct Target {
 // ========================================================================
 
 impl State {
-    /// Has the press held on the window `source` drag `files` to other apps;
-    /// nothing when none is held any more.
-    pub(super) fn drag_files_out(&mut self, source: u32, files: &[PathBuf]) {
-        let Some(time) = self.held_since else {
-            return;
-        };
+    /// Has the press held on the window `source` drag `data` to other apps,
+    /// with `label` beside the pointer; nothing when none is held any more.
+    pub(super) fn drag_out(
+        &mut self,
+        source: u32,
+        data: &DragData,
+        label: &DragLabel,
+    ) -> Option<DragIcon> {
+        let time = self.held_since?;
         let selection = self.server.atoms.XdndSelection;
         self.server.ask(|connection| {
             connection.set_selection_owner(source, selection, time)?;
             Ok(())
         });
-        self.files_out = Some(FilesOut {
-            list: format_uri_list(files),
+        let icon = self
+            .open_icon(label)
+            .inspect_err(|error| log::warn!("a drag has no label: {error}"))
+            .ok()
+            .map(Arc::new);
+        // One dropped before may still be read, but not once this began.
+        self.end_drag_out();
+        self.drag_out = Some(DragOut {
+            contents: data.contents(),
+            icon: icon.clone(),
+            kinds: self.server.atoms_of(data.kinds()),
             source,
             stage: Stage::Held,
             target: None,
@@ -105,53 +122,75 @@ impl State {
         let release = WindowEvent::PointerButton(PointerButton::Left, false);
         self.tell(source, release);
         self.tell(source, WindowEvent::PointerLeft);
+        icon.map(DragIcon)
     }
 
-    /// Takes in `event` where it is about files dragged out, and says
+    /// The surface of `label`, beside the pointer.
+    fn open_icon(&self, label: &DragLabel) -> Result<IconSurface, SystemError> {
+        let server = &self.server;
+        let pointer = server.connection.query_pointer(server.root)?.reply()?;
+        IconSurface::open(server, label, (pointer.root_x, pointer.root_y))
+    }
+
+    /// Takes in `event` where it is about what is dragged out, and says
     /// whether it was.
-    pub(super) fn follow_files_out(&mut self, event: &Event) -> bool {
+    pub(super) fn follow_drag_out(&mut self, event: &Event) -> bool {
         if let Event::SelectionRequest(request) = event {
-            self.lend_list(request);
+            self.lend_contents(request);
             return true;
         }
         if let Event::ClientMessage(message) = event {
             return self.follow_answer(message);
         }
         let held = self
-            .files_out
+            .drag_out
             .as_ref()
             .is_some_and(|out| out.stage == Stage::Held);
         if !held {
             return false;
         }
         match event {
-            Event::KeyPress(key) if key.detail == ESCAPE => self.end_files_out(),
+            Event::KeyPress(key) if key.detail == ESCAPE => self.end_drag_out(),
             Event::XinputButtonRelease(event) => self.follow_release(event),
-            Event::XinputMotion(event) => self.move_files_out(event),
+            Event::XinputMotion(event) => self.move_drag_out(event),
             Event::XinputButtonPress(_) | Event::XinputEnter(_) | Event::XinputLeave(_) => {}
             _ => return false,
         }
         true
     }
 
+    /// The window something is dragged from, whose label is the window
+    /// `icon`.
+    pub(super) fn dragged_from(&self, icon: u32) -> Option<u32> {
+        let out = self.drag_out.as_ref()?;
+        let shown = out.icon.as_ref()?;
+        (shown.id == icon).then_some(out.source)
+    }
+
     /// Ends the drag out of a window that has closed.
-    pub(super) fn drop_orphaned_files(&mut self) {
-        let source = self.files_out.as_ref().map(|out| out.source);
+    pub(super) fn drop_orphaned_drag(&mut self) {
+        let source = self.drag_out.as_ref().map(|out| out.source);
         if source.is_some_and(|source| self.window(source).is_none()) {
-            self.end_files_out();
+            self.end_drag_out();
         }
     }
 
     /// Follows the pointer to where `event` has it, telling the window there.
-    fn move_files_out(&mut self, event: &ButtonPressEvent) {
+    fn move_drag_out(&mut self, event: &ButtonPressEvent) {
         let pixel = |position: i32| (position >> PIXEL_SHIFT) as i16;
         let (x, y) = (pixel(event.root_x), pixel(event.root_y));
         let under = self.window_taking_drags(x, y);
-        let Some(out) = &mut self.files_out else {
+        let Some(out) = &mut self.drag_out else {
             return;
         };
+        if let Some(icon) = &out.icon {
+            icon.follow(x, y);
+        }
         out.time = event.time;
         let (source, before) = (out.source, out.target);
+        let kinds = &out.kinds;
+        let kind = |index: usize| kinds.get(index).copied().unwrap_or(x11rb::NONE);
+        let kinds = [kind(0), kind(1), kind(2)];
         if before.map(|target| target.window) != under {
             out.target = under.map(|window| Target {
                 next: None,
@@ -171,7 +210,8 @@ impl State {
                 }
                 if let Some(window) = under {
                     let version = DRAG_VERSION << VERSION_SHIFT;
-                    let data = [source, version, atoms.TEXT_URI_LIST, 0, 0];
+                    let [first, second, third] = kinds;
+                    let data = [source, version, first, second, third];
                     tell_app(&self.server, window, atoms.XdndEnter, data)?;
                 }
                 Ok(())
@@ -180,7 +220,7 @@ impl State {
         }
         // Both halves of the place count from the desktop's corner.
         let place = u32::from(x as u16) << PIXEL_SHIFT | u32::from(y as u16);
-        if let Some(target) = self.files_out.as_mut().and_then(|out| out.target.as_mut()) {
+        if let Some(target) = self.drag_out.as_mut().and_then(|out| out.target.as_mut()) {
             target.next = Some(place);
         }
         self.tell_place();
@@ -189,7 +229,7 @@ impl State {
     /// Tells the window under the pointer the last place it was not told,
     /// once it has answered for the one before.
     fn tell_place(&mut self) {
-        let Some(out) = &mut self.files_out else {
+        let Some(out) = &mut self.drag_out else {
             return;
         };
         let (source, time) = (out.source, out.time);
@@ -215,7 +255,7 @@ impl State {
             return false;
         }
         let [window, flags, ..] = message.data.as_data32();
-        let Some(out) = &mut self.files_out else {
+        let Some(out) = &mut self.drag_out else {
             return true;
         };
         // One the pointer has left may still answer.
@@ -224,7 +264,7 @@ impl State {
         };
         if message.type_ == atoms.XdndFinished {
             if out.stage == Stage::Dropped {
-                self.files_out = None;
+                self.drag_out = None;
             }
             return true;
         }
@@ -243,39 +283,42 @@ impl State {
                 );
                 self.tell_place();
             }
-            Stage::Released => self.drop_files_out(),
+            Stage::Released => self.drop_drag_out(),
         }
         true
     }
 
-    /// Follows a button let go of: the left one drops the files.
+    /// Follows a button let go of: the left one drops what is dragged.
     fn follow_release(&mut self, event: &ButtonReleaseEvent) {
         if button_of(event.detail) != PointerButton::Left {
             return;
         }
         self.held_since = None;
-        let Some(out) = &mut self.files_out else {
+        let Some(out) = &mut self.drag_out else {
             return;
         };
         out.time = event.time;
         out.stage = Stage::Released;
+        if let Some(icon) = out.icon.take() {
+            icon.end();
+        }
         let source = out.source;
         let is_answered = out.target.is_none_or(|target| !target.waiting);
         self.restore_pointer(source);
         // Else its answer drops them.
         if is_answered {
-            self.drop_files_out();
+            self.drop_drag_out();
         }
     }
 
-    /// Gives the files to the window under the pointer, or ends the drag
+    /// Gives what is dragged to the window under the pointer, or ends the drag
     /// where that takes none.
-    fn drop_files_out(&mut self) {
-        let Some(out) = &mut self.files_out else {
+    fn drop_drag_out(&mut self) {
+        let Some(out) = &mut self.drag_out else {
             return;
         };
         let Some(target) = out.target.filter(|target| target.takes) else {
-            self.end_files_out();
+            self.end_drag_out();
             return;
         };
         out.stage = Stage::Dropped;
@@ -286,10 +329,13 @@ impl State {
     }
 
     /// Ends the drag with nothing dropped.
-    fn end_files_out(&mut self) {
-        let Some(out) = self.files_out.take() else {
+    fn end_drag_out(&mut self) {
+        let Some(out) = self.drag_out.take() else {
             return;
         };
+        if let Some(icon) = &out.icon {
+            icon.end();
+        }
         if let Some(target) = out.target {
             let atoms = &self.server.atoms;
             let data = [out.source, 0, 0, 0, 0];
@@ -299,8 +345,8 @@ impl State {
         self.restore_pointer(out.source);
     }
 
-    /// Answers another app's `request` for the list of the files.
-    fn lend_list(&self, request: &SelectionRequestEvent) {
+    /// Answers another app's `request` for what is dragged.
+    fn lend_contents(&self, request: &SelectionRequestEvent) {
         let atoms = &self.server.atoms;
         // Old apps leave the property's name out and mean the kind's.
         let property = match request.property {
@@ -308,26 +354,27 @@ impl State {
             property => property,
         };
         let out = self
-            .files_out
+            .drag_out
             .as_ref()
             .filter(|_| request.selection == atoms.XdndSelection);
         let requestor = request.requestor;
         self.server.ask(|connection| {
             let property = match out {
-                Some(out) if request.target == atoms.TEXT_URI_LIST => {
-                    let list = out.list.as_bytes();
-                    let kind = atoms.TEXT_URI_LIST;
+                Some(out) if out.kinds.contains(&request.target) => {
+                    let kind = request.target;
+                    let contents = out.contents.as_bytes();
                     connection.change_property8(
                         PropMode::REPLACE,
                         requestor,
                         property,
                         kind,
-                        list,
+                        contents,
                     )?;
                     property
                 }
-                Some(_) if request.target == atoms.TARGETS => {
-                    let kinds = [atoms.TARGETS, atoms.TEXT_URI_LIST];
+                Some(out) if request.target == atoms.TARGETS => {
+                    let mut kinds = out.kinds.clone();
+                    kinds.push(atoms.TARGETS);
                     let kind = AtomEnum::ATOM;
                     connection.change_property32(
                         PropMode::REPLACE,

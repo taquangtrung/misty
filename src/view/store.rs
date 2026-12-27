@@ -47,14 +47,13 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
 use accesskit::{Node as AccessNode, Role};
 
 use super::super::app::access::AccessAction;
-use super::super::app::context::EventCx;
+use super::super::app::context::{DragOut, EventCx};
 use super::super::app::control::MeasureCx;
 use super::super::app::focus::{FocusId, FocusTree, Route};
 use super::super::app::frame::{Frame, WrappedText};
@@ -82,6 +81,7 @@ use super::super::widgets::label::{self, draw_proportional_label, styled_paragra
 use super::super::widgets::popup::draw_backdrop;
 use super::super::widgets::scroll_view::ScrollView;
 use super::super::widgets::tooltip::Tooltip;
+use super::super::window::DragData;
 use super::app::{App, AppCx, Asks};
 use super::bars::SplitBox;
 use super::controls::{Callback, call};
@@ -194,8 +194,8 @@ pub(crate) struct Store {
     counts: HashMap<FocusId, usize>,
     /// The drag between elements under way, if any.
     drag: Drag<Payload>,
-    /// The files that drag gives another app when it leaves the window.
-    drag_files: Vec<PathBuf>,
+    /// What that drag gives another app when it leaves the window.
+    drag_data: Option<DragData>,
     /// What the label following the drag says.
     drag_label: String,
     /// The drag between elements a control carries out itself (a tab
@@ -288,6 +288,8 @@ pub(crate) struct Store {
     revealed: Option<FocusId>,
     /// The scale factor the window was last drawn at.
     scale: Option<f64>,
+    /// The theme the tree was last drawn in.
+    theme: Option<Theme>,
     /// The id the tree's ids are made under, for a tree sharing its
     /// window with others; `None` for the window's own.
     scope: Option<FocusId>,
@@ -638,6 +640,9 @@ impl Store {
         frame: &mut Frame,
         area: Rect,
     ) {
+        if self.theme.as_ref() != Some(theme) {
+            self.theme = Some(theme.clone());
+        }
         self.area = area;
         self.scale = Some(frame.scale_factor());
         let tree = flatten(view, self.scope, self.remembered());
@@ -1019,7 +1024,7 @@ impl Store {
             let widgets = &mut self.widgets;
             let drag = &mut self.drag;
             let control_drag = &mut self.control_drag;
-            let drag_files = &mut self.drag_files;
+            let drag_data = &mut self.drag_data;
             let drag_label = &mut self.drag_label;
             let scale = self.scale.unwrap_or(1.0);
             let area = self.area;
@@ -1036,7 +1041,7 @@ impl Store {
                         area,
                         cx: &mut cx,
                         drag: &mut *drag,
-                        drag_files: &mut *drag_files,
+                        drag_data: &mut *drag_data,
                         drag_label: &mut *drag_label,
                         scale,
                     };
@@ -1084,11 +1089,16 @@ impl Store {
             });
             if let Input::PointerMoved(point) = input
                 && self.drag.is_dragging()
-                && !self.drag_files.is_empty()
                 && cx.can_drag_out(*point)
+                && let Some(theme) = &self.theme
+                && let Some(data) = self.drag_data.take()
             {
                 self.drag.cancel();
-                cx.drag_files(std::mem::take(&mut self.drag_files));
+                cx.drag_out(DragOut {
+                    data,
+                    label: std::mem::take(&mut self.drag_label),
+                    theme: theme.clone(),
+                });
             }
             if let Some(dropped) = dropped
                 && let Some((rect, index)) =
@@ -4074,14 +4084,17 @@ mod tests {
     }
 
     #[test]
-    fn test_a_drag_with_files_goes_to_other_apps_past_the_windows_edge_only() {
-        /// Two sources dragged onto a target, the first one a file.
+    fn test_a_drag_with_files_or_text_goes_to_other_apps_past_the_windows_edge_only() {
+        /// Sources dragged onto a target: a file, text, and neither.
         fn sources(_probe: &Probe) -> Element<'_, Probe> {
             column([
                 Element::from(text("file").monospace())
                     .drag_source(1_u8, "file")
                     .drag_files(["/tmp/a.txt"]),
                 Element::from(text("other").monospace()).drag_source(2_u8, "other"),
+                Element::from(text("words").monospace())
+                    .drag_source(3_u8, "words")
+                    .drag_text("some words"),
                 Element::from(text("target").monospace())
                     .grow(1.0)
                     .drop_target(
@@ -4091,6 +4104,7 @@ mod tests {
             ])
         }
         let (file, other) = (Point::new(20.0, 8.0), Point::new(20.0, 30.0));
+        let words_at = Point::new(20.0, 50.0);
         let (inside, outside) = (Point::new(20.0, 200.0), Point::new(20.0, -40.0));
         let drag = |from, to| {
             let mut window = window(300, sources);
@@ -4099,9 +4113,18 @@ mod tests {
             (window.app().value, window.take_actions())
         };
         assert_eq!(drag(file, inside), (1.0, vec![]), "dropped on the target");
-        let out = WindowAction::DragFiles(vec!["/tmp/a.txt".into()]);
-        assert_eq!(drag(file, outside), (0.0, vec![out]), "once");
-        assert_eq!(drag(other, outside), (0.0, vec![]), "it has no files");
+        let out = |data, label: &str| {
+            WindowAction::DragOut(Box::new(DragOut {
+                data,
+                label: label.into(),
+                theme: Theme::default(),
+            }))
+        };
+        let files = out(DragData::Files(vec!["/tmp/a.txt".into()]), "file");
+        assert_eq!(drag(file, outside), (0.0, vec![files]), "once");
+        assert_eq!(drag(other, outside), (0.0, vec![]), "it gives nothing");
+        let words = out(DragData::Text("some words".into()), "words");
+        assert_eq!(drag(words_at, outside), (0.0, vec![words]));
     }
 
     /// A slider storing its value in the probe's value.

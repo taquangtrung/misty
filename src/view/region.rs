@@ -7,7 +7,6 @@
 //! controls inside it take the pointer first and what they leave falls
 //! through to it, and it is visited by Tab before them.
 
-use std::path::PathBuf;
 use std::time::Instant;
 
 use accesskit::{Action, Node as AccessNode, Role};
@@ -22,6 +21,7 @@ use super::super::base::key::{KeyCode, Mods};
 use super::super::base::theme::Theme;
 use super::super::input::event::{Input, PointerButton, WheelInput};
 use super::super::widgets::drag::{Drag, DragResponse, Dropped, FileDropped};
+use super::super::window::DragData;
 use super::controls::call;
 use super::node::Call;
 use super::props::{Extras, Payload, PointerDrag, Press};
@@ -87,8 +87,8 @@ pub(crate) struct RegionCx<'c, 'w> {
     pub(crate) cx: &'c mut EventCx<'w>,
     /// The window's one drag between elements.
     pub(crate) drag: &'c mut Drag<Payload>,
-    /// The files the drag gives another app when it leaves the window.
-    pub(crate) drag_files: &'c mut Vec<PathBuf>,
+    /// What the drag gives another app when it leaves the window.
+    pub(crate) drag_data: &'c mut Option<DragData>,
     /// What the label following the drag says.
     pub(crate) drag_label: &'c mut String,
     /// The scale factor the window was last drawn at.
@@ -133,7 +133,7 @@ impl RegionBox {
                 {
                     rcx.drag
                         .arm(drag.payload.clone(), button.position, rcx.scale);
-                    rcx.drag_files.clone_from(&drag.files);
+                    rcx.drag_data.clone_from(&drag.data);
                     *rcx.drag_label = drag.label.to_string();
                     answer.used = true;
                     // A drag that asked for modifiers takes the press alone;
@@ -450,6 +450,7 @@ fn local(point: Point, origin: Point) -> Point {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::path::PathBuf;
 
     use accesskit::Role;
 

@@ -17,6 +17,7 @@ The first release whose changes are recorded here; the [README](README.md) says 
 - Zoom with a touchpad's pinch on Linux.
 - Let menus, select lists, tooltips, cards, completion lists, and anchored pickers extend past the window's edge on Linux, shadow included.
 - Add `Element::drag_files`, to drag files out of a window into other apps on Linux.
+- Add `Element::drag_text`, to drag text out the same way.
 - Add `Widget::drags_at`, for a widget to say where a finger drags rather than scrolls.
 
 ### Changed

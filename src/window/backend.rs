@@ -5,15 +5,14 @@
 
 #[cfg(target_os = "linux")]
 use std::env;
-use std::path::PathBuf;
 
 use accesskit::TreeUpdate;
 use winit::raw_window_handle::{self, HandleError, HasDisplayHandle, HasWindowHandle};
 
 use super::{
-    ColorScheme, CursorIcon, IconPixels, LogicalPosition, LoopHandler, Monitor, OptionAsAlt,
-    PhysicalPosition, PhysicalSize, PopupAttributes, ResizeDirection, SystemError,
-    WindowAttributes, WindowId, winit_backend,
+    ColorScheme, CursorIcon, DragData, DragLabel, IconPixels, LogicalPosition, LoopHandler,
+    Monitor, OptionAsAlt, PhysicalPosition, PhysicalSize, PopupAttributes, ResizeDirection,
+    SystemError, WindowAttributes, WindowId, winit_backend,
 };
 #[cfg(target_os = "linux")]
 use super::{linux, wayland_backend, x11_backend};
@@ -94,6 +93,16 @@ pub(crate) enum PopupWindow {
     Wayland(wayland_backend::PopupWindow),
     #[cfg(target_os = "linux")]
     X11(x11_backend::PopupWindow),
+}
+
+/// The surface of a drag's label, off the screen once the drag ended and
+/// closed when dropped. Only misty's own backend has any.
+#[derive(Debug)]
+pub(crate) enum DragIcon {
+    #[cfg(target_os = "linux")]
+    Wayland(wayland_backend::DragIcon),
+    #[cfg(target_os = "linux")]
+    X11(x11_backend::DragIcon),
 }
 
 /// Shows one window's accessibility tree to assistive technologies.
@@ -200,8 +209,8 @@ impl ActiveLoop<'_> {
         inner!(Self, self, event_loop => event_loop.monitors())
     }
 
-    /// Whether [`ActiveLoop::drag_files`] can take files to other apps.
-    pub(crate) fn drags_files(self) -> bool {
+    /// Whether [`ActiveLoop::drag_out`] can take anything to other apps.
+    pub(crate) fn drags_out(self) -> bool {
         match self {
             #[cfg(target_os = "linux")]
             Self::Wayland(_) | Self::X11(_) => true,
@@ -209,18 +218,29 @@ impl ActiveLoop<'_> {
         }
     }
 
-    /// Has the press held on `window` drag `files` to other apps, which copy
-    /// them where they are dropped. `window` hears the button's release at
-    /// once, and of the files as of any others while they are over it.
-    pub(crate) fn drag_files(self, window: &Window, files: &[PathBuf]) {
+    /// Has the press held on `window` drag `data` to other apps, and gives
+    /// the surface of `label`, to be drawn to while the drag lasts. `window`
+    /// hears the button's release at once, and of files as of any others
+    /// while they are over it.
+    pub(crate) fn drag_out(
+        self,
+        window: &Window,
+        data: &DragData,
+        label: &DragLabel,
+    ) -> Option<DragIcon> {
         match (self, window) {
             #[cfg(target_os = "linux")]
-            (Self::Wayland(event_loop), Window::Wayland(window)) => {
-                event_loop.drag_files(window, files);
-            }
+            (Self::Wayland(event_loop), Window::Wayland(window)) => event_loop
+                .drag_out(window, data, label)
+                .map(DragIcon::Wayland),
             #[cfg(target_os = "linux")]
-            (Self::X11(event_loop), Window::X11(window)) => event_loop.drag_files(window, files),
-            _ => log::debug!("{} files are dragged nowhere from here", files.len()),
+            (Self::X11(event_loop), Window::X11(window)) => {
+                event_loop.drag_out(window, data, label).map(DragIcon::X11)
+            }
+            _ => {
+                log::debug!("nothing is dragged from here: {data:?}, {label:?}");
+                None
+            }
         }
     }
 
@@ -548,6 +568,46 @@ impl HasDisplayHandle for PopupWindow {
 impl HasWindowHandle for PopupWindow {
     fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, HandleError> {
         inner_popup!(self, popup => popup.window_handle())
+    }
+}
+
+// ========================================================================
+// DragIcon Implementations
+// ========================================================================
+
+/// What `$body` makes of the backend's own label inside `$of`.
+macro_rules! inner_icon {
+    ($of:expr, $inner:ident => $body:expr) => {
+        match *$of {
+            #[cfg(target_os = "linux")]
+            DragIcon::Wayland(ref $inner) => $body,
+            #[cfg(target_os = "linux")]
+            DragIcon::X11(ref $inner) => $body,
+        }
+    };
+}
+
+impl DragIcon {
+    /// The part of the label it shows, from the pointer.
+    pub(crate) fn area(&self) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+        inner_icon!(self, icon => icon.area())
+    }
+
+    /// Whether the drag has ended.
+    pub(crate) fn is_over(&self) -> bool {
+        inner_icon!(self, icon => icon.is_over())
+    }
+}
+
+impl HasDisplayHandle for DragIcon {
+    fn display_handle(&self) -> Result<raw_window_handle::DisplayHandle<'_>, HandleError> {
+        inner_icon!(self, icon => icon.display_handle())
+    }
+}
+
+impl HasWindowHandle for DragIcon {
+    fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, HandleError> {
+        inner_icon!(self, icon => icon.window_handle())
     }
 }
 

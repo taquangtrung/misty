@@ -367,8 +367,13 @@ pub fn draw_drop_target(frame: &mut Frame, area: Rect, is_over: bool, theme: &Th
 }
 
 /// Draws `label` in a small box beside `pointer`, in the overlay, as a
-/// drag between elements shows what it carries.
-pub(crate) fn draw_drag_label(frame: &mut Frame, pointer: Point, label: &str, theme: &Theme) {
+/// drag between elements shows what it carries, and gives where the box is.
+pub(crate) fn draw_drag_label(
+    frame: &mut Frame,
+    pointer: Point,
+    label: &str,
+    theme: &Theme,
+) -> Rect {
     let metrics = frame.cell_metrics();
     let scale_factor = frame.scale_factor();
     let space = label_space(frame, theme);
@@ -394,6 +399,7 @@ pub(crate) fn draw_drag_label(frame: &mut Frame, pointer: Point, label: &str, th
         draw_styled_label(frame, theme, &text, origin, content);
     });
     frame.close_box(open);
+    popup.rect()
 }
 
 // ========================================================================

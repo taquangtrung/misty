@@ -22,11 +22,12 @@ mod winit_backend;
 mod x11_backend;
 
 pub(crate) use attributes::{
-    ColorScheme, IconPixels, Monitor, OptionAsAlt, PopupAttributes, PopupEdge, ResizeDirection,
-    SystemError, WindowAttributes,
+    ColorScheme, DragData, DragLabel, IconPixels, Monitor, OptionAsAlt, PopupAttributes, PopupEdge,
+    ResizeDirection, SystemError, WindowAttributes,
 };
 pub(crate) use backend::{
-    AccessAdapter, ActiveLoop, DisplayHandle, EventLoop, PopupWindow, Proxy, RawEvent, Window,
+    AccessAdapter, ActiveLoop, DisplayHandle, DragIcon, EventLoop, PopupWindow, Proxy, RawEvent,
+    Window,
 };
 pub(crate) use event::{
     AccessRequest, ImeEvent, KeyEvent, KeyName, Modifiers, PointerButton, Touch, TouchPhase,

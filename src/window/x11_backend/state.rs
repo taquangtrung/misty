@@ -30,7 +30,7 @@ use super::super::{
     TouchPhase, WheelDelta, WindowEvent,
 };
 use super::drag::FileDrag;
-use super::drag_out::FilesOut;
+use super::drag_out::DragOut;
 use super::popup::PopupSurface;
 use super::scroll::ScrollAxes;
 use super::server::Server;
@@ -74,8 +74,8 @@ pub(super) struct State {
     /// What happened and is still to be handed on, oldest first, each with
     /// the number of its window.
     pub(super) events: VecDeque<(u32, WindowEvent)>,
-    /// The files dragged out of a window.
-    pub(super) files_out: Option<FilesOut>,
+    /// What is dragged out of a window.
+    pub(super) drag_out: Option<DragOut>,
     /// The window with the keyboard.
     focus: Option<u32>,
     /// The keys down, by the server's codes.
@@ -140,7 +140,7 @@ impl State {
         Ok(Self {
             drag: None,
             events: VecDeque::new(),
-            files_out: None,
+            drag_out: None,
             focus: None,
             held: Vec::new(),
             held_since: None,
@@ -214,7 +214,7 @@ impl State {
     /// Lets go of the windows and popups the app dropped.
     pub(super) fn drop_closed(&mut self) {
         self.windows.retain(|window| window.strong_count() > 0);
-        self.drop_orphaned_files();
+        self.drop_orphaned_drag();
         let had_popups = !self.popups.is_empty();
         self.popups.retain(|popup| popup.strong_count() > 0);
         if had_popups && self.popups.is_empty() {
@@ -282,7 +282,7 @@ impl State {
     /// Takes in `event`.
     fn follow(&mut self, event: &Event) {
         self.note_held(event);
-        if self.follow_files_out(event) {
+        if self.follow_drag_out(event) {
             return;
         }
         if self.text_input_did(|input| input.filter(event)) {
@@ -300,7 +300,11 @@ impl State {
             // The app may ask for what is gone, a window just closed say.
             Event::Error(error) => log::debug!("the X server refused a request: {error:?}"),
             Event::Expose(event) => {
-                if let Some((window, _)) = self.target_of(event.window) {
+                let window = match self.dragged_from(event.window) {
+                    Some(source) => self.window(source),
+                    None => self.target_of(event.window).map(|(window, _)| window),
+                };
+                if let Some(window) = window {
                     window.status().redraw = true;
                 }
             }

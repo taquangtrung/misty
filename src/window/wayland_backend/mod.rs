@@ -6,6 +6,7 @@
 //! no window icons that compositors widely support.
 
 mod drag;
+mod drag_icon;
 mod event_loop;
 mod pinch;
 mod popup;
@@ -15,6 +16,7 @@ mod text_input;
 mod title_bar;
 mod window;
 
+pub(crate) use drag_icon::DragIcon;
 pub(crate) use event_loop::{ActiveLoop, DisplayHandle, EventLoop};
 pub(crate) use popup::PopupWindow;
 pub(crate) use window::Window;

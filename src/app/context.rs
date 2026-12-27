@@ -7,20 +7,20 @@
 //! [`AppContext::event_cx`](crate::AppContext::event_cx), and a test from
 //! the `testing` feature's `TestWindow`.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{KeyScheme, Mods, PhysicalKey};
+use super::super::base::theme::Theme;
 use super::super::platform::clipboard::SystemClipboard;
 use super::super::platform::error::Error;
 use super::super::platform::resize::ResizeEdge;
 use super::super::platform::window_id::WindowId;
 use super::super::render::font::{Font, UiFont};
 use super::super::render::image::Image;
-use super::super::window::{self, ActiveLoop, Window};
+use super::super::window::{self, ActiveLoop, DragData, Window};
 use super::window::{OptionAsAlt, Position, WindowGeometry, WindowOptions, monitors};
 
 // ========================================================================
@@ -120,13 +120,24 @@ pub(crate) struct NewWindow {
     pub(crate) window: Arc<Window>,
 }
 
+/// A drag that goes on outside its window.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DragOut {
+    /// What the app it is dropped on is given.
+    pub(crate) data: DragData,
+    /// What the label following the pointer says.
+    pub(crate) label: String,
+    /// The theme the label is drawn in.
+    pub(crate) theme: Theme,
+}
+
 /// Something asked of a window's window system.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum WindowAction {
     /// Let the user move the window with the pointer.
     Drag,
-    /// Have the pointer's drag take these files to other apps.
-    DragFiles(Vec<PathBuf>),
+    /// Have the pointer's drag go on to other apps.
+    DragOut(Box<DragOut>),
     /// Raise the window and give it the keyboard focus.
     Focus,
     /// Minimize the window.
@@ -352,9 +363,9 @@ impl<'a> EventCx<'a> {
         })
     }
 
-    /// Has the drag under way take `files` to the app it is dropped on.
-    pub(crate) fn drag_files(&mut self, files: Vec<PathBuf>) {
-        self.act(WindowAction::DragFiles(files));
+    /// Has the drag under way go on outside the window, as `drag`.
+    pub(crate) fn drag_out(&mut self, drag: DragOut) {
+        self.act(WindowAction::DragOut(Box::new(drag)));
     }
 
     /// Lets the user resize the window from `edge` with the pointer. Ask

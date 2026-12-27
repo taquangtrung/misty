@@ -20,6 +20,7 @@ use super::super::base::theme::{ControlSize, Emphasis, LabelFont, ThemeToken};
 use super::super::input::event::WheelInput;
 use super::super::render::layout::{Align, Justify};
 use super::super::widgets::drag::FileDropped;
+use super::super::window::DragData;
 use super::controls::Callback;
 use super::floating::Floating;
 use super::lazy::LazySource;
@@ -765,7 +766,7 @@ impl<'a, A> Element<'a, A> {
     /// cancels it.
     pub fn drag_source<P: 'static>(mut self, payload: P, label: impl Into<Cow<'a, str>>) -> Self {
         self.extras().drag = Some(DragSource {
-            files: Vec::new(),
+            data: None,
             label: label.into(),
             mods: None,
             payload: Rc::new(payload),
@@ -787,7 +788,7 @@ impl<'a, A> Element<'a, A> {
         label: impl Into<Cow<'a, str>>,
     ) -> Self {
         self.extras().drag = Some(DragSource {
-            files: Vec::new(),
+            data: None,
             label: label.into(),
             mods: Some(mods),
             payload: Rc::new(payload),
@@ -803,7 +804,21 @@ impl<'a, A> Element<'a, A> {
     /// window for now; on an element that is no drag source it does nothing.
     pub fn drag_files(mut self, files: impl IntoIterator<Item = impl Into<PathBuf>>) -> Self {
         if let Some(source) = self.extras().drag.as_mut() {
-            source.files = files.into_iter().map(Into::into).collect();
+            let files: Vec<PathBuf> = files.into_iter().map(Into::into).collect();
+            source.data = (!files.is_empty()).then_some(DragData::Files(files));
+        }
+        self
+    }
+
+    /// The text this drag source ([`Element::drag_source`]) stands for:
+    /// dragged past the window's edge it goes on to the desktop, and the
+    /// app it is dropped on inserts it. A source gives files or text, the
+    /// one set last. Text dropped back on the window goes nowhere, and on
+    /// Windows and macOS the drag stays in the window for now; on an element
+    /// that is no drag source it does nothing.
+    pub fn drag_text(mut self, text: impl Into<String>) -> Self {
+        if let Some(source) = self.extras().drag.as_mut() {
+            source.data = Some(DragData::Text(text.into()));
         }
         self
     }

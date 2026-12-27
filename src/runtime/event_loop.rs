@@ -13,7 +13,7 @@ use wgpu::{Surface, TextureViewDescriptor};
 
 use super::super::app::access::{AccessTree, access_action};
 use super::super::app::application::{AppContext, Application, OpenView};
-use super::super::app::context::{Requests, WindowAction, WindowState};
+use super::super::app::context::{DragOut, Requests, WindowAction, WindowState};
 use super::super::app::frame::Frame;
 use super::super::app::hang::HangPhase;
 use super::super::app::popup_places::PopupPlaces;
@@ -22,6 +22,7 @@ use super::super::app::window::{
 };
 use super::super::base::appearance::{Appearance, ColorScheme};
 use super::super::base::cursor::CursorIcon;
+use super::super::base::geometry::Point;
 use super::super::base::key::KeyScheme;
 use super::super::input::click::follow_desktop_double_click;
 use super::super::input::event::{Input, InputReader};
@@ -39,10 +40,12 @@ use super::super::render::font::{CellMetrics, Font, UiFont};
 use super::super::render::gpu::GpuContext;
 use super::super::render::surface::WindowSurface;
 use super::super::render::{Fonts, FrameTarget, Renderer, ShapingFont};
+use super::super::widgets::drag::draw_drag_label;
 use super::super::window::{
     self, AccessAdapter, AccessRequest, ActiveLoop, DisplayHandle, EventLoop, LogicalPosition,
     LoopHandler, PhysicalPosition, PhysicalSize, Proxy, RawEvent, Window, WindowEvent,
 };
+use super::drag_label::{ShownLabel, label_around};
 use super::guard::{PanicRate, survive};
 use super::popups::PopupWindows;
 use super::restart::{Place, Restart};
@@ -51,6 +54,9 @@ use super::watchdog::{self, Beat, Busy};
 // ========================================================================
 // Constants
 // ========================================================================
+
+/// The room a drag's label is laid out in, more than any takes.
+const LABEL_ROOM: (u32, u32) = (4096, 4096);
 
 /// How many times one frame is drawn to find where its popups go: more than
 /// any nest of submenus is deep.
@@ -121,6 +127,8 @@ struct OpenWindow {
     /// The radius misty rounds the window's corners by itself, in logical
     /// pixels, or `None` for square corners or a system that rounds them.
     corner_radius: Option<u16>,
+    /// The label of a drag out of the window, until the drag ended.
+    drag_label: Option<ShownLabel>,
     /// The font the window draws text in.
     font: Font,
     /// The font the window draws proportional text in.
@@ -274,6 +282,7 @@ impl<A: Application> Runtime<A> {
             metrics,
             normal_position: window.outer_position(),
             normal_size,
+            drag_label: None,
             popups: PopupWindows::default(),
             renderer,
             shown,
@@ -321,6 +330,7 @@ impl<A: Application> Runtime<A> {
                 None => gpu.create_surface(Arc::clone(&open.window)),
             };
             // Drawn with the lost GPU; the next frame opens them again.
+            open.drag_label = None;
             open.popups.close();
             let size = open.window.inner_size();
             let transparent = open.surface.is_blending();
@@ -358,7 +368,7 @@ impl<A: Application> Runtime<A> {
                 geometry: open.geometry(),
                 id: open.id,
                 state: WindowState {
-                    drag_limits: event_loop.drags_files().then(|| open.surface.size()),
+                    drag_limits: event_loop.drags_out().then(|| open.surface.size()),
                     key_scheme: self.key_scheme,
                     ..open.state()
                 },
@@ -463,8 +473,8 @@ impl<A: Application> Runtime<A> {
                     open.window.set_title(&title);
                     open.title = title;
                 }
-                (WindowAction::DragFiles(files), _) => {
-                    event_loop.drag_files(&open.window, &files);
+                (WindowAction::DragOut(drag), Some(shared)) => {
+                    open.drag_out(event_loop, shared, &drag);
                 }
                 (action, _) => open.carry_out(action),
             }
@@ -479,21 +489,8 @@ impl<A: Application> Runtime<A> {
     fn new_frame(&self, event_loop: ActiveLoop<'_>, id: WindowId) -> Option<Frame> {
         let open = self.find(id)?;
         let shared = self.shared.as_ref()?;
-        let (width, height) = open.surface.size();
         let scale_factor = open.window.scale_factor();
-        let mut frame = Frame::new(
-            (width, height),
-            scale_factor,
-            open.metrics,
-            Arc::clone(&shared.fonts),
-            open.font.physical_size(scale_factor),
-            open.font.weights(),
-        );
-        frame.set_ui_font(
-            open.ui_font.physical_size(scale_factor),
-            open.ui_font.weights(),
-            open.ui_font.line_height(),
-        );
+        let mut frame = open.frame_of(shared, open.surface.size());
         frame.set_frameless(open.frameless);
         frame.set_maximized(open.maximized);
         // Rounded only while its edges float on the desktop, and only where
@@ -580,6 +577,15 @@ impl<A: Application> Runtime<A> {
             &frame.overlay,
             frame.bounds(),
         );
+        open.drag_label.take_if(|label| label.is_over());
+        if let Some(label) = &mut open.drag_label {
+            label.draw(
+                &shared.gpu,
+                &mut open.renderer,
+                &mut lock(&shared.fonts),
+                &font,
+            );
+        }
         if !open.shown {
             open.shown = true;
             open.show();
@@ -778,12 +784,46 @@ impl OpenWindow {
             WindowAction::ToggleMaximize => window.set_maximized(!window.is_maximized()),
             // Carried out with the shared GPU and fonts, or on the window's
             // own state, before any reach here.
-            WindowAction::DragFiles(_)
+            WindowAction::DragOut(_)
             | WindowAction::SetFont(_)
             | WindowAction::SetUiFont(_)
             | WindowAction::SetTitle(_)
             | WindowAction::SetTransparent(_) => {}
         }
+    }
+
+    /// An empty frame of `size` in the window's fonts.
+    fn frame_of(&self, shared: &Shared, size: (u32, u32)) -> Frame {
+        let scale_factor = self.window.scale_factor();
+        let mut frame = Frame::new(
+            size,
+            scale_factor,
+            self.metrics,
+            Arc::clone(&shared.fonts),
+            self.font.physical_size(scale_factor),
+            self.font.weights(),
+        );
+        frame.set_ui_font(
+            self.ui_font.physical_size(scale_factor),
+            self.ui_font.weights(),
+            self.ui_font.line_height(),
+        );
+        frame
+    }
+
+    /// Has the drag under way go on to other apps as `drag`, its label
+    /// drawn with the next frame. Without a label it goes on all the same.
+    fn drag_out(&mut self, event_loop: ActiveLoop<'_>, shared: &Shared, drag: &DragOut) {
+        let mut frame = self.frame_of(shared, LABEL_ROOM);
+        let rect = draw_drag_label(&mut frame, Point::new(0.0, 0.0), &drag.label, &drag.theme);
+        let label = label_around(rect, frame.popup_places.take().shadow());
+        let Some(icon) = event_loop.drag_out(&self.window, &drag.data, &label) else {
+            return;
+        };
+        self.drag_label = ShownLabel::new(&shared.gpu, icon, frame)
+            .inspect_err(|error| log::warn!("a drag has no label: {error}"))
+            .ok();
+        self.window.request_redraw();
     }
 
     /// Keeps `tree`, the accessibility tree of the frame just drawn, and

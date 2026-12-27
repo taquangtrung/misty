@@ -5,7 +5,6 @@ use std::cell::{Cell, RefCell};
 use std::fmt::{self, Debug, Formatter};
 use std::io::ErrorKind;
 use std::os::fd::AsFd;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -21,15 +20,15 @@ use wayland_backend::client::Backend;
 
 use super::super::linux::{Mailbox, Posted, Proxy, RawEvent, sleep};
 use super::super::{
-    CursorIcon, LogicalSize, LoopHandler, Monitor, PhysicalPosition, PhysicalSize, PopupAttributes,
-    SystemError, WindowAttributes, WindowEvent, WindowId, backend,
+    CursorIcon, DragData, DragLabel, LogicalSize, LoopHandler, Monitor, PhysicalPosition,
+    PhysicalSize, PopupAttributes, SystemError, WindowAttributes, WindowEvent, WindowId, backend,
 };
 use super::popup::{LogicalRect, PopupStatus, PopupSurface, positioner, whole_margin};
 use super::state::State;
 use super::text_input::TextWish;
 use super::title_bar::TitleBar;
 use super::window::{Status, Surface};
-use super::{PopupWindow, Window};
+use super::{DragIcon, PopupWindow, Window};
 
 // ========================================================================
 // Data Structures
@@ -307,9 +306,15 @@ impl ActiveLoop<'_> {
         Ok(Window(surface))
     }
 
-    /// Has the press held on `window` drag `files` to other apps.
-    pub(crate) fn drag_files(self, window: &Window, files: &[PathBuf]) {
-        self.0.state.borrow_mut().drag_files_out(&window.0, files);
+    /// Has the press held on `window` drag `data` to other apps, with
+    /// `label` beside the pointer.
+    pub(crate) fn drag_out(
+        self,
+        window: &Window,
+        data: &DragData,
+        label: &DragLabel,
+    ) -> Option<DragIcon> {
+        self.0.state.borrow_mut().drag_out(&window.0, data, label)
     }
 
     /// Opens a popup with `attributes` over `parent`, returning once the

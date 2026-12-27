@@ -18,7 +18,6 @@
 use std::any::Any;
 use std::borrow::Cow;
 use std::ops::Range;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use super::super::base::cursor::CursorIcon;
@@ -31,6 +30,7 @@ pub use super::super::render::layout::Extent;
 pub(crate) use super::super::render::layout::TextUnit;
 use super::super::render::layout::{Align, Edges, Justify};
 use super::super::widgets::drag::FileDropped;
+use super::super::window::DragData;
 use super::controls::Callback;
 
 // ========================================================================
@@ -256,8 +256,9 @@ pub(crate) struct Surface {
 
 /// What dragging an element carries.
 pub(crate) struct DragSource<'a> {
-    /// What another app is given when the drag leaves the window.
-    pub(crate) files: Vec<PathBuf>,
+    /// What another app is given when the drag leaves the window, if
+    /// anything.
+    pub(crate) data: Option<DragData>,
     /// What the label following the pointer says.
     pub(crate) label: Cow<'a, str>,
     /// The modifiers a press must hold to start it, if any: such a press

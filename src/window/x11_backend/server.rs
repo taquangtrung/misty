@@ -100,6 +100,7 @@ x11rb::atom_manager! {
         _NET_WM_SYNC_REQUEST,
         _NET_WM_SYNC_REQUEST_COUNTER,
         _NET_WM_WINDOW_TYPE,
+        _NET_WM_WINDOW_TYPE_DND,
         _NET_WM_WINDOW_TYPE_NORMAL,
         _NET_WM_WINDOW_TYPE_POPUP_MENU,
         _NET_WM_WINDOW_TYPE_UTILITY,
@@ -232,6 +233,15 @@ impl Server {
             transparent,
             visual,
         })
+    }
+
+    /// The atoms of `names`, in order, those that cannot be had left out.
+    pub(super) fn atoms_of(&self, names: &[&str]) -> Vec<Atom> {
+        let atom_of = |name: &&str| {
+            let asked = self.connection.intern_atom(false, name.as_bytes());
+            Some(asked.ok()?.reply().ok()?.atom)
+        };
+        names.iter().filter_map(atom_of).collect()
     }
 
     /// Whether a window can have a shadow around it now: one that lets what
