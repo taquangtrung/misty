@@ -517,6 +517,17 @@ impl PopupWindow {
         inner_popup!(self, popup => popup.inner_size())
     }
 
+    /// How far what is drawn goes past it on every side, for its shadow;
+    /// nothing where the window system shows no transparent parts.
+    pub(crate) fn margin(&self) -> u32 {
+        inner_popup!(self, popup => popup.margin())
+    }
+
+    /// Its size with the margin around it, which is what is drawn to.
+    pub(crate) fn surface_size(&self) -> PhysicalSize<u32> {
+        inner_popup!(self, popup => popup.surface_size())
+    }
+
     /// Whether the window system still shows it.
     pub(crate) fn is_open(&self) -> bool {
         inner_popup!(self, popup => popup.is_open())

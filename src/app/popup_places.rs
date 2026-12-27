@@ -53,6 +53,8 @@ pub(crate) struct PopupPlaces {
     has_room: bool,
     /// What came of the requests before.
     known: Vec<PopupPlace>,
+    /// How far the largest shadow of a popup goes past its box.
+    shadow: f32,
 }
 
 // ========================================================================
@@ -66,6 +68,7 @@ impl PopupPlaces {
             asked: Vec::new(),
             has_room: true,
             known,
+            shadow: 0.0,
         }
     }
 
@@ -87,6 +90,17 @@ impl PopupPlaces {
             Some(place) => place.rect,
             None => self.resized(&request),
         }
+    }
+
+    /// Notes that a box drawn over the window casts a shadow `reach` pixels
+    /// past its edge.
+    pub(crate) fn note_shadow(&mut self, reach: f32) {
+        self.shadow = self.shadow.max(reach);
+    }
+
+    /// How far a shadow drawn over the window went past its box at most.
+    pub(crate) fn shadow(&self) -> f32 {
+        self.shadow
     }
 
     /// What was asked for while drawing, in the order drawn.

@@ -7,10 +7,11 @@ use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
 };
 use x11rb::connection::Connection;
-use x11rb::errors::ReplyError;
+use x11rb::errors::{ConnectionError, ReplyError};
+use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
 use x11rb::protocol::xproto::{
-    AtomEnum, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask, PropMode,
-    StackMode, WindowClass,
+    AtomEnum, ClipOrdering, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask,
+    PropMode, Rectangle, StackMode, WindowClass,
 };
 use x11rb::wrapper::ConnectionExt as _;
 
@@ -33,6 +34,8 @@ pub(crate) struct PopupWindow(pub(super) Arc<PopupSurface>);
 pub(super) struct PopupSurface {
     /// The popup's number on the server.
     pub(super) id: u32,
+    /// How far its window goes past it on every side, for its shadow.
+    margin: u32,
     /// The window it belongs to, which gets its input.
     pub(super) owner: u32,
     /// Where it is now.
@@ -67,6 +70,16 @@ impl PopupWindow {
     /// Its size.
     pub(crate) fn inner_size(&self) -> PhysicalSize<u32> {
         self.0.place().size
+    }
+
+    /// How far its window goes past it on every side.
+    pub(crate) fn margin(&self) -> u32 {
+        self.0.margin
+    }
+
+    /// The size of its window.
+    pub(crate) fn surface_size(&self) -> PhysicalSize<u32> {
+        self.0.area(self.0.place()).1
     }
 
     /// Always: only its owner closes it.
@@ -105,9 +118,20 @@ impl PopupSurface {
             atoms, connection, ..
         } = &**server;
         let place = Place::beside(owner, attributes)?;
-        let (left, top) = place.on_the_desktop();
-        let visual = server.visual(true);
+        let margin = match server.has_shadows() {
+            true => attributes.margin.ceil() as u32,
+            false => 0,
+        };
         let id = connection.generate_id()?;
+        let popup = Self {
+            id,
+            margin,
+            owner: owner.id,
+            place: Mutex::new(place),
+            server: Arc::clone(server),
+        };
+        let ((left, top), size) = popup.area(place);
+        let visual = server.visual(true);
         let shown = CreateWindowAux::new()
             .background_pixel(0)
             .border_pixel(0)
@@ -121,20 +145,15 @@ impl PopupSurface {
                 server.root,
                 i16::try_from(left).unwrap_or(0),
                 i16::try_from(top).unwrap_or(0),
-                shortened(place.size.width),
-                shortened(place.size.height),
+                shortened(size.width),
+                shortened(size.height),
                 0,
                 WindowClass::INPUT_OUTPUT,
                 visual.id,
                 &shown,
             )?
             .check()?;
-        let popup = Self {
-            id,
-            owner: owner.id,
-            place: Mutex::new(place),
-            server: Arc::clone(server),
-        };
+        popup.leave_margin(place.size)?;
         select_pointer(server, id)?;
         connection.change_property32(
             PropMode::REPLACE,
@@ -158,6 +177,50 @@ impl PopupSurface {
     /// Where it is now.
     pub(super) fn place(&self) -> Place {
         *self.place.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Where its window's top left corner is in the window it belongs to.
+    pub(super) fn corner(&self) -> PhysicalPosition<i32> {
+        let PhysicalPosition { x, y } = self.place().position;
+        let margin = self.margin.cast_signed();
+        PhysicalPosition::new(x - margin, y - margin)
+    }
+
+    /// Where the top left corner of its window is on the desktop, across
+    /// and down, and the window's size, with the popup at `place`.
+    fn area(&self, place: Place) -> ((i32, i32), PhysicalSize<u32>) {
+        let (left, top) = place.on_the_desktop();
+        let margin = self.margin.cast_signed();
+        let size = PhysicalSize::new(
+            place.size.width + 2 * self.margin,
+            place.size.height + 2 * self.margin,
+        );
+        ((left - margin, top - margin), size)
+    }
+
+    /// Leaves the pointer over its shadow to what is under that, the popup
+    /// itself `size` large.
+    fn leave_margin(&self, size: PhysicalSize<u32>) -> Result<(), ConnectionError> {
+        if self.margin == 0 {
+            return Ok(());
+        }
+        let margin = i16::try_from(self.margin).unwrap_or(i16::MAX);
+        let popup = Rectangle {
+            height: shortened(size.height),
+            width: shortened(size.width),
+            x: margin,
+            y: margin,
+        };
+        self.server.connection.shape_rectangles(
+            SO::SET,
+            SK::INPUT,
+            ClipOrdering::UNSORTED,
+            self.id,
+            0,
+            0,
+            &[popup],
+        )?;
+        Ok(())
     }
 
     /// Moves it along with its window, whose content is now at `position`.
@@ -196,15 +259,15 @@ impl PopupSurface {
     /// Puts it at `place`.
     fn set_place(&self, place: Place) {
         *self.place.lock().unwrap_or_else(PoisonError::into_inner) = place;
-        let (left, top) = place.on_the_desktop();
+        let ((left, top), size) = self.area(place);
         let moved = ConfigureWindowAux::new()
             .x(left)
             .y(top)
-            .width(place.size.width)
-            .height(place.size.height);
+            .width(size.width)
+            .height(size.height);
         self.server.ask(|connection| {
             connection.configure_window(self.id, &moved)?;
-            Ok(())
+            self.leave_margin(place.size)
         });
     }
 }
@@ -232,6 +295,7 @@ impl Place {
             anchor_position,
             anchor_size,
             edge,
+            margin: _,
             size,
         } = *attributes;
         let left = window_position.x + anchor_position.x.round() as i32;

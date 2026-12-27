@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use wgpu::TextureViewDescriptor;
 
-use super::super::app::popup_places::{PopupPlace, PopupRequest, PopupSide};
+use super::super::app::popup_places::{PopupPlace, PopupPlaces, PopupRequest, PopupSide};
 use super::super::base::color::Rgba;
 use super::super::base::geometry::Rect;
 use super::super::platform::error::Error;
@@ -57,7 +57,7 @@ impl PopupWindows {
         self.0.iter().map(OpenPopup::place).collect()
     }
 
-    /// Opens the popups `asked` for over `parent` and closes the others,
+    /// Opens the popups `places` asks for over `parent` and closes the others,
     /// and says whether any opened, so the frame is to be drawn again where
     /// they are.
     pub(crate) fn follow(
@@ -65,12 +65,14 @@ impl PopupWindows {
         event_loop: ActiveLoop<'_>,
         gpu: &GpuContext,
         parent: &Window,
-        asked: &[PopupRequest],
+        places: PopupPlaces,
     ) -> bool {
+        let margin = places.shadow();
+        let asked = places.into_asked();
         let kept = self
             .0
             .iter()
-            .zip(asked)
+            .zip(&asked)
             .take_while(|(open, asked)| open.request == **asked)
             .count();
         let changed = kept < asked.len();
@@ -78,13 +80,13 @@ impl PopupWindows {
         // window, so it does not flicker; what opened from it does not.
         self.close_from(kept + 1);
         let moved = match (self.0.get_mut(kept), asked.get(kept)) {
-            (Some(open), Some(request)) => open.move_to(event_loop, gpu, parent, request),
+            (Some(open), Some(request)) => open.move_to(event_loop, gpu, parent, request, margin),
             _ => false,
         };
         let kept = kept + usize::from(moved);
         self.close_from(kept);
         for request in asked.iter().skip(kept) {
-            let shown = ShownPopup::open(event_loop, gpu, parent, request)
+            let shown = ShownPopup::open(event_loop, gpu, parent, &attributes_of(request, margin))
                 .inspect_err(|error| log::warn!("a popup stays inside its window: {error}"))
                 .ok();
             self.0.push(OpenPopup {
@@ -95,7 +97,8 @@ impl PopupWindows {
         changed
     }
 
-    /// Draws on each popup its part of `overlay`, the parent's.
+    /// Draws on each popup its part of `overlay`, the parent's, which shows
+    /// the area `parent` of it itself.
     pub(crate) fn draw(
         &mut self,
         gpu: &GpuContext,
@@ -103,7 +106,11 @@ impl PopupWindows {
         fonts: &mut Fonts,
         font: &ShapingFont<'_>,
         overlay: &DrawList,
+        parent: Rect,
     ) {
+        // Each spot of the overlay shows on one window only, or shadows would
+        // lie there twice.
+        let mut shown_elsewhere = vec![parent];
         for popup in &mut self.0 {
             let Some(rect) = popup.place().rect else {
                 continue;
@@ -111,12 +118,25 @@ impl PopupWindows {
             let Some(shown) = &mut popup.shown else {
                 continue;
             };
+            let margin = shown.window.margin() as f32;
+            let whole = Rect::new(
+                rect.x - margin,
+                rect.y - margin,
+                rect.width + 2.0 * margin,
+                rect.height + 2.0 * margin,
+            );
+            let areas = areas_shown(rect, whole, &shown_elsewhere);
+            shown_elsewhere.push(whole);
             let Some(texture) = shown.surface.acquire_texture(gpu) else {
                 continue;
             };
-            let mut part = overlay.clone();
-            part.clip_since(DrawMarks::default(), rect);
-            part.translate_since(DrawMarks::default(), -rect.x, -rect.y);
+            let mut part = DrawList::default();
+            for area in areas {
+                let mut cut = overlay.clone();
+                cut.clip_since(DrawMarks::default(), area);
+                part.append(cut);
+            }
+            part.translate_since(DrawMarks::default(), -whole.x, -whole.y);
             let view = texture
                 .texture
                 .create_view(&TextureViewDescriptor::default());
@@ -186,16 +206,17 @@ impl OpenPopup {
         gpu: &GpuContext,
         parent: &Window,
         request: &PopupRequest,
+        margin: f32,
     ) -> bool {
         let Some(shown) = self.shown.as_mut().filter(|shown| shown.window.is_open()) else {
             return false;
         };
         let moved = event_loop
-            .move_popup(&shown.window, parent, &attributes_of(request))
+            .move_popup(&shown.window, parent, &attributes_of(request, margin))
             .inspect_err(|error| log::warn!("a popup is opened anew: {error}"))
             .unwrap_or(false);
         if moved {
-            let size = shown.window.inner_size();
+            let size = shown.window.surface_size();
             shown.surface.resize(gpu, size.width, size.height);
             self.request = *request;
         }
@@ -208,18 +229,18 @@ impl OpenPopup {
 // ========================================================================
 
 impl ShownPopup {
-    /// The popup `request` asks for, opened over `parent`.
+    /// A popup with `attributes`, opened over `parent`.
     fn open(
         event_loop: ActiveLoop<'_>,
         gpu: &GpuContext,
         parent: &Window,
-        request: &PopupRequest,
+        attributes: &PopupAttributes,
     ) -> Result<Self, Error> {
         let window = event_loop
-            .open_popup(parent, &attributes_of(request))
+            .open_popup(parent, attributes)
             .map_err(Error::create_window)?;
         let window = Arc::new(window);
-        let size = window.inner_size();
+        let size = window.surface_size();
         let surface = gpu.create_surface(Arc::clone(&window))?;
         let surface = WindowSurface::new(gpu, surface, size.width, size.height, true)?;
         Ok(Self { surface, window })
@@ -230,8 +251,9 @@ impl ShownPopup {
 // Functions
 // ========================================================================
 
-/// What the window system is asked for by `request`.
-fn attributes_of(request: &PopupRequest) -> PopupAttributes {
+/// What the window system is asked for by `request`, whose shadow goes
+/// `margin` past it.
+fn attributes_of(request: &PopupRequest, margin: f32) -> PopupAttributes {
     let PopupRequest {
         anchor,
         height,
@@ -246,6 +268,48 @@ fn attributes_of(request: &PopupRequest) -> PopupAttributes {
             PopupSide::Below => PopupEdge::Below,
             PopupSide::Right => PopupEdge::Right,
         },
+        margin: margin.into(),
         size: PhysicalSize::new(width.into(), height.into()),
+    }
+}
+
+/// What a popup at `rect` shows of the overlay, its shadow drawn as far as
+/// `whole`: all of itself, and of its shadow what is not `elsewhere`.
+fn areas_shown(rect: Rect, whole: Rect, elsewhere: &[Rect]) -> Vec<Rect> {
+    let around = elsewhere.iter().fold(whole.without(&rect), |around, hole| {
+        around.iter().flat_map(|area| area.without(hole)).collect()
+    });
+    std::iter::once(rect).chain(around).collect()
+}
+
+// ========================================================================
+// Tests
+// ========================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::base::geometry::Point;
+
+    #[test]
+    fn test_a_popup_shows_its_shadow_only_where_no_other_window_does() {
+        let window = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let menu = Rect::new(10.0, 80.0, 40.0, 60.0);
+        let around_menu = Rect::new(5.0, 75.0, 50.0, 70.0);
+        let areas = areas_shown(menu, around_menu, &[window]);
+        let showing = |areas: &[Rect], x: f32, y: f32| {
+            let point = Point::new(x, y);
+            areas.iter().filter(|area| area.contains(point)).count()
+        };
+        assert_eq!(showing(&areas, 20.0, 90.0), 1, "the menu over its window");
+        assert_eq!(showing(&areas, 7.0, 90.0), 0, "the window's own shadow");
+        assert_eq!(showing(&areas, 7.0, 120.0), 1, "beside the menu, outside");
+        assert_eq!(showing(&areas, 20.0, 142.0), 1, "under it");
+        let submenu = Rect::new(50.0, 110.0, 30.0, 40.0);
+        let around_submenu = Rect::new(45.0, 105.0, 40.0, 50.0);
+        let areas = areas_shown(submenu, around_submenu, &[window, around_menu]);
+        assert_eq!(showing(&areas, 47.0, 120.0), 0, "the menu shows it there");
+        assert_eq!(showing(&areas, 52.0, 120.0), 1, "the submenu itself");
+        assert_eq!(showing(&areas, 82.0, 120.0), 1);
     }
 }

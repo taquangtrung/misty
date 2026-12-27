@@ -84,7 +84,7 @@ sctk-adwaita = "0.10"
 smithay-client-toolkit = { version = "0.19", default-features = false }
 wayland-backend = { version = "0.3", features = ["client_system", "dlopen", "rwh_06"] }
 xim = { version = "0.6", features = ["x11rb-client"] }
-x11rb = { version = "0.14", default-features = false, features = ["cursor", "dl-libxcb", "randr", "raw-window-handle", "sync", "xinput", "xkb"] }
+x11rb = { version = "0.14", default-features = false, features = ["cursor", "dl-libxcb", "randr", "raw-window-handle", "shape", "sync", "xinput", "xkb"] }
 
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
 # Its Linux backend (GTK) stays off: ksni serves Linux and the BSDs.

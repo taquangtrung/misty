@@ -531,10 +531,10 @@ impl<A: Application> Runtime<A> {
             let Some(open) = self.windows.iter_mut().find(|open| open.id == id) else {
                 return;
             };
-            let asked = frame.popup_places.take().into_asked();
+            let places = frame.popup_places.take();
             let opened = open
                 .popups
-                .follow(event_loop, &shared.gpu, &open.window, &asked);
+                .follow(event_loop, &shared.gpu, &open.window, places);
             tries += 1;
             // Drawn again where the popups that opened are.
             if !opened || tries == MAX_POPUP_TRIES {
@@ -578,6 +578,7 @@ impl<A: Application> Runtime<A> {
             &mut lock(&shared.fonts),
             &font,
             &frame.overlay,
+            frame.bounds(),
         );
         if !open.shown {
             open.shown = true;

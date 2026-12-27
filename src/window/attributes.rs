@@ -55,6 +55,8 @@ pub(crate) struct PopupAttributes {
     /// The edge of that it opens at, or at the opposite one when only there
     /// the display has room.
     pub(crate) edge: PopupEdge,
+    /// The room its shadow takes on every side of it, past its size.
+    pub(crate) margin: f64,
     /// The size it would have, given less where the display is smaller.
     pub(crate) size: PhysicalSize<f64>,
 }

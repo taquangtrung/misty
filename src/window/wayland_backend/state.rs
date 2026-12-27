@@ -282,7 +282,7 @@ impl State {
         let popup = self
             .open_popups()
             .find(|popup| popup.wl_surface() == surface)?;
-        Some((self.window(popup.owner)?, popup.position()))
+        Some((self.window(popup.owner)?, popup.corner()))
     }
 
     /// Has the title bar `event` of `pointer` happened on, if it is on one,

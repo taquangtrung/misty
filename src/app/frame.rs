@@ -744,6 +744,12 @@ impl Frame {
     pub fn draw_box(&mut self, rect: Rect, style: &BoxStyle) {
         let radius = style.corner_radius;
         if let Some(shadow) = style.shadow {
+            if self.in_overlay {
+                let offset = shadow.offset.x.abs().max(shadow.offset.y.abs());
+                self.popup_places
+                    .get_mut()
+                    .note_shadow(shadow.blur + offset);
+            }
             let moved = Rect::new(
                 rect.x + shadow.offset.x,
                 rect.y + shadow.offset.y,

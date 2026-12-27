@@ -15,7 +15,7 @@ The first release whose changes are recorded here; the [README](README.md) says 
 - Read high contrast and less motion from Windows and macOS.
 - Take touch: tap, scroll, drag, hold, and pinch.
 - Zoom with a touchpad's pinch on Linux.
-- Let menus, select lists, tooltips, cards, completion lists, and anchored pickers extend past the window's edge on Linux.
+- Let menus, select lists, tooltips, cards, completion lists, and anchored pickers extend past the window's edge on Linux, shadow included.
 - Add `Element::drag_files`, to drag files out of a window into other apps on Linux.
 - Add `Widget::drags_at`, for a widget to say where a finger drags rather than scrolls.
 

@@ -66,6 +66,26 @@ impl Rect {
             && point.y < self.y + self.height
     }
 
+    /// The rectangles that make up what of it lies outside `hole`, none of
+    /// them over another.
+    pub(crate) fn without(&self, hole: &Rect) -> Vec<Rect> {
+        let Some(cut) = self.intersection(hole) else {
+            return vec![*self];
+        };
+        let (right, bottom) = (self.x + self.width, self.y + self.height);
+        let (cut_right, cut_bottom) = (cut.x + cut.width, cut.y + cut.height);
+        let parts = [
+            Rect::new(self.x, self.y, self.width, cut.y - self.y),
+            Rect::new(self.x, cut_bottom, self.width, bottom - cut_bottom),
+            Rect::new(self.x, cut.y, cut.x - self.x, cut.height),
+            Rect::new(cut_right, cut.y, right - cut_right, cut.height),
+        ];
+        parts
+            .into_iter()
+            .filter(|part| part.width > 0.0 && part.height > 0.0)
+            .collect()
+    }
+
     /// The area both this and `other` cover, or `None` when they do not
     /// overlap (touching edges do not count).
     pub fn intersection(&self, other: &Rect) -> Option<Rect> {

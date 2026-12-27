@@ -10,6 +10,7 @@ use x11rb::connection::{Connection, RequestConnection};
 use x11rb::cursor;
 use x11rb::errors::{ConnectionError, ReplyError};
 use x11rb::protocol::randr::{self, ConnectionExt as _};
+use x11rb::protocol::shape;
 use x11rb::protocol::sync::{self, ConnectionExt as _};
 use x11rb::protocol::xinput::ConnectionExt as _;
 use x11rb::protocol::xproto::{
@@ -112,6 +113,8 @@ pub(super) struct Server {
     pub(super) atoms: Atoms,
     /// The connection the events come over.
     pub(super) connection: RustConnection,
+    /// The name a program that blends windows together goes by here.
+    compositor: Atom,
     cursor_theme: cursor::Handle,
     /// The pointer shapes used so far, `None` one the theme lacks.
     cursors: Mutex<HashMap<CursorIcon, Option<u32>>>,
@@ -123,6 +126,8 @@ pub(super) struct Server {
     pub(super) pinches: bool,
     pub(super) root: u32,
     pub(super) screen: usize,
+    /// Whether a window can leave the pointer to what is under a part of it.
+    shapes: bool,
     /// Whether a window can say when it has drawn itself at a new size.
     pub(super) syncs: bool,
     /// How a window with a transparent part is shown, where one can be.
@@ -177,6 +182,12 @@ impl Server {
                 let (major, minor) = SYNC_VERSION;
                 connection.sync_initialize(major, minor)?.reply().is_ok()
             };
+        let compositor = format!("_NET_WM_CM_S{screen}");
+        let compositor = connection.intern_atom(false, compositor.as_bytes())?;
+        let compositor = compositor.reply()?.atom;
+        let shapes = connection
+            .extension_information(shape::X11_EXTENSION_NAME)?
+            .is_some();
         let database = resource_manager::new_from_default(&connection)?;
         let cursor_theme = cursor::Handle::new(&connection, screen, &database)?.reply()?;
         let shown = &connection.setup().roots[screen];
@@ -207,6 +218,7 @@ impl Server {
         };
         Ok(Self {
             atoms,
+            compositor,
             connection,
             cursor_theme,
             cursors: Mutex::default(),
@@ -215,10 +227,23 @@ impl Server {
             pinches: version >= PINCH_VERSION,
             root,
             screen,
+            shapes,
             syncs,
             transparent,
             visual,
         })
+    }
+
+    /// Whether a window can have a shadow around it now: one that lets what
+    /// is under it through, to the eye and to the pointer.
+    pub(super) fn has_shadows(&self) -> bool {
+        let compositor = || {
+            let asked = self.connection.get_selection_owner(self.compositor);
+            asked.ok()?.reply().ok()
+        };
+        self.shapes
+            && self.transparent.is_some()
+            && compositor().is_some_and(|answer| answer.owner != x11rb::NONE)
     }
 
     /// How a window is shown, `transparent` one with a transparent part.

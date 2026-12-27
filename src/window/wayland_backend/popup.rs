@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
 };
+use smithay_client_toolkit::compositor::{CompositorState, Region};
 use smithay_client_toolkit::reexports::client::protocol::wl_surface::WlSurface;
 use smithay_client_toolkit::reexports::protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_positioner::{
@@ -21,6 +22,16 @@ use super::super::{
 use super::window::surface_handle;
 
 // ========================================================================
+// Constants
+// ========================================================================
+
+/// The parts of a whole that Wayland counts scales in.
+const SCALE_PARTS: i32 = 120;
+
+/// How near a length is to a whole number to be one, past rounding errors.
+const WHOLE_TOLERANCE: f64 = 1e-6;
+
+// ========================================================================
 // Data Structures
 // ========================================================================
 
@@ -33,6 +44,10 @@ pub(crate) struct PopupWindow(pub(super) Arc<PopupSurface>);
 pub(super) struct PopupSurface {
     /// The connection, which lends the display's handle.
     pub(super) backend: Backend,
+    /// Makes the region that takes the pointer.
+    pub(super) compositor: Arc<CompositorState>,
+    /// How far its surface goes past it on every side, for its shadow.
+    pub(super) margin: i32,
     /// The window it belongs to, which gets its input.
     pub(super) owner: WindowId,
     /// Where the surface it is placed over is in that window.
@@ -77,6 +92,19 @@ impl PopupWindow {
             .rect()
             .map_or(LogicalSize::new(1, 1), |rect| rect.size);
         size.to_physical(self.0.scale_factor)
+    }
+
+    /// How far its surface goes past it on every side.
+    pub(crate) fn margin(&self) -> u32 {
+        let margin = f64::from(self.0.margin) * self.0.scale_factor;
+        margin.round() as u32
+    }
+
+    /// The size of its surface.
+    pub(crate) fn surface_size(&self) -> PhysicalSize<u32> {
+        let PhysicalSize { height, width } = self.inner_size();
+        let margins = 2 * self.margin();
+        PhysicalSize::new(width + margins, height + margins)
     }
 
     /// Whether the compositor still shows it.
@@ -132,6 +160,12 @@ impl PopupSurface {
             .map_or(self.parent_position, |rect| rect.position)
     }
 
+    /// Where its surface's top left corner is in the window it belongs to.
+    pub(super) fn corner(&self) -> LogicalPosition<i32> {
+        let LogicalPosition { x, y } = self.position();
+        LogicalPosition::new(x - self.margin, y - self.margin)
+    }
+
     /// Takes the place the compositor gave it, `position` over its parent
     /// and `size`, and tells the compositor, with the next frame, how its
     /// buffer is scaled.
@@ -147,9 +181,18 @@ impl PopupSurface {
         *self.status() = PopupStatus::Open(rect);
         self.popup
             .xdg_surface()
-            .set_window_geometry(0, 0, width, height);
+            .set_window_geometry(self.margin, self.margin, width, height);
+        // The shadow leaves the pointer to what is under it.
+        match Region::new(&*self.compositor) {
+            Ok(region) => {
+                region.add(self.margin, self.margin, width, height);
+                self.wl_surface().set_input_region(Some(region.wl_region()));
+            }
+            Err(error) => log::warn!("a popup's shadow takes the pointer: {error}"),
+        }
+        let margins = 2 * self.margin;
         match &self.viewport {
-            Some(viewport) => viewport.set_destination(width, height),
+            Some(viewport) => viewport.set_destination(width + margins, height + margins),
             None => self.wl_surface().set_buffer_scale(self.scale_factor as i32),
         }
     }
@@ -221,6 +264,18 @@ impl LogicalRect {
 // ========================================================================
 // Functions
 // ========================================================================
+
+/// The logical pixels that hold a margin of `margin` physical ones at
+/// `scale_factor`: a whole number of both, so what is inside the margin is
+/// not drawn between pixels.
+pub(super) fn whole_margin(margin: f64, scale_factor: f64) -> i32 {
+    let least = (margin / scale_factor).ceil() as i32;
+    let is_whole = |logical: &i32| {
+        let physical = f64::from(*logical) * scale_factor;
+        (physical - physical.round()).abs() < WHOLE_TOLERANCE
+    };
+    (least..least + SCALE_PARTS).find(is_whole).unwrap_or(least)
+}
 
 /// Says to the compositor of `shell` where a popup of `size` goes: at
 /// `edge` of `anchor`, which is in the coordinates of the window it belongs
@@ -305,5 +360,15 @@ mod tests {
         );
         assert_eq!(pointer, rect(20, 30, 1, 1));
         assert!(item.is_in(&menu) && !rect(0, 0, 10, 10).is_in(&menu));
+    }
+
+    #[test]
+    fn test_a_margin_is_whole_in_both_kinds_of_pixels() {
+        assert_eq!(whole_margin(16.0, 1.0), 16);
+        assert_eq!(whole_margin(32.0, 2.0), 16);
+        assert_eq!(whole_margin(20.0, 1.25), 16);
+        assert_eq!(whole_margin(21.0, 1.25), 20, "17 would be 21.25");
+        assert_eq!(whole_margin(1.0, 128.0 / 120.0), 15);
+        assert_eq!(whole_margin(0.0, 1.5), 0, "no shadow, no margin");
     }
 }

@@ -517,7 +517,7 @@ impl State {
             return Some((window, PhysicalPosition::new(0, 0)));
         }
         let popup = self.open_popups().find(|popup| popup.id == id)?;
-        Some((self.window(popup.owner)?, popup.place().position))
+        Some((self.window(popup.owner)?, popup.corner()))
     }
 
     /// The place `x`, `y` on the window `id`, on the window that gets its

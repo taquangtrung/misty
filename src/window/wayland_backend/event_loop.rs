@@ -24,7 +24,7 @@ use super::super::{
     CursorIcon, LogicalSize, LoopHandler, Monitor, PhysicalPosition, PhysicalSize, PopupAttributes,
     SystemError, WindowAttributes, WindowEvent, WindowId, backend,
 };
-use super::popup::{LogicalRect, PopupStatus, PopupSurface, positioner};
+use super::popup::{LogicalRect, PopupStatus, PopupSurface, positioner, whole_margin};
 use super::state::State;
 use super::text_input::TextWish;
 use super::title_bar::TitleBar;
@@ -371,6 +371,8 @@ impl ActiveLoop<'_> {
         popup.wl_surface().commit();
         let popup = Arc::new(PopupSurface {
             backend: client.connection.backend(),
+            compositor: Arc::clone(&state.compositor),
+            margin: whole_margin(attributes.margin, scale_factor),
             owner: parent.0.id,
             parent_position: parent_rect.position,
             popup,
