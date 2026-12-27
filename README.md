@@ -75,7 +75,6 @@ No feature is on by default.
 | `kdl` | Theme files in KDL. |
 | `markdown` | `Document::from_markdown`, CommonMark for `RichText`. |
 | `notify` | `Notification`, desktop notifications. |
-| `own-window` | Experimental: misty's own window layer over Wayland and X11, used on Linux instead of winit when `MISTY_WINDOW=own` is set. |
 | `plot` | `misty::view::plot`, series over shared points in stacked panes: lines, areas, columns, and candles, with a crosshair, panning, and zoom. |
 | `serde` | Serde for what pickers remember. |
 | `single-instance` | `SingleInstance`, a second launch handing its arguments to the running app. |
@@ -89,6 +88,8 @@ Misty re-exports `wgpu` (`misty::wgpu`) for apps that render with the GPU themse
 ## Platforms
 
 Developed and tested on Linux. Windows and macOS are type-checked and built in CI, but not yet tried by hand. A window draws with Vulkan, Metal, or DX12, and falls back to OpenGL when none of them can.
+
+On Linux misty opens its windows itself, over Wayland or X11; elsewhere it uses winit. If a window misbehaves on Linux, run the app with `MISTY_WINDOW=winit` to use winit there too, and please report it. That way back stays for one release.
 
 ## License
 

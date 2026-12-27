@@ -12,13 +12,13 @@ mod attributes;
 mod backend;
 mod event;
 mod handler;
-#[cfg(all(feature = "own-window", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 mod linux;
 mod uri_list;
-#[cfg(all(feature = "own-window", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 mod wayland_backend;
 mod winit_backend;
-#[cfg(all(feature = "own-window", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 mod x11_backend;
 
 pub(crate) use attributes::{

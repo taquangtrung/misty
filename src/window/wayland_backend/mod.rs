@@ -1,5 +1,5 @@
-//! misty's own backend, over Wayland. Experimental: it is here to be
-//! compared with winit's.
+//! misty's own backend, over Wayland: the default on Linux where the desktop
+//! is Wayland.
 //!
 //! Not there yet: touch on the title bar misty draws where the compositor
 //! draws none (GNOME, Weston). Wayland itself has no window positions, and

@@ -1,5 +1,5 @@
-//! misty's own backend, over X11. Experimental: it is here to be compared
-//! with winit's.
+//! misty's own backend, over X11: the default on Linux where the desktop is
+//! not Wayland.
 //!
 //! The events come over a connection of their own. The GPU's driver gets a
 //! second one, as it reads what comes over its connection on threads of its

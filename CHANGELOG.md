@@ -14,10 +14,12 @@ The first release whose changes are recorded here; the [README](README.md) says 
 - Add `Theme::with_high_contrast`, which `Appearance::theme` uses when the user asks for high contrast.
 - Read high contrast and less motion from Windows and macOS.
 - Take touch: tap, scroll, drag, hold, and pinch.
+- Let menus, select lists, and tooltips extend past the window's edge on Linux.
 - Add `Widget::drags_at`, for a widget to say where a finger drags rather than scrolls.
 
 ### Changed
 
+- Open windows on Linux through misty's own Wayland and X11 code instead of winit; `MISTY_WINDOW=winit` goes back for this release.
 - **Breaking:** Mark the responses of `ColorField`, `DatePicker`, `KeyCapture`, and `NamesField` non-exhaustive; match with a `_` arm.
 - Fill a `TileGrid`'s cursor tile with `ThemeToken::SelectedRow`, as a list's selected row is, besides outlining it.
 

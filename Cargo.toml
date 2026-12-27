@@ -34,8 +34,6 @@ icon-theme = ["dep:mime_guess"]
 kdl = ["dep:kdl"]
 markdown = ["dep:pulldown-cmark"]
 notify = ["dep:notify-rust"]
-# Experimental: misty's own window layer over Wayland and X11, used instead of winit when `MISTY_WINDOW=own`.
-own-window = ["dep:accesskit_unix", "dep:kbvm", "dep:raw-window-handle", "dep:rustix", "dep:sctk-adwaita", "dep:smithay-client-toolkit", "dep:wayland-backend", "dep:xim", "x11rb/cursor", "x11rb/dl-libxcb", "x11rb/randr", "x11rb/raw-window-handle", "x11rb/sync", "x11rb/xinput", "x11rb/xkb"]
 plot = []
 serde = ["dep:serde"]
 single-instance = ["dep:interprocess"]
@@ -77,15 +75,16 @@ zbus = { version = "5", default-features = false, features = ["async-io", "block
 x11rb = { version = "0.14", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-accesskit_unix = { version = "0.24", optional = true }
-kbvm = { version = "0.2", features = ["compose", "x11"], optional = true }
-raw-window-handle = { version = "0.6", optional = true }
-rustix = { version = "1", features = ["event", "system"], optional = true }
+accesskit_unix = "0.24"
+kbvm = { version = "0.2", features = ["compose", "x11"] }
+raw-window-handle = "0.6"
+rustix = { version = "1", features = ["event", "system"] }
 # The versions winit 0.30 uses, so only one of each is built.
-sctk-adwaita = { version = "0.10", optional = true }
-smithay-client-toolkit = { version = "0.19", default-features = false, optional = true }
-wayland-backend = { version = "0.3", features = ["client_system", "dlopen", "rwh_06"], optional = true }
-xim = { version = "0.6", features = ["x11rb-client"], optional = true }
+sctk-adwaita = "0.10"
+smithay-client-toolkit = { version = "0.19", default-features = false }
+wayland-backend = { version = "0.3", features = ["client_system", "dlopen", "rwh_06"] }
+xim = { version = "0.6", features = ["x11rb-client"] }
+x11rb = { version = "0.14", default-features = false, features = ["cursor", "dl-libxcb", "randr", "raw-window-handle", "sync", "xinput", "xkb"] }
 
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
 # Its Linux backend (GTK) stays off: ksni serves Linux and the BSDs.

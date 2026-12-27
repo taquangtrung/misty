@@ -2,7 +2,7 @@
 
 A proposal for letting misty's popups (menus, select lists, tooltips, pickers) extend past the edge of the window that opens them, kept for contributors.
 
-Status: built for Linux only (Wayland and X11), in misty's experimental window layer (the `own-window` feature, `MISTY_WINDOW=own`). Everywhere else it is still a proposal, and section 6 holds the decision for the owner.
+Status: built for Linux only (Wayland and X11), in misty's own window layer, the default there. Everywhere else it is still a proposal, and section 6 holds the decision for the owner.
 
 What is built differs from the proposal below in four ways:
 
