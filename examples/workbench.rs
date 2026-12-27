@@ -260,7 +260,10 @@ impl Workbench {
                 let name = Path::new(&file.path)
                     .file_stem()
                     .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
-                demo.books_mut(shelf).push(name);
+                // A title names its card, so each is there once.
+                if !demo.library.contains(&name) && !demo.reading.contains(&name) {
+                    demo.books_mut(shelf).push(name);
+                }
             })
     }
 
@@ -464,8 +467,11 @@ mod tests {
             position: Some(reading_shelf(&window)),
         };
         window.send(&Input::FileHovered(file.clone()));
-        window.send(&Input::FileDropped(file));
+        window.send(&Input::FileDropped(file.clone()));
         assert_eq!(window.app().reading, ["Dune"]);
+        window.send(&Input::FileHovered(file.clone()));
+        window.send(&Input::FileDropped(file));
+        assert_eq!(window.app().reading, ["Dune"], "a book is there once");
     }
 
     #[test]

@@ -409,6 +409,7 @@ impl Application for Demo {
         let hover = c.toolbar.tooltip_hover().or_else(|| {
             c.options
                 .tooltip_hover()
+                .filter(|_| !c.menu.is_open())
                 .map(|(rect, text)| (rect, text.to_owned()))
         });
         match hover {
