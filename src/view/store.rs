@@ -146,6 +146,10 @@ const TEXT_NODE: u64 = 1 << 37;
 /// [`label_space`](label::label_space) units of the form's font.
 const LABEL_GAP: f32 = 3.0;
 
+/// The rectangles kept per element: its own, its form row's, and that of
+/// what is inside its padding.
+const RECTS_PER_ELEMENT: usize = 3;
+
 /// The pixels a text may overrun its room and still count as whole: what
 /// rounding takes, never a cut character.
 const CUT_SLACK: f32 = 1.0;
@@ -584,7 +588,8 @@ struct BarRoom {
 }
 
 /// Where each element of a flattened tree landed: at its index, and each
-/// form row at its control's index past the elements.
+/// form row at its control's index past the elements, then what is inside
+/// the padding of each padded text and control ([`content_key`]).
 struct Rects(Vec<Option<Rect>>);
 
 /// The scrolling container a control is drawn in.
@@ -666,7 +671,7 @@ impl Store {
         self.named.clear();
         self.measure_widths(flat, frame, theme);
         let bounds = area;
-        let mut rects = Rects(vec![None; 2 * flat.len()]);
+        let mut rects = Rects(vec![None; RECTS_PER_ELEMENT * flat.len()]);
         rects.take(
             &self.layout_of(flat, 0, Place::Root, room).compute(bounds),
             flat.len(),
@@ -2211,7 +2216,6 @@ impl Store {
                 return self.container_layout(flat, index, shape, style, room);
             }
         };
-        let element = element.with_key(index);
         match padded {
             true => {
                 let style = sized(base, sizing, place, room).with_padding(padding(
@@ -2219,9 +2223,10 @@ impl Store {
                     sizing,
                     room,
                 ));
-                layout::Element::column(style, vec![element])
+                let content = element.with_key(content_key(index, flat.len()));
+                layout::Element::column(style, vec![content]).with_key(index)
             }
-            false => element,
+            false => element.with_key(index),
         }
     }
 
@@ -2363,6 +2368,9 @@ impl Store {
             self.named.insert(node.id, (scroll.id, at));
         }
         self.paint_extras(flat, index, rect, frame, theme, scroll);
+        // What it shows is inside its padding; its box, and what the
+        // pointer finds, is all of it.
+        let content = rects.content(index, flat.len());
         if !matches!(node.kind, FlatKind::Control(_)) {
             self.note_inspected(flat, index, rect, scroll);
         }
@@ -2379,17 +2387,17 @@ impl Store {
         match &node.kind {
             FlatKind::Text(_) if self.wrapped.contains_key(&index) => {
                 if let Some(text) = self.wrapped.get(&index) {
-                    frame.draw_paragraph(&text.paragraph, rect, theme);
+                    frame.draw_paragraph(&text.paragraph, content, theme);
                 }
                 describe_text(frame, flat, index, rect);
                 self.note_regions(flat, index, rect, scroll);
             }
             FlatKind::Text(text) => {
-                let origin = Point::new(rect.x, rect.y);
+                let origin = Point::new(content.x, content.y);
                 let styled = text.styled(theme.emphasis);
                 let needed = match is_proportional(node, text) {
                     true => {
-                        draw_proportional_label(frame, theme, &styled, origin, rect);
+                        draw_proportional_label(frame, theme, &styled, origin, content);
                         frame.paragraph_width(&styled_paragraph(&styled))
                     }
                     false => {
@@ -2397,7 +2405,10 @@ impl Store {
                         // leave it a hair short of the cells it was measured
                         // for; the slack keeps a whole character from
                         // vanishing for it.
-                        let room = Rect::new(rect.x, rect.y, rect.width + CUT_SLACK, rect.height);
+                        let room = Rect {
+                            width: content.width + CUT_SLACK,
+                            ..content
+                        };
                         frame.draw_text(&styled, origin, room, theme);
                         styled.width() as f32 * frame.cell_metrics().width
                     }
@@ -2406,7 +2417,7 @@ impl Store {
                 self.note_regions(flat, index, rect, scroll);
                 // Text cut short says it whole under the pointer, unless
                 // what holds it has a tooltip of its own.
-                if needed > rect.width + CUT_SLACK && !has_tooltip_above(flat, index) {
+                if needed > content.width + CUT_SLACK && !has_tooltip_above(flat, index) {
                     self.note_tip(rect, scroll, text_of(text));
                 }
             }
@@ -2414,7 +2425,7 @@ impl Store {
                 let Some(widget) = self.widgets.control(node.id, &**control) else {
                     return;
                 };
-                let drawn = control.draw(widget, frame, rect, theme);
+                let drawn = control.draw(widget, frame, content, theme);
                 // The items on screen, for an app that goes by them, as a
                 // lazy column's rows are reported.
                 let asks = node
@@ -2949,10 +2960,22 @@ impl Rects {
             .unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0))
     }
 
-    /// Takes where each element of a tree of `count` elements, and each
-    /// form row, landed in `layout`, but for the element `skip`.
+    /// Where the text or control of element `index`, of a tree of `count`
+    /// elements, landed: inside its padding, if it has any.
+    fn content(&self, index: usize, count: usize) -> Rect {
+        let content = self.0.get(content_key(index, count)).copied().flatten();
+        content.unwrap_or_else(|| self.get(index))
+    }
+
+    /// Takes where each element of a tree of `count` elements, what is
+    /// inside its padding, and each form row, landed in `layout`, but for the element `skip`.
     fn take(&mut self, layout: &layout::Layout<usize>, count: usize, skip: Option<usize>) {
-        for (key, slot) in self.0.iter_mut().enumerate().take(2 * count) {
+        for (key, slot) in self
+            .0
+            .iter_mut()
+            .enumerate()
+            .take(RECTS_PER_ELEMENT * count)
+        {
             if Some(key) != skip
                 && let Some(rect) = layout.rect(&key)
             {
@@ -3406,6 +3429,12 @@ fn bar_outset(room: Room, rect: Rect) -> f32 {
     room.bar_room
         .filter(|bar| (right - bar.inner).abs() <= EDGE_SLACK)
         .map_or(0.0, |bar| bar.outer - right)
+}
+
+/// The key of what is inside the padding of element `index`, of a tree of
+/// `count` elements, among [`Rects`]: after the elements and the form rows.
+fn content_key(index: usize, count: usize) -> usize {
+    2 * count + index
 }
 
 /// The blank space inside an element: `units` text units across and down,
@@ -4081,6 +4110,25 @@ mod tests {
         let mut window = self::window(300, alt_drag);
         drag_holding(&mut window, from, from, Mods::ALT);
         assert_eq!(window.app().value, 7.0, "released where pressed, a click");
+    }
+
+    #[test]
+    fn test_the_padding_of_a_text_is_part_of_its_box() {
+        /// A padded line of text on a background, counting its presses.
+        fn padded(_probe: &Probe) -> Element<'_, Probe> {
+            column([Element::from(text("words"))
+                .padding(2.0, 1.0)
+                .background(ThemeToken::Accent)
+                .on_press(|probe: &mut Probe, _| probe.value += 1.0)])
+        }
+        let mut window = window(300, padded);
+        let corner = Point::new(3.0, 3.0);
+        let accent = window.app().theme.accent;
+        if let Some(snapshot) = window.render() {
+            snapshot.assert_pixel(corner.x, corner.y, accent, "its padding");
+        }
+        window.click_at(corner, PointerButton::Left);
+        assert_eq!(window.app().value, 1.0, "pressed in its padding");
     }
 
     #[test]

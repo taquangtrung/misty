@@ -28,6 +28,7 @@ The first release whose changes are recorded here; the [README](README.md) says 
 
 ### Fixed
 
+- Make the padding of a text or a control part of its box: its background covers it and its presses land there.
 - Follow light and dark in the title bar misty draws on Wayland while the window is open.
 - Hide the tooltip of what is behind an open menu or select list.
 - Close an open `Menu` when its window loses the keyboard, as a `Select` does.
