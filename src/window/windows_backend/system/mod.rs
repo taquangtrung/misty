@@ -8,11 +8,8 @@ mod input;
 mod messages;
 mod window;
 
-use std::cell::Cell;
 use std::ffi::c_void;
-use std::mem;
 use std::num::NonZeroIsize;
-use std::ptr::NonNull;
 use std::sync::Once;
 use std::time::Instant;
 
@@ -82,11 +79,6 @@ pub(super) struct Handle(isize);
 /// Wakes the event loop at a time, closer to it than a wait's own limit,
 /// which is as coarse as the system's clock.
 pub(super) struct Timer(Option<HANDLE>);
-
-/// The turn of the event loop, where the system's own loops find it while
-/// the event loop runs.
-#[derive(Default)]
-pub(super) struct Turns(Cell<Option<NonNull<dyn FnMut()>>>);
 
 // ========================================================================
 // Handle Implementations
@@ -182,44 +174,6 @@ impl Drop for Timer {
             // leaves it to the end of the program.
             let _ = unsafe { CloseHandle(timer) };
         }
-    }
-}
-
-// ========================================================================
-// Turns Implementations
-// ========================================================================
-
-impl Turns {
-    /// Runs `body`, during which [`Turns::take`] runs `turn`.
-    pub(super) fn during(&self, turn: &mut dyn FnMut(), body: impl FnOnce()) {
-        /// Forgets the turn also when `body` panics.
-        struct Ended<'a>(&'a Turns);
-        impl Drop for Ended<'_> {
-            fn drop(&mut self) {
-                self.0.0.set(None);
-            }
-        }
-        // SAFETY: only the lifetime changes, and `Ended` takes the pointer
-        // away again before `turn` can be gone.
-        let turn: NonNull<dyn FnMut()> = unsafe {
-            mem::transmute::<NonNull<dyn FnMut() + '_>, NonNull<dyn FnMut()>>(NonNull::from(turn))
-        };
-        self.0.set(Some(turn));
-        let _ended = Ended(self);
-        body();
-    }
-
-    /// Takes a turn, unless one is being taken already or the loop does not
-    /// run, and says whether it did.
-    pub(super) fn take(&self) -> bool {
-        let Some(mut turn) = self.0.take() else {
-            return false;
-        };
-        // SAFETY: the pointer is there only while the closure is borrowed
-        // for it, and taken out while it runs, so nothing else uses it.
-        unsafe { turn.as_mut()() };
-        self.0.set(Some(turn));
-        true
     }
 }
 

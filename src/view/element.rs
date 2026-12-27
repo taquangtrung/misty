@@ -801,7 +801,9 @@ impl<'a, A> Element<'a, A> {
     /// they are dropped on copies them, as a file manager or an editor does.
     /// Back over the window they are files dragged in, for
     /// [`Element::on_file_drop`]. On Windows and macOS the drag stays in the
-    /// window for now; on an element that is no drag source it does nothing.
+    /// window, unless misty opens its windows there itself
+    /// (`MISTY_WINDOW=own`); on an element that is no drag source it does
+    /// nothing.
     pub fn drag_files(mut self, files: impl IntoIterator<Item = impl Into<PathBuf>>) -> Self {
         if let Some(source) = self.extras().drag.as_mut() {
             let files: Vec<PathBuf> = files.into_iter().map(Into::into).collect();
@@ -814,7 +816,8 @@ impl<'a, A> Element<'a, A> {
     /// dragged past the window's edge it goes on to the desktop, and the
     /// app it is dropped on inserts it. A source gives files or text, the
     /// one set last. Text dropped back on the window goes nowhere, and on
-    /// Windows and macOS the drag stays in the window for now; on an element
+    /// Windows and macOS the drag stays in the window, unless misty opens its
+    /// windows there itself (`MISTY_WINDOW=own`); on an element
     /// that is no drag source it does nothing.
     pub fn drag_text(mut self, text: impl Into<String>) -> Self {
         if let Some(source) = self.extras().drag.as_mut() {

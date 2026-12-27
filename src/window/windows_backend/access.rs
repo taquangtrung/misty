@@ -1,10 +1,11 @@
 //! Accessibility over AccessKit's adapter for Windows, which listens in on
 //! the messages of its window.
 
-use accesskit::{ActionHandler, ActionRequest, ActivationHandler, TreeUpdate};
+use accesskit::TreeUpdate;
 use accesskit_windows::SubclassingAdapter;
 
-use super::super::{AccessRequest, WindowEvent, WindowId};
+use super::super::WindowEvent;
+use super::super::mailbox::Asker;
 use super::{Proxy, Window};
 
 // ========================================================================
@@ -18,12 +19,6 @@ pub(crate) struct AccessAdapter(SubclassingAdapter);
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RawEvent<'a>(pub(super) &'a WindowEvent);
 
-/// Posts what is asked of one window, from any thread.
-struct Asker<T: 'static> {
-    proxy: Proxy<T>,
-    window: WindowId,
-}
-
 // ========================================================================
 // AccessAdapter Implementations
 // ========================================================================
@@ -32,10 +27,7 @@ impl AccessAdapter {
     /// The adapter of `window`, which must not have been shown yet; what is
     /// asked of the window comes through the loop of `proxy`.
     pub(crate) fn new<T: Send + 'static>(window: &Window, proxy: &Proxy<T>) -> Self {
-        let asker = || Asker {
-            proxy: proxy.clone(),
-            window: window.id(),
-        };
+        let asker = || Asker::new(window.id(), proxy);
         Self(SubclassingAdapter::new(
             window.0.handle.raw(),
             asker(),
@@ -53,22 +45,5 @@ impl AccessAdapter {
         if let Some(events) = self.0.update_if_active(update) {
             events.raise();
         }
-    }
-}
-
-// ========================================================================
-// Asker Implementations
-// ========================================================================
-
-impl<T: Send + 'static> ActionHandler for Asker<T> {
-    fn do_action(&mut self, request: ActionRequest) {
-        self.proxy.ask(self.window, AccessRequest::Action(request));
-    }
-}
-
-impl<T: Send + 'static> ActivationHandler for Asker<T> {
-    fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
-        self.proxy.ask(self.window, AccessRequest::InitialTree);
-        None
     }
 }

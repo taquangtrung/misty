@@ -43,9 +43,10 @@ const GUI_CRATES: [&str; 10] = [
 /// Where `unsafe` code may be, as the starts of paths under `src`: the
 /// window backends of the systems that need it for nearly every call, and
 /// the single files that need it for one.
-const UNSAFE_PLACES: [&str; 5] = [
+const UNSAFE_PLACES: [&str; 6] = [
     "platform/appearance/windows.rs",
     "window/macos_backend/",
+    "window/turns.rs",
     "window/wayland_backend/window.rs",
     "window/windows_backend/",
     "window/x11_backend/window.rs",

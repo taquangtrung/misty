@@ -100,7 +100,15 @@ windows-core = "0.62"
 windows-sys = { version = "0.61", features = ["Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSWorkspace"] }
+# The version accesskit_winit 0.34 uses, so only one of it is built.
+accesskit_macos = "0.27"
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAccessibility", "NSAppearance", "NSApplication", "NSButton", "NSColor", "NSControl", "NSCursor", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSScreen", "NSTextInputClient", "NSTextInputContext", "NSTrackingArea", "NSView", "NSWindow", "NSWindowRestoration", "NSWorkspace", "block2", "objc2-core-foundation", "std"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFDate", "CFRunLoop", "std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSAttributedString", "NSBundle", "NSDictionary", "NSGeometry", "NSNotification", "NSObjCRuntime", "NSObject", "NSProcessInfo", "NSRange", "NSString", "NSURL", "NSUserDefaults", "NSValue", "std"] }
+raw-window-handle = "0.6"
 
 # The examples below run their headless tests with `cargo test` (feature `testing`).
 [[example]]

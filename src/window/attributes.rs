@@ -4,6 +4,8 @@
 use std::error::Error;
 use std::path::PathBuf;
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use super::WindowEvent;
 use super::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 
 // ========================================================================
@@ -143,4 +145,27 @@ pub(crate) enum ResizeDirection {
     SouthEast,
     SouthWest,
     West,
+}
+
+// ========================================================================
+// DragData Implementations
+// ========================================================================
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+impl DragData {
+    /// What a window is told of it dragged over the window.
+    pub(super) fn hovered(self) -> Vec<WindowEvent> {
+        match self {
+            Self::Files(files) => files.into_iter().map(WindowEvent::FileHovered).collect(),
+            Self::Text(_) => vec![WindowEvent::TextHovered],
+        }
+    }
+
+    /// What a window is told of it dropped on the window.
+    pub(super) fn dropped(self) -> Vec<WindowEvent> {
+        match self {
+            Self::Files(files) => files.into_iter().map(WindowEvent::FileDropped).collect(),
+            Self::Text(text) => vec![WindowEvent::TextDropped(text)],
+        }
+    }
 }

@@ -489,12 +489,12 @@ impl InputReader {
             WindowEvent::Focused(false) => Input::FocusLost,
             WindowEvent::FileHovered(path) => Input::FileHovered(self.file(path)),
             WindowEvent::FileHoverCancelled => Input::FileHoverCancelled,
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             WindowEvent::TextDropped(text) => Input::TextDropped(TextInput {
                 position: self.pointer,
                 text: text.clone(),
             }),
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             WindowEvent::TextHovered => {
                 self.text_over = true;
                 return None;

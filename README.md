@@ -54,7 +54,7 @@ More examples are in the repository's [`examples`](https://github.com/taquangtru
 - Window runtime: several windows, frameless windows with misty's own title bar, tabs, split panes, and a status bar.
 - Widgets: lists, tables, trees, text fields and areas, menus, dialogs, a command palette, key hints, toasts, a settings page, and form controls.
 - Keyboard: every widget takes the platform's keys, and an app opts into the Vim and Emacs keys with `KeyScheme`. A key notation (`C-x`, `<esc>`, `g g`) and a command registry keep each command's keys and report clashes. Misty resolves no app key presses itself, so an app picks its own keymap library.
-- Drag and drop: between elements, files in from other apps, and on Linux files out to them.
+- Drag and drop: between elements, files in from other apps, and files and text out to them where misty opens its windows itself.
 - Touch: tap to click, move a finger to scroll or drag, hold to right click, and pinch to zoom.
 - Themes, light, dark, and high contrast as the user asks of their system, with theme files in KDL and every built-in word translatable.
 - Text: right-to-left and mixed text, and emoji and CJK falling back to whatever system font covers them; wrapped rich paragraphs, justified or aligned, with inline boxes for images and formulas, laid out on worker threads too.
@@ -90,7 +90,7 @@ Misty re-exports `wgpu` (`misty::wgpu`) for apps that render with the GPU themse
 
 Developed and tested on Linux. Windows and macOS are type-checked and built in CI, but not yet tried by hand. A window draws with Vulkan, Metal, or DX12, and falls back to OpenGL when none of them can.
 
-On Linux misty opens its windows itself, over Wayland or X11; elsewhere it uses winit. On Windows, `MISTY_WINDOW=own` tries misty's own windows, which are to replace winit's there too. If a window misbehaves on Linux, run the app with `MISTY_WINDOW=winit` to use winit there too, and please report it. That way back stays for one release. On X11, `MISTY_X11_SCALE_FACTOR=1.5` sets the scale of an app's windows, and `randr` gives each display its own.
+On Linux misty opens its windows itself, over Wayland or X11; elsewhere it uses winit. On Windows and macOS, `MISTY_WINDOW=own` tries misty's own windows, which are to replace winit's there too. If a window misbehaves on Linux, run the app with `MISTY_WINDOW=winit` to use winit there too, and please report it. That way back stays for one release. On X11, `MISTY_X11_SCALE_FACTOR=1.5` sets the scale of an app's windows, and `randr` gives each display its own.
 
 ## License
 

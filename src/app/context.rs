@@ -374,7 +374,8 @@ impl<'a> EventCx<'a> {
     /// this one included ([`Input::TextDropped`](crate::Input::TextDropped)),
     /// with its first line beside the pointer in `theme`'s look. The
     /// window hears the button let go at once. Whether it does: on Windows
-    /// and macOS it does not yet.
+    /// and macOS only where misty opens its windows itself
+    /// (`MISTY_WINDOW=own`).
     pub fn drag_text(&mut self, text: &str, theme: &Theme) -> bool {
         let can_drag = self.can_drag_text() && !text.is_empty();
         if can_drag {

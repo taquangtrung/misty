@@ -1,14 +1,14 @@
-//! What proxies post to the event loop from any thread. A message to the
-//! loop's own hidden window wakes it, which also reaches it while Windows
-//! runs a loop of its own, as when the user moves a window.
+//! What proxies post to the event loop from any thread, on Windows and
+//! macOS, whose loops are woken by a call.
 
 use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use super::super::{AccessRequest, WindowId};
-use super::system::{self, Handle};
+use accesskit::{ActionHandler, ActionRequest, ActivationHandler, TreeUpdate};
+
+use super::{AccessRequest, WindowId};
 
 // ========================================================================
 // Data Structures
@@ -22,11 +22,17 @@ pub(super) struct Mailbox<T: 'static> {
 
 /// Posts to an event loop from any thread.
 pub(crate) struct Proxy<T: 'static> {
-    /// The loop's own window, which messages wake it through.
-    hub: Handle,
-    /// Whether a message to wake the loop is under way.
+    /// Whether the loop was woken and did not look yet.
     is_waking: Arc<AtomicBool>,
     outbox: Sender<Posted<T>>,
+    /// Wakes the loop.
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+/// Posts what an assistive technology asks of one window, from any thread.
+pub(super) struct Asker<T: 'static> {
+    proxy: Proxy<T>,
+    window: WindowId,
 }
 
 /// What was posted to an event loop.
@@ -42,15 +48,16 @@ pub(super) enum Posted<T> {
 // ========================================================================
 
 impl<T: 'static> Mailbox<T> {
-    /// An empty mailbox of the loop whose own window is `hub`.
-    pub(super) fn new(hub: Handle) -> Self {
+    /// An empty mailbox of the loop that `wake` wakes, also while the system
+    /// runs a loop of its own, as when the user moves a window.
+    pub(super) fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
         let (outbox, inbox) = mpsc::channel();
         Self {
             inbox,
             proxy: Proxy {
-                hub,
                 is_waking: Arc::default(),
                 outbox,
+                wake: Arc::new(wake),
             },
         }
     }
@@ -84,7 +91,7 @@ impl<T: 'static> Proxy<T> {
     }
 
     /// Posts what an assistive technology asked of `window`.
-    pub(super) fn ask(&self, window: WindowId, request: AccessRequest) {
+    fn ask(&self, window: WindowId, request: AccessRequest) {
         // A loop that has ended has no window left to ask.
         let _ = self.post(Posted::Access(window, request));
     }
@@ -93,7 +100,7 @@ impl<T: 'static> Proxy<T> {
     fn post(&self, posted: Posted<T>) -> Result<(), Posted<T>> {
         self.outbox.send(posted).map_err(|error| error.0)?;
         if !self.is_waking.swap(true, Ordering::SeqCst) {
-            system::wake(self.hub);
+            (self.wake)();
         }
         Ok(())
     }
@@ -102,9 +109,9 @@ impl<T: 'static> Proxy<T> {
 impl<T: 'static> Clone for Proxy<T> {
     fn clone(&self) -> Self {
         Self {
-            hub: self.hub,
             is_waking: Arc::clone(&self.is_waking),
             outbox: self.outbox.clone(),
+            wake: Arc::clone(&self.wake),
         }
     }
 }
@@ -112,5 +119,32 @@ impl<T: 'static> Clone for Proxy<T> {
 impl<T: 'static> Debug for Proxy<T> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("Proxy").finish_non_exhaustive()
+    }
+}
+
+// ========================================================================
+// Asker Implementations
+// ========================================================================
+
+impl<T: 'static> Asker<T> {
+    /// Posts what is asked of `window` through `proxy`.
+    pub(super) fn new(window: WindowId, proxy: &Proxy<T>) -> Self {
+        Self {
+            proxy: proxy.clone(),
+            window,
+        }
+    }
+}
+
+impl<T: Send + 'static> ActionHandler for Asker<T> {
+    fn do_action(&mut self, request: ActionRequest) {
+        self.proxy.ask(self.window, AccessRequest::Action(request));
+    }
+}
+
+impl<T: Send + 'static> ActivationHandler for Asker<T> {
+    fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
+        self.proxy.ask(self.window, AccessRequest::InitialTree);
+        None
     }
 }

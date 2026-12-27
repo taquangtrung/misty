@@ -94,15 +94,11 @@ impl Client {
 
     /// Follows `data`, if misty takes it, dragged into `window` at `place`.
     pub(super) fn follow_drag_in(&self, window: Handle, place: (i32, i32), data: Option<DragData>) {
-        let hovered = match data {
-            Some(DragData::Files(files)) => {
-                files.into_iter().map(WindowEvent::FileHovered).collect()
-            }
-            Some(DragData::Text(_)) => vec![WindowEvent::TextHovered],
-            None => return,
+        let Some(data) = data else {
+            return;
         };
         self.follow_drag_over(window, place);
-        for event in hovered {
+        for event in data.hovered() {
             self.add(window, event);
         }
     }
@@ -121,15 +117,11 @@ impl Client {
 
     /// Hands `data` dropped at `place` to `window`.
     pub(super) fn follow_drop(&self, window: Handle, place: (i32, i32), data: Option<DragData>) {
-        let dropped = match data {
-            Some(DragData::Files(files)) => {
-                files.into_iter().map(WindowEvent::FileDropped).collect()
-            }
-            Some(DragData::Text(text)) => vec![WindowEvent::TextDropped(text)],
-            None => return,
+        let Some(data) = data else {
+            return;
         };
         self.follow_drag_over(window, place);
-        for event in dropped {
+        for event in data.dropped() {
             self.add(window, event);
         }
         // The pointer itself says where it is next.

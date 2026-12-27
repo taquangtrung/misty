@@ -13,15 +13,16 @@ use std::time::Instant;
 
 use raw_window_handle::{HandleError, HasDisplayHandle};
 
+use super::super::mailbox::{Mailbox, Posted};
+use super::super::turns::Turns;
 use super::super::{
     DragData, DragLabel, LoopHandler, Monitor, PopupAttributes, SystemError, WindowAttributes,
     WindowEvent, WindowId, backend,
 };
 use super::drag::DragOut;
 use super::keyboard::Keyboard;
-use super::mailbox::{Mailbox, Posted};
 use super::popup::PopupSurface;
-use super::system::{self, Handle, Timer, Turns};
+use super::system::{self, Handle, Timer};
 use super::window::Surface;
 use super::{DragIcon, PopupWindow, Proxy, RawEvent, Window};
 
@@ -94,7 +95,7 @@ impl<T: 'static> EventLoop<T> {
         });
         CLIENT.set(Rc::downgrade(&client));
         Ok(Self {
-            mailbox: Mailbox::new(hub),
+            mailbox: Mailbox::new(move || system::wake(hub)),
             client,
         })
     }
