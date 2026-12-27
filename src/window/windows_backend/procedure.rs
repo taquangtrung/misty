@@ -2,8 +2,9 @@
 
 use super::super::{Modifiers, PhysicalPosition, PhysicalSize, WindowEvent};
 use super::event_loop::Client;
+use super::popup::PopupSurface;
 use super::system::{self, Answer, Handle, Message};
-use super::window::Surface;
+use super::window::{PointerPlace, Surface};
 
 // ========================================================================
 // Client Implementations
@@ -13,18 +14,65 @@ impl Client {
     /// Follows `message` to the window `handle`, and says what Windows is
     /// to do about it.
     pub(super) fn answer(&self, handle: Handle, message: Message<'_>) -> Answer {
-        match self.surface(handle) {
-            Some(surface) => self.follow(&surface, message),
-            None => Answer::Default,
+        if let Some(surface) = self.surface(handle) {
+            return self.follow(&surface, message);
         }
+        let popup = self.popup(handle);
+        let owner = popup.as_ref().and_then(|popup| self.surface(popup.owner));
+        match (popup, owner) {
+            (Some(popup), Some(owner)) => self.follow_on_popup(&owner, &popup, message),
+            _ => Answer::Default,
+        }
+    }
+
+    /// Follows `message` to `popup`, whose input is that of `owner`.
+    fn follow_on_popup(
+        &self,
+        owner: &Surface,
+        popup: &PopupSurface,
+        message: Message<'_>,
+    ) -> Answer {
+        let corner = popup.place().position;
+        match message {
+            // The keyboard stays with the owner.
+            Message::Activating => return Answer::Done(system::WITHOUT_KEYBOARD),
+            Message::Button(button, pressed) => {
+                self.follow_button(owner, popup.handle, button, pressed);
+            }
+            Message::CursorWanted => {
+                system::show_cursor(owner.status().cursor);
+                return Answer::Done(1);
+            }
+            Message::Fingers(fingers) => self.follow_fingers(owner.handle, corner, fingers),
+            Message::PointerLeft => self.follow_leave(owner, popup.handle),
+            Message::PointerLost => self.lose_pointer(owner),
+            Message::PointerMoved((x, y)) => {
+                let place = PointerPlace {
+                    over: popup.handle,
+                    position: (x + corner.x, y + corner.y),
+                };
+                self.follow_move(owner, place);
+            }
+            Message::RedrawWanted => {
+                system::accept_drawing(popup.handle);
+                owner.status().redraw = true;
+                self.wake();
+            }
+            Message::Wheel { notches, sideways } => {
+                self.follow_wheel(owner.handle, notches, sideways);
+            }
+            _ => return Answer::Default,
+        }
+        Answer::Done(0)
     }
 
     /// Follows `message` to `surface`.
     fn follow(&self, surface: &Surface, message: Message<'_>) -> Answer {
         let window = surface.handle;
         match message {
+            Message::Activating => {}
             Message::Button(button, pressed) => {
-                self.follow_button(surface, button, pressed);
+                self.follow_button(surface, window, button, pressed);
                 return Answer::Done(0);
             }
             Message::Character(unit) => {
@@ -53,7 +101,7 @@ impl Client {
                 return Answer::Done(1);
             }
             Message::Fingers(fingers) => {
-                self.follow_fingers(window, fingers);
+                self.follow_fingers(window, PhysicalPosition::new(0, 0), fingers);
                 return Answer::Done(0);
             }
             Message::Focused(focused) => self.follow_focus(surface, focused),
@@ -72,6 +120,7 @@ impl Client {
                 return Answer::Done(0);
             }
             Message::FrameArea(_) => {}
+            Message::FramePressed => self.follow_press_on_frame(surface),
             Message::Key(key) => {
                 self.follow_key(window, key);
                 if system::is_system_menu_chord(key) {
@@ -90,13 +139,23 @@ impl Client {
             // An app has no menu of the system's for a lone Alt to open.
             Message::MenuByKey => return Answer::Done(0),
             Message::Moved => {
+                let content = system::content_position(window);
+                for popup in self.popups_of(window) {
+                    popup.follow(content);
+                }
                 if let Some(position) = surface.outer_position() {
                     self.add(window, WindowEvent::Moved(position));
                 }
             }
-            Message::PointerLeft => self.follow_leave(surface),
+            Message::PointerLeft => self.follow_leave(surface, window),
             Message::PointerLost => self.lose_pointer(surface),
-            Message::PointerMoved(position) => self.follow_move(surface, position),
+            Message::PointerMoved(position) => {
+                let place = PointerPlace {
+                    over: window,
+                    position,
+                };
+                self.follow_move(surface, place);
+            }
             Message::RedrawWanted => {
                 system::accept_drawing(window);
                 surface.status().redraw = true;

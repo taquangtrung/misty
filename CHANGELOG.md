@@ -25,7 +25,7 @@ The first release whose changes are recorded here; the [README](README.md) says 
 ### Changed
 
 - Open windows on Linux through misty's own Wayland and X11 code instead of winit; `MISTY_WINDOW=winit` goes back for this release.
-- Try misty's own windows on Windows, in place of winit's, with `MISTY_WINDOW=own`.
+- Try misty's own windows on Windows, in place of winit's, with `MISTY_WINDOW=own`; menus then open past the window's edge.
 - Set the scale of an app's windows on X11 with `MISTY_X11_SCALE_FACTOR`: a number, or `randr` for each display's own.
 - **Breaking:** Mark the responses of `ColorField`, `DatePicker`, `KeyCapture`, and `NamesField` non-exhaustive; match with a `_` arm.
 - Fill a `TileGrid`'s cursor tile with `ThemeToken::SelectedRow`, as a list's selected row is, besides outlining it.

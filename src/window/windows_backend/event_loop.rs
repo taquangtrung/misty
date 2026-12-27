@@ -14,13 +14,15 @@ use std::time::Instant;
 use raw_window_handle::{HandleError, HasDisplayHandle};
 
 use super::super::{
-    LoopHandler, Monitor, SystemError, WindowAttributes, WindowEvent, WindowId, backend,
+    LoopHandler, Monitor, PopupAttributes, SystemError, WindowAttributes, WindowEvent, WindowId,
+    backend,
 };
 use super::keyboard::Keyboard;
 use super::mailbox::{Mailbox, Posted};
+use super::popup::PopupSurface;
 use super::system::{self, Handle, Timer, Turns};
 use super::window::Surface;
-use super::{Proxy, RawEvent, Window};
+use super::{PopupWindow, Proxy, RawEvent, Window};
 
 // ========================================================================
 // Data Structures
@@ -54,6 +56,8 @@ pub(super) struct Client {
     /// Whether a message to take a turn is under way.
     is_waking: Cell<bool>,
     pub(super) keyboard: RefCell<Keyboard>,
+    /// The popups opened, some of which may be gone.
+    popups: RefCell<Vec<Weak<PopupSurface>>>,
     /// The windows opened, some of which may be gone.
     surfaces: RefCell<Vec<Weak<Surface>>>,
     turns: Turns,
@@ -80,6 +84,7 @@ impl<T: 'static> EventLoop<T> {
             hub,
             is_waking: Cell::default(),
             keyboard: RefCell::default(),
+            popups: RefCell::default(),
             surfaces: RefCell::default(),
             turns: Turns::default(),
         });
@@ -144,6 +149,10 @@ impl<T: 'static> EventLoop<T> {
             .surfaces
             .borrow_mut()
             .retain(|window| window.strong_count() > 0);
+        client
+            .popups
+            .borrow_mut()
+            .retain(|popup| popup.strong_count() > 0);
         if !client.exiting.get() {
             client.deadline.set(handler.about_to_wait(client.lent()));
         }
@@ -165,6 +174,20 @@ impl Client {
         let surfaces = self.surfaces.borrow();
         let mut open = surfaces.iter().filter_map(Weak::upgrade);
         open.find(|surface| surface.handle == handle)
+    }
+
+    /// The popups open over `owner`.
+    pub(super) fn popups_of(&self, owner: Handle) -> Vec<Arc<PopupSurface>> {
+        let popups = self.popups.borrow();
+        let open = popups.iter().filter_map(Weak::upgrade);
+        open.filter(|popup| popup.owner == owner).collect()
+    }
+
+    /// The popup with `handle`.
+    pub(super) fn popup(&self, handle: Handle) -> Option<Arc<PopupSurface>> {
+        let popups = self.popups.borrow();
+        let mut open = popups.iter().filter_map(Weak::upgrade);
+        open.find(|popup| popup.handle == handle)
     }
 
     /// Adds `event`, which happened to `window`.
@@ -247,6 +270,28 @@ impl ActiveLoop<'_> {
         self.0.surfaces.borrow_mut().push(Arc::downgrade(&surface));
         surface.settle(attributes);
         Ok(Window(surface))
+    }
+
+    /// Opens a popup with `attributes` over `parent`, whose input comes as
+    /// the parent's.
+    pub(crate) fn open_popup(
+        self,
+        parent: &Window,
+        attributes: &PopupAttributes,
+    ) -> Result<PopupWindow, SystemError> {
+        let popup = Arc::new(PopupSurface::open(&parent.0, attributes)?);
+        self.0.popups.borrow_mut().push(Arc::downgrade(&popup));
+        Ok(PopupWindow(popup))
+    }
+
+    /// Moves and sizes `popup` as `attributes` over `parent` now say.
+    pub(crate) fn move_popup(
+        self,
+        popup: &PopupWindow,
+        parent: &Window,
+        attributes: &PopupAttributes,
+    ) {
+        popup.0.move_to(&parent.0, attributes);
     }
 
     /// The connection to the window system.

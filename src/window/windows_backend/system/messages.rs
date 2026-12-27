@@ -5,11 +5,12 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::Ime::ISC_SHOWUICOMPOSITIONWINDOW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, HTCLIENT, MINMAXINFO, SC_KEYMENU, WHEEL_DELTA, WM_CAPTURECHANGED, WM_CHAR,
-    WM_CLOSE, WM_DPICHANGED, WM_GETMINMAXINFO, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
-    WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_INPUTLANGCHANGE, WM_KEYDOWN, WM_KEYUP,
-    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_PAINT, WM_RBUTTONDOWN,
+    DefWindowProcW, HTCLIENT, MA_NOACTIVATE, MINMAXINFO, SC_KEYMENU, WHEEL_DELTA,
+    WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_GETMINMAXINFO, WM_IME_COMPOSITION,
+    WM_IME_ENDCOMPOSITION, WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_INPUTLANGCHANGE,
+    WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_NCACTIVATE,
+    WM_NCCALCSIZE, WM_NCLBUTTONDOWN, WM_NCMBUTTONDOWN, WM_NCRBUTTONDOWN, WM_PAINT, WM_RBUTTONDOWN,
     WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOMMAND,
     WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_TOUCH, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1,
 };
@@ -23,6 +24,9 @@ use super::{Handle, WM_WAKE};
 // ========================================================================
 // Constants
 // ========================================================================
+
+/// Answers a press with keeping the keyboard where it is.
+pub(crate) const WITHOUT_KEYBOARD: isize = MA_NOACTIVATE as isize;
 
 /// The part of a command that names it; Windows uses the rest itself.
 const COMMAND_MASK: u32 = 0xfff0;
@@ -49,6 +53,8 @@ pub(crate) enum Answer {
 /// What a message to a window says.
 #[derive(Debug)]
 pub(crate) enum Message<'a> {
+    /// A press on it is about to give it the keyboard.
+    Activating,
     /// A button of the mouse, and whether it was pressed.
     Button(PointerButton, bool),
     /// A unit of a text that no key typed.
@@ -67,6 +73,8 @@ pub(crate) enum Message<'a> {
     FrameActive,
     /// How much of it the frame takes is to be said.
     FrameArea(FrameArea<'a>),
+    /// A button went down on its frame.
+    FramePressed,
     Key(KeyMessage),
     /// The user chose another keyboard layout.
     LayoutChanged,
@@ -147,6 +155,7 @@ impl Message<'_> {
             WM_LBUTTONUP => Self::Button(PointerButton::Left, false),
             WM_MBUTTONDOWN => Self::Button(PointerButton::Middle, true),
             WM_MBUTTONUP => Self::Button(PointerButton::Middle, false),
+            WM_MOUSEACTIVATE => Self::Activating,
             WM_MOUSEHWHEEL => Self::Wheel {
                 notches: notches_of(first),
                 sideways: true,
@@ -167,6 +176,7 @@ impl Message<'_> {
                 // starts with one, for the window to change it.
                 Self::FrameArea(FrameArea(unsafe { &mut *(second.0 as *mut RECT) }))
             }
+            WM_NCLBUTTONDOWN | WM_NCMBUTTONDOWN | WM_NCRBUTTONDOWN => Self::FramePressed,
             WM_PAINT => Self::RedrawWanted,
             WM_RBUTTONDOWN => Self::Button(PointerButton::Right, true),
             WM_RBUTTONUP => Self::Button(PointerButton::Right, false),

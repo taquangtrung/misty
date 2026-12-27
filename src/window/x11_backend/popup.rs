@@ -15,9 +15,8 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::wrapper::ConnectionExt as _;
 
-use super::super::{
-    Monitor, PhysicalPosition, PhysicalSize, PopupAttributes, PopupEdge, SystemError,
-};
+use super::super::popup_place::{Area, Place};
+use super::super::{Monitor, PhysicalPosition, PhysicalSize, PopupAttributes, SystemError};
 use super::outline::round_corners;
 use super::server::Server;
 use super::window::{Surface, handle_of, select_pointer, shortened};
@@ -45,25 +44,6 @@ pub(super) struct PopupSurface {
     /// Where it is now.
     place: Mutex<Place>,
     server: Arc<Server>,
-}
-
-/// Where a popup is.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Place {
-    /// Its top left corner, in the window it belongs to.
-    pub(super) position: PhysicalPosition<i32>,
-    pub(super) size: PhysicalSize<u32>,
-    /// Where the content of its window was when it was last placed.
-    window_position: PhysicalPosition<i32>,
-}
-
-/// A rectangle of the desktop, by its edges.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Area {
-    bottom: i32,
-    left: i32,
-    right: i32,
-    top: i32,
 }
 
 // ========================================================================
@@ -121,7 +101,7 @@ impl PopupSurface {
         let Server {
             atoms, connection, ..
         } = &**server;
-        let place = Place::beside(owner, attributes)?;
+        let place = place_beside(owner, attributes)?;
         let (corner_radius, margin) = match server.has_shadows() {
             true => (0.0, attributes.margin.ceil() as u32),
             false => (attributes.corner_radius, 0),
@@ -255,7 +235,7 @@ impl PopupSurface {
         owner: &Surface,
         attributes: &PopupAttributes,
     ) -> Result<(), SystemError> {
-        self.set_place(Place::beside(owner, attributes)?);
+        self.set_place(place_beside(owner, attributes)?);
         // The next frame comes over the GPU's own connection, and one there
         // before the new size would be cleared by it.
         self.server.settle()?;
@@ -285,60 +265,6 @@ impl Drop for PopupSurface {
             connection.destroy_window(self.id)?;
             Ok(())
         });
-    }
-}
-
-// ========================================================================
-// Place Implementations
-// ========================================================================
-
-impl Place {
-    /// Where a popup with `attributes` over `owner` goes.
-    fn beside(owner: &Surface, attributes: &PopupAttributes) -> Result<Self, SystemError> {
-        let server = &owner.server;
-        // Asked anew: a window manager need not tell each step of a move.
-        let window_position = server.position_of(owner.id)?;
-        let PopupAttributes {
-            anchor_position,
-            anchor_size,
-            corner_radius: _,
-            edge,
-            margin: _,
-            size,
-        } = *attributes;
-        let left = window_position.x + anchor_position.x.round() as i32;
-        let top = window_position.y + anchor_position.y.round() as i32;
-        let anchor = Area {
-            bottom: top + anchor_size.height.round() as i32,
-            left,
-            right: left + anchor_size.width.round() as i32,
-            top,
-        };
-        // Rounded up, so nothing at the edge is cut.
-        let size = (
-            (size.width.ceil() as i32).max(1),
-            (size.height.ceil() as i32).max(1),
-        );
-        let area = place(edge, anchor, size, room_around(server, anchor)?);
-        Ok(Self {
-            position: PhysicalPosition::new(
-                area.left - window_position.x,
-                area.top - window_position.y,
-            ),
-            size: PhysicalSize::new(
-                (area.right - area.left).unsigned_abs(),
-                (area.bottom - area.top).unsigned_abs(),
-            ),
-            window_position,
-        })
-    }
-
-    /// Its top left corner on the desktop, across and down.
-    fn on_the_desktop(&self) -> (i32, i32) {
-        (
-            self.window_position.x + self.position.x,
-            self.window_position.y + self.position.y,
-        )
     }
 }
 
@@ -379,6 +305,15 @@ impl Area {
 // Functions
 // ========================================================================
 
+/// Where a popup with `attributes` over `owner` goes.
+fn place_beside(owner: &Surface, attributes: &PopupAttributes) -> Result<Place, SystemError> {
+    let server = &owner.server;
+    // Asked anew: a window manager need not tell each step of a move.
+    let position = server.position_of(owner.id)?;
+    let room = |anchor| room_around(server, anchor);
+    Ok(Place::beside(position, attributes, room)?)
+}
+
 /// The part of the display `anchor` is on that is free for a popup: all of
 /// it but the desktop's panels, where the window manager says.
 fn room_around(server: &Server, anchor: Area) -> Result<Area, ReplyError> {
@@ -414,105 +349,4 @@ fn room_around(server: &Server, anchor: Area) -> Result<Area, ReplyError> {
     Ok(free
         .and_then(|free| display.intersection(free))
         .unwrap_or(display))
-}
-
-/// Where a popup of `size`, its width and height, goes: at `edge` of
-/// `anchor`, or at the opposite edge when only there `room` holds it; then
-/// moved, and made smaller, as far as it takes to be in `room`.
-fn place(edge: PopupEdge, anchor: Area, (width, height): (i32, i32), room: Area) -> Area {
-    let first_that_fits = |starts: [i32; 2], length: i32, from: i32, to: i32| {
-        let fits = |start: &i32| *start >= from && start + length <= to;
-        starts.into_iter().find(fits).unwrap_or(starts[0])
-    };
-    let above = anchor.top - height;
-    let below = anchor.bottom;
-    let (left, top) = match edge {
-        PopupEdge::Above => (
-            anchor.left,
-            first_that_fits([above, below], height, room.top, room.bottom),
-        ),
-        PopupEdge::Below => (
-            anchor.left,
-            first_that_fits([below, above], height, room.top, room.bottom),
-        ),
-        PopupEdge::Right => (
-            first_that_fits(
-                [anchor.right, anchor.left - width],
-                width,
-                room.left,
-                room.right,
-            ),
-            anchor.top,
-        ),
-    };
-    let width = width.min(room.right - room.left);
-    let height = height.min(room.bottom - room.top);
-    let left = left.clamp(room.left, room.right - width);
-    let top = top.clamp(room.top, room.bottom - height);
-    Area {
-        bottom: top + height,
-        left,
-        right: left + width,
-        top,
-    }
-}
-
-// ========================================================================
-// Tests
-// ========================================================================
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The area from `left` and `top`, `width` and `height` large.
-    fn area(left: i32, top: i32, width: i32, height: i32) -> Area {
-        Area {
-            bottom: top + height,
-            left,
-            right: left + width,
-            top,
-        }
-    }
-
-    #[test]
-    fn test_a_popup_flips_then_slides_then_shrinks_to_stay_on_its_display() {
-        // The second display of a desktop, under a panel.
-        let room = area(1920, 30, 1280, 994);
-        let menu = (200, 300);
-        let button = area(2000, 100, 80, 24);
-        assert_eq!(
-            place(PopupEdge::Below, button, menu, room),
-            area(2000, 124, 200, 300)
-        );
-        let low = area(2000, 900, 80, 24);
-        assert_eq!(
-            place(PopupEdge::Below, low, menu, room),
-            area(2000, 600, 200, 300)
-        );
-        assert_eq!(
-            place(PopupEdge::Above, button, menu, room),
-            area(2000, 124, 200, 300)
-        );
-        let far = area(3150, 100, 40, 24);
-        assert_eq!(
-            place(PopupEdge::Below, far, menu, room),
-            area(3000, 124, 200, 300),
-            "slid back from the right"
-        );
-        assert_eq!(
-            place(PopupEdge::Right, far, menu, room),
-            area(2950, 100, 200, 300)
-        );
-        assert_eq!(
-            place(PopupEdge::Right, area(2000, 1000, 80, 24), menu, room),
-            area(2080, 724, 200, 300),
-            "slid up from the bottom"
-        );
-        assert_eq!(
-            place(PopupEdge::Below, button, (200, 2000), room),
-            area(2000, 30, 200, 994),
-            "as tall as there is room for"
-        );
-    }
 }

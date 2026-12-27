@@ -7,6 +7,7 @@ mod event_loop;
 mod keyboard;
 mod mailbox;
 mod pointer;
+mod popup;
 mod procedure;
 #[allow(unsafe_code)]
 mod system;
@@ -16,4 +17,5 @@ mod window;
 pub(crate) use access::{AccessAdapter, RawEvent};
 pub(crate) use event_loop::{ActiveLoop, DisplayHandle, EventLoop};
 pub(crate) use mailbox::Proxy;
+pub(crate) use popup::PopupWindow;
 pub(crate) use window::Window;

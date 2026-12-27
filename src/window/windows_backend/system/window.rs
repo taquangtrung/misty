@@ -9,8 +9,9 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
-    CreateRectRgn, DeleteObject, GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    MonitorFromRect, MonitorFromWindow, ValidateRect,
+    ClientToScreen, CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetMonitorInfoW, HMONITOR,
+    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow, ScreenToClient,
+    SetWindowRgn, ValidateRect,
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::Ole::RevokeDragDrop;
@@ -32,10 +33,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
     SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos,
     SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WINDOWPLACEMENT, WM_NCLBUTTONDOWN,
-    WM_SETICON, WM_SYSCOMMAND, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
+    WM_SETICON, WM_SYSCOMMAND, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
-use windows::core::{BOOL, HSTRING, w};
+use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
+use super::super::super::popup_place::Area;
 use super::super::super::{
     ColorScheme, IconPixels, Monitor, PhysicalPosition, PhysicalSize, ResizeDirection, SystemError,
 };
@@ -173,6 +176,30 @@ pub(crate) fn open_window(title: &str, on_top: bool) -> Result<Handle, SystemErr
     Ok(window)
 }
 
+/// Opens a hidden window without a frame that stays above `owner` and is on
+/// no list of windows.
+pub(crate) fn open_popup(owner: Handle) -> Result<Handle, SystemError> {
+    // SAFETY: the class is registered, the owner one of this thread's, and
+    // the window takes no parameter.
+    let window = unsafe {
+        CreateWindowExW(
+            WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            WINDOW_CLASS,
+            PCWSTR::null(),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            Some(owner.raw()),
+            None,
+            Some(instance()),
+            None,
+        )
+    }?;
+    Ok(window.into())
+}
+
 /// Closes `window`.
 pub(crate) fn close(window: Handle) {
     // SAFETY: both take a window of this thread or fail; one nothing can be
@@ -213,6 +240,24 @@ pub(crate) fn is_minimized(window: Handle) -> bool {
 pub(crate) fn outer_position(window: Handle) -> PhysicalPosition<i32> {
     let area = outer_area(window);
     PhysicalPosition::new(area.left, area.top)
+}
+
+/// Where the content of `window` is on the desktop.
+pub(crate) fn content_position(window: Handle) -> PhysicalPosition<i32> {
+    let mut corner = POINT::default();
+    // SAFETY: `corner` is written to during the call only.
+    let _ = unsafe { ClientToScreen(window.raw(), &raw mut corner) };
+    PhysicalPosition::new(corner.x, corner.y)
+}
+
+/// Where the pointer is in `window`, or past its edges.
+pub(crate) fn pointer_in(window: Handle) -> (i32, i32) {
+    let mut pointer = POINT::default();
+    // SAFETY: `pointer` is written to during the call only.
+    note("the pointer's place", unsafe {
+        GetCursorPos(&raw mut pointer)
+    });
+    in_window(window.raw(), pointer.x, pointer.y)
 }
 
 /// Where `window` is on the desktop, its frame included.
@@ -315,6 +360,21 @@ pub(crate) fn move_to(window: Handle, position: PhysicalPosition<i32>) {
         ..RECT::default()
     };
     arrange(window, area, SWP_NOSIZE);
+}
+
+/// Puts the popup `window`, `size` large, at `position` of the desktop.
+pub(crate) fn arrange_popup(
+    window: Handle,
+    position: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+) {
+    let area = RECT {
+        bottom: position.y + size.height.cast_signed(),
+        left: position.x,
+        right: position.x + size.width.cast_signed(),
+        top: position.y,
+    };
+    place(window, area);
 }
 
 /// Makes `window` `size` large, its frame included, which it is asked for
@@ -502,6 +562,24 @@ pub(crate) fn round_corners(window: Handle) {
     set_attribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0);
 }
 
+/// Cuts the corners of `window`, `size` large, as round as `radius`.
+pub(crate) fn cut_corners(window: Handle, size: PhysicalSize<u32>, radius: f64) {
+    let across = (2.0 * radius).round() as i32;
+    if across == 0 {
+        return;
+    }
+    // The region ends before the edges it is given.
+    let (right, bottom) = (size.width.cast_signed() + 1, size.height.cast_signed() + 1);
+    // SAFETY: takes numbers; the window owns the region once it has it, and
+    // else it is let go of here.
+    unsafe {
+        let shape = CreateRoundRectRgn(0, 0, right, bottom, across, across);
+        if SetWindowRgn(window.raw(), Some(shape), true) == 0 {
+            let _ = DeleteObject(shape.into());
+        }
+    }
+}
+
 /// Draws the title bar of `window` as `scheme` has it.
 pub(crate) fn set_scheme(window: Handle, scheme: ColorScheme) {
     let is_dark = scheme == ColorScheme::Dark;
@@ -576,6 +654,29 @@ pub(super) fn describe(monitor: HMONITOR) -> Option<Monitor> {
     })
 }
 
+/// The part of the display `anchor` is on that a popup has room in.
+pub(crate) fn room_around(anchor: Area) -> Area {
+    let area = RECT {
+        bottom: anchor.bottom,
+        left: anchor.left,
+        right: anchor.right,
+        top: anchor.top,
+    };
+    // There is always one; without, the popup is not held anywhere.
+    let room = desktop_around(&area).unwrap_or(RECT {
+        bottom: i32::from(i16::MAX),
+        left: 0,
+        right: i32::from(i16::MAX),
+        top: 0,
+    });
+    Area {
+        bottom: room.bottom,
+        left: room.left,
+        right: room.right,
+        top: room.top,
+    }
+}
+
 /// The part of the display `area` is mostly on that the task bar leaves.
 pub(super) fn desktop_around(area: &RECT) -> Option<RECT> {
     // SAFETY: the area is only read, and a display given in any case.
@@ -599,6 +700,6 @@ fn monitor_info(monitor: HMONITOR) -> Option<MONITORINFO> {
 pub(super) fn in_window(window: HWND, x: i32, y: i32) -> (i32, i32) {
     let mut point = POINT { x, y };
     // SAFETY: `point` is written to during the call only.
-    let _ = unsafe { windows::Win32::Graphics::Gdi::ScreenToClient(window, &raw mut point) };
+    let _ = unsafe { ScreenToClient(window, &raw mut point) };
     (point.x, point.y)
 }

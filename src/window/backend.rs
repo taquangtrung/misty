@@ -106,6 +106,8 @@ pub(crate) enum Window {
 pub(crate) enum PopupWindow {
     #[cfg(target_os = "linux")]
     Wayland(wayland_backend::PopupWindow),
+    #[cfg(target_os = "windows")]
+    Windows(windows_backend::PopupWindow),
     #[cfg(target_os = "linux")]
     X11(x11_backend::PopupWindow),
 }
@@ -283,7 +285,7 @@ impl ActiveLoop<'_> {
             #[cfg(target_os = "linux")]
             Self::Wayland(_) | Self::X11(_) => true,
             #[cfg(target_os = "windows")]
-            Self::Windows(_) => false,
+            Self::Windows(_) => true,
             Self::Winit(_) => false,
         }
     }
@@ -305,6 +307,10 @@ impl ActiveLoop<'_> {
             (Self::X11(event_loop), Window::X11(parent)) => {
                 Ok(PopupWindow::X11(event_loop.open_popup(parent, attributes)?))
             }
+            #[cfg(target_os = "windows")]
+            (Self::Windows(event_loop), Window::Windows(parent)) => Ok(PopupWindow::Windows(
+                event_loop.open_popup(parent, attributes)?,
+            )),
             _ => Err(format!("no popup is open here ({attributes:?})").into()),
         }
     }
@@ -324,6 +330,11 @@ impl ActiveLoop<'_> {
             #[cfg(target_os = "linux")]
             (Self::X11(event_loop), PopupWindow::X11(popup), Window::X11(parent)) => {
                 event_loop.move_popup(popup, parent, attributes)?;
+                Ok(true)
+            }
+            #[cfg(target_os = "windows")]
+            (Self::Windows(event_loop), PopupWindow::Windows(popup), Window::Windows(parent)) => {
+                event_loop.move_popup(popup, parent, attributes);
                 Ok(true)
             }
             _ => Err(format!("no popup is open here ({attributes:?})").into()),
@@ -387,7 +398,7 @@ impl Window {
             #[cfg(target_os = "linux")]
             Self::Wayland(_) => true,
             #[cfg(target_os = "windows")]
-            Self::Windows(_) => false,
+            Self::Windows(window) => window.is_on_screen(),
             Self::Winit(_) => false,
             #[cfg(target_os = "linux")]
             Self::X11(window) => window.is_on_screen(),
@@ -562,6 +573,8 @@ macro_rules! inner_popup {
         match *$of {
             #[cfg(target_os = "linux")]
             PopupWindow::Wayland(ref $inner) => $body,
+            #[cfg(target_os = "windows")]
+            PopupWindow::Windows(ref $inner) => $body,
             #[cfg(target_os = "linux")]
             PopupWindow::X11(ref $inner) => $body,
         }
@@ -593,6 +606,17 @@ impl PopupWindow {
     /// Where its top left corner is in the window it belongs to.
     pub(crate) fn position(&self) -> PhysicalPosition<i32> {
         inner_popup!(self, popup => popup.position())
+    }
+
+    /// Shows it, now that it has something to show.
+    pub(crate) fn show(&self) {
+        match *self {
+            // Theirs are see-through until something is drawn on them.
+            #[cfg(target_os = "linux")]
+            Self::Wayland(_) | Self::X11(_) => {}
+            #[cfg(target_os = "windows")]
+            Self::Windows(ref popup) => popup.show(),
+        }
     }
 }
 

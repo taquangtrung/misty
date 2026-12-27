@@ -14,6 +14,8 @@ mod event;
 mod handler;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod popup_place;
 mod uri_list;
 #[cfg(target_os = "linux")]
 mod wayland_backend;

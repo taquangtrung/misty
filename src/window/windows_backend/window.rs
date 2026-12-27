@@ -34,6 +34,15 @@ pub(super) struct Surface {
     taskbar: bool,
 }
 
+/// Where the pointer is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct PointerPlace {
+    /// The window it is over, this one or a popup.
+    pub(super) over: Handle,
+    /// Where in this one.
+    pub(super) position: (i32, i32),
+}
+
 /// What is known of a window now.
 #[derive(Debug, Default)]
 pub(super) struct Status {
@@ -44,8 +53,8 @@ pub(super) struct Status {
     icon: Option<Icon>,
     /// How to show it the first time, until it was.
     first: Option<Showing>,
-    /// Where the pointer is in it, if it is.
-    pub(super) pointer: Option<(i32, i32)>,
+    /// Where the pointer is in it or a popup of it, if it is.
+    pub(super) pointer: Option<PointerPlace>,
     /// Whether it is to be drawn.
     pub(super) redraw: bool,
     /// What it goes back to from filling the screen, while it does.
@@ -90,6 +99,11 @@ impl Window {
     /// Whether it fills the screen, covering the task bar.
     pub(crate) fn is_fullscreen(&self) -> bool {
         self.0.status().restored.is_some()
+    }
+
+    /// Whether it was shown. A popup opened before would be under it.
+    pub(crate) fn is_on_screen(&self) -> bool {
+        self.0.status().first.is_none()
     }
 
     /// Whether it fills the desktop.

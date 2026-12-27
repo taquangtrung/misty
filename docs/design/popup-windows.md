@@ -2,15 +2,15 @@
 
 A proposal for letting misty's popups (menus, select lists, tooltips, pickers) extend past the edge of the window that opens them, kept for contributors.
 
-Status: built for Linux only (Wayland and X11), in misty's own window layer, the default there. Everywhere else it is still a proposal, and section 6 holds the decision for the owner.
+Status: built in misty's own window layer, which is the default on Linux (Wayland and X11) and opt-in on Windows. On macOS it is still a proposal, and section 6 holds the decision for the owner.
 
 What is built differs from the proposal below in six ways:
 
 - A popup leaves the window only where the window would cut it or lay it over its own anchor. One that fits stays in the overlay, as before.
 - A frame is still drawn once, in the window's coordinates, with popups allowed to lie outside it. Each popup window shows its part of that frame, so focus, traps, and screen reader nodes are untouched.
 - Menus, their submenus, select lists, tooltips, cards, completion lists, and pickers hung from an anchor use it, and a date picker larger than its window. A picker or dialog centered in the window stays in it.
-- A popup whose size changes, as a list being filtered does, is moved in place on X11 and opened anew on Wayland, where not every compositor can move one.
-- A popup's window is larger than the popup by the reach of its shadow, and that margin leaves the pointer to what is under it. Of the overlay each spot shows on one window only, the parent first, so no shadow lies there twice. On X11 without a compositor there is no margin and no shadow.
+- A popup whose size changes, as a list being filtered does, is moved in place on X11 and Windows and opened anew on Wayland, where not every compositor can move one.
+- A popup's window is larger than the popup by the reach of its shadow, and that margin leaves the pointer to what is under it. Of the overlay each spot shows on one window only, the parent first, so no shadow lies there twice. On X11 without a compositor, and on Windows, there is no margin and no shadow.
 - A popup takes no grab, so a menu closes when its window loses the keyboard. On X11 a click anywhere outside the app closes it too; on Wayland a click on a bare desktop does so only where the desktop takes the keyboard for that.
 
 ## 1. The Problem

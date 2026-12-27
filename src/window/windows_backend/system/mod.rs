@@ -41,11 +41,12 @@ pub(super) use input::{
     character_of, enters_menu, has_alt_graph, hold_pointer, is_system_menu_chord, modifiers,
     place_candidates, release_pointer, show_cursor, take_typed, watch_leave,
 };
-pub(super) use messages::{Answer, Message};
+pub(super) use messages::{Answer, Message, WITHOUT_KEYBOARD};
 pub(super) use window::{
-    Grip, Icon, Placement, Showing, accept_drawing, close, color_scheme, fill_screen, inner_size,
-    is_maximized, is_minimized, leave_taskbar, move_to, open_system_menu, open_window,
-    outer_position, place, placement, put_back, raise, round_corners, scale_factor, set_icon,
+    Grip, Icon, Placement, Showing, accept_drawing, arrange_popup, close, color_scheme,
+    content_position, cut_corners, fill_screen, inner_size, is_maximized, is_minimized,
+    leave_taskbar, move_to, open_popup, open_system_menu, open_window, outer_position, place,
+    placement, pointer_in, put_back, raise, room_around, round_corners, scale_factor, set_icon,
     set_outer_size, set_scheme, set_title, set_transparent, show, take_hold, with_frame,
 };
 

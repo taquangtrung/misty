@@ -145,7 +145,9 @@ impl PopupWindows {
                 part.append(cut);
             }
             part.translate_since(DrawMarks::default(), -whole.x, -whole.y);
-            present(gpu, renderer, fonts, font, &mut shown.surface, &part);
+            if present(gpu, renderer, fonts, font, &mut shown.surface, &part) {
+                shown.window.show();
+            }
         }
     }
 
