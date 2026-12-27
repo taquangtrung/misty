@@ -3,16 +3,12 @@
 
 use std::cell::{Cell, RefCell};
 use std::fmt::{self, Debug, Formatter};
-use std::io::{ErrorKind, Read, Write};
+use std::io::ErrorKind;
 use std::os::fd::AsFd;
-use std::os::unix::net::UnixStream;
-use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use raw_window_handle::{self as handles, HandleError, HasDisplayHandle};
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::io::Errno;
 use smithay_client_toolkit::globals::GlobalData;
 use smithay_client_toolkit::reexports::client::globals::registry_queue_init;
 use smithay_client_toolkit::reexports::client::{Connection, EventQueue, backend::WaylandError};
@@ -22,16 +18,17 @@ use smithay_client_toolkit::shell::xdg::popup::Popup;
 use smithay_client_toolkit::shell::xdg::window::WindowDecorations;
 use wayland_backend::client::Backend;
 
+use super::super::linux::{Mailbox, Posted, Proxy, RawEvent, sleep};
 use super::super::{
-    AccessRequest, CursorIcon, LogicalSize, LoopHandler, Monitor, PhysicalPosition, PhysicalSize,
-    PopupAttributes, SystemError, WindowAttributes, WindowEvent, WindowId, backend,
+    CursorIcon, LogicalSize, LoopHandler, Monitor, PhysicalPosition, PhysicalSize, PopupAttributes,
+    SystemError, WindowAttributes, WindowEvent, WindowId, backend,
 };
 use super::popup::{LogicalRect, PopupStatus, PopupSurface, positioner};
 use super::state::State;
 use super::text_input::TextWish;
 use super::title_bar::TitleBar;
 use super::window::{Status, Surface};
-use super::{PopupWindow, RawEvent, Window};
+use super::{PopupWindow, Window};
 
 // ========================================================================
 // Data Structures
@@ -40,21 +37,12 @@ use super::{PopupWindow, RawEvent, Window};
 /// An event loop, not yet running, whose proxies post `T`.
 pub(crate) struct EventLoop<T: 'static> {
     client: Client,
-    inbox: Receiver<Posted<T>>,
-    proxy: Proxy<T>,
-    /// Readable when a proxy has posted.
-    woken: UnixStream,
+    mailbox: Mailbox<T>,
 }
 
 /// The running event loop, lent to its handler for one call.
 #[derive(Clone, Copy)]
 pub(crate) struct ActiveLoop<'a>(&'a Client);
-
-/// Posts to an event loop from any thread.
-pub(crate) struct Proxy<T: 'static> {
-    outbox: Sender<Posted<T>>,
-    wake: Arc<UnixStream>,
-}
 
 /// The event loop's connection to the compositor, to draw through.
 #[derive(Clone, Debug)]
@@ -72,14 +60,6 @@ struct Client {
     state: RefCell<State>,
 }
 
-/// What the event loop's inbox holds.
-enum Posted<T> {
-    /// What an assistive technology asked of a window.
-    Access(WindowId, AccessRequest),
-    /// What a proxy posted.
-    Proxy(T),
-}
-
 // ========================================================================
 // EventLoop Implementations
 // ========================================================================
@@ -92,10 +72,6 @@ impl<T: 'static> EventLoop<T> {
         let mut state = State::new(&globals, &queue.handle())?;
         // Hears of the displays before the first window asks.
         queue.roundtrip(&mut state)?;
-        let (outbox, inbox) = mpsc::channel();
-        let (woken, wake) = UnixStream::pair()?;
-        woken.set_nonblocking(true)?;
-        wake.set_nonblocking(true)?;
         Ok(Self {
             client: Client {
                 connection,
@@ -104,18 +80,13 @@ impl<T: 'static> EventLoop<T> {
                 queue: RefCell::new(queue),
                 state: RefCell::new(state),
             },
-            inbox,
-            proxy: Proxy {
-                outbox,
-                wake: Arc::new(wake),
-            },
-            woken,
+            mailbox: Mailbox::new()?,
         })
     }
 
     /// A proxy posting to this loop.
     pub(crate) fn proxy(&self) -> Proxy<T> {
-        self.proxy.clone()
+        self.mailbox.proxy()
     }
 
     /// Runs until the handler has it exit.
@@ -141,7 +112,7 @@ impl<T: 'static> EventLoop<T> {
     /// want it drawn.
     fn deliver(&self, handler: &mut impl LoopHandler<T>) {
         let client = &self.client;
-        for posted in self.inbox.try_iter() {
+        for posted in self.mailbox.take() {
             match posted {
                 Posted::Access(window, request) => {
                     handler.access_requested(client.lent(), window, request);
@@ -182,24 +153,13 @@ impl<T: 'static> EventLoop<T> {
                 true => Some(Instant::now()),
                 false => earliest(deadline, state.keys.next_repeat()),
             };
-            let timeout = deadline
-                .map(|deadline| deadline.saturating_duration_since(Instant::now()))
-                .map(timespec);
             let connection = guard.connection_fd();
             let files = state.drag.as_ref().and_then(|drag| drag.list.as_ref());
-            let mut waited = vec![
-                PollFd::new(&connection, PollFlags::IN),
-                PollFd::from_borrowed_fd(self.woken.as_fd(), PollFlags::IN),
-            ];
-            waited.extend(files.map(|files| PollFd::new(files, PollFlags::IN)));
-            match poll(&mut waited, timeout.as_ref()) {
-                Ok(_) | Err(Errno::INTR) => {}
-                Err(error) => return Err(error.into()),
-            }
-            let has_come =
-                |index: usize| waited.get(index).is_some_and(|fd| !fd.revents().is_empty());
+            let mut sources = vec![connection.as_fd(), self.mailbox.as_fd()];
+            sources.extend(files.map(AsFd::as_fd));
+            let ready = sleep(&sources, deadline)?;
+            let has_come = |index: usize| ready.get(index).copied().unwrap_or(false);
             let (said, posted, files) = (has_come(0), has_come(1), has_come(2));
-            drop(waited);
             if said {
                 match guard.read() {
                     Ok(_) => {}
@@ -207,7 +167,7 @@ impl<T: 'static> EventLoop<T> {
                 }
             }
             if posted {
-                self.drain_wakes()?;
+                self.mailbox.drain_wakes()?;
             }
             if files {
                 state.read_drag();
@@ -215,20 +175,6 @@ impl<T: 'static> EventLoop<T> {
         }
         queue.dispatch_pending(&mut state)?;
         Ok(())
-    }
-
-    /// Empties the stream the proxies wake the loop through.
-    fn drain_wakes(&self) -> Result<(), SystemError> {
-        let mut bytes = [0; 64];
-        loop {
-            match (&self.woken).read(&mut bytes) {
-                Ok(0) => return Ok(()),
-                Ok(_) => {}
-                Err(error) if error.kind() == ErrorKind::WouldBlock => return Ok(()),
-                Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
     }
 }
 
@@ -239,7 +185,7 @@ impl<T: 'static> EventLoop<T> {
 impl Client {
     /// The loop as a handler is lent it.
     fn lent(&self) -> backend::ActiveLoop<'_> {
-        backend::ActiveLoop::Own(ActiveLoop(self))
+        backend::ActiveLoop::Wayland(ActiveLoop(self))
     }
 
     /// Tells `handler` that `event` happened to `window`.
@@ -471,51 +417,6 @@ impl Debug for ActiveLoop<'_> {
 }
 
 // ========================================================================
-// Proxy Implementations
-// ========================================================================
-
-impl<T: 'static> Proxy<T> {
-    /// Posts `posted`, waking the loop; it comes back once the loop has
-    /// ended.
-    pub(crate) fn send(&self, posted: T) -> Result<(), T> {
-        self.post(Posted::Proxy(posted))
-            .map_err(|returned| match returned {
-                Posted::Proxy(posted) => posted,
-                Posted::Access(..) => unreachable!("what a proxy posts comes back as it was"),
-            })
-    }
-
-    /// Posts what an assistive technology asked of `window`.
-    pub(super) fn ask(&self, window: WindowId, request: AccessRequest) {
-        // A loop that has ended has no window left to ask.
-        let _ = self.post(Posted::Access(window, request));
-    }
-
-    /// Posts `posted` and wakes the loop.
-    fn post(&self, posted: Posted<T>) -> Result<(), Posted<T>> {
-        self.outbox.send(posted).map_err(|error| error.0)?;
-        // A full stream wakes the loop as well as one more byte would.
-        let _ = (&*self.wake).write(&[0]);
-        Ok(())
-    }
-}
-
-impl<T: 'static> Clone for Proxy<T> {
-    fn clone(&self) -> Self {
-        Self {
-            outbox: self.outbox.clone(),
-            wake: Arc::clone(&self.wake),
-        }
-    }
-}
-
-impl<T: 'static> Debug for Proxy<T> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Proxy").finish_non_exhaustive()
-    }
-}
-
-// ========================================================================
 // DisplayHandle Implementations
 // ========================================================================
 
@@ -540,13 +441,5 @@ fn accept_full(error: WaylandError) -> Result<(), WaylandError> {
     match error {
         WaylandError::Io(error) if error.kind() == ErrorKind::WouldBlock => Ok(()),
         error => Err(error),
-    }
-}
-
-/// `duration` as the system takes it.
-fn timespec(duration: Duration) -> Timespec {
-    Timespec {
-        tv_nsec: duration.subsec_nanos().into(),
-        tv_sec: i64::try_from(duration.as_secs()).unwrap_or(i64::MAX),
     }
 }

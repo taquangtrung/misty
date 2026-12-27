@@ -2,13 +2,11 @@
 //! compared with winit's.
 //!
 //! Not there yet: touch on the title bar misty draws where the compositor
-//! draws none (GNOME, Weston). Wayland itself has no window positions, and no window icons that
-//! compositors widely support.
+//! draws none (GNOME, Weston). Wayland itself has no window positions, and
+//! no window icons that compositors widely support.
 
-mod access;
 mod drag;
 mod event_loop;
-mod keyboard;
 mod popup;
 mod raising;
 mod state;
@@ -16,7 +14,6 @@ mod text_input;
 mod title_bar;
 mod window;
 
-pub(crate) use access::{AccessAdapter, RawEvent};
-pub(crate) use event_loop::{ActiveLoop, DisplayHandle, EventLoop, Proxy};
+pub(crate) use event_loop::{ActiveLoop, DisplayHandle, EventLoop};
 pub(crate) use popup::PopupWindow;
 pub(crate) use window::Window;

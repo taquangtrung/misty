@@ -51,10 +51,9 @@ use smithay_client_toolkit::{
 
 use super::super::{
     CursorIcon, LogicalPosition, LogicalSize, PhysicalPosition, PointerButton, SystemError, Touch,
-    TouchPhase, WheelDelta, WindowEvent, WindowId,
+    TouchPhase, WheelDelta, WindowEvent, WindowId, linux::Keyboard,
 };
 use super::drag::FileDrag;
-use super::keyboard::Keyboard;
 use super::popup::{PopupStatus, PopupSurface};
 use super::text_input::TextInput;
 use super::title_bar::Drawing;
@@ -836,7 +835,8 @@ impl Dispatch<WlKeyboard, WlSeat> for State {
                 format: WEnum::Value(KeymapFormat::XkbV1),
                 size,
             } => {
-                let taken = read_keymap(fd, size).and_then(|keymap| state.keys.set_keymap(&keymap));
+                let taken =
+                    read_keymap(fd, size).and_then(|keymap| state.keys.read_keymap(&keymap));
                 if let Err(error) = taken {
                     log::error!("the keyboard types nothing, its layout is unreadable: {error}");
                 }

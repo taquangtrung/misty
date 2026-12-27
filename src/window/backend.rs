@@ -1,6 +1,7 @@
 //! The backend in use: winit's, or, on Linux with the `own-window` feature
-//! and `MISTY_WINDOW=own` in the environment, misty's own over Wayland. Each
-//! type here is one of theirs, and each call is handed on to it.
+//! and `MISTY_WINDOW=own` in the environment, misty's own over Wayland or
+//! X11, whichever the desktop has. Each type here is one of theirs, and each
+//! call is handed on to it.
 
 #[cfg(all(feature = "own-window", target_os = "linux"))]
 use std::env;
@@ -8,13 +9,13 @@ use std::env;
 use accesskit::TreeUpdate;
 use winit::raw_window_handle::{self, HandleError, HasDisplayHandle, HasWindowHandle};
 
-#[cfg(all(feature = "own-window", target_os = "linux"))]
-use super::wayland_backend as own;
 use super::{
     ColorScheme, CursorIcon, IconPixels, LogicalPosition, LoopHandler, Monitor, OptionAsAlt,
     PhysicalPosition, PhysicalSize, PopupAttributes, ResizeDirection, SystemError,
     WindowAttributes, WindowId, winit_backend,
 };
+#[cfg(all(feature = "own-window", target_os = "linux"))]
+use super::{linux, wayland_backend, x11_backend};
 
 // ========================================================================
 // Constants
@@ -27,6 +28,10 @@ const BACKEND_VARIABLE: &str = "MISTY_WINDOW";
 #[cfg(all(feature = "own-window", target_os = "linux"))]
 const OWN_BACKEND: &str = "own";
 
+/// The environment variables of which a Wayland desktop sets one.
+#[cfg(all(feature = "own-window", target_os = "linux"))]
+const WAYLAND_VARIABLES: [&str; 2] = ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"];
+
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -36,23 +41,27 @@ const OWN_BACKEND: &str = "own";
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum EventLoop<T: 'static> {
     #[cfg(all(feature = "own-window", target_os = "linux"))]
-    Own(own::EventLoop<T>),
+    Wayland(wayland_backend::EventLoop<T>),
     Winit(winit_backend::EventLoop<T>),
+    #[cfg(all(feature = "own-window", target_os = "linux"))]
+    X11(x11_backend::EventLoop<T>),
 }
 
 /// The running event loop, lent to its handler for one call.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ActiveLoop<'a> {
     #[cfg(all(feature = "own-window", target_os = "linux"))]
-    Own(own::ActiveLoop<'a>),
+    Wayland(wayland_backend::ActiveLoop<'a>),
     Winit(winit_backend::ActiveLoop<'a>),
+    #[cfg(all(feature = "own-window", target_os = "linux"))]
+    X11(x11_backend::ActiveLoop<'a>),
 }
 
 /// Posts to an event loop from any thread.
 #[derive(Debug)]
 pub(crate) enum Proxy<T: 'static> {
     #[cfg(all(feature = "own-window", target_os = "linux"))]
-    Own(own::Proxy<T>),
+    Own(linux::Proxy<T>),
     Winit(winit_backend::Proxy<T>),
 }
 
@@ -60,16 +69,20 @@ pub(crate) enum Proxy<T: 'static> {
 #[derive(Clone, Debug)]
 pub(crate) enum DisplayHandle {
     #[cfg(all(feature = "own-window", target_os = "linux"))]
-    Own(own::DisplayHandle),
+    Wayland(wayland_backend::DisplayHandle),
     Winit(winit_backend::DisplayHandle),
+    #[cfg(all(feature = "own-window", target_os = "linux"))]
+    X11(x11_backend::DisplayHandle),
 }
 
 /// An open window, closed when dropped.
 #[derive(Debug)]
 pub(crate) enum Window {
     #[cfg(all(feature = "own-window", target_os = "linux"))]
-    Own(own::Window),
+    Wayland(wayland_backend::Window),
     Winit(winit_backend::Window),
+    #[cfg(all(feature = "own-window", target_os = "linux"))]
+    X11(x11_backend::Window),
 }
 
 /// A popup open over a window, outside it where it needs to be, and closed
@@ -77,13 +90,15 @@ pub(crate) enum Window {
 #[derive(Debug)]
 pub(crate) enum PopupWindow {
     #[cfg(all(feature = "own-window", target_os = "linux"))]
-    Own(own::PopupWindow),
+    Wayland(wayland_backend::PopupWindow),
+    #[cfg(all(feature = "own-window", target_os = "linux"))]
+    X11(x11_backend::PopupWindow),
 }
 
 /// Shows one window's accessibility tree to assistive technologies.
 pub(crate) enum AccessAdapter {
     #[cfg(all(feature = "own-window", target_os = "linux"))]
-    Own(own::AccessAdapter),
+    Own(linux::AccessAdapter),
     Winit(winit_backend::AccessAdapter),
 }
 
@@ -91,7 +106,7 @@ pub(crate) enum AccessAdapter {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RawEvent<'a> {
     #[cfg(all(feature = "own-window", target_os = "linux"))]
-    Own(own::RawEvent<'a>),
+    Own(linux::RawEvent<'a>),
     Winit(winit_backend::RawEvent<'a>),
 }
 
@@ -101,8 +116,10 @@ macro_rules! inner {
     ($type:ident, $of:expr, $inner:ident => $body:expr) => {
         match $of {
             #[cfg(all(feature = "own-window", target_os = "linux"))]
-            $type::Own($inner) => $body,
+            $type::Wayland($inner) => $body,
             $type::Winit($inner) => $body,
+            #[cfg(all(feature = "own-window", target_os = "linux"))]
+            $type::X11($inner) => $body,
         }
     };
 }
@@ -117,7 +134,10 @@ impl<T: Send + 'static> EventLoop<T> {
     pub(crate) fn new() -> Result<Self, SystemError> {
         #[cfg(all(feature = "own-window", target_os = "linux"))]
         if env::var_os(BACKEND_VARIABLE).is_some_and(|name| name == OWN_BACKEND) {
-            return Ok(Self::Own(own::EventLoop::new()?));
+            return Ok(match is_on_wayland() {
+                true => Self::Wayland(wayland_backend::EventLoop::new()?),
+                false => Self::X11(x11_backend::EventLoop::new()?),
+            });
         }
         Ok(Self::Winit(winit_backend::EventLoop::new()?))
     }
@@ -126,8 +146,10 @@ impl<T: Send + 'static> EventLoop<T> {
     pub(crate) fn proxy(&self) -> Proxy<T> {
         match self {
             #[cfg(all(feature = "own-window", target_os = "linux"))]
-            Self::Own(event_loop) => Proxy::Own(event_loop.proxy()),
+            Self::Wayland(event_loop) => Proxy::Own(event_loop.proxy()),
             Self::Winit(event_loop) => Proxy::Winit(event_loop.proxy()),
+            #[cfg(all(feature = "own-window", target_os = "linux"))]
+            Self::X11(event_loop) => Proxy::Own(event_loop.proxy()),
         }
     }
 
@@ -149,8 +171,10 @@ impl ActiveLoop<'_> {
     ) -> Result<Window, SystemError> {
         Ok(match self {
             #[cfg(all(feature = "own-window", target_os = "linux"))]
-            Self::Own(event_loop) => Window::Own(event_loop.create_window(attributes)?),
+            Self::Wayland(event_loop) => Window::Wayland(event_loop.create_window(attributes)?),
             Self::Winit(event_loop) => Window::Winit(event_loop.create_window(attributes)?),
+            #[cfg(all(feature = "own-window", target_os = "linux"))]
+            Self::X11(event_loop) => Window::X11(event_loop.create_window(attributes)?),
         })
     }
 
@@ -158,8 +182,10 @@ impl ActiveLoop<'_> {
     pub(crate) fn display(self) -> DisplayHandle {
         match self {
             #[cfg(all(feature = "own-window", target_os = "linux"))]
-            Self::Own(event_loop) => DisplayHandle::Own(event_loop.display()),
+            Self::Wayland(event_loop) => DisplayHandle::Wayland(event_loop.display()),
             Self::Winit(event_loop) => DisplayHandle::Winit(event_loop.display()),
+            #[cfg(all(feature = "own-window", target_os = "linux"))]
+            Self::X11(event_loop) => DisplayHandle::X11(event_loop.display()),
         }
     }
 
@@ -177,7 +203,7 @@ impl ActiveLoop<'_> {
     pub(crate) fn opens_popups(self) -> bool {
         match self {
             #[cfg(all(feature = "own-window", target_os = "linux"))]
-            Self::Own(_) => true,
+            Self::Wayland(_) | Self::X11(_) => true,
             Self::Winit(_) => false,
         }
     }
@@ -192,8 +218,12 @@ impl ActiveLoop<'_> {
     ) -> Result<PopupWindow, SystemError> {
         match (self, parent) {
             #[cfg(all(feature = "own-window", target_os = "linux"))]
-            (Self::Own(event_loop), Window::Own(parent)) => {
-                Ok(PopupWindow::Own(event_loop.open_popup(parent, attributes)?))
+            (Self::Wayland(event_loop), Window::Wayland(parent)) => Ok(PopupWindow::Wayland(
+                event_loop.open_popup(parent, attributes)?,
+            )),
+            #[cfg(all(feature = "own-window", target_os = "linux"))]
+            (Self::X11(event_loop), Window::X11(parent)) => {
+                Ok(PopupWindow::X11(event_loop.open_popup(parent, attributes)?))
             }
             _ => Err(format!("no popup is open here ({attributes:?})").into()),
         }
@@ -208,7 +238,11 @@ impl<T: 'static> Proxy<T> {
     /// Posts `posted`, waking the loop; it comes back once the loop has
     /// ended.
     pub(crate) fn send(&self, posted: T) -> Result<(), T> {
-        inner!(Self, self, proxy => proxy.send(posted))
+        match self {
+            #[cfg(all(feature = "own-window", target_os = "linux"))]
+            Self::Own(proxy) => proxy.send(posted),
+            Self::Winit(proxy) => proxy.send(posted),
+        }
     }
 }
 
@@ -408,7 +442,9 @@ macro_rules! inner_popup {
     ($of:expr, $inner:ident => $body:expr) => {
         match *$of {
             #[cfg(all(feature = "own-window", target_os = "linux"))]
-            PopupWindow::Own(ref $inner) => $body,
+            PopupWindow::Wayland(ref $inner) => $body,
+            #[cfg(all(feature = "own-window", target_os = "linux"))]
+            PopupWindow::X11(ref $inner) => $body,
         }
     };
 }
@@ -457,8 +493,8 @@ impl AccessAdapter {
     ) -> Self {
         match (event_loop, window, proxy) {
             #[cfg(all(feature = "own-window", target_os = "linux"))]
-            (ActiveLoop::Own(_), Window::Own(window), Proxy::Own(proxy)) => {
-                Self::Own(own::AccessAdapter::new(window, proxy))
+            (ActiveLoop::Wayland(_) | ActiveLoop::X11(_), window, Proxy::Own(proxy)) => {
+                Self::Own(linux::AccessAdapter::new(window.id(), proxy))
             }
             (ActiveLoop::Winit(event_loop), Window::Winit(window), Proxy::Winit(proxy)) => {
                 Self::Winit(winit_backend::AccessAdapter::new(event_loop, window, proxy))
@@ -472,7 +508,12 @@ impl AccessAdapter {
     pub(crate) fn follow(&mut self, window: &Window, event: RawEvent<'_>) {
         match (self, window, event) {
             #[cfg(all(feature = "own-window", target_os = "linux"))]
-            (Self::Own(adapter), _, RawEvent::Own(event)) => adapter.follow(event),
+            (Self::Own(adapter), window, RawEvent::Own(event)) => {
+                adapter.follow(event);
+                if let Window::X11(window) = window {
+                    adapter.follow_bounds(event, || window.bounds());
+                }
+            }
             (Self::Winit(adapter), Window::Winit(window), RawEvent::Winit(event)) => {
                 adapter.follow(window, event);
             }
@@ -483,6 +524,22 @@ impl AccessAdapter {
 
     /// Sends the tree `update` makes, if anything listens.
     pub(crate) fn update_if_active(&mut self, update: impl FnOnce() -> TreeUpdate) {
-        inner!(Self, self, adapter => adapter.update_if_active(update));
+        match self {
+            #[cfg(all(feature = "own-window", target_os = "linux"))]
+            Self::Own(adapter) => adapter.update_if_active(update),
+            Self::Winit(adapter) => adapter.update_if_active(update),
+        }
     }
+}
+
+// ========================================================================
+// Functions
+// ========================================================================
+
+/// Whether the desktop runs on Wayland, which it says in the environment,
+/// rather than on X11.
+#[cfg(all(feature = "own-window", target_os = "linux"))]
+fn is_on_wayland() -> bool {
+    let is_set = |variable| env::var_os(variable).is_some_and(|value| !value.is_empty());
+    WAYLAND_VARIABLES.into_iter().any(is_set)
 }

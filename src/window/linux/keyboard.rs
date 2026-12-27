@@ -1,13 +1,13 @@
-//! What the keyboard types: the compositor's keymap, dead keys and compose
-//! sequences, and the repeats of a key held down, which on Wayland are the
-//! app's to make.
+//! What the keyboard types: the keymap of the window system, dead keys and
+//! compose sequences, and the repeats of a key held down, which on Wayland
+//! are the app's to make.
 
 use std::time::{Duration, Instant};
 
 use kbvm::lookup::LookupTable;
-use kbvm::xkb::Context;
 use kbvm::xkb::compose::{self, ComposeTable, FeedResult};
 use kbvm::xkb::diagnostic::WriteToLog;
+use kbvm::xkb::{Context, Keymap};
 use kbvm::{Components, GroupIndex, Keycode, Keysym, ModifierMask, syms};
 
 use super::super::{KeyEvent, KeyName, Modifiers, SystemError, WindowId};
@@ -39,13 +39,13 @@ const CHARACTER_ROWS: [(u32, &str); 5] = [
 // ========================================================================
 
 /// The state of a seat's keyboard.
-pub(super) struct Keyboard {
+pub(crate) struct Keyboard {
     /// The user's compose sequences and how far into one the keys are.
     compose: Option<(ComposeTable, compose::State)>,
     /// The modifiers and layout in effect.
     components: Components,
     /// The window with the keyboard.
-    pub(super) focus: Option<WindowId>,
+    pub(crate) focus: Option<WindowId>,
     /// The key held down that repeats, if any.
     held: Option<Held>,
     /// What each key types, once the compositor has said.
@@ -98,15 +98,19 @@ impl Default for Keyboard {
 
 impl Keyboard {
     /// Takes `keymap`, in the XKB text format, for what the keys type.
-    pub(super) fn set_keymap(&mut self, keymap: &[u8]) -> Result<(), SystemError> {
-        let keymap = Context::default().keymap_from_bytes(WriteToLog, None, keymap)?;
-        self.keymap = Some(keymap.to_builder().build_lookup_table());
+    pub(crate) fn read_keymap(&mut self, keymap: &[u8]) -> Result<(), SystemError> {
+        self.set_keymap(&Context::default().keymap_from_bytes(WriteToLog, None, keymap)?);
         Ok(())
+    }
+
+    /// Takes `keymap` for what the keys type.
+    pub(crate) fn set_keymap(&mut self, keymap: &Keymap) {
+        self.keymap = Some(keymap.to_builder().build_lookup_table());
     }
 
     /// Takes how keys repeat: `rate` times a second after `delay`
     /// milliseconds, or never at a rate of 0.
-    pub(super) fn set_repeat(&mut self, rate: i32, delay: i32) {
+    pub(crate) fn set_repeat(&mut self, rate: i32, delay: i32) {
         let rate = u32::try_from(rate).unwrap_or(0);
         self.repeat = Duration::from_secs(1)
             .checked_div(rate)
@@ -118,7 +122,7 @@ impl Keyboard {
 
     /// Takes the modifiers `pressed`, `latched`, and `locked` and the layout
     /// `group`, and says what is held.
-    pub(super) fn set_modifiers(
+    pub(crate) fn set_modifiers(
         &mut self,
         pressed: u32,
         latched: u32,
@@ -140,7 +144,7 @@ impl Keyboard {
     }
 
     /// Follows the key of the kernel's `code` going down at `now`.
-    pub(super) fn press(&mut self, code: u32, now: Instant) -> KeyEvent {
+    pub(crate) fn press(&mut self, code: u32, now: Instant) -> KeyEvent {
         let (symbol, repeats) = self.symbol_of(code);
         let event = KeyEvent {
             key: symbol.and_then(|symbol| self.typed(symbol)),
@@ -161,7 +165,7 @@ impl Keyboard {
     }
 
     /// Follows the key of the kernel's `code` going up.
-    pub(super) fn release(&mut self, code: u32) -> KeyEvent {
+    pub(crate) fn release(&mut self, code: u32) -> KeyEvent {
         if self.held.is_some_and(|held| held.code == code) {
             self.held = None;
         }
@@ -176,7 +180,7 @@ impl Keyboard {
 
     /// Forgets the key held and the sequence begun: the keyboard went
     /// elsewhere.
-    pub(super) fn leave(&mut self) {
+    pub(crate) fn leave(&mut self) {
         self.focus = None;
         self.held = None;
         if let Some((table, state)) = &mut self.compose {
@@ -185,13 +189,13 @@ impl Keyboard {
     }
 
     /// When the key held repeats next.
-    pub(super) fn next_repeat(&self) -> Option<Instant> {
+    pub(crate) fn next_repeat(&self) -> Option<Instant> {
         self.held.map(|held| held.next)
     }
 
     /// The repeat due at `now`, if one is. Those missed by an app that was
     /// busy are not made up for.
-    pub(super) fn take_repeat(&mut self, now: Instant) -> Option<KeyEvent> {
+    pub(crate) fn take_repeat(&mut self, now: Instant) -> Option<KeyEvent> {
         let interval = self.repeat?.interval;
         let held = self.held.as_mut().filter(|held| held.next <= now)?;
         held.next = (held.next + interval).max(now);
@@ -338,7 +342,7 @@ mod tests {
 
     fn keyboard() -> Keyboard {
         let mut keyboard = Keyboard::default();
-        keyboard.set_keymap(KEYMAP).expect("a valid keymap");
+        keyboard.read_keymap(KEYMAP).expect("a valid keymap");
         let compose = Context::default();
         let mut builder = compose.compose_table_builder();
         builder.buffer("<dead_acute> <a> : \"\u{e1}\" aacute\n");

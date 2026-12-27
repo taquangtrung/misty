@@ -5,17 +5,21 @@
 //! crate of its own.
 //!
 //! A backend provides [`EventLoop`], [`ActiveLoop`], [`Proxy`],
-//! [`DisplayHandle`], [`Window`], [`PopupWindow`] where it has popups, [`AccessAdapter`], and [`RawEvent`], and
-//! calls a [`LoopHandler`].
+//! [`DisplayHandle`], [`Window`], [`PopupWindow`] where it has popups,
+//! [`AccessAdapter`], and [`RawEvent`], and calls a [`LoopHandler`].
 
 mod attributes;
 mod backend;
 mod event;
 mod handler;
+#[cfg(all(feature = "own-window", target_os = "linux"))]
+mod linux;
 mod uri_list;
 #[cfg(all(feature = "own-window", target_os = "linux"))]
 mod wayland_backend;
 mod winit_backend;
+#[cfg(all(feature = "own-window", target_os = "linux"))]
+mod x11_backend;
 
 pub(crate) use attributes::{
     ColorScheme, IconPixels, Monitor, OptionAsAlt, PopupAttributes, PopupEdge, ResizeDirection,

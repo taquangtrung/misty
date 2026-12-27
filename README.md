@@ -75,7 +75,7 @@ No feature is on by default.
 | `kdl` | Theme files in KDL. |
 | `markdown` | `Document::from_markdown`, CommonMark for `RichText`. |
 | `notify` | `Notification`, desktop notifications. |
-| `own-window` | Experimental: misty's own Wayland window layer, used on Linux instead of winit when `MISTY_WINDOW=own` is set. |
+| `own-window` | Experimental: misty's own window layer over Wayland and X11, used on Linux instead of winit when `MISTY_WINDOW=own` is set. |
 | `plot` | `misty::view::plot`, series over shared points in stacked panes: lines, areas, columns, and candles, with a crosshair, panning, and zoom. |
 | `serde` | Serde for what pickers remember. |
 | `single-instance` | `SingleInstance`, a second launch handing its arguments to the running app. |

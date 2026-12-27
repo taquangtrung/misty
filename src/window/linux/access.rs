@@ -1,10 +1,12 @@
 //! Accessibility over AccessKit's adapter for the Linux desktop.
 
-use accesskit::{ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler, TreeUpdate};
+use accesskit::{
+    ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler, Rect, TreeUpdate,
+};
 use accesskit_unix::Adapter;
 
 use super::super::{AccessRequest, WindowEvent, WindowId};
-use super::{Proxy, Window};
+use super::Proxy;
 
 // ========================================================================
 // Data Structures
@@ -13,9 +15,9 @@ use super::{Proxy, Window};
 /// Shows one window's accessibility tree to assistive technologies.
 pub(crate) struct AccessAdapter(Adapter);
 
-/// A window event; this backend has none but the layer's own.
+/// A window event; these backends have none but the layer's own.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct RawEvent<'a>(pub(super) &'a WindowEvent);
+pub(crate) struct RawEvent<'a>(pub(crate) &'a WindowEvent);
 
 /// Posts what is asked of one window, from the adapter's thread.
 struct Asker<T: 'static> {
@@ -30,10 +32,10 @@ struct Asker<T: 'static> {
 impl AccessAdapter {
     /// The adapter of `window`; what is asked of the window comes through
     /// the loop of `proxy`.
-    pub(crate) fn new<T: Send + 'static>(window: &Window, proxy: &Proxy<T>) -> Self {
+    pub(crate) fn new<T: Send + 'static>(window: WindowId, proxy: &Proxy<T>) -> Self {
         let asker = || Asker {
             proxy: proxy.clone(),
-            window: window.id(),
+            window,
         };
         Self(Adapter::new(asker(), asker(), asker()))
     }
@@ -42,6 +44,21 @@ impl AccessAdapter {
     pub(crate) fn follow(&mut self, event: RawEvent<'_>) {
         if let WindowEvent::Focused(focused) = event.0 {
             self.0.update_window_focus_state(*focused);
+        }
+    }
+
+    /// Follows `event` where windows know their place on the desktop: the
+    /// `bounds` of its window, with the frame and without, each left, top,
+    /// right, and bottom.
+    pub(crate) fn follow_bounds(
+        &mut self,
+        event: RawEvent<'_>,
+        bounds: impl FnOnce() -> ([f64; 4], [f64; 4]),
+    ) {
+        if matches!(event.0, WindowEvent::Moved(_) | WindowEvent::Resized) {
+            let (outer, inner) = bounds();
+            let rect = |[left, top, right, bottom]: [f64; 4]| Rect::new(left, top, right, bottom);
+            self.0.set_root_window_bounds(rect(outer), rect(inner));
         }
     }
 
