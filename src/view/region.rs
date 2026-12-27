@@ -874,7 +874,7 @@ mod tests {
         }
         let mut window = window(view);
         assert!(
-            !window.ui_text().contains("Pages"),
+            !window.ui_text().contains("Button \"Pages\""),
             "not described as a button"
         );
         // The keyboard starts on the button, the only tab stop.

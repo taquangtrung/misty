@@ -38,8 +38,8 @@ const TOOLKIT_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// with an `access` method (the title bar, tab strip, list, table, tree
 /// view, icon grid, menu, dialog, text field, and editor view) adds its node and its parts' nodes under the
 /// [`FocusId`] the app gives it, and the app adds any other node with
-/// [`Frame::access`](crate::Frame::access) (a paragraph of text, say),
-/// nesting nodes with
+/// [`Frame::access`](crate::Frame::access) (a drawing's words, say; a view
+/// tree describes its own texts), nesting nodes with
 /// [`Frame::enter_access`](crate::Frame::enter_access).
 /// [`FocusTree::draw`](crate::FocusTree::draw) adds the widgets that
 /// take the focus and says which has it; a

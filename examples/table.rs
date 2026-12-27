@@ -513,6 +513,12 @@ Window \"misty table\" focused
         window.drawn_text().last().cloned().unwrap_or_default()
     }
 
+    /// The status line `window` drew last, as screen readers are told it.
+    fn status_described(window: &TreeWindow<TableDemo>) -> String {
+        let drawn = window.drawn_text();
+        format!("  Label value={:?}\n", drawn.last().expect("a status line"))
+    }
+
     /// A left click at `point` with `button`.
     fn click(window: &mut TreeWindow<TableDemo>, point: Point, button: PointerButton) {
         window.send(&Input::PointerMoved(point));
@@ -548,7 +554,9 @@ Window \"misty table\" focused
 
     #[test]
     fn test_the_tree_describes_what_the_hand_driven_example_did() {
-        assert_eq!(window().ui_text(), tree_described(0, &[]));
+        let window = window();
+        let expected = tree_described(0, &[]) + &status_described(&window);
+        assert_eq!(window.ui_text(), expected);
     }
 
     #[test]
@@ -565,7 +573,8 @@ Window \"misty table\" focused
             status(&window),
             " row 4 of 100000, 1 selected      opened alpha_3.pdf"
         );
-        assert_eq!(window.ui_text(), tree_described(3, &[2]));
+        let expected = tree_described(3, &[2]) + &status_described(&window);
+        assert_eq!(window.ui_text(), expected);
     }
 
     #[test]

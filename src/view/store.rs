@@ -137,6 +137,10 @@ const OVERLAY_SLOT: u64 = 1 << 33;
 /// the other nodes misty makes under an element's id.
 const GROUP_NODE: u64 = 1 << 36;
 
+/// The child index, under a text element's id, its words are described to
+/// screen readers with, apart from the other nodes under it.
+const TEXT_NODE: u64 = 1 << 37;
+
 /// The space between a form's widest label and its controls, in
 /// [`label_space`](label::label_space) units of the form's font.
 const LABEL_GAP: f32 = 3.0;
@@ -2330,6 +2334,7 @@ impl Store {
                 if let Some(text) = self.wrapped.get(&index) {
                     frame.draw_paragraph(&text.paragraph, rect, theme);
                 }
+                describe_text(frame, flat, index, rect);
                 self.note_regions(flat, index, rect, scroll);
             }
             FlatKind::Text(text) => {
@@ -2350,6 +2355,7 @@ impl Store {
                         styled.width() as f32 * frame.cell_metrics().width
                     }
                 };
+                describe_text(frame, flat, index, rect);
                 self.note_regions(flat, index, rect, scroll);
                 // Text cut short says it whole under the pointer, unless
                 // what holds it has a tooltip of its own.
@@ -3552,7 +3558,33 @@ fn access_name<A>(flat: &[Flat<'_, A>], index: usize) -> String {
     }
 }
 
-/// What `text` says, its runs joined.
+/// Describes the text element `index` of `flat`, drawn at `rect`, to screen
+/// readers, by the name the app gave it or its words, whole even where they
+/// are cut; nothing where an element around it
+/// is a button or an image named already, which says it.
+fn describe_text<A>(frame: &mut Frame, flat: &[Flat<'_, A>], index: usize, rect: Rect) {
+    let words = access_name(flat, index);
+    let is_named = |node: &Flat<'_, A>| {
+        node.extras
+            .as_ref()
+            .is_some_and(|extras| extras.on_press.is_some() || extras.image_name.is_some())
+    };
+    let mut around = Some(index);
+    while let Some(at) = around {
+        if is_named(&flat[at]) {
+            return;
+        }
+        around = flat[at].parent;
+    }
+    if words.trim().is_empty() {
+        return;
+    }
+    // AccessKit reads a label's words from its value.
+    let mut node = AccessNode::new(Role::Label);
+    node.set_value(words);
+    frame.access(flat[index].id.child(TEXT_NODE), rect, node);
+}
+
 /// The part of `rect` in sight inside the scrolling container `scroll`, if
 /// any, or `None` when it is scrolled out of sight.
 fn shown_part(rect: Rect, scroll: Option<ScrollContext>) -> Option<Rect> {
@@ -3597,6 +3629,7 @@ fn has_tooltip_above<A>(flat: &[Flat<'_, A>], index: usize) -> bool {
     false
 }
 
+/// What `text` says, its runs joined.
 fn text_of(text: &Text<'_>) -> String {
     text.spans.iter().map(|(run, _)| run.as_ref()).collect()
 }
@@ -5364,6 +5397,28 @@ mod tests {
         assert_eq!(words, 60);
         assert!(shared > alone, "narrower, so taller: {shared} from {alone}");
         assert!(window.center(Role::Button, "Beside").x < 400.0);
+    }
+
+    #[test]
+    fn test_a_text_is_read_whole_and_once() {
+        let window = window(300, |_| {
+            column([
+                text("Saved ").then("just now").into(),
+                text("word ".repeat(80)).into(),
+                text("wrapped ".repeat(30)).wrapped().into(),
+                text("").into(),
+                Element::from(text("*")).access_name("Favorite"),
+                row([text("Open").into(), text("a file").into()]).on_press(|_: &mut Probe, _| {}),
+            ])
+        });
+        let tree = window.ui_text();
+        let labels: Vec<&str> = tree.lines().filter(|line| line.contains("Label")).collect();
+        assert_eq!(labels.len(), 4, "{tree}");
+        assert!(labels[0].contains("\"Saved just now\""), "{tree}");
+        assert!(labels[1].contains(&"word ".repeat(80)), "past its cut");
+        assert!(labels[2].contains(&"wrapped ".repeat(30)));
+        assert!(labels[3].contains("\"Favorite\""), "{tree}");
+        assert!(tree.contains("Button \"Open a file\""), "{tree}");
     }
 
     /// A text above a button.

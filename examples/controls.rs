@@ -306,8 +306,9 @@ Window \"misty controls\"
     #[test]
     fn test_the_tree_describes_what_the_hand_driven_example_did() {
         // The radio group and the text area are now named by their form
-        // labels, which the hand-driven version could not do.
-        let expected: String = HAND_DRIVEN
+        // labels, and the status line is read out, neither of which the
+        // hand-driven version did.
+        let mut expected: String = HAND_DRIVEN
             .lines()
             .map(|line| match line.trim() {
                 "RadioGroup" => line.replace("RadioGroup", "RadioGroup \"Theme\""),
@@ -318,6 +319,7 @@ Window \"misty controls\"
             })
             .map(|line| line + "\n")
             .collect();
+        expected.push_str("  Label value=\"Last: nothing yet\"\n");
         assert_eq!(window().ui_text(), expected);
     }
 

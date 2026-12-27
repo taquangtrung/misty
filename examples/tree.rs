@@ -343,9 +343,10 @@ Window \"misty tree\" focused
 
     /// `hand_driven` with the edit the tree makes: the keyboard is on the
     /// tree, so the cursor's row (line `cursor` of the description) is
-    /// focused rather than the window.
-    fn tree_described(hand_driven: &str, cursor: usize) -> String {
-        hand_driven
+    /// focused rather than the window, and the status line of `window` is
+    /// read out.
+    fn tree_described(window: &TreeWindow<TreeDemo>, hand_driven: &str, cursor: usize) -> String {
+        let described: String = hand_driven
             .lines()
             .enumerate()
             .map(|(line, text)| match line {
@@ -353,7 +354,10 @@ Window \"misty tree\" focused
                 _ if line == cursor => format!("{text} focused\n"),
                 _ => format!("{text}\n"),
             })
-            .collect()
+            .collect();
+        let drawn = window.drawn_text();
+        let status = drawn.last().expect("a status line");
+        described + &format!("  Label value={status:?}\n")
     }
 
     /// Hands the captures' children of the root to `window`'s app.
@@ -381,16 +385,28 @@ Window \"misty tree\" focused
     #[test]
     fn test_the_tree_describes_and_draws_what_the_hand_driven_example_did() {
         let mut window = window();
-        assert_eq!(window.ui_text(), tree_described(HAND_DRIVEN_START, 2));
+        assert_eq!(
+            window.ui_text(),
+            tree_described(&window, HAND_DRIVEN_START, 2)
+        );
         assert_eq!(window.drawn_text(), HAND_DRIVEN_START_DRAWN);
         window.press("<space> RET");
-        assert_eq!(window.ui_text(), tree_described(HAND_DRIVEN_OPENED, 2));
+        assert_eq!(
+            window.ui_text(),
+            tree_described(&window, HAND_DRIVEN_OPENED, 2)
+        );
         assert_eq!(window.drawn_text(), HAND_DRIVEN_OPENED_DRAWN);
         hand_over_children(&mut window);
         window.press("l");
-        assert_eq!(window.ui_text(), tree_described(HAND_DRIVEN_EXPANDED, 2));
+        assert_eq!(
+            window.ui_text(),
+            tree_described(&window, HAND_DRIVEN_EXPANDED, 2)
+        );
         window.press("j l");
-        assert_eq!(window.ui_text(), tree_described(HAND_DRIVEN_LOADING, 3));
+        assert_eq!(
+            window.ui_text(),
+            tree_described(&window, HAND_DRIVEN_LOADING, 3)
+        );
         assert_eq!(window.drawn_text(), HAND_DRIVEN_LOADING_DRAWN);
     }
 

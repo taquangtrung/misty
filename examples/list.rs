@@ -254,6 +254,12 @@ mod tests {
         window.drawn_text().last().cloned().unwrap_or_default()
     }
 
+    /// The status line `window` drew last, as screen readers are told it.
+    fn status_described(window: &TreeWindow<ListDemo>) -> String {
+        let drawn = window.drawn_text();
+        format!("  Label value={:?}\n", drawn.last().expect("a status line"))
+    }
+
     /// The status line's words.
     fn words(status: &str) -> Vec<&str> {
         status.split_whitespace().collect()
@@ -314,6 +320,7 @@ mod tests {
             let name = window.app().rows.row_text(row).into_owned();
             expected += &format!("    ListItem {name:?}{focused}\n");
         }
+        expected += &status_described(&window);
         assert_eq!(window.ui_text(), expected);
     }
 
