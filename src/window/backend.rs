@@ -228,6 +228,27 @@ impl ActiveLoop<'_> {
             _ => Err(format!("no popup is open here ({attributes:?})").into()),
         }
     }
+
+    /// Moves and sizes `popup`, open over `parent`, as `attributes` now say,
+    /// or says that the window system cannot, and it is to be opened anew.
+    pub(crate) fn move_popup(
+        self,
+        popup: &PopupWindow,
+        parent: &Window,
+        attributes: &PopupAttributes,
+    ) -> Result<bool, SystemError> {
+        match (self, popup, parent) {
+            // Not every compositor can move one, so none is asked to.
+            #[cfg(target_os = "linux")]
+            (Self::Wayland(_), PopupWindow::Wayland(_), Window::Wayland(_)) => Ok(false),
+            #[cfg(target_os = "linux")]
+            (Self::X11(event_loop), PopupWindow::X11(popup), Window::X11(parent)) => {
+                event_loop.move_popup(popup, parent, attributes)?;
+                Ok(true)
+            }
+            _ => Err(format!("no popup is open here ({attributes:?})").into()),
+        }
+    }
 }
 
 // ========================================================================
@@ -278,6 +299,17 @@ impl Window {
     /// Its light or dark frame, where the system says.
     pub(crate) fn color_scheme(&self) -> Option<ColorScheme> {
         inner!(Self, self, window => window.color_scheme())
+    }
+
+    /// Whether a popup can open over it by now.
+    pub(crate) fn takes_popups(&self) -> bool {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::Wayland(_) => true,
+            Self::Winit(_) => false,
+            #[cfg(target_os = "linux")]
+            Self::X11(window) => window.is_on_screen(),
+        }
     }
 
     /// Whether it has the keyboard.

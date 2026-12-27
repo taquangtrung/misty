@@ -211,6 +211,15 @@ impl PopupFrame {
         }
     }
 
+    /// Where [`PopupFrame::placed`] puts the box, or outside the window for
+    /// one hung from an anchor that the window has no room for.
+    pub(crate) fn placed_by(&self, frame: &Frame, area: Rect, size: (f32, f32)) -> Rect {
+        match self.anchor {
+            Some(anchor) => Popup::placed(frame, anchor, size, PopupSide::Below, area).rect(),
+            None => self.placed(area, size),
+        }
+    }
+
     /// The box `placed` as the user left it: their size, if they gave one,
     /// moved by their offset.
     pub fn moved(&self, placed: Rect) -> Rect {

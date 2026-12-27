@@ -10,7 +10,7 @@ use x11rb::connection::Connection;
 use x11rb::errors::ReplyError;
 use x11rb::protocol::xproto::{
     AtomEnum, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask, PropMode,
-    WindowClass,
+    StackMode, WindowClass,
 };
 use x11rb::wrapper::ConnectionExt as _;
 
@@ -35,12 +35,19 @@ pub(super) struct PopupSurface {
     pub(super) id: u32,
     /// The window it belongs to, which gets its input.
     pub(super) owner: u32,
-    /// Where it is in that window.
-    pub(super) position: PhysicalPosition<i32>,
+    /// Where it is now.
+    place: Mutex<Place>,
     server: Arc<Server>,
+}
+
+/// Where a popup is.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Place {
+    /// Its top left corner, in the window it belongs to.
+    pub(super) position: PhysicalPosition<i32>,
     pub(super) size: PhysicalSize<u32>,
     /// Where the content of its window was when it was last placed.
-    window_position: Mutex<PhysicalPosition<i32>>,
+    window_position: PhysicalPosition<i32>,
 }
 
 /// A rectangle of the desktop, by its edges.
@@ -59,7 +66,7 @@ struct Area {
 impl PopupWindow {
     /// Its size.
     pub(crate) fn inner_size(&self) -> PhysicalSize<u32> {
-        self.0.size
+        self.0.place().size
     }
 
     /// Always: only its owner closes it.
@@ -69,7 +76,7 @@ impl PopupWindow {
 
     /// Where its top left corner is in the window it belongs to.
     pub(crate) fn position(&self) -> PhysicalPosition<i32> {
-        self.0.position
+        self.0.place().position
     }
 }
 
@@ -97,32 +104,8 @@ impl PopupSurface {
         let Server {
             atoms, connection, ..
         } = &**server;
-        // Asked anew: a window manager need not tell each step of a move.
-        let window_position = server.position_of(owner.id)?;
-        let PopupAttributes {
-            anchor_position,
-            anchor_size,
-            edge,
-            size,
-        } = *attributes;
-        let left = window_position.x + anchor_position.x.round() as i32;
-        let top = window_position.y + anchor_position.y.round() as i32;
-        let anchor = Area {
-            bottom: top + anchor_size.height.round() as i32,
-            left,
-            right: left + anchor_size.width.round() as i32,
-            top,
-        };
-        // Rounded up, so nothing at the edge is cut.
-        let size = (
-            (size.width.ceil() as i32).max(1),
-            (size.height.ceil() as i32).max(1),
-        );
-        let place = place(edge, anchor, size, room_around(server, anchor)?);
-        let size = PhysicalSize::new(
-            (place.right - place.left).unsigned_abs(),
-            (place.bottom - place.top).unsigned_abs(),
-        );
+        let place = Place::beside(owner, attributes)?;
+        let (left, top) = place.on_the_desktop();
         let visual = server.visual(true);
         let id = connection.generate_id()?;
         let shown = CreateWindowAux::new()
@@ -136,10 +119,10 @@ impl PopupSurface {
                 visual.depth,
                 id,
                 server.root,
-                i16::try_from(place.left).unwrap_or(0),
-                i16::try_from(place.top).unwrap_or(0),
-                shortened(size.width),
-                shortened(size.height),
+                i16::try_from(left).unwrap_or(0),
+                i16::try_from(top).unwrap_or(0),
+                shortened(place.size.width),
+                shortened(place.size.height),
                 0,
                 WindowClass::INPUT_OUTPUT,
                 visual.id,
@@ -149,13 +132,8 @@ impl PopupSurface {
         let popup = Self {
             id,
             owner: owner.id,
-            position: PhysicalPosition::new(
-                place.left - window_position.x,
-                place.top - window_position.y,
-            ),
+            place: Mutex::new(place),
             server: Arc::clone(server),
-            size,
-            window_position: Mutex::new(window_position),
         };
         select_pointer(connection, id)?;
         connection.change_property32(
@@ -177,19 +155,53 @@ impl PopupSurface {
         Ok(popup)
     }
 
+    /// Where it is now.
+    pub(super) fn place(&self) -> Place {
+        *self.place.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Moves it along with its window, whose content is now at `position`.
     pub(super) fn follow(&self, position: PhysicalPosition<i32>) {
-        let mut before = self
-            .window_position
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if *before == position {
-            return;
+        let before = self.place();
+        if before.window_position != position {
+            self.set_place(Place {
+                window_position: position,
+                ..before
+            });
         }
-        *before = position;
+    }
+
+    /// Puts it over every window.
+    pub(super) fn raise(&self) {
+        let raised = ConfigureWindowAux::new().stack_mode(StackMode::ABOVE);
+        self.server.ask(|connection| {
+            connection.configure_window(self.id, &raised)?;
+            Ok(())
+        });
+    }
+
+    /// Moves and sizes it as `attributes` over `owner` now say.
+    pub(super) fn move_to(
+        &self,
+        owner: &Surface,
+        attributes: &PopupAttributes,
+    ) -> Result<(), SystemError> {
+        self.set_place(Place::beside(owner, attributes)?);
+        // The next frame comes over the GPU's own connection, and one there
+        // before the new size would be cleared by it.
+        self.server.settle()?;
+        Ok(())
+    }
+
+    /// Puts it at `place`.
+    fn set_place(&self, place: Place) {
+        *self.place.lock().unwrap_or_else(PoisonError::into_inner) = place;
+        let (left, top) = place.on_the_desktop();
         let moved = ConfigureWindowAux::new()
-            .x(position.x + self.position.x)
-            .y(position.y + self.position.y);
+            .x(left)
+            .y(top)
+            .width(place.size.width)
+            .height(place.size.height);
         self.server.ask(|connection| {
             connection.configure_window(self.id, &moved)?;
             Ok(())
@@ -203,6 +215,58 @@ impl Drop for PopupSurface {
             connection.destroy_window(self.id)?;
             Ok(())
         });
+    }
+}
+
+// ========================================================================
+// Place Implementations
+// ========================================================================
+
+impl Place {
+    /// Where a popup with `attributes` over `owner` goes.
+    fn beside(owner: &Surface, attributes: &PopupAttributes) -> Result<Self, SystemError> {
+        let server = &owner.server;
+        // Asked anew: a window manager need not tell each step of a move.
+        let window_position = server.position_of(owner.id)?;
+        let PopupAttributes {
+            anchor_position,
+            anchor_size,
+            edge,
+            size,
+        } = *attributes;
+        let left = window_position.x + anchor_position.x.round() as i32;
+        let top = window_position.y + anchor_position.y.round() as i32;
+        let anchor = Area {
+            bottom: top + anchor_size.height.round() as i32,
+            left,
+            right: left + anchor_size.width.round() as i32,
+            top,
+        };
+        // Rounded up, so nothing at the edge is cut.
+        let size = (
+            (size.width.ceil() as i32).max(1),
+            (size.height.ceil() as i32).max(1),
+        );
+        let area = place(edge, anchor, size, room_around(server, anchor)?);
+        Ok(Self {
+            position: PhysicalPosition::new(
+                area.left - window_position.x,
+                area.top - window_position.y,
+            ),
+            size: PhysicalSize::new(
+                (area.right - area.left).unsigned_abs(),
+                (area.bottom - area.top).unsigned_abs(),
+            ),
+            window_position,
+        })
+    }
+
+    /// Its top left corner on the desktop, across and down.
+    fn on_the_desktop(&self) -> (i32, i32) {
+        (
+            self.window_position.x + self.position.x,
+            self.window_position.y + self.position.y,
+        )
     }
 }
 

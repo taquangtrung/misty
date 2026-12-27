@@ -293,7 +293,20 @@ impl State {
             Event::FocusIn(event) if is_focus_change(event) => self.gain_focus(event.event),
             Event::FocusOut(event) if is_focus_change(event) => self.lose_focus(event.event),
             Event::KeyPress(key) | Event::KeyRelease(key) => self.follow_key(key),
+            Event::MapNotify(event) => {
+                if let Some(window) = self.window(event.window) {
+                    let mut status = window.status();
+                    status.mapped = true;
+                    // Now the popups it waited to open can.
+                    status.redraw = true;
+                }
+            }
             Event::PropertyNotify(event) => self.follow_property(event),
+            Event::UnmapNotify(event) => {
+                if let Some(window) = self.window(event.window) {
+                    window.status().mapped = false;
+                }
+            }
             Event::RandrNotify(_) | Event::RandrScreenChangeNotify(_) => {
                 match self.server.monitors() {
                     Ok(monitors) => self.monitors = monitors,
@@ -484,7 +497,7 @@ impl State {
             return Some((window, PhysicalPosition::new(0, 0)));
         }
         let popup = self.open_popups().find(|popup| popup.id == id)?;
-        Some((self.window(popup.owner)?, popup.position))
+        Some((self.window(popup.owner)?, popup.place().position))
     }
 
     /// The place `x`, `y` on the window `id`, on the window that gets its
@@ -554,7 +567,8 @@ impl State {
         if is_in(PhysicalPosition::new(0, 0), window.status().size)
             || self
                 .open_popups()
-                .any(|popup| is_in(popup.position, popup.size))
+                .map(|popup| popup.place())
+                .any(|place| is_in(place.position, place.size))
         {
             return;
         }
@@ -688,6 +702,10 @@ impl State {
         }
         window.status().focused = true;
         self.focus = Some(id);
+        // The window manager may have raised the window over them.
+        for popup in self.open_popups().filter(|popup| popup.owner == id) {
+            popup.raise();
+        }
         // A key held since before repeats here and was not pressed here.
         let keys = self.server.connection.query_keymap();
         if let Some(keys) = keys.ok().and_then(|asked| asked.reply().ok()) {

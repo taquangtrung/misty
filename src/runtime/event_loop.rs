@@ -500,7 +500,7 @@ impl<A: Application> Runtime<A> {
             frame.set_corner_radius((f32::from(radius) * scale_factor as f32).round());
         }
         frame.set_reduced_motion(self.reduced_motion());
-        if event_loop.opens_popups() {
+        if event_loop.opens_popups() && open.window.takes_popups() {
             frame.popup_places = PopupPlaces::new(open.popups.places()).into();
         }
         Some(frame)

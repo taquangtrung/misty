@@ -540,6 +540,11 @@ impl<O, P> Picker<O, P> {
         self.layout.as_ref().map(|layout| layout.popup)
     }
 
+    /// The action menu's box in the last frame, while it is open.
+    pub(crate) fn menu_area(&self) -> Option<Rect> {
+        self.layout.as_ref()?.menu
+    }
+
     /// Describes the picker as last drawn to screen readers as `id`: a
     /// dialog named by its title, holding the rows on screen as a list,
     /// each named by its label, the selected one selected, and clickable
@@ -885,7 +890,7 @@ impl<O, P> Picker<O, P> {
         // Where the box goes is the frame's, as every popup's is.
         let popup_frame = self.popup_frame();
         let (width, height) = popup_frame.sized(area, (width, natural_height));
-        let placed = popup_frame.placed(area, (width, height));
+        let placed = popup_frame.placed_by(frame, area, (width, height));
         let popup = popup_frame.moved(placed);
         let sized = Rect::new(placed.x, placed.y, popup.width, popup.height);
         // What fits the box as it ended up.
@@ -1819,7 +1824,7 @@ fn draw_menu(
     let height = metrics.height + entries_height + stroke + 2.0 * inset;
     let right = row.x + row.width - padding;
     let anchor = Rect::new(right - width, row.y, width, row.height);
-    let popup = Popup::new(anchor, width, height, PopupSide::Below, area);
+    let popup = Popup::placed(frame, anchor, (width, height), PopupSide::Below, area);
     let style = theme
         .shape
         .floating_box(theme.raised, theme.border, scale_factor);

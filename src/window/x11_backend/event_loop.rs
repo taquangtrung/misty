@@ -203,6 +203,16 @@ impl ActiveLoop<'_> {
         Ok(PopupWindow(popup))
     }
 
+    /// Moves and sizes `popup` as `attributes` over `parent` now say.
+    pub(crate) fn move_popup(
+        self,
+        popup: &PopupWindow,
+        parent: &Window,
+        attributes: &PopupAttributes,
+    ) -> Result<(), SystemError> {
+        popup.0.move_to(&parent.0, attributes)
+    }
+
     /// The connection to the X server.
     pub(crate) fn display(self) -> DisplayHandle {
         DisplayHandle(Arc::clone(&self.0.server))

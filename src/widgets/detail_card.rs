@@ -332,7 +332,7 @@ impl Widget for DetailCard {
         let spare = self.spare_height(&heights, measures.line);
         let width = measures.inner + 2.0 * margin;
         let height = heights.iter().sum::<f32>() + spare + 2.0 * margin;
-        let popup = Popup::new(self.anchor, width, height, PopupSide::Below, area);
+        let popup = Popup::placed(frame, self.anchor, (width, height), PopupSide::Below, area);
         let content = popup.content(&theme.shape, scale_factor);
         let mut top = content.y + padding;
         let rects: Vec<Rect> = heights

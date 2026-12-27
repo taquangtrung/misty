@@ -757,6 +757,12 @@ impl Store {
         for (id, rect) in &self.overs {
             self.focus.register_hit(over_id(*id), *rect);
         }
+        // What is behind an open menu or list has no tooltip: it would lie
+        // over the popup, whose own part says what it is.
+        if !self.popups.is_empty() {
+            self.tips_covered = self.tips.len();
+            self.tooltip.leave();
+        }
         for (id, rect) in std::mem::take(&mut self.popups) {
             self.focus.register(id, rect);
         }
@@ -5566,6 +5572,29 @@ mod tests {
         assert!(text.contains("Tooltip \"Save the file\""), "{text}");
         window.send(&Input::PointerMoved(Point::new(390.0, 190.0)));
         assert!(!window.ui_text().contains("Tooltip"));
+    }
+
+    #[test]
+    fn test_an_open_list_hides_the_tooltip_of_what_is_behind_it() {
+        const ORDERS: [(u8, &str); 2] = [(0, "Name"), (1, "Size")];
+        let mut window = window(200, |_| {
+            let order = select(&ORDERS, &0).on_change(|_: &mut Probe, _| {});
+            column([Element::from(order).tooltip("Sort by")])
+        });
+        window.store().tooltip = Tooltip::new().with_delay(Duration::ZERO);
+        let (anchor, _) = window.store().tips[0].clone();
+        let center = Point::new(
+            anchor.x + anchor.width / 2.0,
+            anchor.y + anchor.height / 2.0,
+        );
+        window.send(&Input::PointerMoved(center));
+        assert!(window.ui_text().contains("Tooltip \"Sort by\""));
+        window.click_at(center, PointerButton::Left);
+        window.send(&Input::PointerLeft);
+        window.send(&Input::PointerMoved(center));
+        let text = window.ui_text();
+        assert!(text.contains("\"Size\""), "the list is open: {text}");
+        assert!(!text.contains("Tooltip"), "{text}");
     }
 
     #[test]

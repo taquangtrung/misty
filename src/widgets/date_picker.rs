@@ -26,7 +26,7 @@ use super::super::base::styled::{Span, StyledText};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
 use super::label::{draw_styled_label, styled_label_width};
-use super::popup::Popup;
+use super::popup::{Popup, PopupSide};
 
 // ========================================================================
 // Constants
@@ -356,7 +356,15 @@ impl Widget for DatePicker {
             width,
             height,
         );
-        let popup = Popup::with_rect(rect);
+        // One larger than the window starts at its corner and goes on past
+        // its edge, where the window system shows it there.
+        let popup = match width > area.width || height > area.height {
+            true => {
+                let corner = Rect::new(rect.x.max(area.x), rect.y.max(area.y), 0.0, 0.0);
+                Popup::placed(frame, corner, (width, height), PopupSide::Below, area)
+            }
+            false => Popup::with_rect(rect),
+        };
         let open = popup.open(frame, theme);
         let content = popup.content(&theme.shape, scale_factor);
         let left = content.x + (EDGE_SPACES * space).round();

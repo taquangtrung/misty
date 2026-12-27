@@ -326,7 +326,7 @@ impl Widget for CompletionList {
         let columns = self.columns(space, chip_side, &|text| label_width(frame, theme, text));
         let width = columns.width + 2.0 * (pad_x + inset);
         let height = visible.len() as f32 * row_height + 2.0 * inset;
-        let popup = Popup::new(self.anchor, width, height, PopupSide::Below, area);
+        let popup = Popup::placed(frame, self.anchor, (width, height), PopupSide::Below, area);
         let style = shape.floating_box(theme.raised, theme.border, scale_factor);
         let open = frame.overlay(|frame| frame.open_box(popup.rect(), &style));
         let content = popup.content(&shape, scale_factor);

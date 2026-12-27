@@ -73,8 +73,17 @@ impl PopupWindows {
             .zip(asked)
             .take_while(|(open, asked)| open.request == **asked)
             .count();
+        let changed = kept < asked.len();
+        // One whose size changed, as a list being filtered does, keeps its
+        // window, so it does not flicker; what opened from it does not.
+        self.close_from(kept + 1);
+        let moved = match (self.0.get_mut(kept), asked.get(kept)) {
+            (Some(open), Some(request)) => open.move_to(event_loop, gpu, parent, request),
+            _ => false,
+        };
+        let kept = kept + usize::from(moved);
         self.close_from(kept);
-        for request in &asked[kept..] {
+        for request in asked.iter().skip(kept) {
             let shown = ShownPopup::open(event_loop, gpu, parent, request)
                 .inspect_err(|error| log::warn!("a popup stays inside its window: {error}"))
                 .ok();
@@ -83,7 +92,7 @@ impl PopupWindows {
                 shown,
             });
         }
-        kept < asked.len()
+        changed
     }
 
     /// Draws on each popup its part of `overlay`, the parent's.
@@ -168,6 +177,30 @@ impl OpenPopup {
             request: self.request,
         }
     }
+
+    /// Moves the popup to where `request` now asks for it, and says whether
+    /// it could.
+    fn move_to(
+        &mut self,
+        event_loop: ActiveLoop<'_>,
+        gpu: &GpuContext,
+        parent: &Window,
+        request: &PopupRequest,
+    ) -> bool {
+        let Some(shown) = self.shown.as_mut().filter(|shown| shown.window.is_open()) else {
+            return false;
+        };
+        let moved = event_loop
+            .move_popup(&shown.window, parent, &attributes_of(request))
+            .inspect_err(|error| log::warn!("a popup is opened anew: {error}"))
+            .unwrap_or(false);
+        if moved {
+            let size = shown.window.inner_size();
+            shown.surface.resize(gpu, size.width, size.height);
+            self.request = *request;
+        }
+        moved
+    }
 }
 
 // ========================================================================
@@ -182,29 +215,37 @@ impl ShownPopup {
         parent: &Window,
         request: &PopupRequest,
     ) -> Result<Self, Error> {
-        let PopupRequest {
-            anchor,
-            height,
-            side,
-            width,
-        } = *request;
-        let attributes = PopupAttributes {
-            anchor_position: PhysicalPosition::new(anchor.x.into(), anchor.y.into()),
-            anchor_size: PhysicalSize::new(anchor.width.into(), anchor.height.into()),
-            edge: match side {
-                PopupSide::Above => PopupEdge::Above,
-                PopupSide::Below => PopupEdge::Below,
-                PopupSide::Right => PopupEdge::Right,
-            },
-            size: PhysicalSize::new(width.into(), height.into()),
-        };
         let window = event_loop
-            .open_popup(parent, &attributes)
+            .open_popup(parent, &attributes_of(request))
             .map_err(Error::create_window)?;
         let window = Arc::new(window);
         let size = window.inner_size();
         let surface = gpu.create_surface(Arc::clone(&window))?;
         let surface = WindowSurface::new(gpu, surface, size.width, size.height, true)?;
         Ok(Self { surface, window })
+    }
+}
+
+// ========================================================================
+// Functions
+// ========================================================================
+
+/// What the window system is asked for by `request`.
+fn attributes_of(request: &PopupRequest) -> PopupAttributes {
+    let PopupRequest {
+        anchor,
+        height,
+        side,
+        width,
+    } = *request;
+    PopupAttributes {
+        anchor_position: PhysicalPosition::new(anchor.x.into(), anchor.y.into()),
+        anchor_size: PhysicalSize::new(anchor.width.into(), anchor.height.into()),
+        edge: match side {
+            PopupSide::Above => PopupEdge::Above,
+            PopupSide::Below => PopupEdge::Below,
+            PopupSide::Right => PopupEdge::Right,
+        },
+        size: PhysicalSize::new(width.into(), height.into()),
     }
 }

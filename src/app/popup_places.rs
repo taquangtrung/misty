@@ -83,7 +83,10 @@ impl PopupPlaces {
         if !self.asked.contains(&request) && (known.is_some() || !is_waiting) {
             self.asked.push(request);
         }
-        known.and_then(|place| place.rect)
+        match known {
+            Some(place) => place.rect,
+            None => self.resized(&request),
+        }
     }
 
     /// What was asked for while drawing, in the order drawn.
@@ -102,6 +105,33 @@ impl PopupPlaces {
             })
         });
         is_cut || covers || opens_outside
+    }
+
+    /// Where `request` will about be when a popup of another size is open
+    /// for the same anchor. Laid out inside until its window is resized, a
+    /// list whose width goes by the rows in sight would ask for another
+    /// size each time it is drawn.
+    fn resized(&self, request: &PopupRequest) -> Option<Rect> {
+        let PopupRequest {
+            anchor,
+            height,
+            side,
+            width,
+        } = *request;
+        let mut places = self.known.iter();
+        let rect = places
+            .find(|place| place.request.anchor == anchor && place.request.side == side)?
+            .rect?;
+        // It keeps the edge that is at the anchor.
+        let x = match rect.x < anchor.x && side == PopupSide::Right {
+            true => rect.x + rect.width - width,
+            false => rect.x,
+        };
+        let y = match rect.y < anchor.y && side != PopupSide::Right {
+            true => rect.y + rect.height - height,
+            false => rect.y,
+        };
+        Some(Rect::new(x, y, width, height))
     }
 
     /// Whether something came of `request` before.
@@ -138,6 +168,26 @@ mod tests {
         let mut nowhere = PopupPlaces::default();
         nowhere.place(MENU, Rect::new(10.0, 0.0, 80.0, 200.0));
         assert!(nowhere.asked.is_empty(), "no popups on this system");
+    }
+
+    #[test]
+    fn test_a_popup_that_changes_size_stays_outside_at_its_anchor() {
+        let place = PopupPlace {
+            rect: Some(Rect::new(10.0, -200.0, 80.0, 300.0)),
+            request: MENU,
+        };
+        let mut places = PopupPlaces::new(vec![place]);
+        let shorter = PopupRequest {
+            height: 250.0,
+            width: 90.0,
+            ..MENU
+        };
+        assert_eq!(
+            places.place(shorter, Rect::new(10.0, 0.0, 90.0, 200.0)),
+            Some(Rect::new(10.0, -150.0, 90.0, 250.0)),
+            "still ending over its button"
+        );
+        assert_eq!(places.into_asked(), [shorter]);
     }
 
     #[test]

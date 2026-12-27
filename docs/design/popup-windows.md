@@ -4,11 +4,12 @@ A proposal for letting misty's popups (menus, select lists, tooltips, pickers) e
 
 Status: built for Linux only (Wayland and X11), in misty's own window layer, the default there. Everywhere else it is still a proposal, and section 6 holds the decision for the owner.
 
-What is built differs from the proposal below in four ways:
+What is built differs from the proposal below in five ways:
 
 - A popup leaves the window only where the window would cut it or lay it over its own anchor. One that fits stays in the overlay, as before.
 - A frame is still drawn once, in the window's coordinates, with popups allowed to lie outside it. Each popup window shows its part of that frame, so focus, traps, and screen reader nodes are untouched.
-- Menus, their submenus, select lists, and tooltips use it. Pickers, date pickers, and cards still stay inside the window.
+- Menus, their submenus, select lists, tooltips, cards, completion lists, and pickers hung from an anchor use it, and a date picker larger than its window. A picker or dialog centered in the window stays in it.
+- A popup whose size changes, as a list being filtered does, is moved in place on X11 and opened anew on Wayland, where not every compositor can move one.
 - A popup takes no grab, so a menu closes when its window loses the keyboard. On X11 a click anywhere outside the app closes it too; on Wayland a click on a bare desktop does so only where the desktop takes the keyboard for that.
 
 ## 1. The Problem

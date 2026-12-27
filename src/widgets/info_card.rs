@@ -218,7 +218,7 @@ impl Widget for InfoCard {
             false => divider + total(&laid.footer) + 2.0 * padding_y,
         };
         let height = body_height + footer_height + 2.0 * inset;
-        let popup = Popup::new(self.anchor, width, height, PopupSide::Above, area);
+        let popup = Popup::placed(frame, self.anchor, (width, height), PopupSide::Above, area);
         let style = theme
             .shape
             .floating_box(theme.raised, theme.border, scale_factor);

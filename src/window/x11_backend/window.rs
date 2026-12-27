@@ -95,6 +95,8 @@ pub(super) struct Status {
     pub(super) frame: FrameWidths,
     /// Whether it fills the screen.
     pub(super) fullscreen: bool,
+    /// Whether the window manager has put it on the screen.
+    pub(super) mapped: bool,
     /// Whether it fills the desktop.
     pub(super) maximized: bool,
     /// Where its content is on the desktop.
@@ -178,6 +180,12 @@ impl Window {
     /// Where its outer top left corner is.
     pub(crate) fn outer_position(&self) -> Option<PhysicalPosition<i32>> {
         Some(self.0.status().outer_position())
+    }
+
+    /// Whether the window manager has put it on the screen. A popup opened
+    /// before would be under it, beside where it was then.
+    pub(crate) fn is_on_screen(&self) -> bool {
+        self.0.status().mapped
     }
 
     /// Its physical pixels per logical pixel.
@@ -459,6 +467,7 @@ impl Surface {
                 focused: false,
                 frame: FrameWidths::default(),
                 fullscreen: false,
+                mapped: false,
                 maximized: attributes.maximized,
                 position,
                 redraw: false,

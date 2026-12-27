@@ -14,7 +14,7 @@ The first release whose changes are recorded here; the [README](README.md) says 
 - Add `Theme::with_high_contrast`, which `Appearance::theme` uses when the user asks for high contrast.
 - Read high contrast and less motion from Windows and macOS.
 - Take touch: tap, scroll, drag, hold, and pinch.
-- Let menus, select lists, and tooltips extend past the window's edge on Linux.
+- Let menus, select lists, tooltips, cards, completion lists, and anchored pickers extend past the window's edge on Linux.
 - Add `Widget::drags_at`, for a widget to say where a finger drags rather than scrolls.
 
 ### Changed
@@ -25,6 +25,7 @@ The first release whose changes are recorded here; the [README](README.md) says 
 
 ### Fixed
 
+- Hide the tooltip of what is behind an open menu or select list.
 - Close an open `Menu` when its window loses the keyboard, as a `Select` does.
 
 ## [0.0.4]

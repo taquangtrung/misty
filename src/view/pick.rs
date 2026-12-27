@@ -126,7 +126,11 @@ impl<A: 'static, O: 'static, P: 'static> Spec<A> for Picker<'_, A, O, P> {
         theme: &Theme,
     ) -> Drawn {
         widget.pick.draw(frame, rect, theme);
-        rect.into()
+        // Its action menu may go on past the window's edge.
+        Drawn {
+            over: widget.pick.menu_area(),
+            ..rect.into()
+        }
     }
 
     fn describe(&self, widget: &PickBox<O, P>, frame: &mut Frame, id: FocusId) {
