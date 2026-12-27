@@ -19,6 +19,7 @@ The first release whose changes are recorded here; the [README](README.md) says 
 ### Changed
 
 - **Breaking:** Mark the responses of `ColorField`, `DatePicker`, `KeyCapture`, and `NamesField` non-exhaustive; match with a `_` arm.
+- Fill a `TileGrid`'s cursor tile with `ThemeToken::SelectedRow`, as a list's selected row is, besides outlining it.
 
 ### Fixed
 

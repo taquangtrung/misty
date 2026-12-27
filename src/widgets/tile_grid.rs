@@ -1419,19 +1419,22 @@ fn draw_tile(
 }
 
 /// The card a tile is drawn on as `look` says: the control color, tinted
-/// toward the foreground under the pointer, lined in the border color, or
-/// in the accent color, thin, when the cursor is on it.
+/// toward the foreground under the pointer and lined in the border color, or
+/// the selected row's color, lined in the accent, when the cursor is on it.
 fn tile_style(theme: &Theme, look: TileLook, scale_factor: f64) -> BoxStyle {
     let state = Interaction {
         hover: f32::from(u8::from(look.hovered)),
+        selected: look.cursor,
         ..Interaction::default()
     };
-    let fill = theme
-        .look(LookRole::Control, state, scale_factor)
-        .over(theme.control);
+    // The cursor's tile is in the selection's colors, which dim while the
+    // grid's view does not have the keyboard (see `Theme::unfocused`).
+    let role = match look.cursor {
+        true => LookRole::Item,
+        false => LookRole::Control,
+    };
+    let fill = theme.look(role, state, scale_factor).over(theme.control);
     let style = theme.shape.flat_box(fill, theme.border, scale_factor);
-    // In the selected outline's color, which dims while the grid's view
-    // does not have the keyboard (see `Theme::unfocused`).
     match look.cursor {
         true => BoxStyle {
             border: Some(Border {
@@ -1854,7 +1857,7 @@ mod tests {
     }
 
     #[test]
-    fn test_the_cursors_tile_is_outlined_thin_in_the_accent_and_dims_unfocused() {
+    fn test_the_cursors_tile_is_filled_and_outlined_thin_and_dims_unfocused() {
         let theme = Theme::dark();
         let look = TileLook {
             cursor: true,
@@ -1869,7 +1872,10 @@ mod tests {
             }),
             "one logical pixel"
         );
-        let unfocused = tile_style(&theme.unfocused(), look, 2.0);
+        assert_eq!(style.fill, Rgba::from(theme.selected_row));
+        let away = theme.unfocused();
+        let unfocused = tile_style(&away, look, 2.0);
+        assert_eq!(unfocused.fill, Rgba::from(away.selected_row));
         let color = unfocused.border.map(|border| border.color);
         assert_eq!(
             color,
