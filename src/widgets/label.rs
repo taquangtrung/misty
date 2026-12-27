@@ -211,7 +211,13 @@ pub(crate) fn draw_proportional_label(
 /// in the middle: a paragraph's lines are otherwise never shorter than its
 /// font's own, the small glyphs sitting low on a line too tall for them.
 fn label_paragraph(frame: &Frame, text: &StyledText, room: f32) -> Paragraph {
-    let label = styled_paragraph(&fit_proportional(frame, text, room));
+    on_its_lines(frame, &fit_proportional(frame, text, room))
+}
+
+/// `text` as a paragraph, whole, its lines as tall as its size asks, as
+/// [`label_paragraph`] sets a label's.
+pub(crate) fn on_its_lines(frame: &Frame, text: &StyledText) -> Paragraph {
+    let label = styled_paragraph(text);
     match shrunk(text) {
         Some(factor) => {
             let font = frame.paragraph_font();

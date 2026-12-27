@@ -226,7 +226,8 @@ pub struct Field<'a, A> {
 
 /// A line of text in one or more colors, set in the proportional (UI) font
 /// (or on the monospace cell grid, [`Text::monospace`]) and cut with an
-/// ellipsis when it does not fit. Made by [`text`], it becomes an [`Element`] with
+/// ellipsis when it does not fit, unless [`Text::wrapped`] breaks it into
+/// lines. Made by [`text`], it becomes an [`Element`] with
 /// `.into()`, or where a function takes one.
 #[derive(Clone, Debug)]
 pub struct Text<'a> {
@@ -240,6 +241,8 @@ pub struct Text<'a> {
     pub(crate) scale: Option<f32>,
     /// The runs of text, each in its color, in order.
     pub(crate) spans: Vec<(Cow<'a, str>, TextColor)>,
+    /// Whether it breaks into lines rather than being cut with an ellipsis.
+    pub(crate) wrapped: bool,
 }
 
 // ========================================================================
@@ -1015,6 +1018,32 @@ impl<'a> Text<'a> {
         }
     }
 
+    /// This text broken into as many lines as its width needs, between
+    /// words where it can, and as tall as they are: an explanation, a
+    /// message, a description. In a row it takes a share of the width, as a
+    /// control does, unless [`Element::width`] says otherwise. For links,
+    /// headings, and text the user selects, show a
+    /// [`RichText`](crate::widgets::RichText) instead.
+    ///
+    /// ```
+    /// use misty::Element;
+    /// use misty::view::{column, text};
+    ///
+    /// fn view(_app: &()) -> Element<'_, ()> {
+    ///     column([text("Deleting a project removes its files for everyone.")
+    ///         .wrapped()
+    ///         .muted()
+    ///         .into()])
+    /// }
+    /// # let _ = view(&());
+    /// ```
+    pub fn wrapped(self) -> Self {
+        Self {
+            wrapped: true,
+            ..self
+        }
+    }
+
     /// The text as misty draws it, cut with an ellipsis.
     pub(crate) fn styled(&self, emphasis: Emphasis) -> StyledText {
         self.spans
@@ -1137,12 +1166,14 @@ pub fn overlay<'a, A>(content: impl Into<Element<'a, A>>) -> Overlay<'a, A> {
 
 /// A line of `text` in the foreground color, in the proportional (UI)
 /// font; [`Text::muted`], [`Text::color`], and [`Text::then`] change its
-/// colors, and [`Text::monospace`] puts it on the cell grid.
+/// colors, [`Text::wrapped`] breaks it into lines, and [`Text::monospace`]
+/// puts it on the cell grid.
 pub fn text<'a>(text: impl Into<Cow<'a, str>>) -> Text<'a> {
     Text {
         emphasized: false,
         proportional: true,
         scale: None,
         spans: vec![(text.into(), ThemeToken::Foreground.into())],
+        wrapped: false,
     }
 }

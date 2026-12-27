@@ -56,7 +56,7 @@ use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
 use super::super::app::control::MeasureCx;
 use super::super::app::focus::{FocusId, FocusTree, Route};
-use super::super::app::frame::Frame;
+use super::super::app::frame::{Frame, WrappedText};
 use super::super::app::ime::ImeFocus;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::box_style::{Border, BoxStyle};
@@ -67,12 +67,14 @@ use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::look::{Interaction, Look, Role as ControlRole};
 use super::super::base::motion::HoverFade;
 use super::super::base::split::Axis;
+use super::super::base::styled::{FontFamily, StyledText};
 use super::super::base::text;
 use super::super::base::theme::{LabelFont, Theme};
 use super::super::input::event::{Input, PointerButton};
 use super::super::platform::window_id::WindowId;
 use super::super::render::font::CellMetrics;
 use super::super::render::layout::{self, Align, Edges, Length, Style};
+use super::super::render::paragraph::Paragraph;
 use super::super::widgets::drag::{Drag, FileDrop, FileDropped, draw_drag_label, draw_drop_target};
 use super::super::widgets::hints::{Hints, HintsResponse};
 use super::super::widgets::label::{self, draw_proportional_label, styled_paragraph};
@@ -315,6 +317,9 @@ pub(crate) struct Store {
     /// index in the flattened tree: measured with the frame before
     /// layout, which has no frame.
     widths: HashMap<usize, f32>,
+    /// Each wrapped text of that frame, by its index, for its layout to
+    /// measure at the width it gets.
+    wrapped: HashMap<usize, WrappedText>,
     /// The tooltip of the element the pointer rests on.
     tooltip: Tooltip,
     /// The focus traps open, outermost first: each modal layer's root id
@@ -1982,10 +1987,19 @@ impl Store {
     // --------------------------------------------------------------------
 
     /// Measures in `frame` with `theme` how wide each proportional text
-    /// and each control with a natural width of `flat` is, for its layout.
+    /// and each control with a natural width of `flat` is, for its layout,
+    /// and readies each wrapped text to be measured by it.
     fn measure_widths<A>(&mut self, flat: &[Flat<'_, A>], frame: &mut Frame, theme: &Theme) {
         self.widths.clear();
+        self.wrapped.clear();
         for (index, node) in flat.iter().enumerate() {
+            if let FlatKind::Text(text) = &node.kind
+                && text.wrapped
+            {
+                let paragraph = wrapped_paragraph(frame, theme, node, text);
+                self.wrapped.insert(index, frame.wrapped_text(paragraph));
+                continue;
+            }
             let width = in_font(frame, node.label_font, |frame| match &node.kind {
                 FlatKind::Text(text) if is_proportional(node, text) => {
                     Some(frame.paragraph_width(&styled_paragraph(&text.styled(theme.emphasis))))
@@ -2073,6 +2087,13 @@ impl Store {
                 }
                 None => layout::Element::leaf(style),
             },
+            FlatKind::Text(_) if self.wrapped.contains_key(&index) => {
+                layout::Element::measured(style, move |width| {
+                    self.wrapped
+                        .get(&index)
+                        .map_or(0.0, |text| text.height(width))
+                })
+            }
             FlatKind::Text(text) => {
                 let width = match self.widths.get(&index) {
                     // Whole pixels, so the text is never cut by a rounding.
@@ -2305,6 +2326,12 @@ impl Store {
             frame.note_nested_scroll(|| path(flat, index));
         }
         match &node.kind {
+            FlatKind::Text(_) if self.wrapped.contains_key(&index) => {
+                if let Some(text) = self.wrapped.get(&index) {
+                    frame.draw_paragraph(&text.paragraph, rect, theme);
+                }
+                self.note_regions(flat, index, rect, scroll);
+            }
             FlatKind::Text(text) => {
                 let origin = Point::new(rect.x, rect.y);
                 let styled = text.styled(theme.emphasis);
@@ -3279,6 +3306,27 @@ fn draw_heading(frame: &mut Frame, title: &str, row: Rect, theme: &Theme) {
 /// its words on the cell grid.
 fn is_proportional<A>(node: &Flat<'_, A>, text: &Text<'_>) -> bool {
     text.proportional && node.label_font != Some(LabelFont::Cells)
+}
+
+/// The wrapped `text` of `node` as the paragraph `frame` draws in `theme`,
+/// in the monospace font where the element is on the cell grid.
+fn wrapped_paragraph<A>(
+    frame: &Frame,
+    theme: &Theme,
+    node: &Flat<'_, A>,
+    text: &Text<'_>,
+) -> Paragraph {
+    let styled = text.styled(theme.emphasis);
+    let styled = match is_proportional(node, text) {
+        true => styled,
+        false => styled
+            .spans()
+            .iter()
+            .fold(StyledText::new(), |styled, span| {
+                styled.with(span.clone().family(FontFamily::Monospace))
+            }),
+    };
+    label::on_its_lines(frame, &styled)
 }
 
 /// `measure` run in `frame` with its words set in `font`, when given.
@@ -5265,6 +5313,57 @@ mod tests {
                 .any(|line| line.starts_with("word") && line.ends_with('\u{2026}')),
             "{lines:?}"
         );
+    }
+
+    /// A wrapped text over a button, `extra` narrowing it beside another.
+    fn explained(probe: &Probe) -> Element<'_, Probe> {
+        let words = text("word ".repeat(60)).wrapped().into();
+        let top = match probe.extra {
+            true => row([words, button("Beside").into()]),
+            false => words,
+        };
+        column([top, button("After").into()])
+    }
+
+    /// The words `window` drew, and the lines they stand on.
+    fn words_drawn(window: &TreeWindow<Probe>) -> (usize, f32) {
+        let after = window.center(Role::Button, "After").y;
+        let words = shaped(window)
+            .iter()
+            .map(|line| line.matches("word").count())
+            .sum();
+        (words, after / window.frame().ui_line_height())
+    }
+
+    #[test]
+    fn test_a_wrapped_text_takes_the_lines_its_width_needs_and_is_never_cut() {
+        let mut window = window(600, explained);
+        let (words, wide) = words_drawn(&window);
+        assert_eq!(words, 60);
+        assert!(!shaped(&window).concat().contains('\u{2026}'));
+        assert!(
+            wide > 4.0,
+            "the button is {wide} lines down, under them all"
+        );
+        window.resize(200, 900);
+        let (words, narrow) = words_drawn(&window);
+        assert_eq!(words, 60);
+        assert!(narrow > 1.7 * wide, "{narrow} lines down, from {wide}");
+        assert!(
+            window.store().tips.is_empty(),
+            "nothing cut to say in a tooltip"
+        );
+    }
+
+    #[test]
+    fn test_a_wrapped_text_in_a_row_leaves_the_control_beside_it_its_width() {
+        let mut window = window(600, explained);
+        let (_, alone) = words_drawn(&window);
+        window.update(|probe| probe.extra = true);
+        let (words, shared) = words_drawn(&window);
+        assert_eq!(words, 60);
+        assert!(shared > alone, "narrower, so taller: {shared} from {alone}");
+        assert!(window.center(Role::Button, "Beside").x < 400.0);
     }
 
     /// A text above a button.

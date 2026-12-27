@@ -151,6 +151,31 @@ pub struct Frame {
     transform: Transform,
 }
 
+/// A paragraph a layout measures at the widths it tries, in a window's
+/// font. Made by [`Frame::wrapped_text`].
+pub(crate) struct WrappedText {
+    /// The font it is set in.
+    font: ParagraphFont,
+    /// The window's fonts, which keep the shapes for the draw after.
+    fonts: Arc<Mutex<Fonts>>,
+    /// What it says.
+    pub(crate) paragraph: Paragraph,
+}
+
+// ========================================================================
+// WrappedText Implementations
+// ========================================================================
+
+impl WrappedText {
+    /// How tall it is in whole pixels, wrapped at `width` less any part of
+    /// a pixel: a layout may round its box that much narrower, and the last
+    /// word must not wrap once more for it.
+    pub(crate) fn height(&self, width: f32) -> f32 {
+        let mut fonts = self.fonts.lock().unwrap_or_else(PoisonError::into_inner);
+        paragraph::measure(&mut fonts, self.font, &self.paragraph, width.floor()).ceil()
+    }
+}
+
 // ========================================================================
 // Frame Implementations
 // ========================================================================
@@ -559,6 +584,16 @@ impl Frame {
     pub fn measure_paragraph(&self, paragraph: &Paragraph, width: f32) -> f32 {
         let mut fonts = self.fonts.lock().unwrap_or_else(PoisonError::into_inner);
         paragraph::measure(&mut fonts, self.paragraph_font(), paragraph, width)
+    }
+
+    /// `paragraph` in this window's font, to measure while the frame is
+    /// away, as [`Frame::measure_paragraph`] does.
+    pub(crate) fn wrapped_text(&self, paragraph: Paragraph) -> WrappedText {
+        WrappedText {
+            font: self.paragraph_font(),
+            fonts: Arc::clone(&self.fonts),
+            paragraph,
+        }
     }
 
     /// How wide `paragraph` is set on one line in the proportional font,

@@ -65,7 +65,8 @@
 //!   and [`status_bar`] the app's status line. The tabs, their order, and
 //!   the active tab are the app's, changed through callbacks
 //!   (`on_activate`, `on_move`).
-//! - **Text:** [`text`] draws a line in one or more colors, [`figures`] a
+//! - **Text:** [`text`] draws a line in one or more colors, or several
+//!   lines with [`Text::wrapped`], [`figures`] a
 //!   row of labelled values, and [`age`] how long ago a moment was, kept
 //!   true as time passes.
 //! - **Layers:** [`Element::overlay`](crate::Element::overlay) draws a
