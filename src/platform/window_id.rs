@@ -1,6 +1,6 @@
 //! [`WindowId`]: the name of one open window, as the app knows it.
 
-use winit::window;
+use super::super::window;
 
 // ========================================================================
 // Data Structures

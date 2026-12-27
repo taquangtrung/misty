@@ -9,15 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use accesskit::TreeUpdate;
-use accesskit_winit::{Adapter, Event as AccessEvent, WindowEvent as AccessEventKind};
 use wgpu::{Surface, TextureViewDescriptor};
-use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalPosition, PhysicalPosition, PhysicalSize};
-use winit::event::WindowEvent;
-use winit::event_loop::{
-    ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle,
-};
-use winit::window::{self, Fullscreen, Theme, Window};
 
 use super::super::app::access::{AccessTree, access_action};
 use super::super::app::application::{AppContext, Application, OpenView};
@@ -25,7 +17,7 @@ use super::super::app::context::{Requests, WindowAction, WindowState};
 use super::super::app::frame::Frame;
 use super::super::app::hang::HangPhase;
 use super::super::app::window::{
-    OptionAsAlt, Position, ShowPolicy, Size, WindowGeometry, WindowOptions, monitors, window_icon,
+    Position, ShowPolicy, Size, WindowGeometry, WindowOptions, icon_pixels, monitors,
 };
 use super::super::base::appearance::{Appearance, ColorScheme};
 use super::super::base::cursor::CursorIcon;
@@ -46,6 +38,10 @@ use super::super::render::font::{CellMetrics, Font, UiFont};
 use super::super::render::gpu::GpuContext;
 use super::super::render::surface::WindowSurface;
 use super::super::render::{Fonts, FrameTarget, Renderer, ShapingFont};
+use super::super::window::{
+    self, AccessAdapter, AccessRequest, ActiveLoop, DisplayHandle, EventLoop, LogicalPosition,
+    LoopHandler, PhysicalPosition, PhysicalSize, Proxy, RawEvent, Window, WindowEvent,
+};
 use super::guard::{PanicRate, survive};
 use super::restart::{Place, Restart};
 use super::watchdog::{self, Beat, Busy};
@@ -75,7 +71,7 @@ struct Runtime<A: Application> {
     /// The app's recent panics.
     panics: PanicRate,
     /// The event loop's inbox, which the accessibility adapters post to.
-    proxy: EventLoopProxy<UserEvent<A::Message>>,
+    proxy: Proxy<UserEvent<A::Message>>,
     /// The app's reduced-motion override: `None` to follow the user's
     /// settings.
     reduced_motion: Option<bool>,
@@ -103,7 +99,7 @@ struct Shared {
 /// A window the runtime has opened, with its surface.
 struct OpenWindow {
     /// The window's accessibility adapter.
-    access: Adapter,
+    access: AccessAdapter,
     /// Whether an assistive technology listens, so trees are sent.
     access_active: bool,
     /// The last tree sent, so an unchanged one is not sent again.
@@ -147,8 +143,8 @@ struct OpenWindow {
     /// The bytes of pictures the window keeps on the GPU, asked for when it
     /// opened, given its renderer again when the GPU is.
     texture_budget: usize,
-    /// The window's title, which names its accessibility tree (winit
-    /// cannot read it back on X11 and Wayland).
+    /// The window's title, which names its accessibility tree (the
+    /// window system cannot give it back on X11 and Wayland).
     title: String,
     /// The window itself.
     window: Arc<Window>,
@@ -175,7 +171,7 @@ impl<A: Application> Runtime<A> {
     /// then lets the app initialize it.
     fn set_up_window(
         &mut self,
-        event_loop: &ActiveEventLoop,
+        event_loop: ActiveLoop<'_>,
         window: Arc<Window>,
         options: &WindowOptions,
     ) -> Result<(), Error> {
@@ -183,7 +179,7 @@ impl<A: Application> Runtime<A> {
         // here, the fonts kept.
         let (shared, surface) = match self.shared.take() {
             Some(shared) if shared.gpu.is_lost() => {
-                let display = event_loop.owned_display_handle();
+                let display = event_loop.display();
                 let (gpu, surface) = self.open_gpu(display, Arc::clone(&window))?;
                 (Shared { gpu, ..shared }, surface)
             }
@@ -195,7 +191,7 @@ impl<A: Application> Runtime<A> {
                 }
             },
             None => {
-                let display = event_loop.owned_display_handle();
+                let display = event_loop.display();
                 let (gpu, surface) = self.open_gpu(display, Arc::clone(&window))?;
                 let fonts = Arc::new(Mutex::new(Fonts::new()));
                 (Shared { fonts, gpu }, surface)
@@ -211,10 +207,10 @@ impl<A: Application> Runtime<A> {
                 .to_physical(window.scale_factor()),
             false => size,
         };
-        // Windows and macOS say light or dark through winit; the system's
+        // Windows and macOS say light or dark through the window; the system's
         // settings, where they were read, say it first.
         if self.appearance.color_scheme.is_none() {
-            self.appearance.color_scheme = window.theme().map(scheme_of);
+            self.appearance.color_scheme = window.color_scheme().map(scheme_of);
         }
         let surface = WindowSurface::new(
             &shared.gpu,
@@ -232,7 +228,7 @@ impl<A: Application> Runtime<A> {
         let metrics = lock(&shared.fonts).measure_cell(&font, window.scale_factor());
         let id = WindowId(window.id());
         // Made while the window is still hidden, as AccessKit requires.
-        let access = Adapter::with_event_loop_proxy(event_loop, &window, self.proxy.clone());
+        let access = AccessAdapter::new(event_loop, &window, &self.proxy);
         if !options.is_active() {
             focus::decline_first_focus(&window);
         }
@@ -263,7 +259,7 @@ impl<A: Application> Runtime<A> {
             input: InputReader::default(),
             maximized,
             metrics,
-            normal_position: window.outer_position().ok(),
+            normal_position: window.outer_position(),
             normal_size,
             renderer,
             shown,
@@ -280,7 +276,7 @@ impl<A: Application> Runtime<A> {
     /// the device is lost so [`Runtime::recover_gpu`] opens it again.
     fn open_gpu(
         &self,
-        display: OwnedDisplayHandle,
+        display: DisplayHandle,
         window: Arc<Window>,
     ) -> Result<(GpuContext, Surface<'static>), Error> {
         let (gpu, surface) = GpuContext::new(display, window)?;
@@ -292,11 +288,11 @@ impl<A: Application> Runtime<A> {
     /// Opens the GPU again after it was lost, gives every window a new
     /// surface and pipelines on it, redraws them, and tells the app. When
     /// it cannot be opened yet, the next event tries again.
-    fn recover_gpu(&mut self, event_loop: &ActiveEventLoop) {
+    fn recover_gpu(&mut self, event_loop: ActiveLoop<'_>) {
         let Some(first) = self.windows.first() else {
             return;
         };
-        let display = event_loop.owned_display_handle();
+        let display = event_loop.display();
         let (gpu, surface) = match self.open_gpu(display, Arc::clone(&first.window)) {
             Ok(opened) => opened,
             Err(error) => {
@@ -336,7 +332,7 @@ impl<A: Application> Runtime<A> {
     /// result is `None`.
     fn call_app<R>(
         &mut self,
-        event_loop: &ActiveEventLoop,
+        event_loop: ActiveLoop<'_>,
         call: impl FnOnce(&mut A, &mut AppContext<'_, A::Message>) -> R,
     ) -> Option<R> {
         let windows = self
@@ -378,7 +374,7 @@ impl<A: Application> Runtime<A> {
 
     /// Carries out what the app asked for: sets up the windows it opened,
     /// closes those it closed, and redraws and schedules the rest.
-    fn apply_requests(&mut self, event_loop: &ActiveEventLoop, requests: Requests) {
+    fn apply_requests(&mut self, event_loop: ActiveLoop<'_>, requests: Requests) {
         let Requests {
             actions,
             closed,
@@ -462,7 +458,7 @@ impl<A: Application> Runtime<A> {
     /// Has the app build a frame of window `id` and presents it, showing
     /// the window after its first frame if it is still hidden. A frame
     /// whose `render` panicked is not presented.
-    fn draw_frame(&mut self, event_loop: &ActiveEventLoop, id: WindowId) {
+    fn draw_frame(&mut self, event_loop: ActiveLoop<'_>, id: WindowId) {
         let Some(open) = self.find(id) else {
             return;
         };
@@ -556,7 +552,7 @@ impl<A: Application> Runtime<A> {
             };
             if icon != open.cursor {
                 open.cursor = icon;
-                open.window.set_cursor(winit_cursor(icon));
+                open.window.set_cursor(cursor_shape(icon));
             }
         }
     }
@@ -570,7 +566,7 @@ impl<A: Application> Runtime<A> {
         let Some(open) = self.windows.iter_mut().find(|open| open.id == id) else {
             return;
         };
-        if let WindowEvent::ScaleFactorChanged { scale_factor, .. } = event {
+        if let WindowEvent::ScaleFactorChanged(scale_factor) = event {
             open.metrics = lock(&shared.fonts).measure_cell(&open.font, *scale_factor);
         }
         // A scale change may or may not be followed by a resize, so both
@@ -587,18 +583,17 @@ impl<A: Application> Runtime<A> {
     /// Acts on what an assistive technology asked of a window: start
     /// sending it trees (the whole tree with the next frame), stop, or
     /// pass a click or focus request on to the app.
-    fn follow_access(&mut self, event_loop: &ActiveEventLoop, event: AccessEvent) {
-        let id = WindowId(event.window_id);
+    fn follow_access(&mut self, event_loop: ActiveLoop<'_>, id: WindowId, request: AccessRequest) {
         let Some(open) = self.windows.iter_mut().find(|open| open.id == id) else {
             return;
         };
-        let action = match event.window_event {
-            AccessEventKind::AccessibilityDeactivated => {
+        let action = match request {
+            AccessRequest::Deactivated => {
                 open.access_active = false;
                 None
             }
-            AccessEventKind::ActionRequested(request) => access_action(&request, &open.access_tree),
-            AccessEventKind::InitialTreeRequested => {
+            AccessRequest::Action(request) => access_action(&request, &open.access_tree),
+            AccessRequest::InitialTree => {
                 open.access_active = true;
                 open.access_sent = None;
                 open.window.request_redraw();
@@ -615,7 +610,7 @@ impl<A: Application> Runtime<A> {
     /// of its own.
     fn touch_app(
         &mut self,
-        event_loop: &ActiveEventLoop,
+        event_loop: ActiveLoop<'_>,
         id: WindowId,
         input: &Input,
         scale_factor: f64,
@@ -630,7 +625,7 @@ impl<A: Application> Runtime<A> {
 
     /// Takes `appearance` as the user's settings and, when it differs from
     /// what they were, tells the app through every open window.
-    fn follow_appearance(&mut self, event_loop: &ActiveEventLoop, appearance: Appearance) {
+    fn follow_appearance(&mut self, event_loop: ActiveLoop<'_>, appearance: Appearance) {
         if appearance == self.appearance {
             return;
         }
@@ -702,31 +697,26 @@ impl OpenWindow {
     fn carry_out(&self, action: WindowAction) {
         let window = &self.window;
         match action {
-            WindowAction::Drag => {
-                let _ = window.drag_window();
-            }
-            WindowAction::Focus => window.focus_window(),
-            WindowAction::Minimize => window.set_minimized(true),
+            WindowAction::Drag => window.drag(),
+            WindowAction::Focus => window.focus(),
+            WindowAction::Minimize => window.minimize(),
             WindowAction::Move(position) => {
-                window.set_outer_position(LogicalPosition::new(position.x, position.y));
+                window.set_position(LogicalPosition::new(position.x, position.y));
             }
-            WindowAction::Resize(edge) => {
-                let _ = window.drag_resize_window(edge.direction());
-            }
+            WindowAction::Resize(edge) => window.drag_resize(edge.direction()),
             WindowAction::SetImeAllowed(allowed) => window.set_ime_allowed(allowed),
-            WindowAction::SetOptionAsAlt(option_as_alt) => set_option_as_alt(window, option_as_alt),
-            WindowAction::SetImeArea(area) => window.set_ime_cursor_area(
+            WindowAction::SetOptionAsAlt(option_as_alt) => {
+                window.set_option_as_alt(option_as_alt.keys())
+            }
+            WindowAction::SetImeArea(area) => window.set_ime_area(
                 PhysicalPosition::new(area.x, area.y),
                 PhysicalSize::new(area.width, area.height),
             ),
             WindowAction::SetIcon(icon) => {
-                window.set_window_icon(icon.as_ref().and_then(window_icon));
+                window.set_icon(icon.as_ref().map(icon_pixels).as_ref());
             }
             WindowAction::SetVisible(visible) => window.set_visible(visible),
-            WindowAction::ToggleFullscreen => window.set_fullscreen(match window.fullscreen() {
-                Some(_) => None,
-                None => Some(Fullscreen::Borderless(None)),
-            }),
+            WindowAction::ToggleFullscreen => window.set_fullscreen(!window.is_fullscreen()),
             WindowAction::ToggleMaximize => window.set_maximized(!window.is_maximized()),
             // Carried out with the shared GPU and fonts, or on the window's
             // own state, before any reach here.
@@ -755,8 +745,8 @@ impl OpenWindow {
     }
 }
 
-impl<A: Application> ApplicationHandler<UserEvent<A::Message>> for Runtime<A> {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+impl<A: Application> LoopHandler<UserEvent<A::Message>> for Runtime<A> {
+    fn resumed(&mut self, event_loop: ActiveLoop<'_>) {
         let Some(options) = self.first.take() else {
             return;
         };
@@ -765,7 +755,7 @@ impl<A: Application> ApplicationHandler<UserEvent<A::Message>> for Runtime<A> {
             None => options,
         };
         let opened = event_loop
-            .create_window(options.window_attributes(&monitors(event_loop)))
+            .create_window(&options.window_attributes(&monitors(event_loop)))
             .map_err(Error::create_window)
             .and_then(|window| self.set_up_window(event_loop, Arc::new(window), &options));
         if let Err(error) = opened {
@@ -774,10 +764,9 @@ impl<A: Application> ApplicationHandler<UserEvent<A::Message>> for Runtime<A> {
         }
     }
 
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent<A::Message>) {
+    fn posted(&mut self, event_loop: ActiveLoop<'_>, posted: UserEvent<A::Message>) {
         let _busy = Busy::begin(self.beat.as_ref(), HangPhase::Message);
-        match event {
-            UserEvent::Access(event) => self.follow_access(event_loop, event),
+        match posted {
             UserEvent::Appearance(appearance) => self.follow_appearance(event_loop, appearance),
             UserEvent::Message(message) => {
                 self.call_app(event_loop, |app, cx| app.message(cx, message));
@@ -787,13 +776,24 @@ impl<A: Application> ApplicationHandler<UserEvent<A::Message>> for Runtime<A> {
         }
     }
 
+    fn access_requested(
+        &mut self,
+        event_loop: ActiveLoop<'_>,
+        window: window::WindowId,
+        request: AccessRequest,
+    ) {
+        let _busy = Busy::begin(self.beat.as_ref(), HangPhase::Message);
+        self.follow_access(event_loop, WindowId(window), request);
+    }
+
     fn window_event(
         &mut self,
-        event_loop: &ActiveEventLoop,
-        window_id: window::WindowId,
-        event: WindowEvent,
+        event_loop: ActiveLoop<'_>,
+        window: window::WindowId,
+        event: &WindowEvent,
+        raw: RawEvent<'_>,
     ) {
-        let id = WindowId(window_id);
+        let id = WindowId(window);
         let phase = match event {
             WindowEvent::RedrawRequested => HangPhase::Drawing,
             _ => HangPhase::Input,
@@ -802,13 +802,13 @@ impl<A: Application> ApplicationHandler<UserEvent<A::Message>> for Runtime<A> {
         let Some(open) = self.windows.iter_mut().find(|open| open.id == id) else {
             return;
         };
-        open.access.process_event(&open.window, &event);
+        open.access.follow(&open.window, raw);
         if let WindowEvent::RedrawRequested = event {
             self.draw_frame(event_loop, id);
             return;
         }
-        if let WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } = event {
-            self.follow_window_size(id, &event);
+        if let WindowEvent::Resized | WindowEvent::ScaleFactorChanged(_) = event {
+            self.follow_window_size(id, event);
             if let Some(open) = self.find(id) {
                 let scale_factor = open.window.scale_factor();
                 let size = open.window.inner_size().to_logical::<u32>(scale_factor);
@@ -823,13 +823,13 @@ impl<A: Application> ApplicationHandler<UserEvent<A::Message>> for Runtime<A> {
             // Maximizing moves a window too; only a window left as it is
             // keeps the place it goes back to.
             if !open.window.is_maximized() {
-                open.normal_position = Some(position);
+                open.normal_position = Some(*position);
             }
             return;
         }
-        if let WindowEvent::ThemeChanged(theme) = event {
+        if let WindowEvent::SchemeChanged(scheme) = event {
             let appearance = Appearance {
-                color_scheme: Some(scheme_of(theme)),
+                color_scheme: Some(scheme_of(*scheme)),
                 ..self.appearance
             };
             self.follow_appearance(event_loop, appearance);
@@ -843,21 +843,21 @@ impl<A: Application> ApplicationHandler<UserEvent<A::Message>> for Runtime<A> {
             return;
         };
         let scale_factor = open.window.scale_factor();
-        if let WindowEvent::Touch(touch) = event {
+        if let WindowEvent::Touched(touch) = event {
             let app = &self.app;
             let drags =
                 |point| survive(&mut self.panics, || app.drags_at(id, point)).unwrap_or(false);
-            for input in open.input.read_touch(&touch, scale_factor, drags) {
+            for input in open.input.read_touch(touch, scale_factor, drags) {
                 self.touch_app(event_loop, id, &input, scale_factor);
             }
             return;
         }
-        if let Some(input) = open.input.read(&event, scale_factor) {
+        if let Some(input) = open.input.read(event, scale_factor) {
             self.call_app(event_loop, |app, cx| app.input(cx, id, &input));
         }
     }
 
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: ActiveLoop<'_>) -> Option<Instant> {
         let _busy = Busy::begin(self.beat.as_ref(), HangPhase::Waiting);
         if self
             .shared
@@ -882,11 +882,7 @@ impl<A: Application> ApplicationHandler<UserEvent<A::Message>> for Runtime<A> {
                 open.window.request_redraw();
             }
         }
-        let control_flow = match earliest(app_deadline, self.schedule.next_deadline()) {
-            Some(deadline) => ControlFlow::WaitUntil(deadline),
-            None => ControlFlow::Wait,
-        };
-        event_loop.set_control_flow(control_flow);
+        earliest(app_deadline, self.schedule.next_deadline())
     }
 }
 
@@ -909,14 +905,12 @@ fn show(window: &Window, active: bool) {
 /// main thread, and returns only when the app has quit or the first window
 /// could not be brought up.
 pub fn run<A: Application>(app: A, options: WindowOptions) -> Result<(), Error> {
-    let event_loop = EventLoop::<UserEvent<A::Message>>::with_user_event()
-        .build()
-        .map_err(Error::event_loop)?;
+    let event_loop = EventLoop::<UserEvent<A::Message>>::new().map_err(Error::event_loop)?;
     let appearance = appearance::read();
-    let proxy = event_loop.create_proxy();
+    let proxy = event_loop.proxy();
     appearance::watch(appearance, move |appearance| {
         // A loop that has closed has no app left to tell.
-        let _ = proxy.send_event(UserEvent::Appearance(appearance));
+        let _ = proxy.send(UserEvent::Appearance(appearance));
     });
     let beat = watchdog::start(app.hang_watch());
     follow_desktop_double_click();
@@ -930,41 +924,23 @@ pub fn run<A: Application>(app: A, options: WindowOptions) -> Result<(), Error> 
         error: None,
         first: Some(options),
         panics: PanicRate::default(),
-        proxy: event_loop.create_proxy(),
+        proxy: event_loop.proxy(),
         reduced_motion: None,
         restart: Restart::from_env(),
         schedule: RedrawSchedule::default(),
         shared: None,
-        waker: Waker::new(event_loop.create_proxy()),
+        waker: Waker::new(event_loop.proxy()),
         windows: Vec::new(),
     };
-    event_loop
-        .run_app(&mut runtime)
-        .map_err(Error::event_loop)?;
+    event_loop.run(&mut runtime).map_err(Error::event_loop)?;
     runtime.error.map_or(Ok(()), Err)
 }
 
-/// Makes the Option keys `option_as_alt` names act as Alt in `window`.
-#[cfg(target_os = "macos")]
-fn set_option_as_alt(window: &Window, option_as_alt: OptionAsAlt) {
-    use winit::platform::macos::{OptionAsAlt as WinitOptionAsAlt, WindowExtMacOS};
-    window.set_option_as_alt(match option_as_alt {
-        OptionAsAlt::Both => WinitOptionAsAlt::Both,
-        OptionAsAlt::Left => WinitOptionAsAlt::OnlyLeft,
-        OptionAsAlt::None => WinitOptionAsAlt::None,
-        OptionAsAlt::Right => WinitOptionAsAlt::OnlyRight,
-    });
-}
-
-/// Other systems have no Option key.
-#[cfg(not(target_os = "macos"))]
-fn set_option_as_alt(_window: &Window, _option_as_alt: OptionAsAlt) {}
-
-/// The color scheme winit's `theme` names.
-fn scheme_of(theme: Theme) -> ColorScheme {
-    match theme {
-        Theme::Dark => ColorScheme::Dark,
-        Theme::Light => ColorScheme::Light,
+/// The misty color scheme `scheme` is.
+fn scheme_of(scheme: window::ColorScheme) -> ColorScheme {
+    match scheme {
+        window::ColorScheme::Dark => ColorScheme::Dark,
+        window::ColorScheme::Light => ColorScheme::Light,
     }
 }
 
@@ -974,7 +950,7 @@ fn lock(fonts: &Mutex<Fonts>) -> MutexGuard<'_, Fonts> {
 }
 
 /// The window system's shape for `icon`.
-fn winit_cursor(icon: CursorIcon) -> window::CursorIcon {
+fn cursor_shape(icon: CursorIcon) -> window::CursorIcon {
     match icon {
         CursorIcon::Alias => window::CursorIcon::Alias,
         CursorIcon::ColResize => window::CursorIcon::ColResize,

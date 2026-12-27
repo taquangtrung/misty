@@ -4,7 +4,8 @@ use std::error::Error as StdError;
 
 use thiserror::Error;
 use wgpu::{CreateSurfaceError, RequestAdapterError, RequestDeviceError};
-use winit::error::{EventLoopError, OsError};
+
+use super::super::window::SystemError;
 
 // ========================================================================
 // Data Structures
@@ -54,13 +55,13 @@ impl Error {
     }
 
     /// A window the window system would not open.
-    pub(crate) fn create_window(cause: OsError) -> Self {
-        Self::CreateWindow(Box::new(cause))
+    pub(crate) fn create_window(cause: SystemError) -> Self {
+        Self::CreateWindow(cause)
     }
 
     /// An event loop that would not start or failed while running.
-    pub(crate) fn event_loop(cause: EventLoopError) -> Self {
-        Self::EventLoop(Box::new(cause))
+    pub(crate) fn event_loop(cause: SystemError) -> Self {
+        Self::EventLoop(cause)
     }
 
     /// No adapter that can draw.

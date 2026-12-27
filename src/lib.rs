@@ -175,6 +175,7 @@ pub mod grid {
 
 pub mod view;
 pub mod widgets;
+mod window;
 
 pub use accesskit;
 pub use app::access::AccessAction;

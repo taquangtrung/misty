@@ -1,10 +1,9 @@
 //! The resize border of a frameless window: which edge or corner a point
 //! grabs, [`ResizeEdge`], and the pointer shape that says so.
 
-use winit::window::ResizeDirection;
-
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
+use super::super::window::ResizeDirection;
 
 // ========================================================================
 // Constants
@@ -95,7 +94,7 @@ impl ResizeEdge {
         }
     }
 
-    /// This edge as winit names it.
+    /// This edge as the window layer names it.
     pub(crate) fn direction(self) -> ResizeDirection {
         match self {
             Self::East => ResizeDirection::East,

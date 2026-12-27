@@ -11,9 +11,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use winit::event_loop::ActiveEventLoop;
-use winit::window::{self, Window};
-
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{KeyScheme, Mods, PhysicalKey};
 use super::super::platform::clipboard::SystemClipboard;
@@ -22,6 +19,7 @@ use super::super::platform::resize::ResizeEdge;
 use super::super::platform::window_id::WindowId;
 use super::super::render::font::{Font, UiFont};
 use super::super::render::image::Image;
+use super::super::window::{self, ActiveLoop, Window};
 use super::window::{OptionAsAlt, Position, WindowGeometry, WindowOptions, monitors};
 
 // ========================================================================
@@ -50,7 +48,7 @@ pub struct EventCx<'a> {
     clipboard: &'a mut SystemClipboard,
     /// The event loop new windows are opened on, or `None` where there is
     /// none (a test).
-    event_loop: Option<&'a ActiveEventLoop>,
+    event_loop: Option<ActiveLoop<'a>>,
     /// Where the window is and how big, as the runtime last read it;
     /// `None` for a window that is not open.
     geometry: Option<WindowGeometry>,
@@ -200,7 +198,7 @@ impl<'a> EventCx<'a> {
     }
 
     /// This context opening new windows on `event_loop`.
-    pub(crate) fn with_event_loop(self, event_loop: Option<&'a ActiveEventLoop>) -> Self {
+    pub(crate) fn with_event_loop(self, event_loop: Option<ActiveLoop<'a>>) -> Self {
         Self { event_loop, ..self }
     }
 
@@ -213,7 +211,7 @@ impl<'a> EventCx<'a> {
             let attributes = options.window_attributes(&monitors(event_loop));
             let window = Arc::new(
                 event_loop
-                    .create_window(attributes)
+                    .create_window(&attributes)
                     .map_err(Error::create_window)?,
             );
             let id = WindowId(window.id());

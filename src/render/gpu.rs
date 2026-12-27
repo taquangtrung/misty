@@ -13,10 +13,9 @@ use wgpu::{
     InstanceDescriptor, PowerPreference, Queue, RequestAdapterError, RequestAdapterOptions,
     Surface, TextureFormat, TextureUsages,
 };
-use winit::event_loop::OwnedDisplayHandle;
-use winit::window::Window;
 
 use super::super::platform::error::Error;
+use super::super::window::{DisplayHandle, Window};
 
 // ========================================================================
 // Constants
@@ -115,7 +114,7 @@ impl GpuContext {
     /// chose the backends. `display` is the event loop's connection to the
     /// window system, which the GL backend draws through.
     pub(crate) fn new(
-        display: OwnedDisplayHandle,
+        display: DisplayHandle,
         window: Arc<Window>,
     ) -> Result<(Self, Surface<'static>), Error> {
         let primary = Self::for_window(Backends::PRIMARY, display.clone(), window.clone());
@@ -136,7 +135,7 @@ impl GpuContext {
     /// ones `WGPU_BACKEND` names when it is set.
     fn for_window(
         backends: Backends,
-        display: OwnedDisplayHandle,
+        display: DisplayHandle,
         window: Arc<Window>,
     ) -> Result<(Self, Surface<'static>), Error> {
         let descriptor = InstanceDescriptor {

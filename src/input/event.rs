@@ -26,15 +26,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
-use winit::event::{self, ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
-
 use super::super::base::appearance::Appearance;
 use super::super::base::clock;
 use super::super::base::geometry::Point;
 use super::super::base::key::{Key, Mods, PhysicalKey};
+use super::super::window::{self, ImeEvent, WindowEvent};
 use super::click::ClickCounter;
 use super::touch::{Gestures, Touch, TouchPhase};
-use super::winit_keys;
+use super::window_keys;
 
 // ========================================================================
 // Constants
@@ -438,45 +437,41 @@ impl InputReader {
     pub(crate) fn read(&mut self, event: &WindowEvent, scale_factor: f64) -> Option<Input> {
         // A mouse press or losing the keyboard ends what a finger did: a
         // window moved by its title bar, say, never hears it lifted.
-        if let WindowEvent::MouseInput { .. } | WindowEvent::Focused(false) = event {
+        if let WindowEvent::PointerButton(..) | WindowEvent::Focused(false) = event {
             self.gestures.forget();
         }
         let input = match event {
             WindowEvent::CloseRequested => Input::CloseRequested,
-            WindowEvent::CursorLeft { .. } => Input::PointerLeft,
+            WindowEvent::PointerLeft => Input::PointerLeft,
             // X11 moves the pointer with the first finger as well.
-            WindowEvent::CursorMoved { .. } if self.gestures.is_touching() => return None,
-            WindowEvent::CursorMoved { position, .. } => {
+            WindowEvent::PointerMoved(_) if self.gestures.is_touching() => return None,
+            WindowEvent::PointerMoved(position) => {
                 Input::PointerMoved(Point::new(position.x as f32, position.y as f32))
             }
-            WindowEvent::DroppedFile(path) => Input::FileDropped(self.file(path)),
+            WindowEvent::FileDropped(path) => Input::FileDropped(self.file(path)),
             WindowEvent::Focused(true) => Input::FocusGained,
             WindowEvent::Focused(false) => Input::FocusLost,
-            WindowEvent::HoveredFile(path) => Input::FileHovered(self.file(path)),
-            WindowEvent::HoveredFileCancelled => Input::FileHoverCancelled,
+            WindowEvent::FileHovered(path) => Input::FileHovered(self.file(path)),
+            WindowEvent::FileHoverCancelled => Input::FileHoverCancelled,
             WindowEvent::Ime(ime) => Input::Ime(ime_of(ime)),
-            WindowEvent::KeyboardInput {
-                event,
-                is_synthetic,
-                ..
-            } if !(self.composing || *is_synthetic) => {
-                if event.state == ElementState::Pressed {
+            WindowEvent::Key(event) if !(self.composing || event.synthetic) => {
+                if event.pressed {
                     self.repeat = event.repeat;
                 }
-                self.physical = winit_keys::physical_key(event, self.mods);
-                winit_keys::key_input(event, self.mods)?
+                self.physical = window_keys::physical_key(event, self.mods);
+                window_keys::key_input(event, self.mods)?
             }
             WindowEvent::ModifiersChanged(modifiers) => {
-                self.mods = winit_keys::mods_of(modifiers.state());
+                self.mods = window_keys::mods_of(*modifiers);
                 return None;
             }
-            WindowEvent::MouseInput { button, state, .. } => Input::PointerButton(ButtonInput {
+            WindowEvent::PointerButton(button, pressed) => Input::PointerButton(ButtonInput {
                 button: button_of(*button),
                 mods: self.mods,
                 position: self.last_position,
-                pressed: *state == ElementState::Pressed,
+                pressed: *pressed,
             }),
-            WindowEvent::PinchGesture { delta, .. } => {
+            WindowEvent::Pinched(delta) => {
                 let notch = self.gestures.magnify(*delta as f32)?;
                 // Not followed: nobody holds the key the wheel comes with.
                 return Some(Input::Wheel(WheelInput {
@@ -485,12 +480,19 @@ impl InputReader {
                     position: self.last_position,
                 }));
             }
-            WindowEvent::MouseWheel { delta, .. } => Input::Wheel(WheelInput {
+            WindowEvent::Wheel(delta) => Input::Wheel(WheelInput {
                 delta: wheel_of(*delta),
                 mods: self.mods,
                 position: self.last_position,
             }),
-            _ => return None,
+            WindowEvent::Key(_)
+            | WindowEvent::Moved(_)
+            | WindowEvent::Other
+            | WindowEvent::RedrawRequested
+            | WindowEvent::Resized
+            | WindowEvent::ScaleFactorChanged(_)
+            | WindowEvent::SchemeChanged(_)
+            | WindowEvent::Touched(_) => return None,
         };
         self.follow_at(&input, clock::now(), scale_factor);
         Some(input)
@@ -511,16 +513,16 @@ impl InputReader {
     /// drags what is there rather than scrolling it.
     pub(crate) fn read_touch(
         &mut self,
-        touch: &event::Touch,
+        touch: &window::Touch,
         scale_factor: f64,
         drags: impl FnOnce(Point) -> bool,
     ) -> Vec<Input> {
-        let position = Point::new(touch.location.x as f32, touch.location.y as f32);
+        let position = Point::new(touch.position.x as f32, touch.position.y as f32);
         let phase = match touch.phase {
-            event::TouchPhase::Cancelled => TouchPhase::Cancelled,
-            event::TouchPhase::Ended => TouchPhase::Ended,
-            event::TouchPhase::Moved => TouchPhase::Moved,
-            event::TouchPhase::Started => TouchPhase::Started,
+            window::TouchPhase::Cancelled => TouchPhase::Cancelled,
+            window::TouchPhase::Ended => TouchPhase::Ended,
+            window::TouchPhase::Moved => TouchPhase::Moved,
+            window::TouchPhase::Started => TouchPhase::Started,
         };
         let touch = Touch {
             drags: phase == TouchPhase::Started && drags(position),
@@ -570,24 +572,24 @@ fn wheel_lines_from(lines: f32) -> f32 {
 }
 
 /// The misty button `button` is.
-fn button_of(button: MouseButton) -> PointerButton {
+fn button_of(button: window::PointerButton) -> PointerButton {
     match button {
-        MouseButton::Back => PointerButton::Back,
-        MouseButton::Forward => PointerButton::Forward,
-        MouseButton::Left => PointerButton::Left,
-        MouseButton::Middle => PointerButton::Middle,
-        MouseButton::Other(number) => PointerButton::Other(number),
-        MouseButton::Right => PointerButton::Right,
+        window::PointerButton::Back => PointerButton::Back,
+        window::PointerButton::Forward => PointerButton::Forward,
+        window::PointerButton::Left => PointerButton::Left,
+        window::PointerButton::Middle => PointerButton::Middle,
+        window::PointerButton::Other(number) => PointerButton::Other(number),
+        window::PointerButton::Right => PointerButton::Right,
     }
 }
 
 /// The misty input method input `ime` is.
-fn ime_of(ime: &Ime) -> ImeInput {
+fn ime_of(ime: &ImeEvent) -> ImeInput {
     match ime {
-        Ime::Commit(text) => ImeInput::Commit(text.clone()),
-        Ime::Disabled => ImeInput::Disabled,
-        Ime::Enabled => ImeInput::Enabled,
-        Ime::Preedit(text, cursor) => ImeInput::Preedit(Composition {
+        ImeEvent::Commit(text) => ImeInput::Commit(text.clone()),
+        ImeEvent::Disabled => ImeInput::Disabled,
+        ImeEvent::Enabled => ImeInput::Enabled,
+        ImeEvent::Preedit { cursor, text } => ImeInput::Preedit(Composition {
             cursor: *cursor,
             text: text.clone(),
         }),
@@ -595,12 +597,10 @@ fn ime_of(ime: &Ime) -> ImeInput {
 }
 
 /// The misty wheel delta `delta` is.
-fn wheel_of(delta: MouseScrollDelta) -> WheelDelta {
+fn wheel_of(delta: window::WheelDelta) -> WheelDelta {
     match delta {
-        MouseScrollDelta::LineDelta(x, y) => WheelDelta::Lines(Point::new(x, y)),
-        MouseScrollDelta::PixelDelta(position) => {
-            WheelDelta::Pixels(Point::new(position.x as f32, position.y as f32))
-        }
+        window::WheelDelta::Lines(x, y) => WheelDelta::Lines(Point::new(x, y)),
+        window::WheelDelta::Pixels(x, y) => WheelDelta::Pixels(Point::new(x as f32, y as f32)),
     }
 }
 
@@ -610,11 +610,15 @@ fn wheel_of(delta: MouseScrollDelta) -> WheelDelta {
 
 #[cfg(test)]
 mod tests {
-    use winit::dpi::PhysicalPosition;
-    use winit::event::{DeviceId, Modifiers};
-    use winit::keyboard::ModifiersState;
-
     use super::*;
+    use crate::window::{Modifiers, PhysicalPosition};
+
+    const CTRL: Modifiers = Modifiers {
+        alt: false,
+        ctrl: true,
+        logo: false,
+        shift: false,
+    };
 
     #[test]
     fn test_the_wheel_s_lines_a_notch_stay_in_their_range() {
@@ -635,38 +639,29 @@ mod tests {
     }
 
     fn moved(x: f64, y: f64) -> WindowEvent {
-        WindowEvent::CursorMoved {
-            device_id: DeviceId::dummy(),
-            position: PhysicalPosition::new(x, y),
-        }
+        WindowEvent::PointerMoved(PhysicalPosition::new(x, y))
     }
 
     fn pressed() -> WindowEvent {
-        WindowEvent::MouseInput {
-            device_id: DeviceId::dummy(),
-            state: ElementState::Pressed,
-            button: MouseButton::Left,
-        }
+        WindowEvent::PointerButton(window::PointerButton::Left, true)
     }
 
     fn released() -> WindowEvent {
-        WindowEvent::MouseInput {
-            device_id: DeviceId::dummy(),
-            state: ElementState::Released,
-            button: MouseButton::Left,
-        }
+        WindowEvent::PointerButton(window::PointerButton::Left, false)
     }
 
     fn preedit(text: &str) -> WindowEvent {
-        WindowEvent::Ime(Ime::Preedit(text.to_owned(), None))
+        WindowEvent::Ime(ImeEvent::Preedit {
+            cursor: None,
+            text: text.to_owned(),
+        })
     }
 
     #[test]
     fn test_a_press_carries_the_pointer_and_the_modifiers_held() {
         let mut reader = InputReader::default();
         reader.read(&moved(12.0, 34.0), 1.0);
-        let ctrl = Modifiers::from(ModifiersState::CONTROL);
-        assert_eq!(reader.read(&WindowEvent::ModifiersChanged(ctrl), 1.0), None);
+        assert_eq!(reader.read(&WindowEvent::ModifiersChanged(CTRL), 1.0), None);
         let press = ButtonInput::press(PointerButton::Left, Point::new(12.0, 34.0));
         assert_eq!(
             reader.read(&pressed(), 1.0),
@@ -678,10 +673,7 @@ mod tests {
     fn test_a_release_after_the_pointer_left_is_where_it_was_last_seen() {
         let mut reader = InputReader::default();
         reader.read(&moved(5.0, 6.0), 1.0);
-        let left = WindowEvent::CursorLeft {
-            device_id: DeviceId::dummy(),
-        };
-        reader.read(&left, 1.0);
+        reader.read(&WindowEvent::PointerLeft, 1.0);
         assert_eq!(reader.pointer, None);
         let input = reader.read(&pressed(), 1.0).expect("a press");
         assert_eq!(input.position(), Some(Point::new(5.0, 6.0)));
@@ -691,10 +683,10 @@ mod tests {
     fn test_a_file_dragged_in_is_where_the_pointer_was_last_seen_over_the_window() {
         let mut reader = InputReader::default();
         let path = PathBuf::from("/tmp/a.png");
-        let unseen = reader.read(&WindowEvent::HoveredFile(path.clone()), 1.0);
+        let unseen = reader.read(&WindowEvent::FileHovered(path.clone()), 1.0);
         assert_eq!(unseen.and_then(|input| input.position()), None);
         reader.read(&moved(7.0, 8.0), 1.0);
-        let seen = reader.read(&WindowEvent::DroppedFile(path), 1.0);
+        let seen = reader.read(&WindowEvent::FileDropped(path), 1.0);
         assert_eq!(
             seen.and_then(|input| input.position()),
             Some(Point::new(7.0, 8.0))
@@ -729,19 +721,17 @@ mod tests {
         reader.read(&preedit(""), 1.0);
         assert!(!reader.composing, "an empty preedit ends the composition");
         reader.read(&preedit("か"), 1.0);
-        reader.read(&WindowEvent::Ime(Ime::Commit("か".to_owned())), 1.0);
+        reader.read(&WindowEvent::Ime(ImeEvent::Commit("か".to_owned())), 1.0);
         assert!(!reader.composing);
     }
 
     #[test]
     fn test_a_finger_the_window_lost_gives_way_to_the_mouse() {
         let mut reader = InputReader::default();
-        let landed = event::Touch {
-            device_id: DeviceId::dummy(),
-            phase: event::TouchPhase::Started,
-            location: PhysicalPosition::new(5.0, 6.0),
-            force: None,
+        let landed = window::Touch {
             id: 1,
+            phase: window::TouchPhase::Started,
+            position: PhysicalPosition::new(5.0, 6.0),
         };
         let inputs = reader.read_touch(&landed, 1.0, |_| false);
         assert_eq!(inputs, [Input::PointerMoved(Point::new(5.0, 6.0))]);
@@ -757,11 +747,7 @@ mod tests {
     #[test]
     fn test_a_pinch_s_wheel_holds_no_key_down() {
         let mut reader = InputReader::default();
-        let grown = WindowEvent::PinchGesture {
-            device_id: DeviceId::dummy(),
-            delta: 0.3,
-            phase: event::TouchPhase::Moved,
-        };
+        let grown = WindowEvent::Pinched(0.3);
         let input = reader.read(&grown, 1.0).expect("a notch");
         let Input::Wheel(wheel) = &input else {
             panic!("{input:?}");
@@ -775,8 +761,7 @@ mod tests {
     #[test]
     fn test_losing_focus_forgets_held_modifiers() {
         let mut reader = InputReader::default();
-        let held = Modifiers::from(ModifiersState::CONTROL);
-        reader.read(&WindowEvent::ModifiersChanged(held), 1.0);
+        reader.read(&WindowEvent::ModifiersChanged(CTRL), 1.0);
         assert_eq!(reader.mods, Mods::CTRL);
         assert_eq!(
             reader.read(&WindowEvent::Focused(false), 1.0),

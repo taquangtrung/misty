@@ -39,26 +39,14 @@ use std::fmt::{self, Display, Formatter};
 use std::str::FromStr;
 
 use thiserror::Error;
-use winit::dpi::{LogicalPosition, LogicalSize};
-use winit::event_loop::ActiveEventLoop;
-#[cfg(target_os = "macos")]
-use winit::platform::macos::{OptionAsAlt as WinitOptionAsAlt, WindowAttributesExtMacOS};
-#[cfg(target_os = "windows")]
-use winit::platform::windows::{CornerPreference, WindowAttributesExtWindows};
-#[cfg(all(
-    unix,
-    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-))]
-use winit::platform::{
-    wayland::WindowAttributesExtWayland,
-    x11::{WindowAttributesExtX11, WindowType},
-};
-use winit::window::{Icon, WindowAttributes, WindowLevel as WinitLevel};
 
 use super::super::base::geometry::{Point, Rect};
 use super::super::render::DEFAULT_BUDGET_BYTES;
 use super::super::render::font::{Font, UiFont};
 use super::super::render::image::Image;
+use super::super::window::{
+    self, ActiveLoop, IconPixels, LogicalPosition, LogicalSize, WindowAttributes,
+};
 
 // ========================================================================
 // Constants
@@ -94,7 +82,7 @@ pub struct WindowOptions {
     /// it opens.
     active: bool,
     /// The name the desktop knows the app by (its desktop entry's), or
-    /// `None` for winit's default.
+    /// `None` for the system's default.
     app_id: Option<String>,
     /// Whether the system draws the title bar and border.
     decorations: Decorations,
@@ -518,93 +506,51 @@ impl WindowOptions {
             .filter(|_| self.is_frameless() && !system_rounds)
     }
 
-    /// The attributes winit opens this window with: always hidden, since
-    /// the accessibility adapter must be made before a window first shows;
-    /// the runtime shows it as [`WindowOptions::show`] says. A position is
+    /// The attributes this window opens with: always hidden, since the
+    /// accessibility adapter must be made before a window first shows; the
+    /// runtime shows it as [`WindowOptions::show`] says. A position is
     /// kept only while it lies on one of `monitors`.
     pub(crate) fn window_attributes(&self, monitors: &[Monitor]) -> WindowAttributes {
-        let system_frame = match self.decorations {
-            Decorations::Frameless => false,
-            Decorations::System => true,
-        };
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        let rounded = !system_frame && self.rounded_corners.is_some();
-        let level = match self.level {
-            WindowLevel::AlwaysOnTop => WinitLevel::AlwaysOnTop,
-            WindowLevel::Normal => WinitLevel::Normal,
-        };
-        let attributes = WindowAttributes::default()
-            .with_active(self.active)
-            .with_decorations(system_frame)
-            .with_inner_size(self.size.to_logical())
-            .with_maximized(self.maximized)
-            .with_title(self.title.as_str())
-            .with_transparent(self.transparent())
-            .with_window_icon(self.icon.as_ref().and_then(window_icon))
-            .with_visible(false)
-            .with_window_level(level);
-        let attributes = match self.position.filter(|position| position.is_on(monitors)) {
-            Some(position) => {
-                attributes.with_position(LogicalPosition::new(position.x, position.y))
-            }
-            None => attributes,
-        };
-        #[cfg(target_os = "macos")]
-        let attributes = attributes.with_option_as_alt(match self.option_as_alt {
-            OptionAsAlt::Both => WinitOptionAsAlt::Both,
-            OptionAsAlt::Left => WinitOptionAsAlt::OnlyLeft,
-            OptionAsAlt::None => WinitOptionAsAlt::None,
-            OptionAsAlt::Right => WinitOptionAsAlt::OnlyRight,
-        });
-        // A rounded frameless window keeps the system's frame, its title bar
-        // see-through and hidden with its buttons under the app's own, so the
-        // system rounds its corners and casts its shadow.
-        #[cfg(target_os = "macos")]
-        let attributes = match rounded {
-            true => attributes
-                .with_decorations(true)
-                .with_titlebar_transparent(true)
-                .with_title_hidden(true)
-                .with_titlebar_buttons_hidden(true)
-                .with_fullsize_content_view(true),
-            false => attributes,
-        };
-        // Windows 11 rounds a frameless window when asked; Windows 10 ignores it.
-        #[cfg(target_os = "windows")]
-        let attributes = match rounded {
-            true => attributes.with_corner_preference(CornerPreference::Round),
-            false => attributes,
-        };
-        // Without a system frame, Windows also drops the drop shadow and edge,
-        // leaving a flat rectangle that blends into what is behind it.
-        #[cfg(target_os = "windows")]
-        let attributes = attributes
-            .with_undecorated_shadow(!system_frame)
-            .with_skip_taskbar(!self.taskbar);
-        // X11 has no request to skip the task bar that winit makes, but
-        // window managers keep utility windows off it.
-        #[cfg(all(
-            unix,
-            not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-        ))]
-        let attributes = match self.taskbar {
-            true => attributes,
-            false => attributes.with_x11_window_type(vec![WindowType::Utility]),
-        };
-        #[cfg(all(
-            unix,
-            not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-        ))]
-        let attributes = match &self.app_id {
-            Some(app_id) => {
-                let attributes = WindowAttributesExtX11::with_name(attributes, app_id, app_id);
-                WindowAttributesExtWayland::with_name(attributes, app_id, app_id)
-            }
-            None => attributes,
-        };
-        match self.min_size {
-            Some(min_size) => attributes.with_min_inner_size(min_size.to_logical()),
-            None => attributes,
+        WindowAttributes {
+            active: self.active,
+            always_on_top: match self.level {
+                WindowLevel::AlwaysOnTop => true,
+                WindowLevel::Normal => false,
+            },
+            app_id: self.app_id.clone(),
+            decorations: match self.decorations {
+                Decorations::Frameless => false,
+                Decorations::System => true,
+            },
+            icon: self.icon.as_ref().map(icon_pixels),
+            maximized: self.maximized,
+            min_size: self.min_size.map(Size::to_logical),
+            option_as_alt: self.option_as_alt.keys(),
+            position: self
+                .position
+                .filter(|position| position.is_on(monitors))
+                .map(|position| LogicalPosition::new(position.x, position.y)),
+            rounded: self.rounded_corners.is_some(),
+            size: self.size.to_logical(),
+            taskbar: self.taskbar,
+            title: self.title.clone(),
+            transparent: self.transparent(),
+        }
+    }
+}
+
+// ========================================================================
+// OptionAsAlt Implementations
+// ========================================================================
+
+impl OptionAsAlt {
+    /// These keys as the window layer names them.
+    pub(crate) fn keys(self) -> window::OptionAsAlt {
+        match self {
+            Self::Both => window::OptionAsAlt::Both,
+            Self::Left => window::OptionAsAlt::Left,
+            Self::None => window::OptionAsAlt::None,
+            Self::Right => window::OptionAsAlt::Right,
         }
     }
 }
@@ -640,7 +586,7 @@ impl Size {
         Self { height, width }
     }
 
-    /// This size as winit takes it.
+    /// This size as the window layer takes it.
     pub(crate) fn to_logical(self) -> LogicalSize<u32> {
         LogicalSize::new(self.width, self.height)
     }
@@ -710,31 +656,28 @@ impl FromStr for WindowGeometry {
 // ========================================================================
 
 /// The displays `event_loop` knows of now.
-pub(crate) fn monitors(event_loop: &ActiveEventLoop) -> Vec<Monitor> {
+pub(crate) fn monitors(event_loop: ActiveLoop<'_>) -> Vec<Monitor> {
     event_loop
-        .available_monitors()
-        .map(|monitor| {
-            let position = monitor.position();
-            let size = monitor.size();
-            Monitor {
-                area: Rect::new(
-                    position.x as f32,
-                    position.y as f32,
-                    size.width as f32,
-                    size.height as f32,
-                ),
-                scale_factor: monitor.scale_factor(),
-            }
+        .monitors()
+        .map(|monitor| Monitor {
+            area: Rect::new(
+                monitor.position.x as f32,
+                monitor.position.y as f32,
+                monitor.size.width as f32,
+                monitor.size.height as f32,
+            ),
+            scale_factor: monitor.scale_factor,
         })
         .collect()
 }
 
-/// `image` as the window system takes an icon, or `None`, after saying
-/// why, when it refuses the pixels.
-pub(crate) fn window_icon(image: &Image) -> Option<Icon> {
-    Icon::from_rgba(image.pixels().to_vec(), image.width(), image.height())
-        .map_err(|error| log::warn!("the window icon was not set: {error}"))
-        .ok()
+/// `image` as the window layer takes an icon.
+pub(crate) fn icon_pixels(image: &Image) -> IconPixels {
+    IconPixels {
+        height: image.height(),
+        rgba: image.pixels().to_vec(),
+        width: image.width(),
+    }
 }
 
 // ========================================================================
@@ -753,24 +696,18 @@ mod tests {
     }
 
     #[test]
-    fn test_default_window_is_hidden_until_drawn_and_system_framed() {
+    fn test_a_window_is_system_framed_by_default() {
         let attributes = WindowOptions::new("t").window_attributes(&[]);
-        assert!(!attributes.visible, "shown only after the first frame");
         assert!(attributes.decorations);
     }
 
     #[test]
-    fn test_options_map_to_frameless_and_open_hidden_even_when_shown_at_once() {
+    fn test_a_frameless_window_asks_for_no_system_frame() {
         let attributes = WindowOptions::new("t")
             .with_decorations(Decorations::Frameless)
-            .with_show(ShowPolicy::Immediately)
             .window_attributes(&[]);
-        assert!(
-            !attributes.visible,
-            "the runtime shows it after making its accessibility adapter"
-        );
-        // macOS keeps the system's frame, hidden, to round the corners.
-        assert_eq!(attributes.decorations, cfg!(target_os = "macos"));
+        assert!(!attributes.decorations);
+        assert!(attributes.rounded, "the system rounds it where it can");
     }
 
     #[test]
@@ -778,14 +715,14 @@ mod tests {
         assert!(
             WindowOptions::new("t")
                 .window_attributes(&[])
-                .window_icon
+                .icon
                 .is_none()
         );
         let icon = Image::from_rgba(2, 2, vec![u8::MAX; 16]).expect("an image");
         let attributes = WindowOptions::new("t")
             .with_icon(icon)
             .window_attributes(&[]);
-        assert!(attributes.window_icon.is_some());
+        assert!(attributes.icon.is_some());
     }
 
     #[test]
@@ -798,11 +735,11 @@ mod tests {
                 area: Rect::new(0.0, 0.0, 1920.0, 1080.0),
                 scale_factor: 1.0,
             }]);
-        assert_eq!(attributes.window_level, WinitLevel::AlwaysOnTop);
+        assert!(attributes.always_on_top);
         assert!(attributes.transparent);
         assert!(attributes.position.is_some());
         let plain = WindowOptions::new("t").window_attributes(&[]);
-        assert_eq!(plain.window_level, WinitLevel::Normal);
+        assert!(!plain.always_on_top);
         assert!(!plain.transparent);
     }
 
@@ -821,9 +758,9 @@ mod tests {
     #[test]
     fn test_an_app_id_is_kept_for_the_desktop_and_none_by_default() {
         let named = WindowOptions::new("t").with_app_id("frontier");
-        assert_eq!(named.app_id.as_deref(), Some("frontier"));
+        let attributes = named.window_attributes(&[]);
+        assert_eq!(attributes.app_id.as_deref(), Some("frontier"));
         assert_eq!(WindowOptions::new("t").app_id, None);
-        let _ = named.window_attributes(&[]);
     }
 
     #[test]

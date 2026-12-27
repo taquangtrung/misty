@@ -7,8 +7,6 @@
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use winit::window;
-
 use accesskit::{Node, NodeId, Role};
 
 use super::super::app::access::AccessAction;
@@ -26,6 +24,7 @@ use super::super::platform::waker::{UserEvent, Waker};
 use super::super::platform::window_id::WindowId;
 use super::super::view::app::{App, AppCx, Asks, Update};
 use super::super::view::store::Store;
+use super::super::window;
 use super::{TestWindow, access_tree, drawn_text, typed_key, ui_text};
 
 // ========================================================================
@@ -183,7 +182,7 @@ impl<A: App> TreeWindow<A> {
                     delivered += 1;
                 }
                 // A channel waker posts only messages and wake-ups.
-                UserEvent::Access(_) | UserEvent::Appearance(_) | UserEvent::Wake => {}
+                UserEvent::Appearance(_) | UserEvent::Wake => {}
             }
         }
         delivered

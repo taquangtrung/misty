@@ -5,14 +5,14 @@
 //! after its windows' titles, and a task bar sorting groups by name moves
 //! the app's buttons whenever a title changes. Elsewhere nothing is done.
 
-use winit::window::Window;
+use super::super::window::Window;
 
 // ========================================================================
 // Functions
 // ========================================================================
 
 /// Puts `window`, not yet shown, in the app's window group. On X11 a
-/// failure is logged as a warning and the window is left as winit made it.
+/// failure is logged as a warning and the window is left as it was made.
 pub(crate) fn join(window: &Window) {
     #[cfg(all(
         unix,
@@ -38,8 +38,6 @@ mod x11 {
     use std::sync::OnceLock;
 
     use thiserror::Error;
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use winit::window::Window;
     use x11rb::connection::Connection;
     use x11rb::errors::{ConnectError, ConnectionError, ReplyError, ReplyOrIdError};
     use x11rb::properties::{WmClass, WmHints};
@@ -48,6 +46,8 @@ mod x11 {
     };
     use x11rb::rust_connection::RustConnection;
     use x11rb::wrapper::ConnectionExt as _;
+
+    use super::Window;
 
     // ====================================================================
     // Constants
@@ -101,7 +101,7 @@ mod x11 {
     /// Puts the X11 window behind `window` in the app's group; nothing on
     /// Wayland.
     pub(super) fn join(window: &Window) {
-        let Some(id) = x11_window(window) else {
+        let Some(id) = window.x11_id() else {
             return;
         };
         let leader = LEADER.get_or_init(|| {
@@ -118,17 +118,8 @@ mod x11 {
         }
     }
 
-    /// The X11 id of `window`, or `None` on Wayland.
-    fn x11_window(window: &Window) -> Option<u32> {
-        match window.window_handle().ok()?.as_raw() {
-            RawWindowHandle::Xcb(handle) => Some(handle.window.get()),
-            RawWindowHandle::Xlib(handle) => u32::try_from(handle.window).ok(),
-            _ => None,
-        }
-    }
-
     /// Makes the hidden leader, on a connection of its own to the display
-    /// winit uses, named and classed as the window `first` is.
+    /// the window is on, named and classed as the window `first` is.
     fn make_leader(first: u32) -> Result<Leader, GroupError> {
         let (connection, screen) = x11rb::connect(None)?;
         let root = connection.setup().roots[screen].root;

@@ -3,8 +3,6 @@
 //! Windows, and macOS always do. On X11 a compositing manager is optional:
 //! one runs while it owns the EWMH `_NET_WM_CM_S<screen>` selection.
 
-use winit::window::Window;
-
 #[cfg(all(
     unix,
     not(any(target_os = "macos", target_os = "ios", target_os = "android"))
@@ -21,11 +19,7 @@ use x11rb::errors::{ConnectError, ConnectionError, ReplyError};
 ))]
 use x11rb::protocol::xproto::ConnectionExt;
 
-#[cfg(all(
-    unix,
-    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-))]
-use super::focus::x11_window;
+use super::super::window::Window;
 
 // ========================================================================
 // Constants
@@ -74,7 +68,7 @@ pub(crate) fn composites(window: &Window) -> bool {
         unix,
         not(any(target_os = "macos", target_os = "ios", target_os = "android"))
     ))]
-    if x11_window(window).is_some() {
+    if window.x11_id().is_some() {
         return x11_compositor_runs().unwrap_or_else(|error| {
             log::warn!("cannot tell whether a compositor runs: {error}");
             true
@@ -89,7 +83,7 @@ pub(crate) fn composites(window: &Window) -> bool {
 }
 
 /// Whether a compositing manager owns the default screen's compositor
-/// selection, over a connection of its own to the display winit uses.
+/// selection, over a connection of its own to the display the window is on.
 #[cfg(all(
     unix,
     not(any(target_os = "macos", target_os = "ios", target_os = "android"))

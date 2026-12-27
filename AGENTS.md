@@ -61,7 +61,7 @@ When a request or text uses a term loosely, work from what is meant and write th
 
 ## Layers
 
-Lowest first: `base`, `platform`, `render`, `input`, `app`, `widgets`, `view`, `runtime`. Import only from your layer or below; no `winit` in `widgets` or `view`; no GPU or window crates in `base`. `make layers` checks it.
+Lowest first: `base`, `window`, `platform`, `render`, `input`, `app`, `widgets`, `view`, `runtime`. Import only from your layer or below; `winit` only in `window`, which imports nothing from the other layers; no GPU or window crates in `base`. `make layers` checks it.
 
 ## Checks
 

@@ -1,10 +1,11 @@
 //! The layering rules of misty's modules, checked on the source: a module
 //! may import only from its own layer and the layers below it, only the
-//! lower layers and the runtime talk to `winit`, and the base layer imports no
-//! GPU, window, or other GUI crate. Tests inside a module may use anything.
+//! window layer talks to `winit`, that layer imports no other, and the base
+//! layer imports no GPU, window, or other GUI crate. Tests inside a module
+//! may use anything.
 //!
 //! The layers, lowest first, are the top-level folders of `src`: `base`,
-//! `platform`, `render`, `input`, `app`, `widgets`, `view`, `runtime`; the
+//! `window`, `platform`, `render`, `input`, `app`, `widgets`, `view`, `runtime`; the
 //! modules at the top (`lib.rs`, `testing`, `bench.rs`) sit above them all.
 
 use std::fs;
@@ -15,12 +16,13 @@ use std::path::{Path, PathBuf};
 // ========================================================================
 
 /// The layers of `src`, lowest first.
-const LAYERS: [&str; 8] = [
-    "base", "platform", "render", "input", "app", "widgets", "view", "runtime",
+const LAYERS: [&str; 9] = [
+    "base", "window", "platform", "render", "input", "app", "widgets", "view", "runtime",
 ];
 
-/// The layers that may import `winit`.
-const WINIT_LAYERS: [&str; 5] = ["platform", "render", "input", "app", "runtime"];
+/// The layer over the window system: the only one that may name `winit`,
+/// and one that knows nothing of the others, so it can leave the crate.
+const WINDOW_LAYER: &str = "window";
 
 /// The crates the base layer must not import, as their paths are written
 /// in code: everything misty depends on for drawing, windows, and input.
@@ -209,14 +211,23 @@ fn test_no_module_imports_from_a_layer_above_its_own() {
 }
 
 #[test]
-fn test_only_the_lower_layers_and_the_runtime_import_winit() {
+fn test_only_the_window_layer_names_winit() {
     let violations: Vec<String> = sources()
         .into_iter()
+        .filter(|source| source.module.first().is_none_or(|top| top != WINDOW_LAYER))
         .filter(|source| source.code.contains("winit::"))
-        .filter_map(|source| {
-            let layer = LAYERS[source.layer()?];
-            (!WINIT_LAYERS.contains(&layer)).then_some(source.relative)
-        })
+        .map(|source| source.relative)
+        .collect();
+    assert!(violations.is_empty(), "{violations:#?}");
+}
+
+#[test]
+fn test_the_window_layer_imports_no_other() {
+    let violations: Vec<String> = sources()
+        .into_iter()
+        .filter(|source| source.module.first().is_some_and(|top| top == WINDOW_LAYER))
+        .filter(|source| source.imported_tops().iter().any(|top| top != WINDOW_LAYER))
+        .map(|source| source.relative)
         .collect();
     assert!(violations.is_empty(), "{violations:#?}");
 }

@@ -1,23 +1,16 @@
 //! Opening a window without the keyboard: what the window system needs
-//! told beyond winit's own request, which covers Windows and macOS. On
+//! told beyond the request made as it opens, which covers Windows and macOS. On
 //! X11 the window is marked, before it is first shown, with the EWMH hint
 //! that a window wants no focus when mapped (`_NET_WM_USER_TIME` 0), and
 //! restacked behind the window with the focus once it is, as showing a
 //! window raises it;
 //! Wayland lets no client ask, so nothing is done there.
 
-use winit::window::Window;
-
 #[cfg(all(
     unix,
     not(any(target_os = "macos", target_os = "ios", target_os = "android"))
 ))]
 use thiserror::Error;
-#[cfg(all(
-    unix,
-    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-))]
-use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 #[cfg(all(
     unix,
     not(any(target_os = "macos", target_os = "ios", target_os = "android"))
@@ -36,6 +29,8 @@ use x11rb::protocol::xproto::{
     AtomEnum, CONFIGURE_REQUEST_EVENT, ConfigWindow, ConfigureRequestEvent, ConnectionExt,
     EventMask, PropMode, StackMode,
 };
+
+use super::super::window::Window;
 
 // ========================================================================
 // Constants
@@ -97,7 +92,7 @@ pub(crate) fn decline_first_focus(window: &Window) {
         unix,
         not(any(target_os = "macos", target_os = "ios", target_os = "android"))
     ))]
-    if let Some(id) = x11_window(window)
+    if let Some(id) = window.x11_id()
         && let Err(error) = mark_without_focus(id)
     {
         log::warn!("the window may take the keyboard as it opens: {error}");
@@ -117,7 +112,7 @@ pub(crate) fn stay_behind(window: &Window) {
         unix,
         not(any(target_os = "macos", target_os = "ios", target_os = "android"))
     ))]
-    if let Some(id) = x11_window(window)
+    if let Some(id) = window.x11_id()
         && let Err(error) = restack_behind_active(id)
     {
         log::warn!("the window may cover the one in use: {error}");
@@ -129,21 +124,8 @@ pub(crate) fn stay_behind(window: &Window) {
     let _ = window;
 }
 
-/// The X11 id of `window`, or `None` on Wayland.
-#[cfg(all(
-    unix,
-    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-))]
-pub(crate) fn x11_window(window: &Window) -> Option<u32> {
-    match window.window_handle().ok()?.as_raw() {
-        RawWindowHandle::Xcb(handle) => Some(handle.window.get()),
-        RawWindowHandle::Xlib(handle) => u32::try_from(handle.window).ok(),
-        _ => None,
-    }
-}
-
 /// Sets `_NET_WM_USER_TIME` to 0 on the X11 window `id`, over a
-/// connection of its own to the display winit uses.
+/// connection of its own to the display the window is on.
 #[cfg(all(
     unix,
     not(any(target_os = "macos", target_os = "ios", target_os = "android"))

@@ -6,10 +6,6 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use winit::event_loop::ActiveEventLoop;
-#[cfg(feature = "dialogs")]
-use winit::window::Window;
-
 use super::super::base::appearance::Appearance;
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::Point;
@@ -20,6 +16,9 @@ use super::super::platform::error::Error;
 use super::super::platform::waker::Waker;
 use super::super::platform::window_id::WindowId;
 use super::super::render::gpu::Gpu;
+use super::super::window::ActiveLoop;
+#[cfg(feature = "dialogs")]
+use super::super::window::Window;
 use super::access::AccessAction;
 use super::context::{EventCx, NewWindow, Requests, WindowState};
 use super::frame::Frame;
@@ -43,7 +42,7 @@ pub struct AppContext<'a, M: 'static> {
     appearance: Appearance,
     /// The event loop, which opens windows; `None` for an app driven
     /// headlessly by the `testing` feature's `TestApp`.
-    event_loop: Option<&'a ActiveEventLoop>,
+    event_loop: Option<ActiveLoop<'a>>,
     /// The GPU, once the first window has made it.
     gpu: Option<Gpu>,
     /// What the app asked for.
@@ -235,7 +234,7 @@ impl<'a, M: 'static> AppContext<'a, M> {
     /// `reduced_motion`.
     pub(crate) fn new(
         waker: &'a Waker<M>,
-        event_loop: Option<&'a ActiveEventLoop>,
+        event_loop: Option<ActiveLoop<'a>>,
         windows: Vec<OpenView>,
         clipboard: &'a mut SystemClipboard,
         appearance: Appearance,
@@ -327,7 +326,7 @@ impl<'a, M: 'static> AppContext<'a, M> {
         let attributes = options.window_attributes(&monitors(event_loop));
         let window = Arc::new(
             event_loop
-                .create_window(attributes)
+                .create_window(&attributes)
                 .map_err(Error::create_window)?,
         );
         let id = WindowId(window.id());

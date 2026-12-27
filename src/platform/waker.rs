@@ -8,9 +8,9 @@ use std::fmt::{self, Debug, Formatter};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use thiserror::Error;
-use winit::event_loop::{EventLoopClosed, EventLoopProxy};
 
 use super::super::base::appearance::Appearance;
+use super::super::window::Proxy;
 
 // ========================================================================
 // Data Structures
@@ -41,7 +41,7 @@ enum Inbox<M: 'static> {
     #[cfg(any(test, feature = "testing"))]
     Channel(Sender<UserEvent<M>>),
     /// The event loop's inbox.
-    Loop(EventLoopProxy<UserEvent<M>>),
+    Loop(Proxy<UserEvent<M>>),
 }
 
 /// What a [`Waker`] puts in the event loop's inbox.
@@ -49,8 +49,6 @@ enum Inbox<M: 'static> {
 pub(crate) enum UserEvent<M> {
     /// The user's appearance settings changed to this.
     Appearance(Appearance),
-    /// What an assistive technology asked of a window.
-    Access(accesskit_winit::Event),
     /// A message for the app.
     Message(M),
     /// Nothing but a wake-up.
@@ -80,7 +78,7 @@ impl<M> Debug for SendError<M> {
 
 impl<M: 'static> Waker<M> {
     /// A waker posting to `proxy`.
-    pub(crate) fn new(proxy: EventLoopProxy<UserEvent<M>>) -> Self {
+    pub(crate) fn new(proxy: Proxy<UserEvent<M>>) -> Self {
         Self {
             inbox: Inbox::Loop(proxy),
         }
@@ -104,7 +102,7 @@ impl<M: 'static> Waker<M> {
             .map_err(|event| match event {
                 UserEvent::Message(message) => SendError(message),
                 // Sent as a message just above, so it comes back as one.
-                UserEvent::Access(_) | UserEvent::Appearance(_) | UserEvent::Wake => {
+                UserEvent::Appearance(_) | UserEvent::Wake => {
                     unreachable!("a message came back as another event")
                 }
             })
@@ -126,16 +124,8 @@ impl<M: 'static> Waker<M> {
         match &self.inbox {
             #[cfg(any(test, feature = "testing"))]
             Inbox::Channel(sender) => sender.send(event).map_err(|error| error.0),
-            Inbox::Loop(proxy) => proxy
-                .send_event(event)
-                .map_err(|EventLoopClosed(event)| event),
+            Inbox::Loop(proxy) => proxy.send(event),
         }
-    }
-}
-
-impl<M> From<accesskit_winit::Event> for UserEvent<M> {
-    fn from(event: accesskit_winit::Event) -> Self {
-        Self::Access(event)
     }
 }
 

@@ -81,9 +81,8 @@ pub(crate) fn earliest(first: Option<Instant>, second: Option<Instant>) -> Optio
 mod tests {
     use std::time::Duration;
 
-    use winit::window;
-
     use super::*;
+    use crate::window;
 
     fn window(id: u64) -> WindowId {
         WindowId(window::WindowId::from(id))

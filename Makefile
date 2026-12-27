@@ -56,8 +56,8 @@ downstream:
 	test -z "$$failed" || { echo "broken:$$failed"; exit 1; }
 
 # The module layering rules of tests/layers.rs: no module
-# imports from a layer above its own, winit stays in the lower layers and
-# the runtime, and the base layer imports no GPU, window, or other GUI
+# imports from a layer above its own, only the window layer names winit and
+# it imports no other layer, and the base layer imports no GPU, window, or other GUI
 # crate.
 layers:
 	cargo test -p misty --test layers

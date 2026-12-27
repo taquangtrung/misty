@@ -34,7 +34,6 @@
 use std::fmt::Write;
 
 use accesskit::{Action, Node, NodeId, Role, Toggled, TreeUpdate};
-use winit::window;
 
 use super::app::access::find_node;
 #[cfg(test)]
@@ -52,6 +51,7 @@ use super::input::event::{Input, InputReader};
 use super::platform::clipboard::SystemClipboard;
 use super::platform::window_id::WindowId;
 use super::render::gpu::Gpu;
+use super::window;
 
 pub use super::app::offscreen::{FrameTimes, Snapshot, time_frames};
 pub use app::TestApp;

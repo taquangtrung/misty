@@ -11,10 +11,10 @@ use std::sync::Arc;
 use std::thread;
 
 use rfd::{AsyncFileDialog, FileHandle};
-use winit::window::Window;
 
 use super::super::platform::waker::Waker;
 use super::super::platform::window_id::WindowId;
+use super::super::window::Window;
 use super::application::AppContext;
 
 // ========================================================================
