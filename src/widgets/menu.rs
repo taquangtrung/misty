@@ -913,6 +913,12 @@ impl<I: Copy> Widget for Menu<I> {
             return MenuResponse::Ignored;
         }
         match input {
+            // The user went to another window.
+            Input::FocusLost => {
+                self.close();
+                cx.request_redraw();
+                MenuResponse::Closed
+            }
             Input::Key(key) => self.press_key(cx, *key),
             Input::PointerButton(button) if button.pressed => self.press(cx, button.button),
             Input::PointerLeft => {
@@ -935,7 +941,6 @@ impl<I: Copy> Widget for Menu<I> {
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
             | Input::FocusGained
-            | Input::FocusLost
             | Input::Ime(_) => MenuResponse::Ignored,
         }
     }
@@ -1665,6 +1670,9 @@ mod tests {
             MenuResponse::Ignored,
             "closed"
         );
+        menu.open(Rect::new(10.0, 0.0, 30.0, 30.0), PopupSide::Below);
+        assert_eq!(send(Input::FocusLost, &mut menu), MenuResponse::Closed);
+        assert!(!menu.is_open(), "the user went to another window");
     }
 
     #[test]

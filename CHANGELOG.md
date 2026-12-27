@@ -20,6 +20,10 @@ The first release whose changes are recorded here; the [README](README.md) says 
 
 - **Breaking:** Mark the responses of `ColorField`, `DatePicker`, `KeyCapture`, and `NamesField` non-exhaustive; match with a `_` arm.
 
+### Fixed
+
+- Close an open `Menu` when its window loses the keyboard, as a `Select` does.
+
 ## [0.0.4]
 
 A pre-release; see the git history.
