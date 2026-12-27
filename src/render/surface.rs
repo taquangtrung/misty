@@ -22,8 +22,9 @@ use super::gpu::GpuContext;
 
 /// A window's drawing surface.
 pub(crate) struct WindowSurface {
-    /// Whether the surface can composite with premultiplied alpha.
-    can_blend: bool,
+    /// The alpha mode that composites the surface with premultiplied alpha,
+    /// if it has one.
+    blend_mode: Option<CompositeAlphaMode>,
     /// The swapchain size and format, reapplied on every resize.
     config: SurfaceConfiguration,
     /// The alpha mode the surface takes when it is opaque.
@@ -57,11 +58,9 @@ impl WindowSurface {
             .ok_or(Error::SurfaceUnsupported)?;
         let capabilities = surface.get_capabilities(&gpu.adapter);
         config.present_mode = present_mode(&capabilities.present_modes, config.present_mode);
-        let can_blend = capabilities
-            .alpha_modes
-            .contains(&CompositeAlphaMode::PreMultiplied);
+        let blend_mode = blend_mode(&capabilities.alpha_modes);
         let mut this = Self {
-            can_blend,
+            blend_mode,
             opaque_mode: config.alpha_mode,
             config,
             surface,
@@ -73,17 +72,17 @@ impl WindowSurface {
     /// Composites the surface with its alpha over the desktop when
     /// `transparent` asks and it can, or opaque.
     pub(crate) fn set_transparent(&mut self, gpu: &GpuContext, transparent: bool) {
-        self.config.alpha_mode = match transparent && self.can_blend {
-            true => CompositeAlphaMode::PreMultiplied,
-            false => self.opaque_mode,
-        };
+        self.config.alpha_mode = self
+            .blend_mode
+            .filter(|_| transparent)
+            .unwrap_or(self.opaque_mode);
         self.surface.configure(&gpu.device, &self.config);
     }
 
     /// Whether the surface composites with its alpha over the desktop, so
     /// what a frame leaves see-through shows what is behind the window.
     pub(crate) fn is_blending(&self) -> bool {
-        self.config.alpha_mode == CompositeAlphaMode::PreMultiplied
+        Some(self.config.alpha_mode) == self.blend_mode
     }
 
     /// The pixel format of the swapchain's textures.
@@ -95,9 +94,9 @@ impl WindowSurface {
     /// premultiplied by its alpha when the surface composites over the
     /// desktop, as is.
     pub(crate) fn clear_color(&self, color: Rgba) -> Rgba {
-        match self.config.alpha_mode {
-            CompositeAlphaMode::PreMultiplied => premultiplied(color),
-            _ => color,
+        match self.is_blending() {
+            true => premultiplied(color),
+            false => color,
         }
     }
 
@@ -160,6 +159,18 @@ fn present_mode(available: &[PresentMode], default: PresentMode) -> PresentMode 
     } else {
         default
     }
+}
+
+/// The mode of `available` that shows the desktop through what is drawn, its
+/// colors premultiplied by their alpha.
+fn blend_mode(available: &[CompositeAlphaMode]) -> Option<CompositeAlphaMode> {
+    // What Metal calls postmultiplied only makes the layer not opaque, and
+    // macOS takes every such layer as premultiplied.
+    let blending = match cfg!(target_os = "macos") {
+        true => CompositeAlphaMode::PostMultiplied,
+        false => CompositeAlphaMode::PreMultiplied,
+    };
+    available.contains(&blending).then_some(blending)
 }
 
 /// `color` with each channel scaled by its alpha.

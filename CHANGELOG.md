@@ -36,6 +36,7 @@ The first release whose changes are recorded here; the [README](README.md) says 
 - Follow light and dark in the title bar misty draws on Wayland while the window is open.
 - Hide the tooltip of what is behind an open menu or select list.
 - Close an open `Menu` when its window loses the keyboard, as a `Select` does.
+- Show the desktop through see-through windows on macOS.
 
 ## [0.0.4]
 
