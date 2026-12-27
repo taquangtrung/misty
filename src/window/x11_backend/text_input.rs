@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::env;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use x11rb::protocol::Event;
@@ -177,11 +178,20 @@ impl TextInput {
         let Some(client) = &mut self.client else {
             return false;
         };
-        match client.filter_event(event, &mut self.dialog) {
-            Ok(true) => return true,
-            Ok(false) => {}
-            Err(error) => {
+        let dialog = &mut self.dialog;
+        // The library panics on text it cannot decode, which is no reason for
+        // the app to go down. Both halves are let go of after that.
+        let filtered = catch_unwind(AssertUnwindSafe(|| client.filter_event(event, dialog)));
+        match filtered {
+            Ok(Ok(true)) => return true,
+            Ok(Ok(false)) => {}
+            Ok(Err(error)) => {
                 log::warn!("the input method was not understood: {error}");
+                return true;
+            }
+            Err(_) => {
+                log::warn!("the input method sent text that cannot be read, and is let go of");
+                self.hang_up();
                 return true;
             }
         }
