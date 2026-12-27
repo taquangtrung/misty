@@ -34,6 +34,8 @@ icon-theme = ["dep:mime_guess"]
 kdl = ["dep:kdl"]
 markdown = ["dep:pulldown-cmark"]
 notify = ["dep:notify-rust"]
+# Experimental: misty's own window layer over Wayland, used instead of winit when `MISTY_WINDOW=own`.
+own-window = ["dep:accesskit_unix", "dep:kbvm", "dep:raw-window-handle", "dep:rustix", "dep:smithay-client-toolkit", "dep:wayland-backend"]
 plot = []
 serde = ["dep:serde"]
 single-instance = ["dep:interprocess"]
@@ -73,6 +75,15 @@ winit = "0.30"
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"], optional = true }
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 x11rb = { version = "0.13", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+accesskit_unix = { version = "0.24", optional = true }
+kbvm = { version = "0.2", features = ["compose"], optional = true }
+raw-window-handle = { version = "0.6", optional = true }
+rustix = { version = "1", features = ["event"], optional = true }
+# The version winit 0.30 uses, so only one is built.
+smithay-client-toolkit = { version = "0.19", default-features = false, optional = true }
+wayland-backend = { version = "0.3", features = ["client_system", "dlopen", "rwh_06"], optional = true }
 
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
 # Its Linux backend (GTK) stays off: ksni serves Linux and the BSDs.

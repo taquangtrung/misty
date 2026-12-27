@@ -8,10 +8,11 @@ use winit::event::WindowEvent;
 use winit::event_loop::{
     self, ActiveEventLoop, ControlFlow, EventLoopClosed, EventLoopProxy, OwnedDisplayHandle,
 };
+use winit::monitor::MonitorHandle;
 use winit::raw_window_handle::{self, HandleError, HasDisplayHandle};
 use winit::window;
 
-use super::super::{LoopHandler, Monitor, SystemError, WindowAttributes};
+use super::super::{LoopHandler, Monitor, SystemError, WindowAttributes, backend};
 use super::access::request_of;
 use super::event::event_of;
 use super::window::id_of;
@@ -93,12 +94,13 @@ impl ActiveLoop<'_> {
     }
 
     /// The displays there are now.
-    pub(crate) fn monitors(self) -> impl Iterator<Item = Monitor> {
-        self.0.available_monitors().map(|monitor| Monitor {
+    pub(crate) fn monitors(self) -> Vec<Monitor> {
+        let monitor_of = |monitor: MonitorHandle| Monitor {
             position: monitor.position(),
             scale_factor: monitor.scale_factor(),
             size: monitor.size(),
-        })
+        };
+        self.0.available_monitors().map(monitor_of).collect()
     }
 }
 
@@ -157,11 +159,11 @@ impl<T> From<AccessEvent> for Posted<T> {
 
 impl<T: 'static, H: LoopHandler<T>> ApplicationHandler<Posted<T>> for Bridge<'_, H> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        self.0.resumed(ActiveLoop(event_loop));
+        self.0.resumed(lent(event_loop));
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Posted<T>) {
-        let event_loop = ActiveLoop(event_loop);
+        let event_loop = lent(event_loop);
         match event {
             Posted::Access(event) => {
                 let request = request_of(event.window_event);
@@ -179,15 +181,24 @@ impl<T: 'static, H: LoopHandler<T>> ApplicationHandler<Posted<T>> for Bridge<'_,
         event: WindowEvent,
     ) {
         self.0.window_event(
-            ActiveLoop(event_loop),
+            lent(event_loop),
             id_of(window),
             &event_of(&event),
-            RawEvent(&event),
+            backend::RawEvent::Winit(RawEvent(&event)),
         );
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let deadline = self.0.about_to_wait(ActiveLoop(event_loop));
+        let deadline = self.0.about_to_wait(lent(event_loop));
         event_loop.set_control_flow(deadline.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
+}
+
+// ========================================================================
+// Functions
+// ========================================================================
+
+/// `event_loop` as a handler is lent it.
+fn lent(event_loop: &ActiveEventLoop) -> backend::ActiveLoop<'_> {
+    backend::ActiveLoop::Winit(ActiveLoop(event_loop))
 }

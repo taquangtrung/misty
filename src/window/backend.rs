@@ -1,0 +1,411 @@
+//! The backend in use: winit's, or, on Linux with the `own-window` feature
+//! and `MISTY_WINDOW=own` in the environment, misty's own over Wayland. Each
+//! type here is one of theirs, and each call is handed on to it.
+
+#[cfg(all(feature = "own-window", target_os = "linux"))]
+use std::env;
+
+use accesskit::TreeUpdate;
+use winit::raw_window_handle::{self, HandleError, HasDisplayHandle, HasWindowHandle};
+
+#[cfg(all(feature = "own-window", target_os = "linux"))]
+use super::wayland_backend as own;
+use super::{
+    ColorScheme, CursorIcon, IconPixels, LogicalPosition, LoopHandler, Monitor, OptionAsAlt,
+    PhysicalPosition, PhysicalSize, ResizeDirection, SystemError, WindowAttributes, WindowId,
+    winit_backend,
+};
+
+// ========================================================================
+// Constants
+// ========================================================================
+
+/// The environment variable that chooses the backend, and its value for
+/// misty's own.
+#[cfg(all(feature = "own-window", target_os = "linux"))]
+const BACKEND_VARIABLE: &str = "MISTY_WINDOW";
+#[cfg(all(feature = "own-window", target_os = "linux"))]
+const OWN_BACKEND: &str = "own";
+
+// ========================================================================
+// Data Structures
+// ========================================================================
+
+/// An event loop, not yet running, whose proxies post `T`.
+// One is made for the life of the program, so its size costs nothing.
+#[allow(clippy::large_enum_variant)]
+pub(crate) enum EventLoop<T: 'static> {
+    #[cfg(all(feature = "own-window", target_os = "linux"))]
+    Own(own::EventLoop<T>),
+    Winit(winit_backend::EventLoop<T>),
+}
+
+/// The running event loop, lent to its handler for one call.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ActiveLoop<'a> {
+    #[cfg(all(feature = "own-window", target_os = "linux"))]
+    Own(own::ActiveLoop<'a>),
+    Winit(winit_backend::ActiveLoop<'a>),
+}
+
+/// Posts to an event loop from any thread.
+#[derive(Debug)]
+pub(crate) enum Proxy<T: 'static> {
+    #[cfg(all(feature = "own-window", target_os = "linux"))]
+    Own(own::Proxy<T>),
+    Winit(winit_backend::Proxy<T>),
+}
+
+/// The event loop's connection to the window system, to draw through.
+#[derive(Clone, Debug)]
+pub(crate) enum DisplayHandle {
+    #[cfg(all(feature = "own-window", target_os = "linux"))]
+    Own(own::DisplayHandle),
+    Winit(winit_backend::DisplayHandle),
+}
+
+/// An open window, closed when dropped.
+#[derive(Debug)]
+pub(crate) enum Window {
+    #[cfg(all(feature = "own-window", target_os = "linux"))]
+    Own(own::Window),
+    Winit(winit_backend::Window),
+}
+
+/// Shows one window's accessibility tree to assistive technologies.
+pub(crate) enum AccessAdapter {
+    #[cfg(all(feature = "own-window", target_os = "linux"))]
+    Own(own::AccessAdapter),
+    Winit(winit_backend::AccessAdapter),
+}
+
+/// A window event as the window system gave it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum RawEvent<'a> {
+    #[cfg(all(feature = "own-window", target_os = "linux"))]
+    Own(own::RawEvent<'a>),
+    Winit(winit_backend::RawEvent<'a>),
+}
+
+/// What `$body` makes of the backend's own value inside `$of`, a value of
+/// the type `$type`.
+macro_rules! inner {
+    ($type:ident, $of:expr, $inner:ident => $body:expr) => {
+        match $of {
+            #[cfg(all(feature = "own-window", target_os = "linux"))]
+            $type::Own($inner) => $body,
+            $type::Winit($inner) => $body,
+        }
+    };
+}
+
+// ========================================================================
+// EventLoop Implementations
+// ========================================================================
+
+impl<T: Send + 'static> EventLoop<T> {
+    /// An event loop; one for the life of the program, made on its main
+    /// thread.
+    pub(crate) fn new() -> Result<Self, SystemError> {
+        #[cfg(all(feature = "own-window", target_os = "linux"))]
+        if env::var_os(BACKEND_VARIABLE).is_some_and(|name| name == OWN_BACKEND) {
+            return Ok(Self::Own(own::EventLoop::new()?));
+        }
+        Ok(Self::Winit(winit_backend::EventLoop::new()?))
+    }
+
+    /// A proxy posting to this loop.
+    pub(crate) fn proxy(&self) -> Proxy<T> {
+        match self {
+            #[cfg(all(feature = "own-window", target_os = "linux"))]
+            Self::Own(event_loop) => Proxy::Own(event_loop.proxy()),
+            Self::Winit(event_loop) => Proxy::Winit(event_loop.proxy()),
+        }
+    }
+
+    /// Runs until the handler has it exit.
+    pub(crate) fn run(self, handler: &mut impl LoopHandler<T>) -> Result<(), SystemError> {
+        inner!(Self, self, event_loop => event_loop.run(handler))
+    }
+}
+
+// ========================================================================
+// ActiveLoop Implementations
+// ========================================================================
+
+impl ActiveLoop<'_> {
+    /// Opens a window with `attributes`, hidden.
+    pub(crate) fn create_window(
+        self,
+        attributes: &WindowAttributes,
+    ) -> Result<Window, SystemError> {
+        Ok(match self {
+            #[cfg(all(feature = "own-window", target_os = "linux"))]
+            Self::Own(event_loop) => Window::Own(event_loop.create_window(attributes)?),
+            Self::Winit(event_loop) => Window::Winit(event_loop.create_window(attributes)?),
+        })
+    }
+
+    /// The connection to the window system.
+    pub(crate) fn display(self) -> DisplayHandle {
+        match self {
+            #[cfg(all(feature = "own-window", target_os = "linux"))]
+            Self::Own(event_loop) => DisplayHandle::Own(event_loop.display()),
+            Self::Winit(event_loop) => DisplayHandle::Winit(event_loop.display()),
+        }
+    }
+
+    /// Has the loop end after this call.
+    pub(crate) fn exit(self) {
+        inner!(Self, self, event_loop => event_loop.exit());
+    }
+
+    /// The displays there are now.
+    pub(crate) fn monitors(self) -> Vec<Monitor> {
+        inner!(Self, self, event_loop => event_loop.monitors())
+    }
+}
+
+// ========================================================================
+// Proxy Implementations
+// ========================================================================
+
+impl<T: 'static> Proxy<T> {
+    /// Posts `posted`, waking the loop; it comes back once the loop has
+    /// ended.
+    pub(crate) fn send(&self, posted: T) -> Result<(), T> {
+        inner!(Self, self, proxy => proxy.send(posted))
+    }
+}
+
+impl<T: 'static> Clone for Proxy<T> {
+    fn clone(&self) -> Self {
+        match self {
+            #[cfg(all(feature = "own-window", target_os = "linux"))]
+            Self::Own(proxy) => Self::Own(proxy.clone()),
+            Self::Winit(proxy) => Self::Winit(proxy.clone()),
+        }
+    }
+}
+
+// ========================================================================
+// DisplayHandle Implementations
+// ========================================================================
+
+impl HasDisplayHandle for DisplayHandle {
+    fn display_handle(&self) -> Result<raw_window_handle::DisplayHandle<'_>, HandleError> {
+        inner!(Self, self, display => display.display_handle())
+    }
+}
+
+// ========================================================================
+// Window Implementations
+// ========================================================================
+
+impl Window {
+    // --------------------------------------------------------------------
+    // What it is
+    // --------------------------------------------------------------------
+
+    /// Its light or dark frame, where the system says.
+    pub(crate) fn color_scheme(&self) -> Option<ColorScheme> {
+        inner!(Self, self, window => window.color_scheme())
+    }
+
+    /// Whether it has the keyboard.
+    pub(crate) fn has_focus(&self) -> bool {
+        inner!(Self, self, window => window.has_focus())
+    }
+
+    /// Its name.
+    pub(crate) fn id(&self) -> WindowId {
+        inner!(Self, self, window => window.id())
+    }
+
+    /// Its size without the frame.
+    pub(crate) fn inner_size(&self) -> PhysicalSize<u32> {
+        inner!(Self, self, window => window.inner_size())
+    }
+
+    /// Whether it fills the screen, covering the task bar.
+    pub(crate) fn is_fullscreen(&self) -> bool {
+        inner!(Self, self, window => window.is_fullscreen())
+    }
+
+    /// Whether it fills the desktop.
+    pub(crate) fn is_maximized(&self) -> bool {
+        inner!(Self, self, window => window.is_maximized())
+    }
+
+    /// Where its outer top left corner is, or `None` where the system does
+    /// not say.
+    pub(crate) fn outer_position(&self) -> Option<PhysicalPosition<i32>> {
+        inner!(Self, self, window => window.outer_position())
+    }
+
+    /// Its physical pixels per logical pixel.
+    pub(crate) fn scale_factor(&self) -> f64 {
+        inner!(Self, self, window => window.scale_factor())
+    }
+
+    /// Its id on the X server, or `None` on Wayland.
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+    ))]
+    pub(crate) fn x11_id(&self) -> Option<u32> {
+        inner!(Self, self, window => window.x11_id())
+    }
+
+    // --------------------------------------------------------------------
+    // Drawing
+    // --------------------------------------------------------------------
+
+    /// Tells the system a frame is about to be presented.
+    pub(crate) fn pre_present_notify(&self) {
+        inner!(Self, self, window => window.pre_present_notify());
+    }
+
+    /// Asks for an event to draw it.
+    pub(crate) fn request_redraw(&self) {
+        inner!(Self, self, window => window.request_redraw());
+    }
+
+    // --------------------------------------------------------------------
+    // What is asked of it
+    // --------------------------------------------------------------------
+
+    /// Lets the user move it with the pointer, whose button is down. Does
+    /// nothing when none is, or where the system cannot.
+    pub(crate) fn drag(&self) {
+        inner!(Self, self, window => window.drag());
+    }
+
+    /// Lets the user resize it from `edge`, as [`Window::drag`] moves it.
+    pub(crate) fn drag_resize(&self, edge: ResizeDirection) {
+        inner!(Self, self, window => window.drag_resize(edge));
+    }
+
+    /// Raises it and gives it the keyboard.
+    pub(crate) fn focus(&self) {
+        inner!(Self, self, window => window.focus());
+    }
+
+    /// Minimizes it.
+    pub(crate) fn minimize(&self) {
+        inner!(Self, self, window => window.minimize());
+    }
+
+    /// Shows the pointer over it as `cursor`.
+    pub(crate) fn set_cursor(&self, cursor: CursorIcon) {
+        inner!(Self, self, window => window.set_cursor(cursor));
+    }
+
+    /// Fills the screen with it, or puts it back.
+    pub(crate) fn set_fullscreen(&self, fullscreen: bool) {
+        inner!(Self, self, window => window.set_fullscreen(fullscreen));
+    }
+
+    /// Shows `icon` for it, or the system's default.
+    pub(crate) fn set_icon(&self, icon: Option<&IconPixels>) {
+        inner!(Self, self, window => window.set_icon(icon));
+    }
+
+    /// Lets an input method compose in it, or passes keys through.
+    pub(crate) fn set_ime_allowed(&self, allowed: bool) {
+        inner!(Self, self, window => window.set_ime_allowed(allowed));
+    }
+
+    /// Has an input method keep its candidates beside the area of `size` at
+    /// `position`.
+    pub(crate) fn set_ime_area(&self, position: PhysicalPosition<f32>, size: PhysicalSize<f32>) {
+        inner!(Self, self, window => window.set_ime_area(position, size));
+    }
+
+    /// Fills the desktop with it, or puts it back.
+    pub(crate) fn set_maximized(&self, maximized: bool) {
+        inner!(Self, self, window => window.set_maximized(maximized));
+    }
+
+    /// Makes the Option keys `keys` names act as Alt; only macOS has them.
+    pub(crate) fn set_option_as_alt(&self, keys: OptionAsAlt) {
+        inner!(Self, self, window => window.set_option_as_alt(keys));
+    }
+
+    /// Moves its outer top left corner to `position` on the desktop.
+    pub(crate) fn set_position(&self, position: LogicalPosition<i32>) {
+        inner!(Self, self, window => window.set_position(position));
+    }
+
+    /// Names it `title`.
+    pub(crate) fn set_title(&self, title: &str) {
+        inner!(Self, self, window => window.set_title(title));
+    }
+
+    /// Whether what is left transparent shows the desktop.
+    pub(crate) fn set_transparent(&self, transparent: bool) {
+        inner!(Self, self, window => window.set_transparent(transparent));
+    }
+
+    /// Shows it or hides it.
+    pub(crate) fn set_visible(&self, visible: bool) {
+        inner!(Self, self, window => window.set_visible(visible));
+    }
+}
+
+impl HasDisplayHandle for Window {
+    fn display_handle(&self) -> Result<raw_window_handle::DisplayHandle<'_>, HandleError> {
+        inner!(Self, self, window => window.display_handle())
+    }
+}
+
+impl HasWindowHandle for Window {
+    fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, HandleError> {
+        inner!(Self, self, window => window.window_handle())
+    }
+}
+
+// ========================================================================
+// AccessAdapter Implementations
+// ========================================================================
+
+impl AccessAdapter {
+    /// The adapter of `window`, which must not have been shown yet; what is
+    /// asked of the window comes through the loop of `proxy`. All three are
+    /// of one backend, the one the loop was made with.
+    pub(crate) fn new<T: Send + 'static>(
+        event_loop: ActiveLoop<'_>,
+        window: &Window,
+        proxy: &Proxy<T>,
+    ) -> Self {
+        match (event_loop, window, proxy) {
+            #[cfg(all(feature = "own-window", target_os = "linux"))]
+            (ActiveLoop::Own(_), Window::Own(window), Proxy::Own(proxy)) => {
+                Self::Own(own::AccessAdapter::new(window, proxy))
+            }
+            (ActiveLoop::Winit(event_loop), Window::Winit(window), Proxy::Winit(proxy)) => {
+                Self::Winit(winit_backend::AccessAdapter::new(event_loop, window, proxy))
+            }
+            #[cfg(all(feature = "own-window", target_os = "linux"))]
+            _ => unreachable!("a loop, its windows, and its proxies are of one backend"),
+        }
+    }
+
+    /// Follows `event`, which happened to its `window`.
+    pub(crate) fn follow(&mut self, window: &Window, event: RawEvent<'_>) {
+        match (self, window, event) {
+            #[cfg(all(feature = "own-window", target_os = "linux"))]
+            (Self::Own(adapter), _, RawEvent::Own(event)) => adapter.follow(event),
+            (Self::Winit(adapter), Window::Winit(window), RawEvent::Winit(event)) => {
+                adapter.follow(window, event);
+            }
+            #[cfg(all(feature = "own-window", target_os = "linux"))]
+            _ => unreachable!("a window, its adapter, and its events are of one backend"),
+        }
+    }
+
+    /// Sends the tree `update` makes, if anything listens.
+    pub(crate) fn update_if_active(&mut self, update: impl FnOnce() -> TreeUpdate) {
+        inner!(Self, self, adapter => adapter.update_if_active(update));
+    }
+}

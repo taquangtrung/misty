@@ -659,6 +659,7 @@ impl FromStr for WindowGeometry {
 pub(crate) fn monitors(event_loop: ActiveLoop<'_>) -> Vec<Monitor> {
     event_loop
         .monitors()
+        .into_iter()
         .map(|monitor| Monitor {
             area: Rect::new(
                 monitor.position.x as f32,

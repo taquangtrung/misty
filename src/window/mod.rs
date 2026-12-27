@@ -1,20 +1,20 @@
 //! The window system as misty sees it: an event loop, its windows, and the
 //! events they get, in types of this layer's own. What speaks to the system
-//! is a backend, a folder here that nothing outside it names; the backend in
-//! use is chosen below. This layer imports nothing from the rest of misty,
-//! so it can become a crate of its own.
+//! is a backend, a folder of its own here; `backend` picks the one in use.
+//! This layer imports nothing from the rest of misty, so it can become a
+//! crate of its own.
 //!
 //! A backend provides [`EventLoop`], [`ActiveLoop`], [`Proxy`],
 //! [`DisplayHandle`], [`Window`], [`AccessAdapter`], and [`RawEvent`], and
 //! calls a [`LoopHandler`].
 
 mod attributes;
+mod backend;
 mod event;
 mod handler;
+#[cfg(all(feature = "own-window", target_os = "linux"))]
+mod wayland_backend;
 mod winit_backend;
-
-// The backend in use.
-use winit_backend as backend;
 
 pub(crate) use attributes::{
     ColorScheme, IconPixels, Monitor, OptionAsAlt, ResizeDirection, SystemError, WindowAttributes,
