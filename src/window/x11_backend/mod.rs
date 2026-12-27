@@ -9,6 +9,7 @@ mod drag;
 mod drag_icon;
 mod drag_out;
 mod event_loop;
+mod outline;
 mod popup;
 mod scroll;
 mod server;

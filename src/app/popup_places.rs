@@ -49,6 +49,10 @@ pub(crate) struct PopupPlace {
 pub(crate) struct PopupPlaces {
     /// What was asked for while drawing, each once.
     asked: Vec<PopupRequest>,
+    /// How round the popups' corners are.
+    corner_radius: f32,
+    /// Where the popups asked for are drawn in this frame.
+    drawn: Vec<Rect>,
     /// Whether the window system opens popups.
     has_room: bool,
     /// What came of the requests before.
@@ -66,6 +70,8 @@ impl PopupPlaces {
     pub(crate) fn new(known: Vec<PopupPlace>) -> Self {
         Self {
             asked: Vec::new(),
+            corner_radius: 0.0,
+            drawn: Vec::new(),
             has_room: true,
             known,
             shadow: 0.0,
@@ -86,9 +92,20 @@ impl PopupPlaces {
         if !self.asked.contains(&request) && (known.is_some() || !is_waiting) {
             self.asked.push(request);
         }
-        match known {
+        let outside = match known {
             Some(place) => place.rect,
             None => self.resized(&request),
+        };
+        self.drawn.push(outside.unwrap_or(inside));
+        outside
+    }
+
+    /// Notes that a box drawn over the window at `rect` has corners rounded
+    /// by `radius` pixels, which are a popup's when one is drawn there.
+    /// Without popups there is only the label of a drag.
+    pub(crate) fn note_corners(&mut self, rect: Rect, radius: f32) {
+        if !self.has_room || self.drawn.contains(&rect) {
+            self.corner_radius = radius;
         }
     }
 
@@ -96,6 +113,11 @@ impl PopupPlaces {
     /// past its edge.
     pub(crate) fn note_shadow(&mut self, reach: f32) {
         self.shadow = self.shadow.max(reach);
+    }
+
+    /// How round the corners of the popups are, in pixels.
+    pub(crate) fn corner_radius(&self) -> f32 {
+        self.corner_radius
     }
 
     /// How far a shadow drawn over the window went past its box at most.
@@ -228,5 +250,15 @@ mod tests {
         assert_eq!(second.place(MENU, cut), Some(rect));
         assert_eq!(second.place(submenu, inside), None);
         assert_eq!(second.into_asked(), [MENU, submenu]);
+    }
+
+    #[test]
+    fn test_the_corners_are_those_of_the_popup_and_not_of_a_box_in_it() {
+        let mut places = PopupPlaces::new(Vec::new());
+        places.place(MENU, Rect::new(10.0, 0.0, 80.0, 200.0));
+        // Still cut down to the window: it opens with the next frame.
+        places.note_corners(Rect::new(10.0, 0.0, 80.0, 200.0), 8.0);
+        places.note_corners(Rect::new(12.0, 4.0, 76.0, 20.0), 2.0);
+        assert_eq!(places.corner_radius(), 8.0);
     }
 }

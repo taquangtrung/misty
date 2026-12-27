@@ -128,7 +128,7 @@ pub(super) struct Server {
     pub(super) root: u32,
     pub(super) screen: usize,
     /// Whether a window can leave the pointer to what is under a part of it.
-    shapes: bool,
+    pub(super) shapes: bool,
     /// Whether a window can say when it has drawn itself at a new size.
     pub(super) syncs: bool,
     /// How a window with a transparent part is shown, where one can be.
@@ -415,7 +415,12 @@ fn scale_of_display(size: PhysicalSize<u32>, millimeters: (u32, u32)) -> f64 {
 /// The scale at `dpi` dots per inch, or `None` for one no display has.
 pub(super) fn scale_at_dpi(dpi: f64) -> Option<f64> {
     let scale = dpi / PLAIN_DPI;
-    (scale > 0.0 && scale <= LARGEST_SCALE).then_some(scale)
+    is_scale(scale).then_some(scale)
+}
+
+/// Whether a display can have `scale`.
+pub(super) fn is_scale(scale: f64) -> bool {
+    scale > 0.0 && scale <= LARGEST_SCALE
 }
 
 // ========================================================================

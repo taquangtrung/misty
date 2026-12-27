@@ -53,6 +53,8 @@ pub(crate) struct PopupAttributes {
     pub(crate) anchor_position: PhysicalPosition<f64>,
     /// The size of what it opens beside.
     pub(crate) anchor_size: PhysicalSize<f64>,
+    /// How round its corners are drawn.
+    pub(crate) corner_radius: f64,
     /// The edge of that it opens at, or at the opposite one when only there
     /// the display has room.
     pub(crate) edge: PopupEdge,
@@ -77,6 +79,8 @@ pub(crate) struct DragLabel {
     /// Where its box starts.
     pub(crate) box_position: PhysicalPosition<i32>,
     pub(crate) box_size: PhysicalSize<u32>,
+    /// How round the corners of its box are drawn.
+    pub(crate) corner_radius: f64,
     /// How far it goes, its box and its shadow.
     pub(crate) size: PhysicalSize<u32>,
 }

@@ -47,6 +47,14 @@ struct ShownPopup {
     window: Arc<PopupWindow>,
 }
 
+/// What of a popup's look its window goes by, in pixels.
+#[derive(Clone, Copy, Debug)]
+struct PopupLook {
+    corner_radius: f32,
+    /// How far its shadow goes past it.
+    margin: f32,
+}
+
 // ========================================================================
 // PopupWindows Implementations
 // ========================================================================
@@ -67,7 +75,10 @@ impl PopupWindows {
         parent: &Window,
         places: PopupPlaces,
     ) -> bool {
-        let margin = places.shadow();
+        let look = PopupLook {
+            corner_radius: places.corner_radius(),
+            margin: places.shadow(),
+        };
         let asked = places.into_asked();
         let kept = self
             .0
@@ -80,13 +91,13 @@ impl PopupWindows {
         // window, so it does not flicker; what opened from it does not.
         self.close_from(kept + 1);
         let moved = match (self.0.get_mut(kept), asked.get(kept)) {
-            (Some(open), Some(request)) => open.move_to(event_loop, gpu, parent, request, margin),
+            (Some(open), Some(request)) => open.move_to(event_loop, gpu, parent, request, look),
             _ => false,
         };
         let kept = kept + usize::from(moved);
         self.close_from(kept);
         for request in asked.iter().skip(kept) {
-            let shown = ShownPopup::open(event_loop, gpu, parent, &attributes_of(request, margin))
+            let shown = ShownPopup::open(event_loop, gpu, parent, &attributes_of(request, look))
                 .inspect_err(|error| log::warn!("a popup stays inside its window: {error}"))
                 .ok();
             self.0.push(OpenPopup {
@@ -192,13 +203,13 @@ impl OpenPopup {
         gpu: &GpuContext,
         parent: &Window,
         request: &PopupRequest,
-        margin: f32,
+        look: PopupLook,
     ) -> bool {
         let Some(shown) = self.shown.as_mut().filter(|shown| shown.window.is_open()) else {
             return false;
         };
         let moved = event_loop
-            .move_popup(&shown.window, parent, &attributes_of(request, margin))
+            .move_popup(&shown.window, parent, &attributes_of(request, look))
             .inspect_err(|error| log::warn!("a popup is opened anew: {error}"))
             .unwrap_or(false);
         if moved {
@@ -237,9 +248,8 @@ impl ShownPopup {
 // Functions
 // ========================================================================
 
-/// What the window system is asked for by `request`, whose shadow goes
-/// `margin` past it.
-fn attributes_of(request: &PopupRequest, margin: f32) -> PopupAttributes {
+/// What the window system is asked for by `request`, a popup of `look`.
+fn attributes_of(request: &PopupRequest, look: PopupLook) -> PopupAttributes {
     let PopupRequest {
         anchor,
         height,
@@ -249,12 +259,13 @@ fn attributes_of(request: &PopupRequest, margin: f32) -> PopupAttributes {
     PopupAttributes {
         anchor_position: PhysicalPosition::new(anchor.x.into(), anchor.y.into()),
         anchor_size: PhysicalSize::new(anchor.width.into(), anchor.height.into()),
+        corner_radius: look.corner_radius.into(),
         edge: match side {
             PopupSide::Above => PopupEdge::Above,
             PopupSide::Below => PopupEdge::Below,
             PopupSide::Right => PopupEdge::Right,
         },
-        margin: margin.into(),
+        margin: look.margin.into(),
         size: PhysicalSize::new(width.into(), height.into()),
     }
 }

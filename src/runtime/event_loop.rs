@@ -817,7 +817,8 @@ impl OpenWindow {
     fn drag_out(&mut self, event_loop: ActiveLoop<'_>, shared: &Shared, drag: &DragOut) {
         let mut frame = self.frame_of(shared, LABEL_ROOM);
         let rect = draw_drag_label(&mut frame, Point::new(0.0, 0.0), &drag.label, &drag.theme);
-        let label = label_around(rect, frame.popup_places.take().shadow());
+        let places = frame.popup_places.take();
+        let label = label_around(rect, places.corner_radius(), places.shadow());
         let Some(icon) = event_loop.drag_out(&self.window, &drag.data, &label) else {
             return;
         };

@@ -74,13 +74,14 @@ impl ShownLabel {
 // Functions
 // ========================================================================
 
-/// The size of a label with its box at `rect` from the pointer, whose
-/// shadow goes `shadow` past the box.
-pub(crate) fn label_around(rect: Rect, shadow: f32) -> DragLabel {
+/// The size of a label with its box at `rect` from the pointer, its
+/// corners rounded by `corner_radius`, whose shadow goes `shadow` past the box.
+pub(crate) fn label_around(rect: Rect, corner_radius: f32, shadow: f32) -> DragLabel {
     let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
     DragLabel {
         box_position: PhysicalPosition::new(rect.x as i32, rect.y as i32),
         box_size: PhysicalSize::new(rect.width as u32, rect.height as u32),
+        corner_radius: corner_radius.into(),
         size: PhysicalSize::new(
             (right + shadow).ceil() as u32,
             (bottom + shadow).ceil() as u32,

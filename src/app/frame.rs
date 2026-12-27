@@ -743,6 +743,9 @@ impl Frame {
     /// shadow fills `rect` exactly as a plain fill does.
     pub fn draw_box(&mut self, rect: Rect, style: &BoxStyle) {
         let radius = style.corner_radius;
+        if self.in_overlay {
+            self.popup_places.get_mut().note_corners(rect, radius);
+        }
         if let Some(shadow) = style.shadow {
             if self.in_overlay {
                 let offset = shadow.offset.x.abs().max(shadow.offset.y.abs());

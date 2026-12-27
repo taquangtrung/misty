@@ -16,6 +16,7 @@ use x11rb::protocol::xproto::{
 use x11rb::wrapper::ConnectionExt as _;
 
 use super::super::{DragLabel, PhysicalPosition, PhysicalSize, SystemError};
+use super::outline::round_corners;
 use super::server::Server;
 use super::window::{handle_of, shortened};
 
@@ -128,6 +129,9 @@ impl IconSurface {
             AtomEnum::ATOM,
             &[atoms._NET_WM_WINDOW_TYPE_DND],
         )?;
+        if !server.has_shadows() {
+            round_corners(server, icon.id, size, label.corner_radius)?;
+        }
         // The pointer finds what is under it.
         connection.shape_rectangles(
             SO::SET,

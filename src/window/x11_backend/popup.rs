@@ -18,6 +18,7 @@ use x11rb::wrapper::ConnectionExt as _;
 use super::super::{
     Monitor, PhysicalPosition, PhysicalSize, PopupAttributes, PopupEdge, SystemError,
 };
+use super::outline::round_corners;
 use super::server::Server;
 use super::window::{Surface, handle_of, select_pointer, shortened};
 
@@ -32,6 +33,9 @@ pub(crate) struct PopupWindow(pub(super) Arc<PopupSurface>);
 /// What a popup shares with the event loop.
 #[derive(Debug)]
 pub(super) struct PopupSurface {
+    /// How round its window's corners are cut, 0 where it is see-through
+    /// there.
+    corner_radius: f64,
     /// The popup's number on the server.
     pub(super) id: u32,
     /// How far its window goes past it on every side, for its shadow.
@@ -118,12 +122,13 @@ impl PopupSurface {
             atoms, connection, ..
         } = &**server;
         let place = Place::beside(owner, attributes)?;
-        let margin = match server.has_shadows() {
-            true => attributes.margin.ceil() as u32,
-            false => 0,
+        let (corner_radius, margin) = match server.has_shadows() {
+            true => (0.0, attributes.margin.ceil() as u32),
+            false => (attributes.corner_radius, 0),
         };
         let id = connection.generate_id()?;
         let popup = Self {
+            corner_radius,
             id,
             margin,
             owner: owner.id,
@@ -154,6 +159,7 @@ impl PopupSurface {
             )?
             .check()?;
         popup.leave_margin(place.size)?;
+        round_corners(server, id, place.size, corner_radius)?;
         select_pointer(server, id)?;
         connection.change_property32(
             PropMode::REPLACE,
@@ -267,6 +273,7 @@ impl PopupSurface {
             .height(size.height);
         self.server.ask(|connection| {
             connection.configure_window(self.id, &moved)?;
+            round_corners(&self.server, self.id, place.size, self.corner_radius)?;
             self.leave_margin(place.size)
         });
     }
@@ -294,6 +301,7 @@ impl Place {
         let PopupAttributes {
             anchor_position,
             anchor_size,
+            corner_radius: _,
             edge,
             margin: _,
             size,
