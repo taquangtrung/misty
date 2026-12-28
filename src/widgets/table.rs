@@ -119,6 +119,9 @@ const MAX_ZOOM: f32 = 4.0;
 /// rows' ids (their indices).
 const HEADER_ROW: u64 = u64::MAX;
 
+/// What stands between the texts of a row's cells in its name.
+const CELL_SEPARATOR: &str = ", ";
+
 /// The color of the column titles in a ruled header.
 const TITLE_COLOR: TextColor = TextColor::Token(ThemeToken::Muted);
 
@@ -1610,8 +1613,9 @@ impl Table {
     /// Describes the table as last drawn to screen readers as `id`: a table
     /// of `source`'s rows and columns holding a header row (column headers
     /// named by title, the sorted one with its direction) and the rows in
-    /// sight (row `index` is the `index`th child of `id`, its cells its
-    /// children by column), selected rows marked; the cursor's row has the
+    /// sight (row `index` is the `index`th child of `id`, named by the texts
+    /// of its shown cells, which are its children by column), selected rows
+    /// marked; the cursor's row has the
     /// focus while the table does. Nothing before the first frame.
     pub fn access(&self, frame: &mut Frame, id: FocusId, source: &(impl TableSource + ?Sized)) {
         let Some(layout) = &self.layout else {
@@ -1665,13 +1669,26 @@ impl Table {
             let mut node = Node::new(Role::Row);
             node.set_row_index(row);
             node.set_selected(state.is_selected(row));
+            let cells: Vec<(usize, (f32, f32), Cow<'_, str>)> = layout
+                .spans()
+                .enumerate()
+                .filter(|(index, _)| !self.columns[*index].hidden)
+                .map(|(index, span)| (index, span, source.cell_text(row, index)))
+                .collect();
+            // Screen readers name no row by its cells, and the cursor's row
+            // is what they read as it moves.
+            let texts: Vec<&str> = cells
+                .iter()
+                .map(|(_, _, text)| text.trim())
+                .filter(|text| !text.is_empty())
+                .collect();
+            if !texts.is_empty() {
+                node.set_label(texts.join(CELL_SEPARATOR));
+            }
             frame.enter_access(row_id, rect, node);
-            for (index, (left, right)) in layout.spans().enumerate() {
-                if self.columns[index].hidden {
-                    continue;
-                }
+            for (index, (left, right), text) in cells {
                 let mut cell = Node::new(Role::Cell);
-                cell.set_label(source.cell_text(row, index).into_owned());
+                cell.set_label(text.into_owned());
                 cell.set_column_index(index);
                 let cell_rect = Rect::new(left, rect.y, right - left, rect.height);
                 frame.access(row_id.child(index as u64), cell_rect, cell);
@@ -2482,6 +2499,7 @@ mod tests {
         );
         let row = node(id.child(2));
         assert_eq!((row.role(), row.is_selected()), (Role::Row, Some(true)));
+        assert_eq!(row.label(), Some("file_2.txt, 20 KB"), "named by its cells");
         let size = node(id.child(2).child(1));
         assert_eq!((size.role(), size.label()), (Role::Cell, Some("20 KB")));
     }
