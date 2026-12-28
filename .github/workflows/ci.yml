@@ -62,3 +62,24 @@ jobs:
         run: cargo build --all-targets --all-features
       - name: Test
         run: cargo test --all-features --no-fail-fast
+      # Misty's own windows, on the runner's real desktop: a script presses,
+      # types, and clicks at a window and checks what it says it heard.
+      - name: Windows of misty's own (Windows)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        env:
+          MISTY_WINDOW: own
+          RUST_BACKTRACE: 1
+        shell: pwsh
+        run: tests/window_probe/drive_windows.ps1 target/debug/examples/window_probe.exe window-probe
+      - name: Windows of misty's own (macOS)
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        env:
+          MISTY_WINDOW: own
+          RUST_BACKTRACE: 1
+        run: swift tests/window_probe/drive_macos.swift target/debug/examples/window_probe window-probe
+      - name: Keep the pictures and what the windows said
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-probe-${{ runner.os }}
+          path: window-probe

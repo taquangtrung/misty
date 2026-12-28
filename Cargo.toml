@@ -113,6 +113,10 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["NSA
 
 # The examples below run their headless tests with `cargo test` (feature `testing`).
 [[example]]
+name = "window_probe"
+path = "tests/window_probe/probe.rs"
+
+[[example]]
 name = "plot"
 required-features = ["plot"]
 
