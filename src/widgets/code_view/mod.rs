@@ -568,10 +568,10 @@ impl CodeView {
 
     /// Where `line` ends: before its line feed and any carriage return.
     fn line_end(&self, line: usize) -> usize {
-        let end = self
-            .line_starts
-            .get(line + 1)
-            .map_or(self.text().len(), |next| next - 1);
+        let Some(next) = self.line_starts.get(line + 1) else {
+            return self.text().len();
+        };
+        let end = next - 1;
         let start = self.line_starts[line];
         match self.text()[start..end].ends_with(CARRIAGE_RETURN) {
             true => end - 1,

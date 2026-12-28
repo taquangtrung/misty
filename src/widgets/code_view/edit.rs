@@ -539,7 +539,12 @@ impl CodeView {
         // What is searched for may cross lines, so then all are searched.
         let (start, end) = match find.query().contains(LINE_FEED) {
             true => (0, self.text().len()),
-            false => (self.line_starts[lines.first], self.line_end(lines.new_last)),
+            // Line endings too, as the change may be in one.
+            false => {
+                let next = self.line_starts.get(lines.new_last + 1).copied();
+                let end = next.unwrap_or(self.text().len());
+                (self.line_starts[lines.first], end)
+            }
         };
         let mut found = find_all(
             &self.text()[start..end],
@@ -647,6 +652,16 @@ mod tests {
             }
             assert_eq!(view.text(), "ab\n\n\tab ab wörd ab\nab\r\nlast ab");
         }
+    }
+
+    #[test]
+    fn test_a_carriage_return_typed_while_searching_keeps_the_matches() {
+        let (mut view, mut window) = editor("ab");
+        view.set_find("a", false);
+        let typed = Input::Ime(ImeInput::Commit("\ra\r".to_owned()));
+        view.set_cursor(2);
+        window.feed(&mut view, &typed);
+        assert_eq!((view.text(), view.match_count()), ("ab\ra\r", 2));
     }
 
     #[test]

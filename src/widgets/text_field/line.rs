@@ -272,8 +272,8 @@ impl LineEdit {
             true => Some(self.anchor.unwrap_or(self.caret)),
             false => None,
         };
-        self.caret = offset;
-        if self.anchor == Some(offset) {
+        self.caret = self.outside_ending(offset);
+        if self.anchor == Some(self.caret) {
             self.anchor = None;
         }
         self.last = None;
@@ -805,6 +805,11 @@ impl LineEdit {
     /// caret after it and nothing selected. Undo takes it back on its own,
     /// or with the characters typed right before it.
     fn splice(&mut self, range: Range<usize>, text: &str, kind: ChangeKind) -> Edit {
+        if self.text[range.clone()] == *text {
+            // Two of the same letter swapped, say: no step to undo.
+            self.move_to(range.end, false);
+            return Edit::Moved;
+        }
         let merges = kind == ChangeKind::Typing && self.last == Some(kind) && range.is_empty();
         match self.undo.back_mut().filter(|_| merges) {
             Some(step) => step.inserted.push_str(text),
@@ -838,10 +843,12 @@ impl LineEdit {
             None => change,
         });
         self.text.replace_range(range.clone(), text);
-        self.caret = range.start + text.len();
+        let end = range.start + text.len();
+        self.caret = self.outside_ending(end);
         self.anchor = None;
         self.marking = false;
-        self.last = last;
+        // What is typed next goes elsewhere than after this.
+        self.last = last.filter(|_| self.caret == end);
     }
 
     // --------------------------------------------------------------------
@@ -873,6 +880,14 @@ impl LineEdit {
             true => CARRIAGE_RETURN_LINE_FEED,
             false => LINE_FEED,
         }
+    }
+
+    /// `offset`, or the place before a carriage return and line feed it is
+    /// between: the caret takes the two as one character.
+    fn outside_ending(&self, offset: usize) -> usize {
+        let (before, after) = self.text.split_at(offset);
+        let is_between = before.ends_with('\r') && after.starts_with(LINE_FEED);
+        offset - usize::from(is_between)
     }
 
     /// The char boundary before `offset`, or the start.
@@ -1293,6 +1308,32 @@ mod tests {
         assert_eq!(line.caret(), 4);
         line.delete_backward();
         assert_eq!(line.text(), "abcd");
+    }
+
+    #[test]
+    fn test_what_leaves_the_text_as_it_was_is_no_step_to_undo() {
+        let mut line = LineEdit::verbatim("aa".to_owned());
+        line.move_to(1, false);
+        line.type_char('b');
+        line.put(0..3, "aba");
+        assert_eq!(line.caret(), 3);
+        line.undo();
+        assert_eq!(line.text(), "aa");
+    }
+
+    #[test]
+    fn test_the_caret_never_stays_inside_a_windows_line_ending() {
+        let mut line = LineEdit::verbatim("ax\n".to_owned());
+        line.move_to(1, false);
+        line.insert("\r");
+        assert_eq!(line.caret(), 2, "not before a line feed yet");
+        line.delete_forward();
+        assert_eq!((line.text(), line.caret()), ("a\r\n", 1));
+        line.type_char('b');
+        assert_eq!(line.text(), "ab\r\n");
+        line.undo();
+        line.undo();
+        assert_eq!(line.text(), "a\rx\n");
     }
 
     #[test]
