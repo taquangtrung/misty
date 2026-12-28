@@ -219,6 +219,9 @@ pub struct Strings {
     /// The settings page's note, in a later scope, on a setting the scope
     /// has a value of its own for.
     pub settings_own_value: Cow<'static, str>,
+    /// A tab strip's button opening the menu of all its tabs, for screen
+    /// readers.
+    pub tab_list: Cow<'static, str>,
     /// A toolbar button's tooltip naming its command and the keys that run
     /// it: a template, `{0}` taking the command's title and `{1}` its keys.
     pub tooltip_keys: Cow<'static, str>,
@@ -328,6 +331,7 @@ impl Strings {
             settings_own_value: Cow::Borrowed(
                 "This scope sets its own value, in force over the wider scope's",
             ),
+            tab_list: Cow::Borrowed("All Tabs"),
             tooltip_keys: Cow::Borrowed("{0} ({1})"),
             action_menu_commands: Cow::Borrowed("Commands"),
             action_menu_switches: Cow::Borrowed("Switches"),
@@ -414,6 +418,7 @@ impl Strings {
             "settings-reset" => Some(&mut self.settings_reset),
             "settings-overridden" => Some(&mut self.settings_overridden),
             "settings-own-value" => Some(&mut self.settings_own_value),
+            "tab-list" => Some(&mut self.tab_list),
             "tooltip-keys" => Some(&mut self.tooltip_keys),
             "action-menu-commands" => Some(&mut self.action_menu_commands),
             "action-menu-switches" => Some(&mut self.action_menu_switches),
@@ -630,6 +635,7 @@ mod tests {
             "settings-overridden",
             "settings-own-value",
             "settings-reset",
+            "tab-list",
             "tooltip-keys",
             "action-menu-commands",
             "action-menu-switches",
@@ -717,6 +723,7 @@ mod tests {
             settings_reset: "x".into(),
             settings_overridden: "x".into(),
             settings_own_value: "x".into(),
+            tab_list: "x".into(),
             tooltip_keys: "x".into(),
             action_menu_commands: "x".into(),
             action_menu_switches: "x".into(),

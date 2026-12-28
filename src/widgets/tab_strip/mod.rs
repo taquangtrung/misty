@@ -54,13 +54,17 @@
 //! Tabs never shrink below a legible width. When they do not all fit, the
 //! strip scrolls by whole tabs (the wheel scrolls it, and activating a tab
 //! brings it into view); a tab that would be cut by the edge is not drawn.
+//! A tab list button then shows after the tabs, opening a [`Menu`] of all of
+//! them with the active one marked, so any tab is two clicks away; an app's
+//! key opens it with [`TabStrip::open_tab_list`]. While it is open it takes
+//! every input, as an open menu does ([`TabStrip::is_tab_list_open`]).
 
 mod layout;
 
 use std::borrow::Cow;
 use std::time::Instant;
 
-use accesskit::{Action, Node, Role as AccessRole};
+use accesskit::{Action, HasPopup, Node, Role as AccessRole};
 
 use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
@@ -80,6 +84,8 @@ use super::super::render::icon::{Icon, logical};
 use super::super::render::image::IconSet;
 use super::super::widgets::drag::{Drag, DragResponse, Dropped};
 use super::super::widgets::label::{draw_styled_label, label_space, styled_label_width};
+use super::super::widgets::menu::{Menu, MenuEntry, MenuItem, MenuResponse};
+use super::super::widgets::popup::PopupSide;
 
 use super::super::render::font::{CellMetrics, Font};
 use super::super::widgets::row_content::{RowIcon, draw_row_icon};
@@ -173,6 +179,12 @@ const PREV_TAB_NODE: u64 = u64::MAX - 1;
 /// The child index of the next-tab button's accessibility node.
 const NEXT_TAB_NODE: u64 = u64::MAX - 2;
 
+/// The child index of the tab list button's accessibility node.
+const TAB_LIST_NODE: u64 = u64::MAX - 3;
+
+/// The child index, under the tab list button's node, of its menu's node.
+const MENU_NODE: u64 = 0;
+
 /// The child number of a tab's close button under the tab's own node.
 const CLOSE_NODE: u64 = 0;
 
@@ -236,6 +248,10 @@ pub struct TabStrip {
     spinner_epoch: Option<Instant>,
     /// The words of the theme last drawn in, for the new-tab button's name.
     strings: Strings,
+    /// The menu of all tabs while it is open, or `None`.
+    tab_list: Option<Menu<TabId>>,
+    /// Where that menu was in the last frame drawn, or `None` while closed.
+    tab_list_rect: Option<Rect>,
     /// The tabs, left to right.
     tabs: Vec<Tab>,
     /// Whether the strip's pane does not have the focus, which takes the
@@ -377,6 +393,8 @@ enum Press {
     NextTab,
     /// The left button on the previous-tab button.
     PrevTab,
+    /// The left button on the tab list button.
+    TabList,
 }
 
 /// A tab dragged off its strip: which, and where the pointer is.
@@ -402,13 +420,16 @@ pub enum TabStripHit {
     PrevTab,
     /// A tab, outside its close button.
     Tab(TabId),
+    /// The tab list button, shown when tabs overflow.
+    TabList,
 }
 
 /// What became of an input offered to a [`TabStrip`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum TabStripResponse {
-    /// This tab was clicked and is now active: show its content.
+    /// This tab was clicked, or chosen in the tab list, and is now active:
+    /// show its content.
     Activated(TabId),
     /// The user asked to close this tab, with its close button or a middle
     /// click. It is still open: call [`TabStrip::remove`] to close it.
@@ -705,6 +726,8 @@ impl TabStrip {
             other => other,
         };
         self.reveal_active = true;
+        // The open list would still offer it.
+        self.close_tab_list();
         true
     }
 
@@ -888,6 +911,7 @@ impl TabStrip {
             TabStripHit::NewTab => layout.new_tab?,
             TabStripHit::NextTab => layout.next_tab?,
             TabStripHit::PrevTab => layout.prev_tab?,
+            TabStripHit::TabList => layout.tab_list?,
             TabStripHit::Tab(_) => {
                 layout
                     .slots
@@ -896,6 +920,79 @@ impl TabStrip {
                     .body
             }
         })
+    }
+
+    // --------------------------------------------------------------------
+    // Tab List
+    // --------------------------------------------------------------------
+
+    /// Opens the menu of all tabs under the tab list button, as a click on
+    /// it does, the active tab marked and highlighted, for an app's key;
+    /// ask for a redraw after. `false` when every tab fits, so there is no
+    /// button, or before the first frame.
+    pub fn open_tab_list(&mut self) -> bool {
+        let Some(anchor) = self.layout.as_ref().and_then(|layout| layout.tab_list) else {
+            return false;
+        };
+        let entries = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(index, tab)| {
+                let item = MenuItem::new(tab.id, tab.title.as_str());
+                MenuEntry::Item(item.with_radio(self.active == Some(index)))
+            })
+            .collect();
+        let mut menu = Menu::new(entries);
+        menu.open(anchor, PopupSide::Below);
+        if let Some(active) = self.active {
+            // From no highlight, one step down is the first tab.
+            menu.move_highlight(active as isize + 1);
+        }
+        self.tab_list = Some(menu);
+        // The pointer is the menu's until it closes.
+        self.pointer = None;
+        self.hovered = None;
+        true
+    }
+
+    /// Whether the menu of all tabs is open. While it is, offer the strip
+    /// every input before anything else.
+    pub fn is_tab_list_open(&self) -> bool {
+        self.tab_list.is_some()
+    }
+
+    /// Where the open menu of all tabs was last drawn, over the window, for
+    /// a [`FocusTree`](crate::FocusTree) trap; `None` while it is closed.
+    pub fn tab_list_rect(&self) -> Option<Rect> {
+        self.tab_list_rect
+    }
+
+    /// Closes the menu of all tabs.
+    fn close_tab_list(&mut self) {
+        self.tab_list = None;
+        self.tab_list_rect = None;
+    }
+
+    /// Activates the tab `id` chosen in the menu of all tabs, scrolling it
+    /// into view, or closes the menu, as its `response` says.
+    fn settle_tab_list(&mut self, response: MenuResponse<TabId>) -> TabStripResponse {
+        match response {
+            MenuResponse::Activated(id) => {
+                self.close_tab_list();
+                let was_active = self.active() == Some(id);
+                match self.activate(id) && !was_active {
+                    true => TabStripResponse::Activated(id),
+                    false => TabStripResponse::Handled,
+                }
+            }
+            MenuResponse::Closed => {
+                self.close_tab_list();
+                TabStripResponse::Handled
+            }
+            MenuResponse::Handled => TabStripResponse::Handled,
+            MenuResponse::Ignored => TabStripResponse::Ignored,
+        }
     }
 
     // --------------------------------------------------------------------
@@ -966,14 +1063,14 @@ impl TabStrip {
             .last()
             .filter(|slot| !edged(slot))
             .map(|slot| Rect::new(slot.body.x + slot.body.width, slot.body.y, 0.0, 0.0));
-        let after_next = layout
-            .next_tab
-            .map(|next| Rect::new(next.x + next.width, next.y, 0.0, 0.0));
+        let after_list = layout
+            .tab_list
+            .map(|list| Rect::new(list.x + list.width, list.y, 0.0, 0.0));
         for at in first
             .into_iter()
             .chain(meeting)
             .chain(last)
-            .chain(after_next)
+            .chain(after_list)
         {
             let x = at.x.round();
             if x <= left || x + stroke > right {
@@ -1228,7 +1325,8 @@ impl TabStrip {
         }
     }
 
-    /// Draws the strip's action buttons: prev/next when overflowing, then new-tab.
+    /// Draws the strip's action buttons: prev, next, and the tab
+    /// list when overflowing, then new-tab.
     fn draw_buttons(&self, frame: &mut Frame, theme: &Theme, layout: &TabStripLayout) {
         if let Some(prev) = layout.prev_tab {
             self.draw_strip_button(
@@ -1249,6 +1347,17 @@ impl TabStrip {
                 Icon::ChevronRight,
                 TabStripHit::NextTab,
                 Press::NextTab,
+                layout.scale_factor,
+            );
+        }
+        if let Some(tab_list) = layout.tab_list {
+            self.draw_strip_button(
+                frame,
+                theme,
+                tab_list,
+                Icon::ChevronDown,
+                TabStripHit::TabList,
+                Press::TabList,
                 layout.scale_factor,
             );
         }
@@ -1280,10 +1389,11 @@ impl TabStrip {
         let state = Interaction {
             hover: f32::from(u8::from(self.hovered == Some(hit))),
             pressed: self.pressed == Some(press),
+            selected: press == Press::TabList && self.is_tab_list_open(),
             ..Interaction::default()
         };
         frame.draw_look(rect, &theme.look(Role::Quiet, state, scale_factor));
-        let color = match state.hover > 0.0 || state.pressed {
+        let color = match state.hover > 0.0 || state.pressed || state.selected {
             true => theme.foreground,
             false => theme.muted,
         };
@@ -1422,7 +1532,8 @@ impl TabStrip {
     /// list holding every tab (named by its title, the active one
     /// selected, the hidden ones without bounds, each in sight that can be
     /// closed holding its close button, named "Close" and its title) and
-    /// the new-tab button, all clickable. A tab's node is the child of `id`
+    /// the strip's buttons, all clickable, the tab list button holding its
+    /// menu while open. A tab's node is the child of `id`
     /// numbered by its [`TabId`]. Nothing before the first frame.
     pub fn access(&self, frame: &mut Frame, id: FocusId) {
         let Some(layout) = &self.layout else {
@@ -1474,6 +1585,19 @@ impl TabStrip {
             button.add_action(Action::Click);
             frame.access(id.child(NEXT_TAB_NODE), next, button);
         }
+        if let Some(rect) = layout.tab_list {
+            let list = id.child(TAB_LIST_NODE);
+            let mut button = Node::new(AccessRole::Button);
+            button.set_label(self.strings.tab_list.as_ref());
+            button.set_has_popup(HasPopup::Menu);
+            button.set_expanded(self.is_tab_list_open());
+            button.add_action(Action::Click);
+            frame.enter_access(list, rect, button);
+            if let Some(menu) = &self.tab_list {
+                menu.access(frame, list.child(MENU_NODE));
+            }
+            frame.leave_access();
+        }
         if let Some(rect) = layout.new_tab {
             let mut new_tab = Node::new(AccessRole::Button);
             let label = self.new_tab_label.as_ref().unwrap_or(&self.strings.new_tab);
@@ -1486,8 +1610,17 @@ impl TabStrip {
 
     /// Does what a screen reader's `action` on the strip described as `id`
     /// asks: a click on a tab activates it, on its close button asks to
-    /// close it, and on the new-tab button asks for a tab. Ignored for other actions and nodes.
+    /// close it, on the new-tab button asks for a tab, and on the tab list
+    /// button opens its menu or closes it, whose items a click chooses.
+    /// Ignored for other actions and nodes.
     pub fn access_action(&mut self, id: FocusId, action: AccessAction) -> TabStripResponse {
+        let list = id.child(TAB_LIST_NODE);
+        if let Some(menu) = &mut self.tab_list {
+            let response = menu.access_action(list.child(MENU_NODE), action.clone());
+            if !response.is_ignored() {
+                return self.settle_tab_list(response);
+            }
+        }
         let AccessAction::Click(target) = action else {
             return TabStripResponse::Ignored;
         };
@@ -1496,6 +1629,15 @@ impl TabStrip {
         }
         if target == id.child(NEXT_TAB_NODE) {
             return self.step_active(1);
+        }
+        if target == list {
+            match self.is_tab_list_open() {
+                true => self.close_tab_list(),
+                false => {
+                    self.open_tab_list();
+                }
+            }
+            return TabStripResponse::Handled;
         }
         if target == id.child(NEW_TAB_NODE) && !self.options.no_new_tab {
             return TabStripResponse::NewTab;
@@ -1647,6 +1789,10 @@ impl TabStrip {
                 self.pressed = Some(Press::PrevTab);
                 TabStripResponse::Handled
             }
+            (PointerButton::Left, TabStripHit::TabList) => {
+                self.pressed = Some(Press::TabList);
+                TabStripResponse::Handled
+            }
             (PointerButton::Middle, TabStripHit::Tab(id) | TabStripHit::Close(id))
                 if self.is_closable(id) =>
             {
@@ -1686,12 +1832,17 @@ impl TabStrip {
             (Press::NewTab, Some(TabStripHit::NewTab)) => TabStripResponse::NewTab,
             (Press::NextTab, Some(TabStripHit::NextTab)) => self.step_active(1),
             (Press::PrevTab, Some(TabStripHit::PrevTab)) => self.step_active(-1),
+            (Press::TabList, Some(TabStripHit::TabList)) => {
+                self.open_tab_list();
+                TabStripResponse::Handled
+            }
             (
                 Press::Close(_)
                 | Press::Middle(_)
                 | Press::NewTab
                 | Press::NextTab
-                | Press::PrevTab,
+                | Press::PrevTab
+                | Press::TabList,
                 _,
             ) => TabStripResponse::Handled,
         }
@@ -1737,10 +1888,23 @@ impl Widget for TabStrip {
     type Response = TabStripResponse;
 
     /// Reacts to `input`: hover, clicks on tabs and buttons,
-    /// middle-click to close, and the wheel to scroll tabs that do not fit.
+    /// middle-click to close, and the wheel to scroll tabs that do not fit;
+    /// while the menu of all tabs is open, every input is the menu's.
     /// Offer it every input before acting on it, and leave alone what it
     /// handled.
     fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> TabStripResponse {
+        if let Some(menu) = &mut self.tab_list {
+            let response = menu.handle(input, cx);
+            let answer = self.settle_tab_list(response);
+            if !self.is_tab_list_open() {
+                self.pointer = input.position();
+            }
+            // Losing the window's focus closes the menu, and is everyone's.
+            return match *input == Input::FocusLost {
+                true => TabStripResponse::Ignored,
+                false => answer,
+            };
+        }
         match self.drag.handle_event(input, cx) {
             DragResponse::Cancelled => return TabStripResponse::Handled,
             DragResponse::Dropped(dropped) => return self.drop_tab(dropped),
@@ -1796,7 +1960,8 @@ impl Widget for TabStrip {
         }
     }
 
-    /// Draws the strip along the top of `area` in `theme`'s colors and
+    /// Draws the strip along the top of `area` in `theme`'s colors, and the
+    /// open menu of all tabs in the frame's overlay, and
     /// returns the part of `area` below it, which is the app's to draw the
     /// active tab's content in.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) -> Rect {
@@ -1826,6 +1991,9 @@ impl Widget for TabStrip {
         // Tabs may have moved under a pointer that has not: a closed tab's
         // neighbor slides under it.
         self.hovered = self.pointer.and_then(|point| layout.hit(point, &self.tabs));
+        if layout.tab_list.is_none() {
+            self.close_tab_list();
+        }
         let bar = layout.bar;
         frame.fill_rect(bar, theme.surface);
         self.cut_titles = layout
@@ -1860,6 +2028,11 @@ impl Widget for TabStrip {
         self.draw_border(frame, theme, &layout);
         self.draw_drag(frame, theme, &layout);
         self.layout = Some(layout);
+        let window = frame.bounds();
+        self.tab_list_rect = self
+            .tab_list
+            .as_mut()
+            .and_then(|menu| menu.draw(frame, window, theme));
         Rect::new(
             area.x,
             bar.y + bar.height,
@@ -3372,6 +3545,147 @@ mod tests {
             click(&mut window, &mut strip, next),
             TabStripResponse::Activated(second)
         );
+    }
+
+    /// A strip of the tabs `one` to `six` drawn in `window`, too wide for
+    /// it, the first active; and the tabs.
+    fn overflowing(window: &crate::testing::TestWindow) -> (TabStrip, [TabId; 6]) {
+        let mut strip = TabStrip::new().with_min_tab_width(150.0);
+        let ids = ["one", "two", "three", "four", "five", "six"].map(|title| strip.push(title));
+        strip.activate(ids[0]);
+        drawn(&mut strip, window);
+        (strip, ids)
+    }
+
+    /// `strip` clicked at `point`, returning what the release answered.
+    fn click(
+        window: &mut crate::testing::TestWindow,
+        strip: &mut TabStrip,
+        point: Point,
+    ) -> TabStripResponse {
+        use crate::input::event::ButtonInput;
+        let left = PointerButton::Left;
+        let press = Input::PointerButton(ButtonInput::press(left, point));
+        window.feed(strip, &press);
+        let release = Input::PointerButton(ButtonInput::release(left, point));
+        window.feed(strip, &release)
+    }
+
+    /// The middle of the drawn `strip`'s tab list button.
+    fn list_button(strip: &TabStrip) -> Point {
+        let layout = strip.layout.as_ref().expect("drawn");
+        let rect = layout.tab_list.expect("the tabs overflow");
+        Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0)
+    }
+
+    #[test]
+    fn test_the_tab_list_reaches_a_tab_out_of_sight_and_brings_it_into_view() {
+        let mut window = crate::testing::TestWindow::new(600, 300);
+        let (mut strip, ids) = overflowing(&window);
+        assert_eq!(strip.tab_rect(ids[5]), None, "out of sight");
+        let button = list_button(&strip);
+        assert_eq!(
+            click(&mut window, &mut strip, button),
+            TabStripResponse::Handled
+        );
+        assert!(strip.is_tab_list_open());
+        drawn(&mut strip, &window);
+        assert!(strip.tab_list_rect().is_some());
+        // The active tab is highlighted, so one up wraps to the last.
+        window.feed(&mut strip, &Input::Key(crate::parse_key("<up>").unwrap()));
+        let chosen = window.feed(&mut strip, &Input::Key(crate::parse_key("RET").unwrap()));
+        assert_eq!(chosen, TabStripResponse::Activated(ids[5]));
+        assert!(!strip.is_tab_list_open());
+        drawn(&mut strip, &window);
+        assert_eq!(strip.active(), Some(ids[5]));
+        assert!(strip.tab_rect(ids[5]).is_some(), "scrolled into view");
+        assert_eq!(strip.tab_list_rect(), None);
+    }
+
+    #[test]
+    fn test_choosing_the_active_tab_in_the_tab_list_activates_nothing() {
+        let mut window = crate::testing::TestWindow::new(600, 300);
+        let (mut strip, _) = overflowing(&window);
+        assert!(strip.open_tab_list());
+        let chosen = window.feed(&mut strip, &Input::Key(crate::parse_key("RET").unwrap()));
+        assert_eq!(chosen, TabStripResponse::Handled);
+        assert!(!strip.is_tab_list_open());
+    }
+
+    #[test]
+    fn test_a_press_on_a_tab_under_the_open_tab_list_only_closes_it() {
+        let mut window = crate::testing::TestWindow::new(600, 300);
+        let (mut strip, ids) = overflowing(&window);
+        strip.open_tab_list();
+        drawn(&mut strip, &window);
+        let second = strip.tab_rect(ids[1]).expect("in sight");
+        let on_second = Point::new(second.x + 5.0, second.y + 5.0);
+        click(&mut window, &mut strip, on_second);
+        assert!(!strip.is_tab_list_open());
+        assert_eq!(strip.active(), Some(ids[0]), "the press chose no tab");
+        // And the button's own press closes the list rather than reopening it.
+        strip.open_tab_list();
+        drawn(&mut strip, &window);
+        let button = list_button(&strip);
+        click(&mut window, &mut strip, button);
+        assert!(!strip.is_tab_list_open());
+    }
+
+    #[test]
+    fn test_the_tab_list_closes_when_a_tab_closes_or_all_fit_or_the_window_is_left() {
+        let mut window = crate::testing::TestWindow::new(600, 300);
+        let (mut strip, ids) = overflowing(&window);
+        strip.open_tab_list();
+        strip.remove(ids[3]);
+        assert!(!strip.is_tab_list_open(), "it would offer a closed tab");
+        drawn(&mut strip, &window);
+        strip.open_tab_list();
+        assert_eq!(
+            window.feed(&mut strip, &Input::FocusLost),
+            TabStripResponse::Ignored,
+            "left for the rest of the window"
+        );
+        assert!(!strip.is_tab_list_open());
+        strip.open_tab_list();
+        let mut wide = offscreen::plain_frame(2000, 300);
+        let area = Rect::new(0.0, 0.0, 2000.0, 300.0);
+        strip.draw(&mut wide, area, &Theme::dark());
+        assert!(!strip.is_tab_list_open(), "its button is gone");
+        assert!(!strip.open_tab_list(), "every tab shows");
+    }
+
+    #[test]
+    fn test_screen_readers_open_the_tab_list_and_hear_which_tab_is_active() {
+        let window = crate::testing::TestWindow::new(600, 300);
+        let (mut strip, ids) = overflowing(&window);
+        let id = FocusId::new("tabs");
+        let list = id.child(TAB_LIST_NODE);
+        let click =
+            |strip: &mut TabStrip, target| strip.access_action(id, AccessAction::Click(target));
+        assert_eq!(click(&mut strip, list), TabStripResponse::Handled);
+        let mut frame = window.frame();
+        strip.draw(
+            &mut frame,
+            Rect::new(0.0, 0.0, 600.0, 300.0),
+            &Theme::dark(),
+        );
+        strip.access(&mut frame, id);
+        let update = frame.access.tree_update("t");
+        let button = find_node(&update, list).expect("described");
+        assert_eq!(button.label(), Some("All Tabs"));
+        assert_eq!(button.is_expanded(), Some(true));
+        let menu = list.child(MENU_NODE);
+        let toggled = |index: u64| {
+            let item = find_node(&update, menu.child(index)).expect("an item for each tab");
+            item.toggled()
+        };
+        assert_eq!(toggled(0), Some(accesskit::Toggled::True));
+        assert_eq!(toggled(5), Some(accesskit::Toggled::False));
+        assert_eq!(
+            click(&mut strip, menu.child(5)),
+            TabStripResponse::Activated(ids[5])
+        );
+        assert!(!strip.is_tab_list_open());
     }
 
     #[test]

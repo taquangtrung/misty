@@ -706,8 +706,13 @@ impl TitleBar {
     /// what the strip answered when the input was the strip's: a press on
     /// a tab or its buttons, or anything while a tab is pressed or dragged.
     /// A press on the resize border or a window button, or on the strip's
-    /// empty room, stays the bar's.
+    /// empty room, stays the bar's. While the strip's menu of all tabs is
+    /// open, every input is the menu's first, wherever the pointer is.
     fn offer_tabs(&mut self, input: &Input, cx: &mut EventCx<'_>) -> Option<TabStripResponse> {
+        if let Some(tabs) = self.tabs.as_mut().filter(|tabs| tabs.is_tab_list_open()) {
+            let answer = tabs.handle(input, cx);
+            return (!answer.is_ignored()).then_some(answer);
+        }
         let point = match input {
             Input::PointerButton(button) => Some(button.position),
             Input::PointerMoved(point) => Some(*point),
@@ -1484,6 +1489,34 @@ mod tests {
             TitleBarResponse::OpenMenuTitle(0)
         );
         assert_eq!(bar.menu_title(0), Some(Rect::new(0.0, 0.0, 60.0, 32.0)));
+    }
+
+    #[test]
+    fn test_an_open_tab_list_in_the_bar_takes_inputs_outside_the_bar() {
+        let mut window = TestWindow::new(800, 600);
+        let mut tabs = TabStrip::new().with_min_tab_width(150.0);
+        let ids = ["1", "2", "3", "4", "5", "6"].map(|title| tabs.push(title));
+        tabs.activate(ids[0]);
+        let mut bar = TitleBar::new("misty").with_tabs(tabs);
+        bar.draw(&mut window.frame(), WINDOW, &Theme::dark());
+        let open = |bar: &mut TitleBar| {
+            assert!(bar.tabs_mut().is_some_and(TabStrip::open_tab_list));
+            bar.draw(&mut window.frame(), WINDOW, &Theme::dark());
+            let rect = bar.tabs().and_then(TabStrip::tab_list_rect);
+            rect.expect("the open list was drawn")
+        };
+        let list = open(&mut bar);
+        let on_second = left(true, list.x + list.width / 2.0, list.y + list.height * 0.25);
+        let answer = window.send(&on_second, |input, cx| bar.handle(input, cx));
+        assert_eq!(
+            answer,
+            TitleBarResponse::Tabs(TabStripResponse::Activated(ids[1])),
+            "an item under the bar was pressed"
+        );
+        bar.tabs_mut().expect("its tabs").open_tab_list();
+        window.send(&Input::FocusLost, |input, cx| bar.handle(input, cx));
+        assert!(!bar.tabs().expect("its tabs").is_tab_list_open());
+        assert!(!bar.focused, "the bar dims as well");
     }
 
     #[test]

@@ -86,6 +86,8 @@ pub(crate) struct TabStripLayout {
     pub(crate) scale_factor: f64,
     /// The tabs shown, left to right.
     pub(crate) slots: Vec<TabSlot>,
+    /// The tab list button when tabs overflow, or `None` when all tabs fit.
+    pub(crate) tab_list: Option<Rect>,
 }
 
 /// How a strip's tabs are drawn: where their close buttons show and how
@@ -220,6 +222,9 @@ impl TabStripLayout {
             button_width
         };
         let step_buttons = BOTH_STEP_BUTTONS as f32 * button_width;
+        // The buttons after the tabs however far an overflowing strip is
+        // scrolled: the tab list button and the new-tab button.
+        let fixed_buttons = button_width + new_tab_width;
         // Part of the next tab shows at the right end only where a whole tab
         // still fits before it. At the left end the previous-tab button says
         // tabs are hidden, so the first tab shown is shown whole.
@@ -232,7 +237,7 @@ impl TabStripLayout {
         let right_peek = (narrowest * PEEK_SHARE)
             .round()
             .max(min_peek.min(narrowest));
-        let between = area.width - step_buttons - new_tab_width - right_peek;
+        let between = area.width - step_buttons - fixed_buttons - right_peek;
         let right_peek = if between >= narrowest {
             right_peek
         } else {
@@ -253,8 +258,8 @@ impl TabStripLayout {
         let (first, last_first, viewport, widths, prev_tab, has_next) = match overflowing {
             false => (0, 0, full_viewport, full_widths, None, false),
             true => {
-                let end_viewport = (area.width - button_width - new_tab_width).max(0.0);
-                let mid_viewport = (area.width - step_buttons - new_tab_width).max(0.0);
+                let end_viewport = (area.width - button_width - fixed_buttons).max(0.0);
+                let mid_viewport = (area.width - step_buttons - fixed_buttons).max(0.0);
                 let widths = tab_widths(
                     tabs,
                     title_widths,
@@ -273,11 +278,11 @@ impl TabStripLayout {
                 );
                 let has_prev = first > 0;
                 let prev_w = if has_prev { button_width } else { 0.0 };
-                let no_next_viewport = (area.width - prev_w - new_tab_width).max(0.0);
+                let no_next_viewport = (area.width - prev_w - fixed_buttons).max(0.0);
                 let tail: f32 = widths[first..].iter().sum();
                 let has_next = first + 1 < tabs.len() && tail > no_next_viewport + ROUNDING_SLACK;
                 let next_w = if has_next { button_width } else { 0.0 };
-                let viewport = (area.width - prev_w - next_w - new_tab_width).max(0.0);
+                let viewport = (area.width - prev_w - next_w - fixed_buttons).max(0.0);
                 let prev_tab = has_prev.then(|| Rect::new(bar.x, bar.y, button_width, bar.height));
                 (first, last_first, viewport, widths, prev_tab, has_next)
             }
@@ -328,7 +333,9 @@ impl TabStripLayout {
         }
         let right_x = x.min(tabs_x + viewport).round();
         let next_tab = has_next.then(|| Rect::new(right_x, bar.y, button_width, bar.height));
-        let new_tab_x = right_x + if has_next { button_width } else { 0.0 };
+        let tab_list_x = right_x + if has_next { button_width } else { 0.0 };
+        let tab_list = overflowing.then(|| Rect::new(tab_list_x, bar.y, button_width, bar.height));
+        let new_tab_x = tab_list_x + if overflowing { button_width } else { 0.0 };
         Self {
             bar,
             first,
@@ -339,6 +346,7 @@ impl TabStripLayout {
             prev_tab,
             scale_factor,
             slots,
+            tab_list,
         }
     }
 
@@ -353,6 +361,9 @@ impl TabStripLayout {
         }
         if self.next_tab.is_some_and(|rect| rect.contains(point)) {
             return Some(TabStripHit::NextTab);
+        }
+        if self.tab_list.is_some_and(|rect| rect.contains(point)) {
+            return Some(TabStripHit::TabList);
         }
         if self.new_tab.is_some_and(|rect| rect.contains(point)) {
             return Some(TabStripHit::NewTab);
@@ -751,7 +762,7 @@ mod tests {
             "a lone tab stops at 20 cells of title"
         );
         assert_eq!(
-            widths(layout_with(fill, 432.0, &tabs(&[1, 1, 1, 1, 1]))),
+            widths(layout_with(fill, 464.0, &tabs(&[1, 1, 1, 1, 1]))),
             [99.0, 99.0, 99.0, 71.0],
             "never narrower than its title needs; the remaining two scroll, part of the first showing"
         );
@@ -949,7 +960,7 @@ mod tests {
                 .collect()
         };
         let part = |x: f32, width: f32| Rect::new(x, 0.0, width, 32.0);
-        let start = layout(425.0, &tabs, 0, None);
+        let start = layout(457.0, &tabs, 0, None);
         assert_eq!(start.last_first, 3);
         assert_eq!(start.prev_tab, None);
         assert_eq!(
@@ -961,9 +972,10 @@ mod tests {
             ]
         );
         assert_eq!(start.next_tab, Some(part(361.0, 32.0)));
-        assert_eq!(start.new_tab, Some(part(393.0, 32.0)));
+        assert_eq!(start.tab_list, Some(part(393.0, 32.0)));
+        assert_eq!(start.new_tab, Some(part(425.0, 32.0)));
 
-        let mid = layout(425.0, &tabs, 1, None);
+        let mid = layout(457.0, &tabs, 1, None);
         assert_eq!(mid.prev_tab, Some(part(0.0, 32.0)));
         assert_eq!(
             shown(&mid),
@@ -972,7 +984,7 @@ mod tests {
         );
         assert_eq!(mid.next_tab, Some(part(361.0, 32.0)));
 
-        let end = layout(425.0, &tabs, 3, None);
+        let end = layout(457.0, &tabs, 3, None);
         assert_eq!(end.next_tab, None, "no next tabs hidden at the end");
         assert_eq!(
             shown(&end),
@@ -981,13 +993,14 @@ mod tests {
                 (4, false, part(171.0, 139.0))
             ]
         );
-        assert_eq!(end.new_tab, Some(part(310.0, 32.0)), "after the last tab");
+        assert_eq!(end.tab_list, Some(part(310.0, 32.0)), "after the last tab");
+        assert_eq!(end.new_tab, Some(part(342.0, 32.0)));
     }
 
     #[test]
     fn test_the_first_tab_shown_is_whole_and_part_of_the_next_is_gone_to_not_closed() {
         let tabs = tabs(&[10; 5]);
-        let layout = layout(320.0, &tabs, 1, None);
+        let layout = layout(352.0, &tabs, 1, None);
         let first = &layout.slots[0];
         assert!(!first.peek, "scrolled, the tab at the left is shown whole");
         assert_eq!(first.index, 1);
@@ -1003,22 +1016,22 @@ mod tests {
 
     #[test]
     fn test_revealing_a_tab_scrolls_only_as_far_as_needed() {
-        // At 565, two tabs show whole between part of a tab at each end.
+        // At 597, two tabs show whole between part of a tab at each end.
         let tabs = tabs(&[10; 5]);
         let whole = |layout: &TabStripLayout| -> Vec<usize> {
             let slots = layout.slots.iter().filter(|slot| !slot.peek);
             slots.map(|slot| slot.index).collect()
         };
-        let right = layout(565.0, &tabs, 0, Some(3));
+        let right = layout(597.0, &tabs, 0, Some(3));
         assert_eq!(
             whole(&right),
             [2, 3, 4],
             "scrolled to the end, all of it whole"
         );
-        let left = layout(565.0, &tabs, 3, Some(1));
+        let left = layout(597.0, &tabs, 3, Some(1));
         assert_eq!(left.first, 1, "tab 1 becomes the first shown whole");
         assert_eq!(whole(&left), [1, 2]);
-        let shown = layout(565.0, &tabs, 1, Some(2));
+        let shown = layout(597.0, &tabs, 1, Some(2));
         assert_eq!(shown.first, 1, "a tab shown whole scrolls nothing");
     }
 
@@ -1030,12 +1043,13 @@ mod tests {
         assert_eq!(layout.slots.len(), 5);
         assert_eq!(layout.prev_tab, None);
         assert_eq!(layout.next_tab, None);
+        assert_eq!(layout.tab_list, None);
     }
 
     #[test]
     fn test_a_strip_narrower_than_one_tab_still_shows_it_cut_down() {
         let tabs = tabs(&[10, 10]);
-        let layout = layout(164.0, &tabs, 0, Some(1));
+        let layout = layout(196.0, &tabs, 0, Some(1));
         assert_eq!(layout.slots.len(), 1);
         let slot = &layout.slots[0];
         assert_eq!(slot.index, 1);
@@ -1054,7 +1068,7 @@ mod tests {
         let tabs = tabs(&[10; 5]);
         let widths = cell_widths(&tabs, compact);
         let layout = TabStripLayout::new(
-            Rect::new(0.0, 0.0, 400.0, 400.0),
+            Rect::new(0.0, 0.0, 438.0, 400.0),
             compact,
             compact.width,
             1.0,
@@ -1118,13 +1132,15 @@ mod tests {
     #[test]
     fn test_overflow_adds_prev_and_next_buttons_that_hit_test() {
         let tabs = tabs(&[10; 5]);
-        let layout = layout(396.0, &tabs, 1, None);
+        let layout = layout(428.0, &tabs, 1, None);
         let prev = layout.prev_tab.expect("prev button when first tab hidden");
         assert_eq!(prev.x, 0.0, "prev button sits at the leftmost edge");
         let next = layout.next_tab.expect("next button when overflowing");
         let center = |rect: Rect| Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
         assert_eq!(layout.hit(center(prev), &tabs), Some(TabStripHit::PrevTab));
         assert_eq!(layout.hit(center(next), &tabs), Some(TabStripHit::NextTab));
+        let list = layout.tab_list.expect("a tab list button");
+        assert_eq!(layout.hit(center(list), &tabs), Some(TabStripHit::TabList));
         assert_eq!(
             layout.hit(center(layout.new_tab.expect("a new-tab button")), &tabs),
             Some(TabStripHit::NewTab)

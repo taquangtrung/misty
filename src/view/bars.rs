@@ -977,7 +977,8 @@ impl<A: 'static, K: Clone + PartialEq + 'static> Spec<A> for TabStrip<'_, A, K> 
 
     /// Draws the strip, outlining the tab the keyboard is on while the
     /// strip has the keyboard and that tab is not the active one; the
-    /// focus ring goes around the whole strip, as around a list.
+    /// focus ring goes around the whole strip, as around a list. Its open
+    /// menu of all tabs is the popup the store traps the focus in.
     fn draw(&self, widget: &mut TabsBox<K>, frame: &mut Frame, rect: Rect, theme: &Theme) -> Drawn {
         widget.strip.draw(frame, rect, theme);
         let marked = widget
@@ -990,7 +991,11 @@ impl<A: 'static, K: Clone + PartialEq + 'static> Spec<A> for TabStrip<'_, A, K> 
                 frame.fill_rect(edge, theme.accent);
             }
         }
-        rect.into()
+        Drawn {
+            hit: rect,
+            layer: widget.strip.tab_list_rect(),
+            over: None,
+        }
     }
 
     /// Each tab whose title the last frame cut short, its title whole.
@@ -1024,6 +1029,10 @@ impl<A: 'static, K: Clone + PartialEq + 'static> Spec<A> for TabStrip<'_, A, K> 
 
     fn takes_pointer(&self) -> bool {
         true
+    }
+
+    fn has_layer(widget: &TabsBox<K>) -> bool {
+        widget.strip.is_tab_list_open()
     }
 }
 
@@ -1086,8 +1095,9 @@ impl<K> TabsBox<K> {
 
     /// What a key the strip took while it has the keyboard asks: Left
     /// and Right move between the tabs, wrapping, and Enter or Space
-    /// activates the tab the keyboard is on, as a click on it does.
-    /// `None` for every other key.
+    /// activates the tab the keyboard is on, as a click on it does; Down
+    /// opens the menu of all tabs when they do not all fit. `None` for
+    /// every other key.
     fn take_key(&mut self, input: &Input, cx: &mut EventCx<'_>) -> Option<TabsReply> {
         let key = input
             .key()
@@ -1097,6 +1107,10 @@ impl<K> TabsBox<K> {
                 let cursor = self.cursor()?;
                 self.strip.activate(cursor);
                 Some(TabsReply::Strip(TabStripResponse::Activated(cursor)))
+            }
+            KeyCode::Down if self.strip.open_tab_list() => {
+                cx.request_redraw();
+                Some(TabsReply::Strip(TabStripResponse::Handled))
             }
             KeyCode::Left => Some(self.step_cursor(-1, cx)),
             KeyCode::Right => Some(self.step_cursor(1, cx)),
@@ -1110,18 +1124,20 @@ impl<K: 'static> Widget for TabsBox<K> {
     type Response = TabsReply;
 
     /// A right press on a tab asks for its menu, and while the strip has
-    /// the keyboard Left, Right, Enter, and Space go to its tabs
-    /// ([`TabsBox::take_key`]); everything else goes to the strip. A tab
-    /// activated by the pointer is the one the keyboard is on next.
+    /// the keyboard Left, Right, Down, Enter, and Space go to its tabs
+    /// ([`TabsBox::take_key`]); everything else goes to the strip, as every
+    /// input does while its menu of all tabs is open. A tab activated by
+    /// the pointer or in that menu is the one the keyboard is on next.
     fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> TabsReply {
-        if let Some(press) = input.press(PointerButton::Right) {
+        let list_open = self.strip.is_tab_list_open();
+        if let Some(press) = input.press(PointerButton::Right).filter(|_| !list_open) {
             let point = press.position;
             if let Some(TabStripHit::Tab(id) | TabStripHit::Close(id)) = self.strip.hit_test(point)
             {
                 return TabsReply::Context(id, point);
             }
         }
-        if let Some(reply) = self.take_key(input, cx) {
+        if !list_open && let Some(reply) = self.take_key(input, cx) {
             return reply;
         }
         let response = self.strip.handle(input, cx);
@@ -1656,7 +1672,9 @@ pub fn tab<K>(key: K, title: &str) -> Tab<'_, K> {
 /// app's: a click on a tab runs [`TabStrip::on_activate`], a close button
 /// [`TabStrip::on_close`], a tab dragged to a new place
 /// [`TabStrip::on_move`], and the new-tab button [`TabStrip::on_new`], and
-/// the strip shows only what the app's state says next. Give it an id
+/// the strip shows only what the app's state says next. When the tabs do
+/// not all fit, a button after them (or Down, while the strip has the
+/// keyboard) opens a menu of them all. Give it an id
 /// ([`Element::id`]) when tabs come and go around it.
 pub fn tab_strip<'a, A, K: Clone>(
     tabs: impl IntoIterator<Item = Tab<'a, K>>,
@@ -2030,6 +2048,41 @@ mod tests {
             Some(2),
             "the keyboard comes back to the active tab"
         );
+    }
+
+    /// A window whose strip holds more tabs than fit, the first active.
+    fn overflowing_window() -> TreeWindow<Probe> {
+        let mut window = window(strip);
+        window.update(|probe| {
+            let many = (4..40).map(|key| (key, "a longer title"));
+            probe.tabs.extend(many);
+            probe.tabs.push((40, "last"));
+        });
+        window
+    }
+
+    #[test]
+    fn test_the_tab_list_opens_by_pointer_and_its_choice_reaches_the_app() {
+        let mut window = overflowing_window();
+        window.click_at(window.center(Role::Button, "All Tabs"), PointerButton::Left);
+        let two = window.center(Role::MenuItemRadio, "two");
+        window.click_at(two, PointerButton::Left);
+        assert_eq!(window.app().active, Some(2));
+        assert!(!window.ui_text().contains("MenuItemRadio"), "it closed");
+    }
+
+    #[test]
+    fn test_down_opens_the_tab_list_and_the_keyboard_comes_back_to_the_strip() {
+        let mut window = overflowing_window();
+        window.press("<tab> <down>");
+        assert!(window.ui_text().contains("MenuItemRadio \"last\""));
+        // From the active first tab, up wraps to the last.
+        window.press("<up> RET");
+        assert_eq!(window.app().active, Some(40));
+        assert!(window.ui_text().contains("TabList focused"));
+        window.press("<down> <esc>");
+        assert!(!window.ui_text().contains("MenuItemRadio"));
+        assert_eq!(window.app().active, Some(40));
     }
 
     #[test]
