@@ -8,9 +8,9 @@ use std::time::Instant;
 
 use super::super::base::appearance::Appearance;
 use super::super::base::cursor::CursorIcon;
-use super::super::base::geometry::Point;
+use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::KeyScheme;
-use super::super::input::event::Input;
+use super::super::input::event::{ButtonInput, Input, PointerButton};
 use super::super::platform::clipboard::SystemClipboard;
 use super::super::platform::error::Error;
 use super::super::platform::waker::Waker;
@@ -19,8 +19,9 @@ use super::super::render::gpu::Gpu;
 use super::super::window::ActiveLoop;
 #[cfg(any(feature = "dialogs", feature = "print"))]
 use super::super::window::Window;
-use super::access::AccessAction;
+use super::access::{AccessAction, AccessTree};
 use super::context::{EventCx, NewWindow, Requests, WindowState};
+use super::focus::FocusId;
 use super::frame::Frame;
 use super::hang::HangWatch;
 use super::menu_bar::BarMenu;
@@ -56,16 +57,20 @@ pub struct AppContext<'a, M: 'static> {
     /// (`Some`), or follow them (`None`).
     reduced_motion: Option<bool>,
     /// The open windows.
-    windows: Vec<OpenView>,
+    windows: Vec<OpenView<'a>>,
 }
 
 /// An open window as a callback sees it.
 #[derive(Clone, Debug)]
-pub(crate) struct OpenView {
+pub(crate) struct OpenView<'a> {
+    /// What its last frame described to screen readers.
+    pub(crate) access: &'a AccessTree,
     /// Where it is and how big, as the runtime last read it.
     pub(crate) geometry: WindowGeometry,
     /// Its id.
     pub(crate) id: WindowId,
+    /// Its inner size, in physical pixels.
+    pub(crate) size: (u32, u32),
     /// Its pointer, modifiers, and maximized state.
     pub(crate) state: WindowState,
     /// The window itself, which a file dialog sits over; `None` for a
@@ -268,7 +273,7 @@ impl<'a, M: 'static> AppContext<'a, M> {
     pub(crate) fn new(
         waker: &'a Waker<M>,
         event_loop: Option<ActiveLoop<'a>>,
-        windows: Vec<OpenView>,
+        windows: Vec<OpenView<'a>>,
         clipboard: &'a mut SystemClipboard,
         appearance: Appearance,
         reduced_motion: Option<bool>,
@@ -303,6 +308,57 @@ impl<'a, M: 'static> AppContext<'a, M> {
         EventCx::new(window, state, &mut self.requests, self.clipboard)
             .with_geometry(geometry)
             .with_event_loop(self.event_loop)
+    }
+
+    /// A screen reader's click on the node `id` of `window`
+    /// ([`AccessAction::Click`]) as the pointer's: a move to the middle of
+    /// what shows of the node, a left press there, and a release, for an app
+    /// that draws its widgets by hand to send down its own input path.
+    /// `None` when the last frame did not describe the node, or drew it
+    /// outside the window.
+    ///
+    /// The click goes to whatever is there, so one on a row with a button in
+    /// its middle presses the button; hand such a row its action instead.
+    /// The real pointer stays where it is: [`EventCx::pointer`] says so, and
+    /// a widget the move lit stays lit until the pointer next moves. A
+    /// [`view`](crate::view) needs none of this.
+    ///
+    /// ```
+    /// use misty::{AccessAction, AppContext, Application, Frame, Input, WindowId};
+    ///
+    /// struct Drawing;
+    ///
+    /// impl Application for Drawing {
+    ///     type Message = ();
+    ///
+    ///     fn access_action(
+    ///         &mut self,
+    ///         cx: &mut AppContext<'_, ()>,
+    ///         window: WindowId,
+    ///         action: AccessAction,
+    ///     ) {
+    ///         if let AccessAction::Click(id) = action {
+    ///             for input in cx.access_click(window, id).into_iter().flatten() {
+    ///                 self.input(cx, window, &input);
+    ///             }
+    ///         }
+    ///     }
+    ///
+    ///     fn input(&mut self, _cx: &mut AppContext<'_, ()>, _window: WindowId, _input: &Input) {}
+    ///
+    ///     fn render(&mut self, _window: WindowId, _frame: &mut Frame) {}
+    /// }
+    /// ```
+    pub fn access_click(&self, window: WindowId, id: FocusId) -> Option<[Input; 3]> {
+        let open = self.windows.iter().find(|open| open.id == window)?;
+        let (width, height) = open.size;
+        let bounds = Rect::new(0.0, 0.0, width as f32, height as f32);
+        let point = open.access.click_point(id, bounds)?;
+        Some([
+            Input::PointerMoved(point),
+            Input::PointerButton(ButtonInput::press(PointerButton::Left, point)),
+            Input::PointerButton(ButtonInput::release(PointerButton::Left, point)),
+        ])
     }
 
     /// The clipboard, to copy to and paste from.

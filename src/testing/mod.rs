@@ -388,6 +388,11 @@ impl TestWindow {
         }
     }
 
+    /// The window's size in physical pixels.
+    fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
     /// The window's size, maximized as [`TestWindow::set_maximized`] said,
     /// with no position.
     fn geometry(&self) -> WindowGeometry {

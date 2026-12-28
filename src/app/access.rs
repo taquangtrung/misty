@@ -9,7 +9,7 @@ use accesskit::{
     TreeId, TreeInfo, TreeUpdate,
 };
 
-use super::super::base::geometry::Rect;
+use super::super::base::geometry::{Point, Rect};
 use super::focus::FocusId;
 
 // ========================================================================
@@ -54,7 +54,10 @@ const TOOLKIT_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// [`Application::access_action`](crate::Application::access_action):
 /// focus a widget, click (do the default action of) one, or select or
 /// replace the text of one. Widgets with
-/// parts answer clicks on them with their own `access_action` methods.
+/// parts answer clicks on them with their own `access_action` methods; an
+/// app that routes the pointer itself may turn a click into the pointer's
+/// inputs instead, with
+/// [`AppContext::access_click`](crate::AppContext::access_click).
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
 pub enum AccessAction {
@@ -214,6 +217,28 @@ impl AccessTree {
         let entry = self.entries.iter().find(|entry| entry.id == id)?;
         let name = entry.node.label().or_else(|| entry.node.value());
         Some((entry.node.role(), name))
+    }
+
+    /// Where a click on the node `id` lands: the middle of what shows of it
+    /// in `window` and in the nodes around it, as a list cuts its last row;
+    /// `None` when it was not described or none of it shows. A node drawn
+    /// apart from one around it, as a submenu is, is not cut by it.
+    pub(crate) fn click_point(&self, id: FocusId, window: Rect) -> Option<Point> {
+        let find = |id: FocusId| self.entries.iter().find(|entry| entry.id == id);
+        let mut entry = find(id)?;
+        let mut shown = entry.rect.intersection(&window)?;
+        // No deeper than the nodes there are, should a parent hold itself.
+        for _ in 0..self.entries.len() {
+            let Some(parent) = entry.parent.and_then(find) else {
+                break;
+            };
+            shown = shown.intersection(&parent.rect).unwrap_or(shown);
+            entry = parent;
+        }
+        Some(Point::new(
+            shown.x + shown.width / 2.0,
+            shown.y + shown.height / 2.0,
+        ))
     }
 
     /// Whether the widget `id` takes the focus.
@@ -519,5 +544,34 @@ mod tests {
             access_action(&click, &tree),
             Some(AccessAction::Click(TABS.child(0)))
         );
+    }
+
+    #[test]
+    fn test_a_click_lands_in_the_middle_of_what_shows_of_a_node() {
+        let window = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let node = || Node::new(Role::Group);
+        let mut tree = AccessTree::default();
+        tree.enter(TABS, Rect::new(0.0, 0.0, 50.0, 40.0), node());
+        tree.add(TABS.child(0), Rect::new(0.0, 30.0, 50.0, 20.0), node());
+        tree.add(TABS.child(1), Rect::new(60.0, 0.0, 20.0, 20.0), node());
+        tree.leave();
+        tree.add(EDITOR, Rect::new(80.0, 0.0, 60.0, 10.0), node());
+        tree.add(PANEL, Rect::new(200.0, 0.0, 10.0, 10.0), node());
+        let point = |id| tree.click_point(id, window);
+        let row = "cut by the list it is in";
+        assert_eq!(point(TABS.child(0)), Some(Point::new(25.0, 35.0)), "{row}");
+        let submenu = "beside the node it is in";
+        assert_eq!(
+            point(TABS.child(1)),
+            Some(Point::new(70.0, 10.0)),
+            "{submenu}"
+        );
+        assert_eq!(
+            point(EDITOR),
+            Some(Point::new(90.0, 5.0)),
+            "cut by the window"
+        );
+        assert_eq!(point(PANEL), None, "outside the window");
+        assert_eq!(point(FocusId::new("gone")), None);
     }
 }

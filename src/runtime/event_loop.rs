@@ -401,6 +401,8 @@ impl<A: Application> Runtime<A> {
             .windows
             .iter()
             .map(|open| OpenView {
+                access: &open.access_tree,
+                size: open.surface.size(),
                 geometry: open.geometry(),
                 id: open.id,
                 state: WindowState {

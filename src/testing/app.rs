@@ -277,6 +277,8 @@ impl<A: Application> TestApp<A> {
         call: impl FnOnce(&mut A, &mut AppContext<'_, A::Message>) -> R,
     ) -> R {
         let view = OpenView {
+            access: &self.frame.access,
+            size: self.window.size(),
             geometry: self.window.geometry(),
             id: self.window.id(),
             state: self.window.state(),
@@ -354,10 +356,14 @@ impl<A: Application> TestApp<A> {
 mod tests {
     use std::thread;
 
+    use super::super::super::app::focus::FocusId;
     use super::super::super::app::window::WindowOptions;
+    use super::super::super::base::geometry::{Point, Rect};
     use super::super::super::platform::error::Error;
     use super::super::super::platform::window_id::WindowId;
     use super::*;
+
+    use accesskit::{Node, Role};
 
     /// An app that records what reaches it.
     #[derive(Default)]
@@ -366,13 +372,34 @@ mod tests {
         messages: Vec<u32>,
         /// What opening a window answered, once asked with `o`.
         opened: Option<Result<WindowId, Error>>,
+        /// Where the left button went down and up, in order.
+        presses: Vec<(bool, Point)>,
     }
+
+    /// The one node [`Recorder`] describes.
+    const SHAPE: FocusId = FocusId::new("shape");
 
     impl Application for Recorder {
         type Message = u32;
 
+        fn access_action(
+            &mut self,
+            cx: &mut AppContext<'_, u32>,
+            window: WindowId,
+            action: AccessAction,
+        ) {
+            if let AccessAction::Click(id) = action {
+                for input in cx.access_click(window, id).into_iter().flatten() {
+                    self.input(cx, window, &input);
+                }
+            }
+        }
+
         fn input(&mut self, cx: &mut AppContext<'_, u32>, window: WindowId, input: &Input) {
             match input {
+                Input::PointerButton(button) => {
+                    self.presses.push((button.pressed, button.position));
+                }
                 Input::CloseRequested => cx.close_window(window),
                 Input::Key(key) if *key == typed_key('m') => cx.set_reduced_motion(Some(false)),
                 Input::Key(key) if *key == typed_key('o') => {
@@ -391,11 +418,24 @@ mod tests {
             self.messages.push(message);
         }
 
-        fn render(&mut self, _window: WindowId, _frame: &mut Frame) {}
+        fn render(&mut self, _window: WindowId, frame: &mut Frame) {
+            let shape = Rect::new(20.0, 10.0, 40.0, 20.0);
+            frame.access(SHAPE, shape, Node::new(Role::Button));
+        }
     }
 
     fn recorder() -> TestApp<Recorder> {
         TestApp::new(Recorder::default(), "Recorder", 200, 100)
+    }
+
+    #[test]
+    fn test_a_screen_readers_click_reaches_an_app_as_the_pointers() {
+        let mut test = recorder();
+        test.act(AccessAction::Click(SHAPE));
+        let middle = Point::new(40.0, 20.0);
+        assert_eq!(test.app().presses, [(true, middle), (false, middle)]);
+        test.act(AccessAction::Click(SHAPE.child(0)));
+        assert_eq!(test.app().presses.len(), 2, "no such node");
     }
 
     #[test]
