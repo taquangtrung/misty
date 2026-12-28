@@ -29,8 +29,8 @@ use misty::view::{
     text, text_area, text_field,
 };
 use misty::widgets::{
-    CodeView, Document, HtmlOptions, ListSource, MenuEntry, MenuItem, NumberRange, TableColumn,
-    TableSource, TextArea, TextField,
+    CodeView, Document, FindCase, HtmlOptions, ListSource, MenuEntry, MenuItem, NumberRange,
+    TableColumn, TableSource, TextArea, TextField,
 };
 use misty::{
     AccessAction, AccessPosition, AccessSelection, AccessText, App, Axis, ButtonInput, Composition,
@@ -732,14 +732,14 @@ proptest! {
         let mut code = CodeView::new(start);
         code.set_editable(true);
         code.set_wrap(wrap);
-        code.set_find("a", false);
+        code.set_find("a", FindCase::Insensitive);
         code.set_focused(true);
         for input in inputs {
             draw(&window, &mut code, |code, frame| code.access(frame, ID));
             window.feed(&mut code, &input);
             prop_assert!(code.text().is_char_boundary(code.cursor()));
             let mut fresh = CodeView::new(code.text());
-            fresh.set_find("a", false);
+            fresh.set_find("a", FindCase::Insensitive);
             prop_assert_eq!(code.line_count(), fresh.line_count());
             prop_assert_eq!(code.match_count(), fresh.match_count());
             prop_assert_eq!(code.line_of(code.cursor()), fresh.line_of(code.cursor()));

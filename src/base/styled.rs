@@ -39,8 +39,8 @@ pub struct StyledText {
 
 /// A run of text in one color and face. Make one with [`Span::new`] and
 /// style it with the builder methods ([`Span::bold`], [`Span::size`],
-/// [`Span::background`], ...); the size, family, background, and
-/// strikethrough show only in a [`Paragraph`](crate::Paragraph).
+/// [`Span::background`], ...); the size, family, and strikethrough show
+/// only in a [`Paragraph`](crate::Paragraph).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Span {
     /// The color filled behind the glyphs, such as a search match's, or
@@ -153,6 +153,11 @@ impl StyledText {
     /// Adds `span` at the end of the line.
     pub fn push(&mut self, span: Span) {
         self.spans.push(span);
+    }
+
+    /// Whether this line ends in an ellipsis when it is cut short.
+    pub(crate) fn has_ellipsis(&self) -> bool {
+        self.ellipsis
     }
 
     /// The runs, left to right.

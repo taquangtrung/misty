@@ -129,6 +129,7 @@ pub use drag::{
     Drag, DragResponse, Dropped, FileDrop, FileDropEvent, FileDropped, FileHover, draw_drop_target,
 };
 pub use drop_list::{DropList, DropListResponse, DropRow};
+pub use find::{FindCase, find_matches, highlight_matches};
 pub use find_card::{FindCard, FindCardResponse};
 pub use flow_list::{
     FlowList, FlowListResponse, FlowSource, RowPointer, RowPointerKind, ScrollAlign,

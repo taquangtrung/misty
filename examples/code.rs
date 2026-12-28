@@ -18,7 +18,7 @@ use std::time::Instant;
 
 #[cfg(feature = "highlight")]
 use misty::widgets::Highlighter;
-use misty::widgets::{CodeView, CodeViewResponse, GutterMark, HexView};
+use misty::widgets::{CodeView, CodeViewResponse, FindCase, GutterMark, HexView};
 use misty::{
     AppContext, Application, Error, EventCx, Frame, Icon, ImeFocus, Input, Key, KeyCode, Mods,
     Rect, Rgba, Theme, ThemeToken, Widget, WindowId, WindowOptions,
@@ -166,7 +166,9 @@ impl Application for Demo {
                 self.wrap = !self.wrap;
                 self.code.set_wrap(self.wrap);
             }
-            input if *input == key(KeyCode::Char('f')) => self.code.set_find(QUERY, true),
+            input if *input == key(KeyCode::Char('f')) => {
+                self.code.set_find(QUERY, FindCase::Sensitive)
+            }
             input if *input == key(KeyCode::Char('n')) => self.code.next_match(),
             input if *input == shifted(KeyCode::Char('N')) => self.code.previous_match(),
             input if *input == key(KeyCode::Char('t')) => {

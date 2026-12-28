@@ -16,8 +16,8 @@
 use std::time::Instant;
 
 use misty::widgets::{
-    Block, BlockImage, Container, DataLink, Document, Heading, Inline, Link, ListBlock, ListItem,
-    RichText, RichTextResponse, TableBlock, TableRow,
+    Block, BlockImage, Container, DataLink, Document, FindCase, Heading, Inline, Link, ListBlock,
+    ListItem, RichText, RichTextResponse, TableBlock, TableRow,
 };
 use misty::{
     AppContext, Application, Error, Frame, Image, Input, Key, KeyCode, Mods, Paragraph, Rect, Rgba,
@@ -97,7 +97,9 @@ impl Application for Demo {
             input if *input == key(KeyCode::Char('u')) => {
                 self.view.scroll_to_anchor("usage");
             }
-            input if *input == key(KeyCode::Char('f')) => self.view.set_find(QUERY, false),
+            input if *input == key(KeyCode::Char('f')) => {
+                self.view.set_find(QUERY, FindCase::Smart)
+            }
             input if *input == key(KeyCode::Char('n')) => self.view.next_match(),
             input if *input == key(KeyCode::Char('t')) => {
                 self.theme = match self.theme == Theme::dark() {

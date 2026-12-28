@@ -78,7 +78,7 @@ use super::super::platform::clipboard::{ClipboardKind, SystemClipboard};
 use super::super::render::any_icon::AnyIcon;
 use super::super::render::font::CellMetrics;
 use super::super::render::icon::{centered, line_side, logical};
-use super::find::{Find, find_all};
+use super::find::{Find, FindCase, find_matches};
 use super::flow_list::ScrollAlign;
 use super::scroll_view::ScrollView;
 use super::text_drag::{HeldText, TextDrag};
@@ -458,18 +458,18 @@ impl CodeView {
     // Find
     // --------------------------------------------------------------------
 
-    /// Highlights every match of `query` in the text, letters matching in
-    /// either case unless `case_sensitive`; the current one is the first
+    /// Highlights every match of `query` in the text, the case of letters
+    /// counting as `case` says; the current one is the first
     /// at or after the cursor, scrolled into sight. An empty query ends the
     /// search.
-    pub fn set_find(&mut self, query: &str, case_sensitive: bool) {
+    pub fn set_find(&mut self, query: &str, case: FindCase) {
         if query.is_empty() {
             self.find = None;
             return;
         }
-        let matches = find_all(self.text(), query, case_sensitive);
+        let matches = find_matches(self.text(), query, case);
         let cursor = self.cursor();
-        self.find = Some(Find::new(query, case_sensitive, matches, |found| {
+        self.find = Some(Find::new(query, case, matches, |found| {
             found.start >= cursor
         }));
         self.reveal_match();
@@ -1610,7 +1610,7 @@ mod tests {
     #[test]
     fn test_find_selects_each_match_in_turn_and_wraps() {
         let mut view = CodeView::new("one two one\nthree ONE");
-        view.set_find("one", false);
+        view.set_find("one", FindCase::Insensitive);
         assert_eq!(view.match_count(), 3);
         assert_eq!(view.selected_text(), Some("one"));
         assert_eq!(view.selection(), Some(0..3));
@@ -1619,7 +1619,7 @@ mod tests {
         assert_eq!(view.selection(), Some(18..21), "either case");
         view.next_match();
         assert_eq!(view.current_match(), Some(0), "after the last, the first");
-        view.set_find("one", true);
+        view.set_find("one", FindCase::Sensitive);
         assert_eq!(view.match_count(), 2);
     }
 

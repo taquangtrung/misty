@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use accesskit::Node;
 
+use super::super::base::bidi;
 use super::super::base::box_style::{Border, BoxStyle};
 use super::super::base::cell::CellSource;
 use super::super::base::color::{Rgb, Rgba};
@@ -658,9 +659,35 @@ impl Frame {
             false => clip,
         };
         self.left_to_right(area, |frame| {
+            frame.fill_backgrounds(&fitted, origin, clip, theme);
             lay_out_line(&runs, origin, font, Some(clip), frame.target());
         });
         fitted.width()
+    }
+
+    /// Fills the cells behind the spans of `text` that have a background, on
+    /// the line whose first cell's top left corner is `origin`, inside
+    /// `clip`.
+    fn fill_backgrounds(&mut self, text: &StyledText, origin: Point, clip: Rect, theme: &Theme) {
+        if text.spans().iter().all(|span| span.background.is_none()) {
+            return;
+        }
+        let line: String = text.spans().iter().map(|span| span.text.as_str()).collect();
+        let mut start = 0;
+        for span in text.spans() {
+            let bytes = start..start + span.text.len();
+            start = bytes.end;
+            let Some(background) = span.background else {
+                continue;
+            };
+            for cells in bidi::spans(&line, &bytes) {
+                let left = origin.x + cells.start as f32 * self.metrics.width;
+                let area = self.cells_at(Point::new(left, origin.y), cells.len());
+                if let Some(area) = area.intersection(&clip) {
+                    self.fill_rect(area, background.resolve_rgba(theme));
+                }
+            }
+        }
     }
 
     /// How high `paragraph` is when wrapped at `width` pixels in the
@@ -1537,6 +1564,40 @@ mod tests {
         let ink = TextColor::Token(ThemeToken::Foreground).resolve(&theme);
         snapshot.assert_pixel(100.0, 4.0, ink, "the text along the top edge");
         snapshot.assert_pixel(1.0, 3.0, theme.background, "the corner left clear");
+    }
+
+    #[test]
+    fn test_a_span_s_background_fills_its_own_cells_inside_the_clip() {
+        const MARK: Rgba = Rgba::new(1, 2, 3, u8::MAX);
+        let theme = Theme::dark();
+        let line = |before: &str| {
+            StyledText::plain(before, ThemeToken::Foreground.into())
+                .with(Span::new("found", ThemeToken::Foreground.into()).background(MARK))
+        };
+        let fills = |text: &StyledText, cols: f32| -> Vec<Rect> {
+            let mut frame = offscreen::plain_frame(400, 100);
+            let CellMetrics { height, width, .. } = frame.cell_metrics();
+            let clip = Rect::new(0.0, 0.0, cols * width, height);
+            frame.draw_text(text, Point::new(0.0, 0.0), clip, &theme);
+            let quads = frame.draw.quads();
+            let quads = quads.filter(|quad| quad.color == MARK);
+            quads
+                .map(|quad| Rect::new(quad.rect.x / width, 0.0, quad.rect.width / width, 1.0))
+                .collect()
+        };
+        let cells = |start: f32, count: f32| vec![Rect::new(start, 0.0, count, 1.0)];
+        assert_eq!(fills(&line("ab "), 20.0), cells(3.0, 5.0));
+        assert_eq!(fills(&line("日 "), 20.0), cells(3.0, 5.0), "two cells wide");
+        assert_eq!(
+            fills(&line("ab "), 5.0),
+            cells(3.0, 2.0),
+            "cut with its text"
+        );
+        // Read from the right, the words after the Hebrew ones are at the left.
+        let hebrew = Span::new("אבג ", ThemeToken::Foreground.into());
+        let marked = Span::new("דה", ThemeToken::Foreground.into()).background(MARK);
+        let turned = StyledText::from(hebrew).with(marked);
+        assert_eq!(fills(&turned, 20.0), cells(0.0, 2.0));
     }
 
     #[test]

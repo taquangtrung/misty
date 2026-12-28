@@ -97,7 +97,7 @@ use super::super::render::paragraph::{Paragraph, ParagraphLayout};
 use super::document::{
     BlockRole, DataLink, Decor, Document, Flow, FlowStyle, HighlightedCode, Link,
 };
-use super::find::{Find, find_all};
+use super::find::{Find, FindCase, find_matches};
 use super::scroll_view::{ScrollView, TRACK_WIDTH};
 use super::text_drag::{HeldText, TextDrag};
 use super::text_field::{Clicks, TRIPLE_CLICK};
@@ -561,7 +561,7 @@ impl RichText {
         self.page = 0;
         self.page_anchor = None;
         if let Some(find) = self.find.take() {
-            self.set_find(find.query(), find.is_case_sensitive());
+            self.set_find(find.query(), find.case());
         }
     }
 
@@ -1182,11 +1182,11 @@ impl RichText {
     // Find
     // --------------------------------------------------------------------
 
-    /// Searches the paragraphs for `query`, letters matching in either
-    /// case unless `case_sensitive`, and highlights every match; the
+    /// Searches the paragraphs for `query`, the case of letters counting
+    /// as `case` says, and highlights every match; the
     /// current one is the first at or below the top of the view, scrolled
     /// into view. An empty query ends the search.
-    pub fn set_find(&mut self, query: &str, case_sensitive: bool) {
+    pub fn set_find(&mut self, query: &str, case: FindCase) {
         if query.is_empty() {
             self.find = None;
             return;
@@ -1196,15 +1196,13 @@ impl RichText {
             .iter()
             .enumerate()
             .flat_map(|(block, text)| {
-                find_all(text, query, case_sensitive)
+                find_matches(text, query, case)
                     .into_iter()
                     .map(move |range| Match { block, range })
             })
             .collect();
         let top = self.first_visible().block;
-        self.find = Some(Find::new(query, case_sensitive, matches, |found| {
-            found.block >= top
-        }));
+        self.find = Some(Find::new(query, case, matches, |found| found.block >= top));
         self.reveal_current();
     }
 
@@ -3020,28 +3018,28 @@ mod tests {
     fn test_find_counts_matches_and_stepping_to_one_scrolls_it_into_view() {
         let window = still(400, 120);
         let mut view = view(&window);
-        view.set_find("the", false);
+        view.set_find("the", FindCase::Insensitive);
         assert_eq!(view.match_count(), 3, "The, the, the");
-        view.set_find("the", true);
+        view.set_find("the", FindCase::Sensitive);
         assert_eq!(view.match_count(), 2);
-        view.set_find("NEEDLE", false);
+        view.set_find("NEEDLE", FindCase::Insensitive);
         assert_eq!((view.match_count(), view.current_match()), (1, Some(0)));
         draw(&mut view, &window);
         draw(&mut view, &window);
         let needle = point_of(&view, blocks().len() - 1, 4);
         assert!(view.scroll.offset().y > 0.0, "scrolled down");
         assert!(AREA.contains(needle), "the match shows: {needle:?}");
-        view.set_find("filler", false);
+        view.set_find("filler", FindCase::Insensitive);
         assert_eq!(view.match_count(), 20);
         let first = view.current_match().expect("a match");
         assert!(
             first > 0,
             "the first match in sight, not the first above it"
         );
-        view.set_find("", false);
+        view.set_find("", FindCase::Insensitive);
         assert_eq!((view.match_count(), view.current_match()), (0, None));
         let mut top = RichText::new(blocks());
-        top.set_find("filler", false);
+        top.set_find("filler", FindCase::Insensitive);
         assert_eq!(top.current_match(), Some(0));
         top.previous_match();
         assert_eq!(top.current_match(), Some(19), "round to the last");
@@ -3097,7 +3095,7 @@ mod tests {
                 offset: 6,
             },
         });
-        view.set_find("words", false);
+        view.set_find("words", FindCase::Insensitive);
         let Some(snapshot) = offscreen::render(400, 120, |frame| {
             frame.clear(Rgba::from(theme.background));
             view.draw(frame, AREA, &theme);
@@ -3220,7 +3218,7 @@ mod tests {
     fn test_find_and_copy_run_across_a_documents_blocks() {
         let window = still(400, 120);
         let mut view = RichText::document(entry());
-        view.set_find("cat", false);
+        view.set_find("cat", FindCase::Insensitive);
         assert_eq!(view.match_count(), 6, "heading, two cells, code, note");
         draw(&mut view, &window);
         view.select_all();

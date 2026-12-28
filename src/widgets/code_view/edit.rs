@@ -12,7 +12,7 @@ use super::super::super::base::geometry::{Point, Rect};
 use super::super::super::base::key::{Key, KeyCode, Mods};
 use super::super::super::input::event::{ImeInput, Input, PointerButton};
 use super::super::super::platform::clipboard::{ClipboardKind, HAS_PRIMARY_SELECTION};
-use super::super::find::find_all;
+use super::super::find::find_matches;
 use super::super::text_field::line::{Changed, Edit, TextRow};
 use super::super::text_field::{edit_by_key, move_by_sight};
 use super::{
@@ -542,11 +542,7 @@ impl CodeView {
                 (self.line_starts[lines.first], end)
             }
         };
-        let mut found = find_all(
-            &self.text()[start..end],
-            find.query(),
-            find.is_case_sensitive(),
-        );
+        let mut found = find_matches(&self.text()[start..end], find.query(), find.case());
         for found in &mut found {
             *found = start + found.start..start + found.end;
         }
@@ -562,6 +558,7 @@ impl CodeView {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::find::FindCase;
     use super::*;
     use crate::app::widget::Widget;
     use crate::base::color::Rgb;
@@ -612,7 +609,7 @@ mod tests {
             assert_eq!(view.rows, anew.rows, "{:?}", view.text());
         }
         if let Some(find) = &view.find {
-            let matches = find_all(view.text(), find.query(), find.is_case_sensitive());
+            let matches = find_matches(view.text(), find.query(), find.case());
             assert_eq!(find.matches(), matches, "{:?}", view.text());
         }
         let text = view.text();
@@ -631,7 +628,7 @@ mod tests {
             view.set_wrap(true);
             draw(&window, &mut view);
             view.count_rows(5);
-            view.set_find(query, true);
+            view.set_find(query, FindCase::Sensitive);
             // Every span of the text put over by nothing, a word, and lines.
             let mut seed = 7_usize;
             for step in 0..400 {
@@ -654,7 +651,7 @@ mod tests {
     #[test]
     fn test_a_carriage_return_typed_while_searching_keeps_the_matches() {
         let (mut view, mut window) = editor("ab");
-        view.set_find("a", false);
+        view.set_find("a", FindCase::Insensitive);
         let typed = Input::Ime(ImeInput::Commit("\ra\r".to_owned()));
         view.set_cursor(2);
         window.feed(&mut view, &typed);
