@@ -4,7 +4,7 @@
 #
 # Usage: xvfb-run -a -s "-screen 0 1024x768x24" drive_x11.sh PROBE FOLDER
 #
-# Needs openbox, xdotool, xwininfo, and ImageMagick. It moves the pointer and
+# Needs openbox, xdotool, xwininfo, ImageMagick, and fcitx5 with its pinyin. It moves the pointer and
 # starts a window manager, so give it a display of its own.
 set -euo pipefail
 
@@ -17,6 +17,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/linux.sh"
 
 clean_up() {
   local pid
+  stop_input_method
   for pid in ${PROBE_PID} ${MANAGER_PID}; do
     kill "${pid}" 2>/dev/null || true
   done
@@ -157,6 +158,35 @@ try_frameless() {
   expect_end
 }
 
+# Everything half as large again, as a user of a dense display has it.
+try_scaled() {
+  MISTY_X11_SCALE_FACTOR=1.5 start_probe "$1" scaled
+  expect_open "540x300 at 1.5"
+  expect "is on the desktop" find_window
+  expect_line "input FocusGained"
+  check "is as large as it is drawn" is_sized 540 300
+  click 100 34
+  xdotool type "Hello"
+  expect_line "text Hello"
+  click 200 60 "${RIGHT}"
+  expect "the menu goes past the window" has_popup_below
+  move_to 220 360
+  save_picture 1-menu
+  xdotool click "${LEFT}"
+  expect_line "chose "
+  xdotool key alt+F4
+  expect_end
+}
+
+try_composing() {
+  start_input_method
+  XMODIFIERS=@im=fcitx open_probe "$1" composing
+  expect_composing
+  xdotool key alt+F4
+  expect_end
+  stop_input_method
+}
+
 # Whether the manager put nothing around the window.
 has_no_frame() {
   xprop -id "${WINDOW}" _NET_FRAME_EXTENTS | grep -q "= 0, 0, 0, 0"
@@ -179,6 +209,8 @@ main() {
   holds_within "${LINE_SECONDS}" has_manager
   try_framed "$1"
   try_frameless "$1"
+  try_scaled "$1"
+  try_composing "$1"
   report
 }
 

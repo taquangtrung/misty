@@ -5,7 +5,7 @@
 #
 # Usage: xvfb-run -a -s "-screen 0 1024x768x24" drive_wayland.sh PROBE FOLDER
 #
-# Needs sway, xdotool, xwininfo, ImageMagick, and jq. The X11 display gives sway a
+# Needs sway, xdotool, xwininfo, ImageMagick, jq, and fcitx5 with its pinyin. The X11 display gives sway a
 # keyboard and a pointer, which a headless one lacks. Sway has no maximized windows, so filling
 # the desktop is left to the drivers of the other systems.
 set -euo pipefail
@@ -13,12 +13,15 @@ set -euo pipefail
 FOLDER="${2:-}"
 SWAY_PID=""
 RUNTIME=""
+# The scale of the display the pointer is on.
+SCALE=1
 
 # shellcheck source=tests/window_probe/linux.sh
 source "$(dirname "${BASH_SOURCE[0]}")/linux.sh"
 
 clean_up() {
   local pid
+  stop_input_method
   for pid in ${PROBE_PID} ${SWAY_PID}; do
     kill "${pid}" 2>/dev/null || true
   done
@@ -28,12 +31,13 @@ clean_up() {
   rm -rf "${RUNTIME}"
 }
 
-# The rectangle of the window with this title, as "x y width height", its
-# content without what sway draws around it.
+# The rectangle of the window with this title, as "x y width height" in
+# pixels, its content without what sway draws around it.
 place_of() {
-  swaymsg -t get_tree | jq -r --arg title "$1" '
+  swaymsg -t get_tree | jq -r --arg title "$1" --argjson scale "${SCALE}" '
     .. | objects | select(.name? == $title and .pid? != null)
-    | "\(.rect.x + .window_rect.x) \(.rect.y + .window_rect.y) \(.window_rect.width) \(.window_rect.height)"'
+    | [.rect.x + .window_rect.x, .rect.y + .window_rect.y, .window_rect.width, .window_rect.height]
+    | map(. * $scale | round | tostring) | join(" ")'
 }
 
 # Reads the probe's content into X, Y, WIDTH, and HEIGHT.
@@ -50,25 +54,27 @@ start_sway() {
   chmod 700 "${RUNTIME}"
   cat >"${RUNTIME}/config" <<'CONFIG'
 output X11-1 resolution 1024x768 position 0 0
+output X11-2 resolution 1024x768 position 1024 0 scale 1.5
 output * background #404040 solid_color
 for_window [title=".*"] floating enable
 CONFIG
   export XDG_RUNTIME_DIR="${RUNTIME}"
   unset WAYLAND_DISPLAY WAYLAND_SOCKET SWAYSOCK
   # It draws in software, so a proprietary driver on the machine is no matter.
-  WLR_BACKENDS=x11 WLR_RENDERER=pixman \
+  WLR_BACKENDS=x11 WLR_X11_OUTPUTS=2 WLR_RENDERER=pixman \
     sway --unsupported-gpu --config "${RUNTIME}/config" >"${FOLDER}/sway.log" 2>&1 &
   SWAY_PID=$!
   holds_within "${LINE_SECONDS}" has_sway
   holds_within "${LINE_SECONDS}" focus_sway
 }
 
-# Gives sway's window the keyboard, as no manager does.
+# Puts the window of sway's first display in front, over that of the second,
+# and gives it the keyboard, as no manager does.
 focus_sway() {
   local window
-  # The one window of the display, which has no name to find it by.
-  window="$(xwininfo -root -children | grep -m 1 -oE '^ +0x[0-9a-f]+')" || return 1
-  xdotool windowfocus "${window// /}"
+  # They have no names to find them by, but the first was made first.
+  window="$(xwininfo -root -children | grep -oE '^ +0x[0-9a-f]+' | sort | head -n 1)" || return 1
+  xdotool windowraise "${window// /}" windowfocus "${window// /}"
 }
 
 # Whether sway listens, its sockets then in the environment.
@@ -166,6 +172,48 @@ try_frameless() {
   expect_end
 }
 
+# Between displays of different scales, and on one whose scale changes.
+try_scaled() {
+  local told
+  open_probe "$1" scaled
+  swaymsg -q '[title="misty probe"] move to output X11-2'
+  expect_line "drawn 540x300 at 1.5"
+  swaymsg -q 'output X11-2 scale 2'
+  expect_line "drawn 720x400 at 2"
+  told="$(said)"
+  swaymsg -q '[title="misty probe"] move to output X11-1'
+  expect_line "drawn 360x200 at 1" "${told}"
+
+  told="$(said)"
+  swaymsg -q 'output X11-1 scale 1.5'
+  SCALE=1.5
+  expect_line "drawn 540x300 at 1.5" "${told}"
+  # With room under it for the menu.
+  swaymsg -q '[title="misty probe"] move absolute position 40 40'
+  click 100 34
+  xdotool type "Hello"
+  expect_line "text Hello"
+  click 200 60 "${RIGHT}"
+  sleep 0.5
+  move_to 220 360
+  save_picture 1-menu
+  xdotool click "${LEFT}"
+  expect_line "chose "
+  swaymsg -q '[title="misty probe"] kill'
+  expect_end
+  swaymsg -q 'output X11-1 scale 1'
+  SCALE=1
+}
+
+try_composing() {
+  start_input_method env -u DISPLAY
+  open_probe "$1" composing
+  expect_composing
+  swaymsg -q '[title="misty probe"] kill'
+  expect_end
+  stop_input_method
+}
+
 main() {
   if (($# != 2)); then
     echo "usage: drive_wayland.sh PROBE FOLDER" >&2
@@ -176,6 +224,8 @@ main() {
   start_sway
   try_framed "$1"
   try_frameless "$1"
+  try_scaled "$1"
+  try_composing "$1"
   report
 }
 

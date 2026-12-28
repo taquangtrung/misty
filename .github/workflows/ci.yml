@@ -41,7 +41,8 @@ jobs:
           sudo apt-get install --yes --no-install-recommends \
             xvfb xauth libegl1 libegl-mesa0 libgl1-mesa-dri mesa-vulkan-drivers \
             libxkbcommon-x11-0 fonts-dejavu-core \
-            imagemagick jq openbox sway x11-utils xdotool
+            dbus fcitx5 fcitx5-chinese-addons imagemagick jq openbox sway \
+            x11-utils xdotool
       - name: Format, lint, and layers
         run: make check
       - name: Tests, rendering on Mesa's software GL
