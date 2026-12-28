@@ -4,15 +4,15 @@
 # window and checks what it says it heard. Pictures and output go to
 # target/window-probe.
 #
-# Usage: test_windows.sh [x11|sway|kde|gnome]...
+# Usage: test_windows.sh [x11|sway|kde|gnome|orca]...
 #
-# Tries every desktop when none is named. STORM_SEED repeats the random part
+# Tries every one when none is named; orca is the screen reader, on X11. STORM_SEED repeats the random part
 # of a run that printed it. Needs Docker, and the network the first time, for
 # the image. The probe is built here and runs on the image's Debian, so this
 # system's C library must be no newer than that one's.
 set -euo pipefail
 
-readonly DESKTOPS=(x11 sway kde gnome)
+readonly DESKTOPS=(x11 sway kde gnome orca)
 readonly IMAGE=misty-window-probe
 readonly OUTPUT=target/window-probe
 readonly PROBES=target/debug/examples
@@ -39,7 +39,7 @@ check_args() {
   local desktop
   for desktop in "$@"; do
     if [[ " ${DESKTOPS[*]} " != *" ${desktop} "* ]]; then
-      log "usage: test_windows.sh [x11|sway|kde|gnome]..."
+      log "usage: test_windows.sh [x11|sway|kde|gnome|orca]..."
       exit "${USAGE_ERROR}"
     fi
   done
@@ -48,9 +48,12 @@ check_args() {
 # Runs one desktop's driver. Its files are copied in and out, as Docker may
 # not see the folder this is in.
 try_desktop() {
-  local desktop="$1" container="${RUN}-$1" status=0
+  local desktop="$1" container="${RUN}-$1" probe status=0
   local driver=(./drive_wayland.sh ./window_probe /tmp/out "${desktop}")
-  [[ "${desktop}" != x11 ]] || driver=(./drive_x11.sh ./window_probe /tmp/out)
+  case "${desktop}" in
+    x11) driver=(./drive_x11.sh ./window_probe /tmp/out) ;;
+    orca) driver=(./drive_reader.sh ./window_probe_reader /tmp/out) ;;
+  esac
   rm -rf "${OUTPUT:?}/${desktop}"
   mkdir -p "${OUTPUT}/${desktop}"
   docker create --name "${container}" --network none --memory 6g \
@@ -58,8 +61,9 @@ try_desktop() {
     --env "STORM_SEED=${STORM_SEED:-}" "${IMAGE}" \
     timeout "${RUN_SECONDS}" xvfb-run -a -s "${SCREEN}" "${driver[@]}" >/dev/null
   docker cp --quiet tests/window_probe/. "${container}:/probe"
-  docker cp --quiet "${PROBES}/window_probe" "${container}:/probe/window_probe"
-  docker cp --quiet "${PROBES}/window_probe_peer" "${container}:/probe/window_probe_peer"
+  for probe in window_probe window_probe_peer window_probe_reader; do
+    docker cp --quiet "${PROBES}/${probe}" "${container}:/probe/${probe}"
+  done
   docker start --attach "${container}" >"${OUTPUT}/${desktop}.txt" 2>&1 || status=$?
   docker cp --quiet "${container}:/tmp/out/." "${OUTPUT}/${desktop}" || true
   return "${status}"
@@ -82,7 +86,8 @@ main() {
   local -A runs=()
   check_args "$@"
   (($# > 0)) || set -- "${DESKTOPS[@]}"
-  cargo build --all-features --example window_probe --example window_probe_peer
+  cargo build --all-features --example window_probe --example window_probe_peer \
+    --example window_probe_reader
   docker build --quiet --tag "${IMAGE}" --file tests/window_probe/Containerfile \
     tests/window_probe >/dev/null
   mkdir -p "${OUTPUT}"

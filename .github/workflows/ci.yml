@@ -67,9 +67,9 @@ jobs:
         run: >-
           xvfb-run -a -s "-screen 0 1024x768x24" tests/window_probe/drive_wayland.sh
           target/debug/examples/window_probe window-probe/wayland
-      - name: Windows on KDE and GNOME
+      - name: Windows on KDE and GNOME, and under a screen reader
         if: ${{ !cancelled() }}
-        run: tools/dev/test_windows.sh kde gnome
+        run: tools/dev/test_windows.sh kde gnome orca
       - name: Keep the pictures and what the windows said
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4

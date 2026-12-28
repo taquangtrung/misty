@@ -23,9 +23,10 @@ test-render:
 		WGPU_BACKEND=gl MISTY_REQUIRE_GPU=1 xvfb-run -a cargo test --all-features
 
 # Presses, types, and clicks at a real window on each Linux desktop, in
-# containers with a virtual display, and checks what it hears. DESKTOPS picks
+# containers with a virtual display, and checks what it hears, and what the
+# Orca screen reader says of one. DESKTOPS picks
 # some of them (`make test-windows DESKTOPS="kde gnome"`). Needs Docker.
-DESKTOPS ?= x11 sway kde gnome
+DESKTOPS ?= x11 sway kde gnome orca
 
 test-windows:
 	tools/dev/test_windows.sh $(DESKTOPS)

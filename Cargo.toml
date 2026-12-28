@@ -136,6 +136,10 @@ name = "window_probe_peer"
 path = "tests/window_probe/peer.rs"
 
 [[example]]
+name = "window_probe_reader"
+path = "tests/window_probe/reader.rs"
+
+[[example]]
 name = "plot"
 required-features = ["plot"]
 
