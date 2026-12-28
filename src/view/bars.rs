@@ -364,7 +364,8 @@ pub(crate) struct SplitBox {
 impl<'a, A> TitleBar<'a, A> {
     /// This bar with its window buttons where `buttons` says: at the right
     /// (the default), at the left, or none, for a window the system
-    /// decorates.
+    /// decorates; [`WindowButtons::system`] says where the user's system
+    /// has them.
     pub fn window_buttons(self, buttons: WindowButtons) -> Self {
         Self { buttons, ..self }
     }

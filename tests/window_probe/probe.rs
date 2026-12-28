@@ -9,7 +9,7 @@
 //! of one size, F5 makes the window larger, F6 has the user resize it no
 //! more, F7 asks for the user's attention once the window next loses the
 //! keyboard, F8 keeps the screen awake, F9 keeps the window above others, and
-//! F10 lists the displays; F6, F8, and F9 undo it the next time. F11 copies an
+//! F10 lists the displays and says where the window buttons go; F6, F8, and F9 undo it the next time. F11 copies an
 //! image, F12 cuts a file, and Page Down says what is on the clipboard. Where a
 //! press on its lower half is held, it moves the window, or, once after Page
 //! Up, drags an image. The menu bar, where the system
@@ -26,7 +26,7 @@ use std::time::Instant;
 
 use misty::widgets::{
     Command, CommandRegistry, Menu, MenuEntry, MenuItem, MenuResponse, MenuSlot, PopupSide,
-    TextField,
+    TextField, WindowButtons,
 };
 use misty::{
     AppContext, Application, BarMenu, ClipboardKind, Decorations, Error, FileOperation, FocusId,
@@ -195,6 +195,7 @@ impl Probe {
                 });
             }
             Some(KeyCode::F(10)) => {
+                say(&format!("window buttons {:?}", WindowButtons::system()));
                 for display in cx.event_cx(window).displays() {
                     say(&format!(
                         "display {}x{} at {},{} scaled {}",

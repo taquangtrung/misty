@@ -22,7 +22,7 @@ use super::super::base::appearance::Appearance;
     unix,
     not(any(target_os = "macos", target_os = "ios", target_os = "android"))
 ))]
-pub(crate) use portal::{read, watch};
+pub(crate) use portal::{button_layout, read, watch};
 
 #[cfg(target_os = "macos")]
 pub(crate) use macos::refresh;
@@ -54,6 +54,16 @@ pub(crate) fn read() -> Appearance {
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub(crate) fn refresh(appearance: Appearance) -> Appearance {
     appearance
+}
+
+/// The buttons the desktop puts at each side of a title bar, where it lets
+/// the user say: not on this platform.
+#[cfg(not(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+)))]
+pub(crate) fn button_layout() -> Option<String> {
+    None
 }
 
 /// Watches the system's appearance: nothing to watch on this platform,

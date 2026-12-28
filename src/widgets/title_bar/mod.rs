@@ -39,6 +39,7 @@
 
 mod layout;
 
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use accesskit::{Action, Node, Role};
@@ -58,6 +59,7 @@ use super::super::base::styled::{StyledText, TextColor};
 use super::super::base::theme::Theme;
 use super::super::input::click::is_double_click;
 use super::super::input::event::{Input, PointerButton};
+use super::super::platform::appearance;
 use super::super::platform::resize::ResizeEdge;
 use super::super::render::any_icon::AnyIcon;
 use super::super::render::font::CellMetrics;
@@ -108,6 +110,9 @@ pub(super) const APP_BUTTON_PADDING_SPACES: f32 = 1.0;
 /// The space between an app button's icon and its label, in
 /// [`label_space`] units.
 const APP_ICON_GAP_SPACES: f32 = 0.5;
+
+/// What GNOME's setting for the window buttons calls the close button.
+const CLOSE_BUTTON: &str = "close";
 
 // ========================================================================
 // Data Structures
@@ -295,7 +300,8 @@ impl TitleBar {
         }
     }
 
-    /// This title bar with its window buttons placed as `buttons` says.
+    /// This title bar with its window buttons placed as `buttons` says;
+    /// [`WindowButtons::system`] says where the user's system has them.
     pub fn with_window_buttons(self, buttons: WindowButtons) -> Self {
         Self { buttons, ..self }
     }
@@ -1067,6 +1073,47 @@ impl TitleBarButton {
 }
 
 // ========================================================================
+// WindowButtons Implementations
+// ========================================================================
+
+impl WindowButtons {
+    /// The side the user's system has them on: the left on macOS, on Linux
+    /// and the BSDs the side the desktop's setting puts the close button on
+    /// (GNOME's `button-layout`, as the desktop portal gives it), and the
+    /// right elsewhere or where nothing says. Never
+    /// [`WindowButtons::None`].
+    ///
+    /// ```
+    /// use misty::widgets::{TitleBar, WindowButtons};
+    ///
+    /// let bar = TitleBar::new("Notes").with_window_buttons(WindowButtons::system());
+    /// ```
+    ///
+    /// The setting is read once, the first time this is called, which may
+    /// take a moment; later calls answer at once, so a `view` may call it
+    /// every frame. A change the user makes shows when the app next starts.
+    pub fn system() -> Self {
+        static SYSTEM: OnceLock<WindowButtons> = OnceLock::new();
+        *SYSTEM.get_or_init(|| match cfg!(target_os = "macos") {
+            true => Self::Left,
+            false => appearance::button_layout()
+                .map_or_else(Self::default, |layout| Self::of_layout(&layout)),
+        })
+    }
+
+    /// The side `layout` has the close button on, written as GNOME does:
+    /// the names of the left side's buttons, a colon, and the right side's.
+    /// A layout without one leaves them where most systems have them.
+    fn of_layout(layout: &str) -> Self {
+        let left = layout.split_once(':').map_or(layout, |(left, _)| left);
+        match left.split(',').any(|name| name.trim() == CLOSE_BUTTON) {
+            true => Self::Left,
+            false => Self::Right,
+        }
+    }
+}
+
+// ========================================================================
 // TitleAlign Implementations
 // ========================================================================
 
@@ -1121,6 +1168,20 @@ mod tests {
     use crate::base::theme::LabelFont;
     use crate::input::event::ButtonInput;
     use crate::testing::TestWindow;
+
+    #[test]
+    fn test_the_window_buttons_go_where_the_desktop_has_the_close_button() {
+        let side = WindowButtons::of_layout;
+        assert_eq!(side("close,minimize,maximize:appmenu"), WindowButtons::Left);
+        assert_eq!(side("close:maximize"), WindowButtons::Left);
+        assert_eq!(
+            side("appmenu:minimize,maximize,close"),
+            WindowButtons::Right
+        );
+        assert_eq!(side(":close"), WindowButtons::Right);
+        assert_eq!(side("appmenu:"), WindowButtons::Right, "it names none");
+        assert_eq!(side(""), WindowButtons::Right);
+    }
 
     /// Cells 16 pixels high, for a 32 pixel bar.
     const METRICS: CellMetrics = CellMetrics {

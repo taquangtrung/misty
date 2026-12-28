@@ -6,8 +6,9 @@
 //!   close button does.
 //! - `desktop` is what the desktop has on the session bus: its screen saver,
 //!   which says who has it wait, its session manager, which logs the user out
-//!   when told `Logout`, and the login service, which turns the computer off
-//!   when told `PowerOff` (the real one is on the system bus).
+//!   when told `Logout`, the login service, which turns the computer off
+//!   when told `PowerOff` (the real one is on the system bus), and its portal,
+//!   whose one setting has the window buttons at the left.
 //! - `blank` has the X server's own screen saver come on after a second
 //!   without input, and says whether it did.
 //! - `drag WINDOW X Y` drags an image from an X11 app onto the window with
@@ -40,7 +41,7 @@ mod linux {
     use x11rb::wrapper::ConnectionExt as _;
     use zbus::blocking::connection::Builder;
     use zbus::object_server::SignalEmitter;
-    use zbus::zvariant::{ObjectPath, OwnedFd, OwnedObjectPath};
+    use zbus::zvariant::{ObjectPath, OwnedFd, OwnedObjectPath, OwnedValue, Str};
 
     // ====================================================================
     // Constants
@@ -61,6 +62,13 @@ mod linux {
     /// The login service and its object.
     const LOGIN: &str = "org.freedesktop.login1";
     const LOGIN_PATH: &str = "/org/freedesktop/login1";
+
+    /// The portal, its object, and the setting it has: which buttons title
+    /// bars have, the left ones before the colon.
+    const PORTAL: &str = "org.freedesktop.portal.Desktop";
+    const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+    const BUTTON_LAYOUT_KEY: &str = "button-layout";
+    const BUTTON_LAYOUT: &str = "close,minimize,maximize:appmenu";
 
     /// After how many seconds without input the X server's screen saver
     /// comes on, and how long to watch for it.
@@ -105,6 +113,9 @@ mod linux {
 
     /// The session manager.
     struct Manager;
+
+    /// The desktop portal.
+    struct Portal;
 
     /// The desktop's screen saver.
     struct Saver;
@@ -228,6 +239,20 @@ mod linux {
             let emitter = SignalEmitter::new(connection, CLIENT_PATH)?;
             Client::query_end_session(&emitter, 0).await?;
             Ok(())
+        }
+    }
+
+    // ====================================================================
+    // Portal Implementations
+    // ====================================================================
+
+    #[zbus::interface(name = "org.freedesktop.portal.Settings")]
+    impl Portal {
+        fn read_one(&self, _namespace: &str, key: &str) -> zbus::fdo::Result<OwnedValue> {
+            match key {
+                BUTTON_LAYOUT_KEY => Ok(Str::from_static(BUTTON_LAYOUT).into()),
+                _ => Err(zbus::fdo::Error::Failed("no such setting".to_owned())),
+            }
         }
     }
 
@@ -401,7 +426,9 @@ mod linux {
             .name(SERVICE)?
             .name(MANAGER)?
             .name(LOGIN)?
+            .name(PORTAL)?
             .serve_at(PATH, Saver)?
+            .serve_at(PORTAL_PATH, Portal)?
             .serve_at(MANAGER_PATH, Manager)?
             .serve_at(CLIENT_PATH, Client::default())?
             .serve_at(LOGIN_PATH, Login::default())?

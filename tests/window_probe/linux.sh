@@ -191,6 +191,7 @@ expect_family() {
   local told
   xdotool key F10
   expect_line "display 1024x768 at 0,0 scaled 1"
+  expect_line "window buttons Left"
   xdotool key F5
   expect "sized by the app" is_sized 420 260
   expect_line "drawn 420x260"

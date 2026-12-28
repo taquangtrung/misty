@@ -54,6 +54,13 @@ const ANIMATIONS_KEY: &str = "enable-animations";
 #[cfg(feature = "icon-theme")]
 const ICON_THEME_KEY: &str = "icon-theme";
 
+/// The settings namespace of GNOME's window manager, which the portal
+/// passes on.
+const WINDOW_MANAGER_NAMESPACE: &str = "org.gnome.desktop.wm.preferences";
+
+/// GNOME's key for which buttons a title bar has at each side.
+const BUTTON_LAYOUT_KEY: &str = "button-layout";
+
 /// Every setting misty follows, by namespace and key.
 const KEYS: [(&str, &str); 4] = [
     (APPEARANCE_NAMESPACE, COLOR_SCHEME_KEY),
@@ -168,21 +175,31 @@ pub(crate) fn read() -> Appearance {
 /// portal or the setting.
 #[cfg(feature = "icon-theme")]
 pub(crate) fn icon_theme_name() -> Option<String> {
+    read_text(INTERFACE_NAMESPACE, ICON_THEME_KEY)
+}
+
+/// The buttons the desktop puts at each side of a title bar, as GNOME
+/// writes them (`close,minimize:maximize`, the left before the colon),
+/// waiting no longer than a moment; `None` without a portal or the setting.
+pub(crate) fn button_layout() -> Option<String> {
+    read_text(WINDOW_MANAGER_NAMESPACE, BUTTON_LAYOUT_KEY)
+}
+
+/// The text the setting `key` of `namespace` holds, waiting no longer than
+/// a moment for the portal.
+fn read_text(namespace: &str, key: &str) -> Option<String> {
     let connection = Builder::session()
         .ok()?
         .method_timeout(STARTUP_TIMEOUT)
         .build()
         .ok()?;
     let proxy = settings(&connection).ok()?;
-    let value: OwnedValue = proxy
-        .call(READ_ONE, &(INTERFACE_NAMESPACE, ICON_THEME_KEY))
-        .ok()?;
+    let value: OwnedValue = proxy.call(READ_ONE, &(namespace, key)).ok()?;
     string_of(&value)
 }
 
 /// The text `value` holds, looking through the variants a portal may wrap
 /// it in.
-#[cfg(feature = "icon-theme")]
 fn string_of(value: &Value<'_>) -> Option<String> {
     match value {
         Value::Str(text) => Some(text.to_string()),
