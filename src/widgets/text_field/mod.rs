@@ -41,12 +41,11 @@
 //! [`LabelFont`](crate::LabelFont) sets labels, while typed text is
 //! content, which keeps its font either way.
 //!
-//! Right-to-left text (Hebrew, Arabic) shows in its visual order, but the
-//! arrow keys still follow the text's logical order. On the cell grid the
-//! caret and the selection follow it cell by cell, so editing it is only
-//! fit for short runs inside left-to-right text; in the proportional font
-//! the caret sits at its glyph's edge, the selection covers the glyphs it
-//! holds wherever they show, and a press lands on the glyph under it.
+//! Right-to-left text (Hebrew, Arabic) shows in its visual order. The arrow
+//! keys move the caret the way they point, the selection covers the
+//! characters it holds wherever they show, and a press lands on the one
+//! under it. The Emacs keys (`C-f`, `C-b`) and Home and End go by the order
+//! the text is written in.
 
 pub(super) mod line;
 
@@ -65,6 +64,7 @@ use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::ime::{Preedit, PreeditChange};
 use super::super::app::widget::{Response, Widget};
+use super::super::base::bidi;
 use super::super::base::box_style::{Border, BoxStyle};
 use super::super::base::clock;
 use super::super::base::color::Rgba;
@@ -87,7 +87,7 @@ use super::label::{draw_label, fit_proportional, label_space, label_width, style
 use super::text_drag::{HeldText, TextDrag};
 use crate::base::cursor::CursorIcon;
 
-use line::{Case, Edit, LineEdit};
+use line::{Case, Edit, LineEdit, TextRow};
 
 // ========================================================================
 // Constants
@@ -516,7 +516,18 @@ impl TextField {
         if self.masked && is_copy_or_cut(key) {
             return TextFieldResponse::Handled;
         }
-        edit_by_key(&mut self.line, key, emacs, clipboard)
+        let row = TextRow {
+            end: self.line.text().len(),
+            start: 0,
+            wrapped: false,
+        };
+        // A mask reads left to right, whatever it hides.
+        let by_sight = match self.masked {
+            true => None,
+            false => move_by_sight(&mut self.line, key, &row),
+        };
+        by_sight
+            .or_else(|| edit_by_key(&mut self.line, key, emacs, clipboard))
             .map_or(TextFieldResponse::Ignored, response_of)
     }
 
@@ -850,18 +861,15 @@ impl TextField {
         let masked = self.masked_line();
         let line_edit = masked.as_ref().unwrap_or(&self.line);
         let caret = line_edit.caret();
-        let caret_cells = line_edit.cells_to(caret);
         let preedit_cells = self
             .preedit
             .as_ref()
             .map_or(0, |preedit| text::width(preedit.text()));
-        let shown_caret = caret_cells
-            + self
-                .preedit
-                .as_ref()
-                .map_or(Some(0), Preedit::caret_cells)
-                .unwrap_or(preedit_cells);
-        let total = line_edit.cells_to(line_edit.text().len()) + preedit_cells;
+        let shown_caret = match &self.preedit {
+            Some(preedit) => preedit.cells_to_caret(line_edit.text(), caret),
+            None => line_edit.cells_to(caret),
+        };
+        let total = text::width(line_edit.text()) + preedit_cells;
         let cols = metrics.cols_in(room.width);
         self.scroll = scroll_to_caret(self.scroll, shown_caret, total, cols);
         let left = room.x - self.scroll as f32 * metrics.width;
@@ -880,13 +888,15 @@ impl TextField {
             // A preedit moves the text after the caret: the selection is
             // left undrawn while one shows, since typing replaces it.
             if let (Some(range), None) = (line_edit.selection(), &self.preedit) {
-                let start = cell_x(line_edit.cells_to(range.start)).max(room.x);
-                let end = cell_x(line_edit.cells_to(range.end)).min(room.x + room.width);
-                if end > start {
-                    frame.fill_rect(
-                        Rect::new(start, room.y, end - start, room.height),
-                        theme.selection,
-                    );
+                for cells in bidi::spans(line_edit.text(), &range) {
+                    let start = cell_x(cells.start).max(room.x);
+                    let end = cell_x(cells.end).min(room.x + room.width);
+                    if end > start {
+                        frame.fill_rect(
+                            Rect::new(start, room.y, end - start, room.height),
+                            theme.selection,
+                        );
+                    }
                 }
             }
             let (before, after) = line_edit.text().split_at(caret);
@@ -1418,6 +1428,23 @@ fn emacs_state_key(line: &mut LineEdit, key: Key, clipboard: &mut SystemClipboar
         }
         _ => None,
     }
+}
+
+/// Moves the caret of `line`, in the row `row`, the way the arrow `key`
+/// points, a character or a word, where right-to-left text makes that
+/// another way than the text goes on; `None` for any other key or line.
+pub(super) fn move_by_sight(line: &mut LineEdit, key: Key, row: &TextRow) -> Option<Edit> {
+    let to_right = match key.code {
+        KeyCode::Left => false,
+        KeyCode::Right => true,
+        _ => return None,
+    };
+    let shift = key.mods.contains(Mods::SHIFT);
+    if is_word_motion(key.mods) {
+        return line.move_word_by_sight(to_right, shift, row);
+    }
+    let is_plain = key.mods == Mods::NONE || key.mods == Mods::SHIFT;
+    is_plain.then(|| line.move_by_sight(to_right, shift || line.is_marking(), row))?
 }
 
 /// Carries out `key` once on `line`, as [`edit_by_key`] does, the motions
@@ -2456,6 +2483,25 @@ mod tests {
             frame.draw.text()[0].wrap.is_some(),
             "in the proportional font"
         );
+    }
+
+    #[test]
+    fn test_arrows_with_a_right_to_left_selection_go_to_its_side_they_point_to() {
+        let mut window = TestWindow::keyboard_first(400, 60);
+        for (spec, end) in [("<left>", 9), ("<right>", 1)] {
+            let mut field = TextField::with_text("aשלום");
+            field.select(1..9);
+            field.handle_key(parse_key(spec).expect("a key"), &mut window.cx());
+            assert_eq!(field.line.caret(), end, "{spec}");
+        }
+    }
+
+    #[test]
+    fn test_arrows_in_a_masked_field_follow_the_masks() {
+        let mut window = TestWindow::keyboard_first(400, 60);
+        let mut field = TextField::with_text("שלום").with_mask();
+        field.handle_key(parse_key("<left>").expect("a key"), &mut window.cx());
+        assert_eq!(field.line.caret(), 6);
     }
 
     #[test]

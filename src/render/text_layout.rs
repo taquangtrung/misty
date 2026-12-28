@@ -16,6 +16,7 @@
 
 use unicode_bidi::{BidiInfo, Level};
 
+use super::super::base::bidi::visual_indices;
 use super::super::base::color::{Rgb, Rgba};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::text::char_width;
@@ -357,31 +358,6 @@ fn visual_order<'c, 'a>(clusters: &'c [Cluster<'a>]) -> Vec<Piece<'c, 'a>> {
         index = end;
     }
     pieces
-}
-
-/// The indices of items at `levels` in visual order, left to right: from
-/// the highest level down to the lowest odd one, every stretch at that
-/// level or above is reversed (rule L2 of the bidirectional algorithm).
-fn visual_indices(levels: &[Level]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..levels.len()).collect();
-    let numbers = || levels.iter().map(Level::number);
-    let highest = numbers().max().unwrap_or(0);
-    let lowest_odd = numbers().min().map_or(1, |lowest| lowest | 1);
-    for level in (lowest_odd..=highest).rev() {
-        let mut index = 0;
-        while index < order.len() {
-            if levels[order[index]].number() < level {
-                index += 1;
-                continue;
-            }
-            let start = index;
-            while index < order.len() && levels[order[index]].number() >= level {
-                index += 1;
-            }
-            order[start..index].reverse();
-        }
-    }
-    order
 }
 
 /// Whether `cluster` is one printable ASCII character, which the window

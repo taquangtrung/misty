@@ -14,6 +14,7 @@
 //! fields), drawn at its cursor and dropped on commit or when the input
 //! method is disabled.
 
+use super::super::base::bidi;
 use super::super::base::geometry::Rect;
 use super::super::base::text;
 use super::super::input::event::{Composition, ImeInput};
@@ -148,6 +149,13 @@ impl Preedit {
     /// input method hides the caret.
     pub fn caret_cells(&self) -> Option<usize> {
         self.caret.map(|caret| text::width(&self.text[..caret]))
+    }
+
+    /// The cells left of the caret of the preedit shown at byte offset `at`
+    /// of `row`, or past the preedit when the input method hides it.
+    pub(crate) fn cells_to_caret(&self, row: &str, at: usize) -> usize {
+        let shown = [&row[..at], &self.text, &row[at..]].concat();
+        bidi::cells_to(&shown, at + self.caret.unwrap_or(self.text.len()))
     }
 
     /// Applies `ime` to a widget's `preedit`: a new preedit replaces it, a

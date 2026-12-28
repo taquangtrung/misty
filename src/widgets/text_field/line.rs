@@ -7,10 +7,11 @@
 //! drawing: the widget around it brings those.
 
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::ops::Range;
 
-use super::super::super::base::text;
+use super::super::super::base::bidi::{self, VisualRow};
 
 // ========================================================================
 // Constants
@@ -77,6 +78,17 @@ pub(crate) struct LineEdit {
     /// The bytes the last yank or yank pop put in; read only while `last`
     /// is a yank.
     yanked: Range<usize>,
+}
+
+/// The part of a text one row of a widget shows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct TextRow {
+    /// Where it ends, before any line feed.
+    pub(crate) end: usize,
+    /// Where it starts.
+    pub(crate) start: usize,
+    /// Whether its line goes on in the next row.
+    pub(crate) wrapped: bool,
 }
 
 /// What a change to a [`LineEdit`] did.
@@ -195,23 +207,16 @@ impl LineEdit {
         self.selection().map(|range| &self.text[range])
     }
 
-    /// The cells the text before byte offset `offset` takes.
+    /// The cells left of the caret before byte offset `offset` of a text of
+    /// one line.
     pub(crate) fn cells_to(&self, offset: usize) -> usize {
-        text::width(&self.text[..offset])
+        bidi::cells_to(&self.text, offset)
     }
 
-    /// The char boundary nearest `cells` cells from the start: before a
-    /// character when `cells` falls in its left half, after it otherwise.
+    /// The char boundary nearest `cells` cells from the left of a text of
+    /// one line.
     pub(crate) fn offset_at_cells(&self, cells: f32) -> usize {
-        let mut start = 0.0;
-        for (index, c) in self.text.char_indices() {
-            let width = text::char_width(c) as f32;
-            if cells < start + width / 2.0 {
-                return index;
-            }
-            start += width;
-        }
-        self.text.len()
+        bidi::offset_at_cells(&self.text, cells)
     }
 
     // --------------------------------------------------------------------
@@ -259,6 +264,70 @@ impl LineEdit {
     /// Moves to the end of the word after the caret.
     pub(crate) fn move_word_right(&mut self, extend: bool) -> Edit {
         self.move_to(self.word_end_after(self.caret), extend)
+    }
+
+    /// Moves the caret to the place right of it, or left, on a line holding
+    /// right-to-left text, where that is not always the next character; past
+    /// the edge of `row`, which shows part of the line, on to the row the
+    /// line reads on in. Without `extend`, a selection collapses to its end
+    /// on that side instead. `None` on any other line.
+    pub(crate) fn move_by_sight(
+        &mut self,
+        to_right: bool,
+        extend: bool,
+        row: &TextRow,
+    ) -> Option<Edit> {
+        let (start, shown) = self.shown_row(row)?;
+        let cells = |offset: usize| shown.cells_to(offset.clamp(row.start, row.end) - start);
+        if let (Some(range), false) = (self.selection(), extend) {
+            let is_start_left = match cells(range.start).cmp(&cells(range.end)) {
+                Ordering::Less => true,
+                Ordering::Equal => !shown.is_rtl(),
+                Ordering::Greater => false,
+            };
+            let offset = match is_start_left != to_right {
+                true => range.start,
+                false => range.end,
+            };
+            return Some(self.move_to(offset, false));
+        }
+        let last = match row.wrapped {
+            true => self.previous_boundary(row.end).max(row.start),
+            false => row.end,
+        };
+        let offset = match shown.step(self.caret - start, last - start, to_right) {
+            Some(offset) => start + offset,
+            None if to_right == shown.is_rtl() => self.previous_boundary(row.start),
+            None if row.wrapped => row.end,
+            None => self.next_boundary(row.end),
+        };
+        Some(self.move_to(offset, extend))
+    }
+
+    /// Moves the caret a word to the right, or to the left, on a line
+    /// holding right-to-left text, as the line reads. `None` on any other
+    /// line.
+    pub(crate) fn move_word_by_sight(
+        &mut self,
+        to_right: bool,
+        extend: bool,
+        row: &TextRow,
+    ) -> Option<Edit> {
+        let (_, shown) = self.shown_row(row)?;
+        Some(match to_right == shown.is_rtl() {
+            true => self.move_word_left(extend),
+            false => self.move_word_right(extend),
+        })
+    }
+
+    /// The start of the line `row` shows part of, and how the row shows;
+    /// `None` without right-to-left text in the line.
+    fn shown_row(&self, row: &TextRow) -> Option<(usize, VisualRow)> {
+        let start = self.line_start(row.start);
+        let line = &self.text[start..self.line_end(row.start)];
+        bidi::has_rtl(line)
+            .then(|| VisualRow::new(line, row.start - start..row.end - start))
+            .map(|shown| (start, shown))
     }
 
     /// Selects the whole text, the caret at its end.

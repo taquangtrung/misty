@@ -26,10 +26,9 @@
 //! Text an input method composes shows underlined at the caret. An empty
 //! area shows its placeholder.
 //!
-//! Right-to-left text (Hebrew, Arabic) shows in its visual order, but the
-//! caret, the selection, and the arrow keys still follow the text's
-//! logical order cell by cell, so editing it is only fit for short runs
-//! inside left-to-right text for now.
+//! Right-to-left text (Hebrew, Arabic) shows in its visual order, and is
+//! edited as in a [`TextField`](super::text_field): Left and Right move the
+//! caret the way they point.
 //!
 //! An area sets its text, its placeholder, and a composition in the
 //! proportional font, wrapped where a paragraph wraps them, and the caret,
@@ -56,6 +55,7 @@ use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::ime::{Preedit, PreeditChange};
 use super::super::app::widget::{Response, Widget};
+use super::super::base::bidi;
 use super::super::base::clock;
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
@@ -76,8 +76,8 @@ use super::text_drag::{HeldText, TextDrag};
 use super::text_field::line::{Edit, LineEdit};
 use super::text_field::{
     BORDER, CARET_WIDTH, Clicks, PADDING_Y, PLACEHOLDER_COLOR, TEXT_COLOR, TRIPLE_CLICK,
-    UNWRAPPED_WIDTH, draw_frame, edit_by_key, frame_inset_x, publish_primary, scroll_to_caret,
-    scroll_x_to_caret,
+    UNWRAPPED_WIDTH, draw_frame, edit_by_key, frame_inset_x, move_by_sight, publish_primary,
+    scroll_to_caret, scroll_x_to_caret,
 };
 
 use wrap::Row;
@@ -476,6 +476,17 @@ impl TextArea {
         self.edit.move_to(offset, extend)
     }
 
+    /// Moves the caret the way the arrow `key` points in right-to-left
+    /// text; `None` for any other key or line.
+    fn move_by_sight(&mut self, key: Key) -> Option<Edit> {
+        if !matches!(key.code, KeyCode::Left | KeyCode::Right) {
+            return None;
+        }
+        let rows = self.rows();
+        let row = rows[wrap::row_of(&rows, self.edit.caret())].text_row();
+        move_by_sight(&mut self.edit, key, &row)
+    }
+
     /// The rows a page key moves: those in sight, at least one.
     fn page_rows(&self) -> isize {
         self.layout.map_or(1, |layout| layout.rows.max(1)) as isize
@@ -554,7 +565,8 @@ impl TextArea {
             | KeyCode::Tab
             | KeyCode::Up => None,
         };
-        edit.or_else(|| edit_by_key(&mut self.edit, key, emacs, clipboard))
+        edit.or_else(|| self.move_by_sight(key))
+            .or_else(|| edit_by_key(&mut self.edit, key, emacs, clipboard))
             .map_or(TextAreaResponse::Ignored, response_of)
     }
 
@@ -877,18 +889,16 @@ impl TextArea {
             .preedit
             .as_ref()
             .map_or(0, |preedit| text::width(preedit.text()));
-        let shown_caret = rows[caret_row].cells_to(text, caret)
-            + self
-                .preedit
-                .as_ref()
-                .map_or(Some(0), Preedit::caret_cells)
-                .unwrap_or(preedit_cells);
+        let row = &rows[caret_row].range;
+        let shown_caret = match &self.preedit {
+            Some(preedit) => preedit.cells_to_caret(&text[row.clone()], caret - row.start),
+            None => rows[caret_row].cells_to(text, caret),
+        };
         self.scroll_row = self.scrolled_row(caret_row, rows.len(), visible);
         self.scroll_col = match (self.no_wrap, self.follow_caret) {
             (false, _) => 0,
             (true, true) => {
-                let row = &rows[caret_row];
-                let total = row.cells_to(text, row.range.end) + preedit_cells;
+                let total = text::width(&text[row.clone()]) + preedit_cells;
                 scroll_to_caret(self.scroll_col, shown_caret, total, cols)
             }
             (true, false) => self.scroll_col,
@@ -1130,16 +1140,21 @@ impl TextArea {
         }
         let metrics = frame.cell_metrics();
         let text = self.edit.text();
-        let line_feed = usize::from(selection.end > row.range.end && !row.wrapped);
-        let from = row.cells_to(text, start);
-        let cells = row.cells_to(text, end) - from + line_feed;
-        let rect = Rect::new(
-            left + from as f32 * metrics.width,
-            y,
-            cells as f32 * metrics.width,
-            metrics.height,
-        );
-        frame.fill_rect(rect, theme.selection);
+        let row_text = &text[row.range.clone()];
+        let mut spans = bidi::spans(row_text, &(start - row.range.start..end - row.range.start));
+        if selection.end > row.range.end && !row.wrapped {
+            let end = text::width(row_text);
+            spans.push(end..end + 1);
+        }
+        for cells in spans {
+            let rect = Rect::new(
+                left + cells.start as f32 * metrics.width,
+                y,
+                cells.len() as f32 * metrics.width,
+                metrics.height,
+            );
+            frame.fill_rect(rect, theme.selection);
+        }
     }
 }
 
@@ -1493,6 +1508,87 @@ mod tests {
         assert_eq!(area.edit.caret(), 9, "before the space the row hangs");
         keys(&mut area, &mut window, &["C-e"]);
         assert_eq!(area.edit.caret(), 19, "the line's end");
+    }
+
+    /// `text` in an area of either font, drawn `cols` cells wide.
+    fn in_both_fonts(text: &str, cols: f32) -> [TextArea; 2] {
+        [
+            TextArea::with_text(text),
+            TextArea::with_text(text).with_monospace_font(),
+        ]
+        .map(|mut area| {
+            draw(&mut area, cols, 6.0);
+            area
+        })
+    }
+
+    #[test]
+    fn test_arrows_move_the_way_they_point_through_right_to_left_words() {
+        let mut window = TestWindow::keyboard_first(800, 600);
+        let text = "ab שלום cd";
+        for mut area in in_both_fonts(text, 40.0) {
+            area.select(0..0);
+            let mut last = -1.0;
+            for _ in 0..9 {
+                draw(&mut area, 40.0, 6.0);
+                let caret = area.cursor_area().expect("drawn").x;
+                assert!(caret > last, "{caret} after {last}");
+                last = caret;
+                keys(&mut area, &mut window, &["<right>"]);
+            }
+            assert_eq!(area.edit.caret(), text.len());
+        }
+    }
+
+    #[test]
+    fn test_a_right_to_left_line_goes_on_to_the_next_at_its_left() {
+        let mut window = TestWindow::keyboard_first(800, 600);
+        for mut area in in_both_fonts("אב\nגד", 40.0) {
+            area.select(0..0);
+            keys(&mut area, &mut window, &["<left>", "<left>", "<left>"]);
+            assert_eq!(area.edit.caret(), 5, "the second line's start");
+            keys(&mut area, &mut window, &["<right>"]);
+            assert_eq!(area.edit.caret(), 4, "back at the first one's end");
+            keys(&mut area, &mut window, &["C-<home>", "<right>"]);
+            assert_eq!(area.edit.caret(), 0, "nothing is before the text");
+        }
+    }
+
+    #[test]
+    fn test_arrows_reach_every_row_of_a_wrapped_right_to_left_line() {
+        let mut window = TestWindow::keyboard_first(800, 600);
+        let text = "שלום עולם שלום עולם שלום";
+        for mut area in in_both_fonts(text, 11.0) {
+            assert!(area.rows().len() > 1);
+            area.select(0..0);
+            let steps = text.chars().count();
+            for step in 0..steps {
+                assert!(area.edit.caret() < text.len(), "at the end after {step}");
+                keys(&mut area, &mut window, &["<left>"]);
+            }
+            assert_eq!(area.edit.caret(), text.len());
+            for _ in 0..steps {
+                keys(&mut area, &mut window, &["<right>"]);
+            }
+            assert_eq!(area.edit.caret(), 0);
+        }
+    }
+
+    #[test]
+    fn test_a_press_on_the_grid_lands_on_the_right_to_left_letter_under_it() {
+        let mut area = TextArea::with_text("aשלום").with_monospace_font();
+        let (_, metrics) = draw(&mut area, 40.0, 6.0);
+        let room = area.layout.expect("drawn").text;
+        let at = |cells: f32| Point::new(room.x + cells * metrics.width, room.y + 1.0);
+        assert_eq!(area.offset_at(at(4.9)), 1, "before the first letter");
+        assert_eq!(area.offset_at(at(1.1)), 9, "after the last");
+        area.select(1..5);
+        let (frame, _) = draw(&mut area, 40.0, 6.0);
+
+        let filled = frame.draw.quads().any(|quad| {
+            quad.rect.x == room.x + 3.0 * metrics.width && quad.rect.width == 2.0 * metrics.width
+        });
+        assert!(filled, "the first two letters, at the right");
     }
 
     #[test]

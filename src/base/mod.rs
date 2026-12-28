@@ -14,6 +14,7 @@
 //! The `kdl` feature reads theme files in KDL (the `theme_file` module).
 
 pub(crate) mod appearance;
+pub(crate) mod bidi;
 pub(crate) mod box_style;
 pub(crate) mod cell;
 pub(crate) mod clock;

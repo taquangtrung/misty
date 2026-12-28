@@ -8,7 +8,8 @@
 
 use std::ops::Range;
 
-use super::super::super::base::text;
+use super::super::super::base::{bidi, text};
+use super::super::text_field::line::TextRow;
 
 // ========================================================================
 // Constants
@@ -39,10 +40,19 @@ pub(super) struct Row {
 // ========================================================================
 
 impl Row {
-    /// The cells of the row before byte offset `offset` of `text`, an
-    /// offset inside the row.
+    /// The part of the text it is.
+    pub(super) fn text_row(&self) -> TextRow {
+        TextRow {
+            end: self.range.end,
+            start: self.range.start,
+            wrapped: self.wrapped,
+        }
+    }
+
+    /// The cells left of the caret before byte offset `offset` of `text`,
+    /// an offset inside the row.
     pub(super) fn cells_to(&self, text: &str, offset: usize) -> usize {
-        text::width(&text[self.range.start..offset])
+        bidi::cells_to(&text[self.range.clone()], offset - self.range.start)
     }
 
     /// The last offset of `text` the caret takes in this row: its end, or
@@ -63,16 +73,7 @@ impl Row {
     /// half, after it otherwise, and no further than
     /// [`Row::last_offset`].
     pub(super) fn offset_at_cells(&self, text: &str, cells: f32) -> usize {
-        let mut start = 0.0;
-        let mut offset = self.range.end;
-        for (index, c) in text[self.range.clone()].char_indices() {
-            let width = text::char_width(c) as f32;
-            if cells < start + width / 2.0 {
-                offset = self.range.start + index;
-                break;
-            }
-            start += width;
-        }
+        let offset = self.range.start + bidi::offset_at_cells(&text[self.range.clone()], cells);
         offset.min(self.last_offset(text))
     }
 }

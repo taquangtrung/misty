@@ -35,6 +35,7 @@ The first release whose changes are recorded here; the [README](README.md) says 
 - Make the padding of a text or a control part of its box: its background covers it and its presses land there.
 - Follow light and dark in the title bar misty draws on Wayland while the window is open.
 - Hide the tooltip of what is behind an open menu or select list.
+- Move the caret the way the arrow points in right-to-left text, and place it, selections, and clicks right in monospace fields and areas.
 - Close an open `Menu` when its window loses the keyboard, as a `Select` does.
 - Show the desktop through see-through windows on macOS.
 - Show a window on macOS whose first frame the system lets nobody draw while it is hidden.
