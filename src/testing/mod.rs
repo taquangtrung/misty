@@ -578,6 +578,12 @@ pub fn node_named(frame: &Frame, label: &str) -> Option<FocusId> {
         .map(|(id, _)| FocusId::from_raw(id.0))
 }
 
+/// The id misty knows the node `node` of a described tree by, to ask
+/// something of it as a screen reader would.
+pub fn node_focus(node: NodeId) -> FocusId {
+    FocusId::from_raw(node.0)
+}
+
 /// The node `id` describes in `tree`, if `tree` has one.
 pub fn access_node(tree: &TreeUpdate, id: FocusId) -> Option<&Node> {
     find_node(tree, id)

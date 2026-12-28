@@ -206,6 +206,27 @@ try_scaled() {
   SCALE=1
 }
 
+try_storm() {
+  open_probe "$1" storm
+  expect_storm
+  swaymsg -q '[title="misty probe"] kill'
+  expect_end
+}
+
+resize_to() {
+  # Refused while the window fills the screen.
+  swaymsg -q "[title=\"misty probe\"] resize set width $1 px height $2 px" || true
+}
+
+focus_probe() {
+  swaymsg -q '[title="misty probe"] focus'
+}
+
+# Closes the probe's windows but the first; there may be none.
+close_others() {
+  swaymsg -q '[title="misty (second|modal)"] kill' || true
+}
+
 try_family() {
   open_probe "$1" family
   expect_family
@@ -277,6 +298,7 @@ main() {
   start_desktop
   try_family "$1"
   stop_desktop
+  try_storm "$1"
   try_composing "$1"
   report
 }

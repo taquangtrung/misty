@@ -7,7 +7,8 @@
 
 # How long the probe has to say a line, and to draw its first frame on a
 # software renderer, in seconds.
-readonly LINE_SECONDS=5
+readonly STORM_STEPS=120
+LINE_SECONDS=5
 readonly OPEN_SECONDS=30
 readonly USAGE_ERROR=2
 # The buttons of the pointer, as xdotool counts them.
@@ -268,6 +269,48 @@ expect_session_end() {
   tell_desktop "${login}" /org/freedesktop/login1 "${login}.Manager.PowerOff" boolean:false
   expect "saves as the computer turns off" has_heard_ends 2
   expect "lets the computer turn off" desktop_said "turns off"
+}
+
+# Does things to the probe's windows at random, faster than they can follow,
+# and checks that it lives, hears its keys after, and comes to rest. The
+# driver has the commands that do it: resize_to, focus_probe, and
+# close_others. STORM_SEED repeats one run.
+expect_storm() {
+  local seed="${STORM_SEED:-${RANDOM}}" told step
+  local keys=(F1 F1 F2 F2 F3 F4 F5 F6 F8 F9 Escape a)
+  echo "     ${PROBE_NAME}: storm with STORM_SEED=${seed}"
+  RANDOM="${seed}"
+  for ((step = 0; step < STORM_STEPS; step++)); do
+    case $((RANDOM % 8)) in
+      0) resize_to "$((RANDOM % 900 + 1))" "$((RANDOM % 700 + 1))" ;;
+      1) focus_probe ;;
+      2) close_others ;;
+      3) xdotool click "${RIGHT}" ;;
+      *) xdotool key "${keys[RANDOM % ${#keys[@]}]}" ;;
+    esac
+  done
+  # What a full screen window covers is reached only once it is none.
+  expect "has its other windows closed" has_closed_others
+  told="$(said)"
+  focus_probe
+  xdotool key b
+  expect_line "input Key(Key { code: Char('b')" "${told}"
+  xdotool key Escape
+  expect "comes to rest" is_at_rest
+}
+
+has_closed_others() {
+  close_others
+  sleep 0.2
+  ! has_second && ! has_modal
+}
+
+# Whether the probe says nothing for a while.
+is_at_rest() {
+  local told
+  told="$(said)"
+  sleep 1
+  [[ "$(said)" == "${told}" ]]
 }
 
 # Checks that images and cut files go to other apps and come from them, by

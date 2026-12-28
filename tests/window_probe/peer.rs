@@ -2,6 +2,8 @@
 //! this file tries the probe on Linux. It says on standard output what it
 //! does, or was asked.
 //!
+//! - `close WINDOW` asks the X11 window with this number to close, as its
+//!   close button does.
 //! - `desktop` is what the desktop has on the session bus: its screen saver,
 //!   which says who has it wait, its session manager, which logs the user out
 //!   when told `Logout`, and the login service, which turns the computer off
@@ -132,6 +134,8 @@ mod linux {
             XdndPosition,
             XdndSelection,
             XdndStatus,
+            WM_DELETE_WINDOW,
+            WM_PROTOCOLS,
         }
     }
 
@@ -408,6 +412,18 @@ mod linux {
         }
     }
 
+    /// Asks `window` to close.
+    fn ask_to_close(window: u32) -> Outcome<()> {
+        let (connection, _) = x11rb::connect(None)?;
+        let atoms = Atoms::new(&connection)?.reply()?;
+        let asked = [atoms.WM_DELETE_WINDOW, x11rb::CURRENT_TIME, 0, 0, 0];
+        let message = ClientMessageEvent::new(32, window, atoms.WM_PROTOCOLS, asked);
+        connection
+            .send_event(false, window, EventMask::NO_EVENT, message)?
+            .check()?;
+        Ok(())
+    }
+
     /// Says whether the X server's own screen saver comes on without input.
     fn watch_blanking() -> Outcome<()> {
         let (connection, screen) = x11rb::connect(None)?;
@@ -436,8 +452,11 @@ mod linux {
         match arguments[..] {
             ["blank"] => watch_blanking(),
             ["drag", window, x, y] => Source::open(window.parse()?)?.drag(x.parse()?, y.parse()?),
+            ["close", window] => ask_to_close(window.parse()?),
             ["desktop"] => serve_desktop(),
-            _ => Err("usage: window_probe_peer blank | desktop | drag WINDOW X Y".into()),
+            _ => Err(
+                "usage: window_probe_peer blank | close WINDOW | desktop | drag WINDOW X Y".into(),
+            ),
         }
     }
 }

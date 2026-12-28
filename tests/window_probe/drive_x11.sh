@@ -189,6 +189,34 @@ try_composing() {
   stop_input_method
 }
 
+try_storm() {
+  open_probe "$1" storm
+  expect_storm
+  "${PEER}" close "${WINDOW}"
+  expect_end
+}
+
+resize_to() {
+  xdotool windowsize "${WINDOW}" "$@"
+}
+
+focus_probe() {
+  xdotool windowactivate "${WINDOW}"
+}
+
+has_second() {
+  [[ -n "$(windows_named "misty second")" ]]
+}
+
+# Closes the probe's windows but the first, as their buttons do.
+close_others() {
+  local id
+  for id in $(windows_named "misty (second|modal)"); do
+    # It may be gone by now.
+    "${PEER}" close "${id}" 2>/dev/null || true
+  done
+}
+
 try_family() {
   open_probe "$1" family
   expect_family
@@ -296,6 +324,7 @@ main() {
   start_desktop
   try_family "$1"
   stop_desktop
+  try_storm "$1"
   try_composing "$1"
   report
 }
