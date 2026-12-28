@@ -10,6 +10,7 @@ use super::super::app::access::AccessAction;
 use super::super::app::application::{AppContext, Application};
 use super::super::app::frame::Frame;
 use super::super::app::hang::HangWatch;
+use super::super::app::menu_bar::BarMenu;
 use super::super::app::window::{Size, WindowOptions};
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::Point;
@@ -17,7 +18,7 @@ use super::super::base::key::KeyScheme;
 use super::super::input::event::Input;
 use super::super::platform::error::Error;
 use super::super::platform::window_id::WindowId;
-use super::super::view::app::{App, AppCx, Update};
+use super::super::view::app::{App, AppCx, Asks, Update};
 use super::super::view::store::Store;
 use super::event_loop::run;
 
@@ -45,6 +46,40 @@ struct TreeRunner<A> {
 // ========================================================================
 // TreeRunner Implementations
 // ========================================================================
+
+impl<A: App> TreeRunner<A> {
+    /// The window that had the last input, or the first one open.
+    fn active_window(&self, cx: &AppContext<'_, Update<A>>) -> Option<WindowId> {
+        self.active
+            .filter(|window| cx.window_ids().any(|open| open == *window))
+            .or_else(|| cx.window_ids().next())
+    }
+
+    /// Does what the app asked of `window` in a call no input made.
+    fn carry_out(&mut self, cx: &mut AppContext<'_, Update<A>>, window: WindowId, asks: Asks) {
+        if let Some(store) = self.stores.get_mut(&window) {
+            let redraws = asks.focus.is_some() || asks.hints || asks.inspector;
+            if let Some(name) = asks.focus {
+                store.request_focus(name);
+            }
+            if asks.hints {
+                store.request_hints();
+            }
+            if asks.inspector {
+                store.toggle_inspector();
+            }
+            if redraws {
+                cx.event_cx(window).request_redraw();
+            }
+        }
+        if asks.close {
+            cx.close_window(window);
+        }
+        if asks.exit {
+            cx.exit();
+        }
+    }
+}
 
 impl<A: App> Application for TreeRunner<A> {
     type Message = Update<A>;
@@ -95,6 +130,27 @@ impl<A: App> Application for TreeRunner<A> {
         self.app.key_scheme()
     }
 
+    fn menu_bar(&self) -> Vec<BarMenu> {
+        self.app.menu_bar()
+    }
+
+    fn menu_command(&mut self, cx: &mut AppContext<'_, Update<A>>, id: &'static str) {
+        let Some(window) = self.active_window(cx) else {
+            return;
+        };
+        let mut app_cx = AppCx::new(cx.event_cx(window));
+        self.app.menu_command(id, &mut app_cx);
+        let asks = app_cx.asks();
+        self.carry_out(cx, window, asks);
+        for window in self.stores.keys() {
+            cx.event_cx(*window).request_redraw();
+        }
+        cx.set_reduced_motion(self.app.reduced_motion());
+        if self.app.should_exit() {
+            cx.exit();
+        }
+    }
+
     fn on_panic(&mut self, cx: &mut AppContext<'_, Update<A>>, why: &str) {
         self.app.on_panic(why);
         for window in self.stores.keys() {
@@ -142,10 +198,7 @@ impl<A: App> Application for TreeRunner<A> {
             self.stores.remove(&window);
             self.app.window_closed(window);
         }
-        let active = self
-            .active
-            .filter(|window| open.contains(window))
-            .or_else(|| open.first().copied());
+        let active = self.active_window(cx);
         let now = Instant::now();
         // A timer that came due changed the app's state for every window.
         let fired = self.app.redraw_when_due() && self.app_due.is_some_and(|due| due <= now);
@@ -153,30 +206,7 @@ impl<A: App> Application for TreeRunner<A> {
             let mut app_cx = AppCx::new(cx.event_cx(window));
             let due = self.app.about_to_wait(now, &mut app_cx);
             let asks = app_cx.asks();
-            if let Some(name) = asks.focus
-                && let Some(store) = self.stores.get_mut(&window)
-            {
-                store.request_focus(name);
-                cx.event_cx(window).request_redraw();
-            }
-            if asks.hints
-                && let Some(store) = self.stores.get_mut(&window)
-            {
-                store.request_hints();
-                cx.event_cx(window).request_redraw();
-            }
-            if asks.inspector
-                && let Some(store) = self.stores.get_mut(&window)
-            {
-                store.toggle_inspector();
-                cx.event_cx(window).request_redraw();
-            }
-            if asks.close {
-                cx.close_window(window);
-            }
-            if asks.exit {
-                cx.exit();
-            }
+            self.carry_out(cx, window, asks);
             due
         });
         self.app_due = app_due;

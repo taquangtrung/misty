@@ -5,7 +5,8 @@
 //!
 //! F1 maximizes it, F2 fills the screen, F3 opens a second window, and a
 //! right press opens a menu taller than the window. Where a press on its
-//! lower half is held, it moves the window.
+//! lower half is held, it moves the window. The menu bar, where the system
+//! has one, has a Probe menu whose command says that it ran.
 //!
 //! ```sh
 //! MISTY_WINDOW=own cargo run -p misty --example window_probe
@@ -15,11 +16,14 @@ use std::env;
 use std::io::{self, Write};
 use std::time::Instant;
 
-use misty::widgets::{Menu, MenuEntry, MenuItem, MenuResponse, PopupSide, TextField};
+use misty::widgets::{
+    Command, CommandRegistry, Menu, MenuEntry, MenuItem, MenuResponse, MenuSlot, PopupSide,
+    TextField,
+};
 use misty::{
-    AppContext, Application, Decorations, Error, FocusId, Frame, ImeFocus, Input, KeyCode, Point,
-    PointerButton, Position, Rect, Rgba, Size, StyledText, Theme, ThemeToken, Widget, WindowId,
-    WindowOptions,
+    AppContext, Application, BarMenu, Decorations, Error, FocusId, Frame, ImeFocus, Input, KeyCode,
+    Point, PointerButton, Position, Rect, Rgba, Size, StyledText, Theme, ThemeToken, Widget,
+    WindowId, WindowOptions,
 };
 
 // ========================================================================
@@ -39,6 +43,9 @@ const POSITION: Position = Position::new(120, 120);
 /// How many items the menu has, more than the window is tall.
 const MENU_ITEMS: usize = 14;
 
+/// What the menu bar offers.
+const COMMANDS: &[Command] = &[Command::new("probe.greet", "Greet", "Probe").with_keys(&["s-j"])];
+
 /// Where the text field is.
 const FIELD: Rect = Rect::new(20.0, 20.0, 320.0, 28.0);
 
@@ -54,6 +61,7 @@ const FIELD_ID: FocusId = FocusId::new("field");
 
 /// A field, a menu, and a line saying how often the window was drawn.
 struct Probe {
+    commands: CommandRegistry,
     field: TextField,
     frames: usize,
     ime: ImeFocus,
@@ -73,6 +81,7 @@ impl Probe {
         let mut field = TextField::new().with_frame();
         field.set_focused(true);
         Self {
+            commands: CommandRegistry::new(COMMANDS).expect("valid commands"),
             field,
             frames: 0,
             ime: ImeFocus::new(),
@@ -155,6 +164,15 @@ impl Application for Probe {
         if self.field.text() != before {
             say(&format!("text {}", self.field.text()));
         }
+    }
+
+    fn menu_bar(&self) -> Vec<BarMenu> {
+        let menus: [(&str, &[MenuSlot]); 1] = [("Probe", &[MenuSlot::Command("probe.greet")])];
+        self.commands.menu_bar(&menus).expect("known ids")
+    }
+
+    fn menu_command(&mut self, _cx: &mut AppContext<'_, ()>, id: &'static str) {
+        say(&format!("command {id}"));
     }
 
     fn about_to_wait(&mut self, cx: &mut AppContext<'_, ()>) -> Option<Instant> {

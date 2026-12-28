@@ -23,6 +23,7 @@ use super::access::AccessAction;
 use super::context::{EventCx, NewWindow, Requests, WindowState};
 use super::frame::Frame;
 use super::hang::HangWatch;
+use super::menu_bar::BarMenu;
 use super::window::{Size, WindowGeometry, WindowOptions, monitors};
 
 // ========================================================================
@@ -185,6 +186,24 @@ pub trait Application: 'static {
         _action: AccessAction,
     ) {
     }
+
+    /// The menus of the system's menu bar, along the top of the screen on
+    /// macOS where misty opens its windows itself (`MISTY_WINDOW=own`);
+    /// elsewhere there is none, and this is never asked. The app's own menu
+    /// (Hide, Quit) is always there before them. Asked each time the event
+    /// loop is about to sleep, so a command that can no longer run dims by
+    /// itself. The default gives none.
+    fn menu_bar(&self) -> Vec<BarMenu> {
+        Vec::new()
+    }
+
+    /// The user chose the command `id` from a menu of
+    /// [`Application::menu_bar`]. One that is [`BarItem::local_only`] and
+    /// has a key comes to the window with the keyboard as that key instead.
+    /// The default does nothing.
+    ///
+    /// [`BarItem::local_only`]: crate::BarItem::local_only
+    fn menu_command(&mut self, _cx: &mut AppContext<'_, Self::Message>, _id: &'static str) {}
 
     /// Called after a callback panicked with the message `why` and the app
     /// carried on. Its state may be half updated by the callback that did

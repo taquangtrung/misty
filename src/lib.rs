@@ -190,6 +190,7 @@ pub use app::hang::{HangPhase, HangReport, HangWatch};
 #[cfg(feature = "global-hotkey")]
 pub use app::hotkey::{GlobalHotkeys, Hotkey, HotkeyError, HotkeyEvent};
 pub use app::ime::{ImeFocus, Preedit, PreeditChange};
+pub use app::menu_bar::{BarEntry, BarItem, BarMenu};
 #[cfg(feature = "notify")]
 pub use app::notify::{Notification, NotificationEvent, NotifyError, Urgency};
 #[cfg(feature = "single-instance")]

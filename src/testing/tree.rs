@@ -14,6 +14,7 @@ use super::super::app::access::AccessAction;
 use super::super::app::context::WindowAction;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
+use super::super::app::menu_bar;
 #[cfg(test)]
 use super::super::app::offscreen::Snapshot;
 use super::super::app::window::Size;
@@ -373,6 +374,35 @@ impl<A: App> TreeWindow<A> {
         self.redraw();
     }
 
+    /// Chooses the command `id` from the system's menu bar, as the app's
+    /// [`App::menu_bar`] fills it on macOS: a command left to what has the
+    /// keyboard presses its key, any other runs through
+    /// [`App::menu_command`]; then redraws. Panics, naming the commands the
+    /// menus have, when none is `id`, and when it is disabled.
+    pub fn choose_menu(&mut self, id: &str) {
+        let menus = self.app.menu_bar();
+        let Some(item) = menu_bar::items(&menus).find(|item| item.id == id) else {
+            let ids: Vec<&str> = menu_bar::items(&menus).map(|item| item.id).collect();
+            panic!(
+                "TreeWindow::choose_menu({id:?}): the menu bar has no such command, only {ids:?}"
+            );
+        };
+        assert!(
+            item.enabled,
+            "TreeWindow::choose_menu({id:?}): the command is disabled"
+        );
+        if let Some(key) = item.pressed_key() {
+            self.send(&Input::Key(key));
+            return;
+        }
+        let mut app_cx = AppCx::new(self.window.cx());
+        self.app.menu_command(item.id, &mut app_cx);
+        let mut asks = app_cx.asks();
+        asks.exit |= self.app.should_exit();
+        self.follow_asks(asks);
+        self.redraw();
+    }
+
     /// Steps the tree's animations (carets, scroll glides, progress
     /// sweeps, a tooltip's delay), what time changes in the app's state
     /// (toasts expiring), and the app's own timers through
@@ -687,11 +717,83 @@ mod tests {
     use crate::input::event::FileInput;
     use crate::view::controls::{button, text_field};
     use crate::view::element::{column, text};
+    use crate::widgets::command::{Command, CommandRegistry, MenuSlot};
     use crate::widgets::drag::FileDropped;
-    use crate::{Element, parse_key};
+    use crate::{BarMenu, Element, parse_key};
+
+    /// What a field reading `old` holds after its whole text was selected and
+    /// `new` typed: Ctrl+A selects it only where Ctrl is the primary
+    /// modifier, and goes to the line's start on macOS.
+    const NAME_AFTER_SELECT_ALL: &str = if cfg!(target_os = "macos") {
+        "newold"
+    } else {
+        "new"
+    };
 
     /// How long typing must settle before the probe searches.
     const SETTLE: Duration = Duration::from_millis(300);
+
+    /// An app with a text field and a menu bar, keeping what it was told to
+    /// run.
+    struct Editor {
+        commands: CommandRegistry,
+        name: String,
+        ran: Vec<String>,
+        theme: Theme,
+    }
+
+    impl App for Editor {
+        fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            text_field(&self.name)
+                .on_change(|app: &mut Self, name| app.name = name)
+                .into()
+        }
+
+        fn key(&mut self, key: Key, _cx: &mut AppCx<'_>) -> bool {
+            self.ran.push(key.to_string());
+            true
+        }
+
+        fn menu_bar(&self) -> Vec<BarMenu> {
+            let slots = ["file.new", "edit.all"].map(MenuSlot::Command);
+            let menus = self.commands.menu_bar(&[("File", &slots)]);
+            menus.expect("known ids")
+        }
+
+        fn menu_command(&mut self, id: &'static str, cx: &mut AppCx<'_>) {
+            self.ran.push(id.to_owned());
+            cx.exit();
+        }
+
+        fn theme(&self) -> &Theme {
+            &self.theme
+        }
+    }
+
+    #[test]
+    fn test_a_menu_runs_its_command_and_leaves_editing_to_the_field_with_the_keyboard() {
+        const COMMANDS: &[Command] = &[
+            Command::new("file.new", "New", "File").with_keys(&["C-n"]),
+            Command::new("edit.all", "Select All", "Edit")
+                .with_keys(&["C-a", "s-a"])
+                .local_only(),
+        ];
+        let editor = Editor {
+            commands: CommandRegistry::new(COMMANDS).expect("valid commands"),
+            name: "old".to_owned(),
+            ran: Vec::new(),
+            theme: Theme::dark(),
+        };
+        let mut window = TreeWindow::new(editor, "Editor", 400, 200);
+        window.press("<tab>");
+        window.choose_menu("edit.all");
+        window.type_text("new");
+        assert_eq!(window.app().name, NAME_AFTER_SELECT_ALL);
+        assert!(window.app().ran.is_empty(), "the field took the key");
+        window.choose_menu("file.new");
+        assert_eq!(window.app().ran, ["file.new"]);
+        assert!(window.is_closed(), "what the command asked is done");
+    }
 
     /// An app recording what its lifecycle hooks heard.
     struct Probe {

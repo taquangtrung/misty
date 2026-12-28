@@ -25,6 +25,11 @@ pub(crate) trait LoopHandler<T> {
         request: AccessRequest,
     );
 
+    /// The user chose the item at `index` from the menu bar, counted over
+    /// all the menus given for it.
+    #[cfg(target_os = "macos")]
+    fn menu_chosen(&mut self, event_loop: ActiveLoop<'_>, index: usize);
+
     /// `event` happened to `window`; `raw` is the same event for the
     /// window's accessibility adapter.
     fn window_event(

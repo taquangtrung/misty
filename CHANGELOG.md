@@ -36,6 +36,7 @@ The first release whose changes are recorded here; the [README](README.md) says 
 - Follow light and dark in the title bar misty draws on Wayland while the window is open.
 - Hide the tooltip of what is behind an open menu or select list.
 - Move the caret the way the arrow points in right-to-left text, and place it, selections, and clicks right in monospace fields and areas.
+- Fill the macOS menu bar from the command registry with `App::menu_bar`, where misty opens its windows itself.
 - Close an open `Menu` when its window loses the keyboard, as a `Select` does.
 - Show the desktop through see-through windows on macOS.
 - Show a window on macOS whose first frame the system lets nobody draw while it is hidden.

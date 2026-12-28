@@ -10,6 +10,8 @@
 
 mod attributes;
 mod backend;
+#[cfg(target_os = "macos")]
+mod bar_menu;
 mod event;
 mod handler;
 #[cfg(target_os = "linux")]
@@ -42,6 +44,8 @@ pub(crate) use backend::{
     AccessAdapter, ActiveLoop, DisplayHandle, DragIcon, EventLoop, PopupWindow, Proxy, RawEvent,
     Window,
 };
+#[cfg(target_os = "macos")]
+pub(crate) use bar_menu::{BarKey, BarLine, BarMenu};
 pub(crate) use event::{
     AccessRequest, ImeEvent, KeyEvent, KeyName, Modifiers, PointerButton, Touch, TouchPhase,
     WheelDelta, WindowEvent, WindowId,

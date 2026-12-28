@@ -3,7 +3,7 @@
 //! the widget [`context`], the [`widget`] contract and the form
 //! [`control`] one, the [`focus`] tree
 //! that dispatches input, the
-//! [`access`]ibility tree, input method focus ([`ime`]), [`window`]
+//! [`access`]ibility tree, input method focus ([`ime`]), the [`menu_bar`], [`window`]
 //! options, and, for tests, [`offscreen`] rendering. Behind features: the
 //! system's file dialogs (`file_dialog`, `dialogs`), global hotkeys
 //! (`hotkey`, `global-hotkey`), desktop notifications (`notify`,
@@ -22,6 +22,7 @@ pub(crate) mod hang;
 #[cfg(feature = "global-hotkey")]
 pub(crate) mod hotkey;
 pub(crate) mod ime;
+pub(crate) mod menu_bar;
 #[cfg(feature = "notify")]
 pub(crate) mod notify;
 #[cfg(any(test, feature = "testing"))]

@@ -11,6 +11,8 @@ use accesskit::TreeUpdate;
 use raw_window_handle::{self, HandleError, HasDisplayHandle, HasWindowHandle};
 
 #[cfg(target_os = "macos")]
+use super::BarMenu;
+#[cfg(target_os = "macos")]
 use super::macos_backend;
 #[cfg(target_os = "windows")]
 use super::windows_backend;
@@ -274,6 +276,24 @@ impl ActiveLoop<'_> {
     /// The displays there are now.
     pub(crate) fn monitors(self) -> Vec<Monitor> {
         inner!(Self, self, event_loop => event_loop.monitors())
+    }
+
+    /// Whether [`ActiveLoop::set_menu_bar`] shows anything.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn has_menu_bar(self) -> bool {
+        match self {
+            Self::MacOs(_) => true,
+            Self::Winit(_) => false,
+        }
+    }
+
+    /// Shows `menus` in the system's menu bar, after the app's own menu.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn set_menu_bar(self, menus: &[BarMenu]) {
+        match self {
+            Self::MacOs(event_loop) => event_loop.set_menu_bar(menus),
+            Self::Winit(_) => log::debug!("no menu bar is shown here: {menus:?}"),
+        }
     }
 
     /// Whether [`ActiveLoop::drag_out`] can take anything to other apps.

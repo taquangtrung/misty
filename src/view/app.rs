@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use super::super::app::context::EventCx;
 use super::super::app::hang::HangWatch;
+use super::super::app::menu_bar::BarMenu;
 use super::super::app::window::{Size, WindowOptions};
 use super::super::base::appearance::Appearance;
 use super::super::base::key::{Key, KeyScheme};
@@ -161,6 +162,27 @@ pub trait App: Sized + 'static {
     /// [`Thumbnails`](crate::widgets::Thumbnails) cache takes one too. The default
     /// drops it.
     fn start(&mut self, _waker: Waker<Update<Self>>) {}
+
+    /// The menus of the system's menu bar, along the top of the screen on
+    /// macOS where misty opens its windows itself (`MISTY_WINDOW=own`),
+    /// from [`CommandRegistry::menu_bar`]; elsewhere there is none, and this
+    /// is never asked, so an app keeps the menu its title bar has. The
+    /// app's own menu (Hide, Quit) is always there before them. Asked each
+    /// time the event loop is about to sleep, so a command that can no
+    /// longer run dims by itself. The default gives none.
+    ///
+    /// [`CommandRegistry::menu_bar`]: crate::widgets::CommandRegistry::menu_bar
+    fn menu_bar(&self) -> Vec<BarMenu> {
+        Vec::new()
+    }
+
+    /// The user chose the command `id` from a menu of [`App::menu_bar`]:
+    /// run it as its key would. One that is
+    /// [`BarItem::local_only`](crate::BarItem::local_only) and has a key
+    /// comes as that key instead, so a focused text field copies its own
+    /// text. `cx` is the window that had the last input. Tests choose with
+    /// `TreeWindow::choose_menu`. The default does nothing.
+    fn menu_command(&mut self, _id: &'static str, _cx: &mut AppCx<'_>) {}
 
     /// Called each time the event loop is about to sleep, after the inputs
     /// and updates that woke it, with the time `now`: the place an app's

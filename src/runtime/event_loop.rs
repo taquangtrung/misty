@@ -16,6 +16,8 @@ use super::super::app::application::{AppContext, Application, OpenView};
 use super::super::app::context::{DragOut, Requests, WindowAction, WindowState};
 use super::super::app::frame::Frame;
 use super::super::app::hang::HangPhase;
+#[cfg(target_os = "macos")]
+use super::super::app::menu_bar::{self, BarEntry, BarMenu};
 use super::super::app::popup_places::PopupPlaces;
 use super::super::app::window::{
     Position, ShowPolicy, Size, WindowGeometry, WindowOptions, icon_pixels, monitors,
@@ -26,6 +28,8 @@ use super::super::base::geometry::Point;
 use super::super::base::key::KeyScheme;
 use super::super::input::click::follow_desktop_double_click;
 use super::super::input::event::{Input, InputReader};
+#[cfg(target_os = "macos")]
+use super::super::input::window_keys::bar_key;
 use super::super::platform::appearance;
 use super::super::platform::clipboard::SystemClipboard;
 use super::super::platform::compositor;
@@ -84,6 +88,9 @@ struct Runtime<A: Application> {
     beat: Option<Arc<Beat>>,
     /// Which keyboard conventions widgets follow, as the app chose.
     key_scheme: KeyScheme,
+    /// The menus the system's menu bar shows.
+    #[cfg(target_os = "macos")]
+    menus: Vec<BarMenu>,
     /// The app's recent panics.
     panics: PanicRate,
     /// The event loop's inbox, which the accessibility adapters post to.
@@ -697,6 +704,23 @@ impl<A: Application> Runtime<A> {
         }
     }
 
+    /// Has the system's menu bar show the app's menus as they are now.
+    #[cfg(target_os = "macos")]
+    fn follow_menu_bar(&mut self, event_loop: ActiveLoop<'_>) {
+        if !event_loop.has_menu_bar() {
+            return;
+        }
+        let app = &self.app;
+        let Ok(menus) = survive(&mut self.panics, || app.menu_bar()) else {
+            return;
+        };
+        if menus != self.menus {
+            let shown: Vec<window::BarMenu> = menus.iter().map(shown_menu).collect();
+            event_loop.set_menu_bar(&shown);
+            self.menus = menus;
+        }
+    }
+
     /// Whether widgets cut their animations short: the app's override, or
     /// else the user's settings.
     fn reduced_motion(&self) -> bool {
@@ -889,6 +913,26 @@ impl<A: Application> LoopHandler<UserEvent<A::Message>> for Runtime<A> {
         self.follow_access(event_loop, WindowId(window), request);
     }
 
+    #[cfg(target_os = "macos")]
+    fn menu_chosen(&mut self, event_loop: ActiveLoop<'_>, index: usize) {
+        let _busy = Busy::begin(self.beat.as_ref(), HangPhase::Input);
+        let Some(item) = menu_bar::items(&self.menus).nth(index) else {
+            return;
+        };
+        let (id, key) = (item.id, item.pressed_key());
+        let focused = self.windows.iter().find(|open| open.window.has_focus());
+        match (key, focused.map(|open| open.id)) {
+            (Some(key), Some(window)) => {
+                self.call_app(event_loop, |app, cx| {
+                    app.input(cx, window, &Input::Key(key))
+                });
+            }
+            _ => {
+                self.call_app(event_loop, |app, cx| app.menu_command(cx, id));
+            }
+        }
+    }
+
     fn window_event(
         &mut self,
         event_loop: ActiveLoop<'_>,
@@ -985,6 +1029,8 @@ impl<A: Application> LoopHandler<UserEvent<A::Message>> for Runtime<A> {
                 open.window.request_redraw();
             }
         }
+        #[cfg(target_os = "macos")]
+        self.follow_menu_bar(event_loop);
         earliest(app_deadline, self.schedule.next_deadline())
     }
 }
@@ -992,6 +1038,23 @@ impl<A: Application> LoopHandler<UserEvent<A::Message>> for Runtime<A> {
 // ========================================================================
 // Functions
 // ========================================================================
+
+/// `menu` as the window system is to show it.
+#[cfg(target_os = "macos")]
+fn shown_menu(menu: &BarMenu) -> window::BarMenu {
+    let lines = menu.entries.iter().map(|entry| match entry {
+        BarEntry::Item(item) => Some(window::BarLine {
+            is_enabled: item.enabled,
+            key: item.key.map(bar_key),
+            title: item.title.clone(),
+        }),
+        BarEntry::Separator => None,
+    });
+    window::BarMenu {
+        lines: lines.collect(),
+        title: menu.title.clone(),
+    }
+}
 
 /// Shows `window` for the first time, behind the window the user is in
 /// unless it is to be `active`.
@@ -1026,6 +1089,8 @@ pub fn run<A: Application>(app: A, options: WindowOptions) -> Result<(), Error> 
         clipboard: SystemClipboard::new(),
         error: None,
         first: Some(options),
+        #[cfg(target_os = "macos")]
+        menus: Vec::new(),
         panics: PanicRate::default(),
         proxy: event_loop.proxy(),
         reduced_motion: None,

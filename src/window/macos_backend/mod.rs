@@ -10,6 +10,8 @@ mod drag_icon;
 mod event_loop;
 mod keyboard;
 #[allow(unsafe_code)]
+mod menu;
+#[allow(unsafe_code)]
 mod pasteboard;
 mod pointer;
 mod popup;

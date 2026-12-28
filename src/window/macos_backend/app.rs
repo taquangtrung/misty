@@ -1,5 +1,5 @@
-//! The app as AppKit sees it: its start and end, its menu, and the run loop
-//! that hands out events.
+//! The app as AppKit sees it: its start and end, and the run loop that
+//! hands out events.
 
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
@@ -7,12 +7,12 @@ use std::time::Instant;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
     NSApplicationTerminateReply, NSEvent, NSEventMask, NSEventModifierFlags, NSEventSubtype,
-    NSEventType, NSMenu, NSMenuItem,
+    NSEventType,
 };
 use objc2_core_foundation::{
     CFAbsoluteTimeGetCurrent, CFIndex, CFRetained, CFRunLoop, CFRunLoopActivity, CFRunLoopObserver,
@@ -20,10 +20,11 @@ use objc2_core_foundation::{
 };
 use objc2_foundation::{
     NSAppleEventDescriptor, NSAppleEventManager, NSBundle, NSDictionary, NSNotification, NSNumber,
-    NSPoint, NSProcessInfo, NSString, NSUserDefaults, ns_string,
+    NSPoint, NSUserDefaults, ns_string,
 };
 
 use super::event_loop::Client;
+use super::menu;
 
 // ========================================================================
 // Constants
@@ -267,7 +268,7 @@ fn finish_launch(mtm: MainThreadMarker) {
     }
     keep_keys_repeating();
     if app.mainMenu().is_none() {
-        app.setMainMenu(Some(&default_menu(mtm)));
+        app.setMainMenu(Some(&menu::default_bar(mtm)));
     }
     // What replaces it only asks, and a program started from a terminal is
     // not given the keyboard then.
@@ -283,75 +284,6 @@ fn keep_keys_repeating() {
     let defaults = NSDictionary::from_slices(&[ns_string!("ApplePressAndHoldEnabled")], &[no]);
     // SAFETY: a number that says yes or no is what the setting is.
     unsafe { NSUserDefaults::standardUserDefaults().registerDefaults(&defaults) };
-}
-
-/// The menu bar of an app without one of its own: the app's menu, as on
-/// every app.
-fn default_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
-    let name = NSProcessInfo::processInfo().processName();
-    let command = NSEventModifierFlags::Command;
-    let entries = [
-        Some((
-            format!("Hide {name}"),
-            sel!(hide:),
-            "h",
-            NSEventModifierFlags::empty(),
-        )),
-        Some((
-            "Hide Others".to_owned(),
-            sel!(hideOtherApplications:),
-            "h",
-            NSEventModifierFlags::Option,
-        )),
-        Some((
-            "Show All".to_owned(),
-            sel!(unhideAllApplications:),
-            "",
-            NSEventModifierFlags::empty(),
-        )),
-        None,
-        Some((
-            format!("Quit {name}"),
-            sel!(terminate:),
-            "q",
-            NSEventModifierFlags::empty(),
-        )),
-    ];
-    let menu = NSMenu::new(mtm);
-    for entry in entries {
-        let item = match entry {
-            Some((title, action, key, more)) => {
-                let item = menu_item(&title, Some(action), key, mtm);
-                item.setKeyEquivalentModifierMask(command | more);
-                item
-            }
-            None => NSMenuItem::separatorItem(mtm),
-        };
-        menu.addItem(&item);
-    }
-    let bar = NSMenu::new(mtm);
-    let app_item = menu_item("", None, "", mtm);
-    app_item.setSubmenu(Some(&menu));
-    bar.addItem(&app_item);
-    bar
-}
-
-/// An entry named `title` that asks the app for `action`, also on `key`.
-fn menu_item(
-    title: &str,
-    action: Option<Sel>,
-    key: &str,
-    mtm: MainThreadMarker,
-) -> Retained<NSMenuItem> {
-    // SAFETY: the actions are ones NSApplication has, which take the sender.
-    unsafe {
-        NSMenuItem::initWithTitle_action_keyEquivalent(
-            NSMenuItem::alloc(mtm),
-            &NSString::from_str(title),
-            action,
-            &NSString::from_str(key),
-        )
-    }
 }
 
 /// Whether the app is told to quit because the user logs out or the

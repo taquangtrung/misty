@@ -6,4 +6,4 @@
 pub(crate) mod click;
 pub(crate) mod event;
 mod touch;
-mod window_keys;
+pub(crate) mod window_keys;

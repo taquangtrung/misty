@@ -8,6 +8,8 @@
 //! types there without Shift, every modifier kept.
 
 use super::super::base::key::{Key, KeyCode, Mods, PhysicalKey};
+#[cfg(target_os = "macos")]
+use super::super::window::BarKey;
 use super::super::window::{KeyEvent, KeyName, Modifiers};
 use super::event::Input;
 
@@ -47,6 +49,37 @@ pub(crate) fn mods_of(modifiers: Modifiers) -> Mods {
         }
     }
     mods
+}
+
+/// `key` as a menu of the system's shows it.
+#[cfg(target_os = "macos")]
+pub(crate) fn bar_key(key: Key) -> BarKey {
+    BarKey {
+        modifiers: Modifiers {
+            alt: key.mods.contains(Mods::ALT),
+            ctrl: key.mods.contains(Mods::CTRL),
+            logo: key.mods.contains(Mods::SUPER),
+            shift: key.mods.contains(Mods::SHIFT),
+        },
+        name: match key.code {
+            KeyCode::Backspace => KeyName::Backspace,
+            KeyCode::Char(c) => KeyName::Char(c),
+            KeyCode::Delete => KeyName::Delete,
+            KeyCode::Down => KeyName::Down,
+            KeyCode::End => KeyName::End,
+            KeyCode::Enter => KeyName::Enter,
+            KeyCode::Esc => KeyName::Escape,
+            KeyCode::F(number) => KeyName::F(number),
+            KeyCode::Home => KeyName::Home,
+            KeyCode::Insert => KeyName::Insert,
+            KeyCode::Left => KeyName::Left,
+            KeyCode::PageDown => KeyName::PageDown,
+            KeyCode::PageUp => KeyName::PageUp,
+            KeyCode::Right => KeyName::Right,
+            KeyCode::Tab => KeyName::Tab,
+            KeyCode::Up => KeyName::Up,
+        },
+    }
 }
 
 /// The misty key code of the key named `name`.

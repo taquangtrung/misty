@@ -12,8 +12,8 @@ var failures: [String] = []
 
 // The numbers of the keys used, by what they type or are called.
 let keys: [String: CGKeyCode] = [
-    "h": 4, "e": 14, "l": 37, "o": 31, " ": 49, "1": 18, "a": 0, "c": 8, "v": 9, "q": 12,
-    "end": 119, "escape": 53, "f1": 122, "f2": 120, "f3": 99,
+    "h": 4, "e": 14, "l": 37, "o": 31, " ": 49, "1": 18, "a": 0, "c": 8, "v": 9, "q": 12, "j": 38,
+    "enter": 36, "down": 125, "end": 119, "escape": 53, "f1": 122, "f2": 120, "f3": 99,
 ]
 
 func rest(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
@@ -179,6 +179,19 @@ func tryFramed() {
     click(run.at(200, 60, title: title), right: true)
     click(CGPoint(x: run.windows.last!.midX, y: run.windows.last!.minY + title / 2))
     run.expect("menu closed")
+
+    // The Probe menu comes after the apple and the app's own.
+    click(CGPoint(x: 185, y: 15))
+    rest(0.5)
+    run.picture("4-menu-bar")
+    press("down")
+    press("enter")
+    run.expect("command probe.greet")
+    let told = run.output.count
+    press("j", .maskCommand)
+    run.expect("input Key(Key { code: Char('j')", since: told)
+    run.check(
+        "its key is the window's", !run.output.dropFirst(told).contains("command probe.greet"))
 
     let before = run.frame
     drag(run.at(100, 150, title: title), by: 80, 50)

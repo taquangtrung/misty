@@ -4,7 +4,7 @@
 //! open.
 
 use std::any::Any;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::VecDeque;
 use std::fmt::{self, Debug, Formatter};
 use std::panic::{self, AssertUnwindSafe};
@@ -13,18 +13,19 @@ use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use objc2::MainThreadMarker;
-use objc2::rc::autoreleasepool;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2_app_kit::NSApplication;
 use raw_window_handle::{HandleError, HasDisplayHandle};
 
 use super::super::mailbox::{Mailbox, Posted};
 use super::super::turns::Turns;
 use super::super::{
-    DragData, DragLabel, LoopHandler, Modifiers, Monitor, PopupAttributes, SystemError,
+    BarMenu, DragData, DragLabel, LoopHandler, Modifiers, Monitor, PopupAttributes, SystemError,
     WindowAttributes, WindowEvent, WindowId, backend,
 };
 use super::app::{self, Alarm, AppDelegate, KeyWatch, Observer};
 use super::drag_icon::IconSurface;
+use super::menu::MenuKeeper;
 use super::popup::PopupSurface;
 use super::window::{Handle, Surface};
 use super::{DragIcon, PopupWindow, Proxy, RawEvent, Window, desktop};
@@ -52,6 +53,8 @@ pub(crate) struct DisplayHandle;
 /// over a call into AppKit, which may call one of them.
 pub(super) struct Client {
     alarm: Alarm,
+    /// The items chosen from the menu bar and not handed on yet.
+    chosen: RefCell<VecDeque<usize>>,
     /// When the handler is to be called next, if nothing happens before.
     deadline: Cell<Option<Instant>>,
     /// The label of the drag out of a window, while there is one.
@@ -62,6 +65,8 @@ pub(super) struct Client {
     exiting: Cell<bool>,
     /// Whether the app has launched, before which no window can be opened.
     is_started: Cell<bool>,
+    /// Hears of the menu bar, once menus were given for it.
+    menus: OnceCell<Retained<MenuKeeper>>,
     /// The modifiers held, as the windows were told.
     pub(super) modifiers: Cell<Modifiers>,
     /// The popups opened, some of which may be gone.
@@ -89,11 +94,13 @@ impl<T: 'static> EventLoop<T> {
         let alarm = Alarm::new().ok_or("the main run loop takes no timer")?;
         let client = Rc::new(Client {
             alarm,
+            chosen: RefCell::default(),
             deadline: Cell::default(),
             drag_label: RefCell::default(),
             events: RefCell::default(),
             exiting: Cell::default(),
             is_started: Cell::default(),
+            menus: OnceCell::new(),
             modifiers: Cell::default(),
             popups: RefCell::default(),
             surfaces: RefCell::default(),
@@ -162,6 +169,13 @@ impl<T: 'static> EventLoop<T> {
             };
             client.tell(handler, window, &event);
         }
+        loop {
+            let next = client.chosen.borrow_mut().pop_front();
+            let Some(index) = next else {
+                break;
+            };
+            handler.menu_chosen(client.lent(), index);
+        }
         for window in client.take_redraws() {
             client.tell(handler, window, &WindowEvent::RedrawRequested);
         }
@@ -209,6 +223,12 @@ impl Client {
         app::wake();
     }
 
+    /// Adds that the user chose the item at `index` from the menu bar.
+    pub(super) fn choose(&self, index: usize) {
+        self.chosen.borrow_mut().push_back(index);
+        app::wake();
+    }
+
     /// Has turns be taken from here on.
     pub(super) fn start(&self) {
         self.is_started.set(true);
@@ -251,6 +271,7 @@ impl Client {
     fn has_work(&self) -> bool {
         let is_waiting = |surface: Arc<Surface>| surface.status().redraw;
         !self.events.borrow().is_empty()
+            || !self.chosen.borrow().is_empty()
             || self
                 .surfaces
                 .borrow()
@@ -325,6 +346,12 @@ impl ActiveLoop<'_> {
         attributes: &PopupAttributes,
     ) {
         popup.0.move_to(&parent.0, attributes);
+    }
+
+    /// Shows `menus` in the menu bar, after the app's own.
+    pub(crate) fn set_menu_bar(self, menus: &[BarMenu]) {
+        let new_keeper = || MenuKeeper::new(app::main_thread());
+        self.0.menus.get_or_init(new_keeper).show(menus);
     }
 
     /// The connection to the window system.

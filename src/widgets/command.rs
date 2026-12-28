@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use thiserror::Error;
 
+use super::super::app::menu_bar::{BarEntry, BarItem, BarMenu};
 use super::super::base::key::{Key, KeyCode, KeyParseError, Mods, key_label, parse_key_sequence};
 use super::super::base::strings::Strings;
 use super::key_capture::KeyEdit;
@@ -361,6 +362,65 @@ impl CommandRegistry {
             .collect()
     }
 
+    /// The menus of the system's menu bar, for
+    /// [`App::menu_bar`](crate::App::menu_bar): one for each title and its
+    /// slots, each command with its title, its key, and whether it can run
+    /// now. Rejected when a slot names no command.
+    ///
+    /// ```
+    /// use misty::widgets::{Command, CommandRegistry, MenuSlot};
+    ///
+    /// const COMMANDS: &[Command] = &[
+    ///     Command::new("file.open", "Open", "File").with_keys(&["C-o"]),
+    ///     Command::new("edit.copy", "Copy", "Edit").with_keys(&["C-c"]).local_only(),
+    /// ];
+    ///
+    /// let registry = CommandRegistry::new(COMMANDS)?;
+    /// let menus = registry.menu_bar(&[
+    ///     ("File", &[MenuSlot::Command("file.open")]),
+    ///     ("Edit", &[MenuSlot::Command("edit.copy")]),
+    /// ])?;
+    /// assert_eq!(menus[1].title, "Edit");
+    /// # Ok::<(), misty::widgets::CommandError>(())
+    /// ```
+    pub fn menu_bar(&self, menus: &[(&str, &[MenuSlot])]) -> Result<Vec<BarMenu>, CommandError> {
+        menus
+            .iter()
+            .map(|(title, slots)| {
+                let entries = slots.iter().map(|slot| self.bar_entry(*slot));
+                Ok(BarMenu {
+                    entries: entries.collect::<Result<_, _>>()?,
+                    title: (*title).to_owned(),
+                })
+            })
+            .collect()
+    }
+
+    /// The line of the menu bar for `slot`.
+    fn bar_entry(&self, slot: MenuSlot) -> Result<BarEntry, CommandError> {
+        let MenuSlot::Command(id) = slot else {
+            return Ok(BarEntry::Separator);
+        };
+        let command = self
+            .command(id)
+            .ok_or_else(|| CommandError::UnknownId(id.to_owned()))?;
+        // A menu shows one key; keys in a row have no place there.
+        let key = self
+            .keys(id)
+            .iter()
+            .find_map(|sequence| match sequence[..] {
+                [key] => Some(key),
+                _ => None,
+            });
+        Ok(BarEntry::Item(BarItem {
+            enabled: self.is_enabled(id),
+            id: command.id,
+            key,
+            local_only: command.local_only,
+            title: command.title.to_owned(),
+        }))
+    }
+
     /// One row per command `scope` takes, in table order, with the keys
     /// in force that `scope` takes: with [`KeyScope::All`], every command
     /// and all its keys, the data of a keybinding editor; with
@@ -519,6 +579,36 @@ fn is_text_key(key: &Key) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_the_menu_bar_shows_a_single_key_and_what_cannot_run_now() {
+        const COMMANDS: &[Command] = &[
+            Command::new("file.save", "Save", "File").with_keys(&["C-x C-s", "C-s"]),
+            Command::new("file.quit", "Quit", "File").with_keys(&["C-x C-c"]),
+        ];
+        let mut registry = CommandRegistry::new(COMMANDS).expect("valid commands");
+        registry.set_enabled("file.quit", false);
+        let slots = [
+            MenuSlot::Command("file.save"),
+            MenuSlot::Separator,
+            MenuSlot::Command("file.quit"),
+        ];
+        let menus = registry.menu_bar(&[("File", &slots)]).expect("known ids");
+        let [
+            BarEntry::Item(save),
+            BarEntry::Separator,
+            BarEntry::Item(quit),
+        ] = &menus[0].entries[..]
+        else {
+            panic!("{menus:?}");
+        };
+        assert_eq!(save.key, Some(Key::new(KeyCode::Char('s'), Mods::CTRL)));
+        assert_eq!((quit.key, quit.enabled), (None, false));
+        assert!(matches!(
+            registry.menu_bar(&[("File", &[MenuSlot::Command("file.new")])]),
+            Err(CommandError::UnknownId(id)) if id == "file.new"
+        ));
+    }
     use crate::base::key::parse_key;
 
     /// Tabs and an editing group: `tab.new` on `C-t`, `tab.close` on
