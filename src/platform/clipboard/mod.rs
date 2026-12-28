@@ -393,6 +393,9 @@ impl ArboardBackend {
         files: &[PathBuf],
         operation: FileOperation,
     ) -> Result<(), arboard::Error> {
+        // Files are put beside what is there, unlike text and images, so an
+        // image copied before them would still be pasted.
+        self.clipboard.clear()?;
         self.clipboard.set().file_list(files)?;
         let said = windows::say(operation);
         self.says_cut = said.is_ok();
