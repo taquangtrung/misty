@@ -118,9 +118,11 @@ impl<T: 'static> EventLoop<T> {
     fn wait(&self, deadline: Option<Instant>) -> Result<(), SystemError> {
         let connection = &self.client.server.connection;
         let mut state = self.client.state.borrow_mut();
-        state.apply_text_wish();
-        // Sending may read as well, and what was read is not waited for.
+        // Sending may read as well, and what was read is not waited for. The
+        // input method is told again after each read, as it may be ready for
+        // more only then.
         loop {
+            state.apply_text_wish();
             connection.flush()?;
             if !state.take_in()? {
                 break;
