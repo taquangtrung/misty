@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use objc2::MainThreadMarker;
 use objc2::rc::{Retained, autoreleasepool};
-use objc2_app_kit::NSApplication;
+use objc2_app_kit::{NSApplication, NSEvent};
 use raw_window_handle::{HandleError, HasDisplayHandle};
 
 use super::super::mailbox::{Mailbox, Posted};
@@ -28,7 +28,7 @@ use super::drag_icon::IconSurface;
 use super::menu::MenuKeeper;
 use super::popup::PopupSurface;
 use super::window::{Handle, Surface};
-use super::{DragIcon, PopupWindow, Proxy, RawEvent, Window, desktop};
+use super::{DragIcon, PopupWindow, Proxy, RawEvent, Window, desktop, keyboard};
 
 // ========================================================================
 // Data Structures
@@ -221,6 +221,12 @@ impl Client {
     pub(super) fn add(&self, window: Handle, event: WindowEvent) {
         self.events.borrow_mut().push_back((window.name(), event));
         app::wake();
+    }
+
+    /// Whether the menu bar shows the key pressed in `event`.
+    pub(super) fn is_menu_key(&self, event: &NSEvent) -> bool {
+        let menus = self.menus.get();
+        menus.is_some_and(|menus| keyboard::shown_key(event).is_some_and(|key| menus.shows(key)))
     }
 
     /// Adds that the user chose the item at `index` from the menu bar.

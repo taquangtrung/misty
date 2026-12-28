@@ -721,13 +721,11 @@ mod tests {
     use crate::widgets::drag::FileDropped;
     use crate::{BarMenu, Element, parse_key};
 
-    /// What a field reading `old` holds after its whole text was selected and
-    /// `new` typed: Ctrl+A selects it only where Ctrl is the primary
-    /// modifier, and goes to the line's start on macOS.
-    const NAME_AFTER_SELECT_ALL: &str = if cfg!(target_os = "macos") {
-        "newold"
+    /// The key that selects a field's whole text.
+    const SELECT_ALL: &str = if cfg!(target_os = "macos") {
+        "s-a"
     } else {
-        "new"
+        "C-a"
     };
 
     /// How long typing must settle before the probe searches.
@@ -775,7 +773,7 @@ mod tests {
         const COMMANDS: &[Command] = &[
             Command::new("file.new", "New", "File").with_keys(&["C-n"]),
             Command::new("edit.all", "Select All", "Edit")
-                .with_keys(&["C-a", "s-a"])
+                .with_keys(&[SELECT_ALL])
                 .local_only(),
         ];
         let editor = Editor {
@@ -788,7 +786,7 @@ mod tests {
         window.press("<tab>");
         window.choose_menu("edit.all");
         window.type_text("new");
-        assert_eq!(window.app().name, NAME_AFTER_SELECT_ALL);
+        assert_eq!(window.app().name, "new");
         assert!(window.app().ran.is_empty(), "the field took the key");
         window.choose_menu("file.new");
         assert_eq!(window.app().ran, ["file.new"]);

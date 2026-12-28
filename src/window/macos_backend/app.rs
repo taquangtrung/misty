@@ -24,7 +24,7 @@ use objc2_foundation::{
 };
 
 use super::event_loop::Client;
-use super::menu;
+use super::{keyboard, menu};
 
 // ========================================================================
 // Constants
@@ -88,8 +88,8 @@ pub(super) struct Observer(CFRetained<CFRunLoopObserver>);
 /// Wakes the run loop at a time.
 pub(super) struct Alarm(CFRetained<CFRunLoopTimer>);
 
-/// Hands on the releases of keys that AppKit keeps while Cmd is held; until
-/// dropped.
+/// Hands on the keys that AppKit would keep: those released while Cmd is
+/// held, and those the menu bar shows; until dropped.
 pub(super) struct KeyWatch(Option<Retained<AnyObject>>);
 
 // ========================================================================
@@ -191,25 +191,29 @@ impl KeyWatch {
     pub(super) fn new() -> Self {
         let hand_on = RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
             // SAFETY: AppKit gives an event that is there during the call.
-            let release = unsafe { event.as_ref() };
-            let has_cmd = release
-                .modifierFlags()
-                .contains(NSEventModifierFlags::Command);
+            let key = unsafe { event.as_ref() };
+            let is_kept = match keyboard::is_press(key) {
+                true => Client::of_thread().is_some_and(|client| client.is_menu_key(key)),
+                false => {
+                    let held = key.modifierFlags();
+                    held.contains(NSEventModifierFlags::Command)
+                }
+            };
             let window = MainThreadMarker::new()
-                .filter(|_| has_cmd)
+                .filter(|_| is_kept)
                 .and_then(|mtm| NSApplication::sharedApplication(mtm).keyWindow());
             match window {
                 Some(window) => {
-                    window.sendEvent(release);
+                    window.sendEvent(key);
                     ptr::null_mut()
                 }
                 None => event.as_ptr(),
             }
         });
+        let mask = NSEventMask::KeyDown | NSEventMask::KeyUp;
         // SAFETY: the block gives back the event it got, or none.
-        let watch = unsafe {
-            NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyUp, &hand_on)
-        };
+        let watch =
+            unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &hand_on) };
         Self(watch)
     }
 }

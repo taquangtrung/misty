@@ -1,14 +1,12 @@
 //! The menu bar: the app's own menu, as every app has one, and the menus
 //! misty was given for it.
 
-use std::ffi::c_void;
+use std::cell::RefCell;
 
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{
-    NSApplication, NSEvent, NSEventModifierFlags, NSMenu, NSMenuDelegate, NSMenuItem,
-};
+use objc2::runtime::{NSObject, NSObjectProtocol, Sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem};
 use objc2_foundation::{NSInteger, NSProcessInfo, NSString};
 
 use super::super::{BarKey, BarLine, BarMenu, KeyName, Modifiers};
@@ -41,14 +39,13 @@ define_class!(
     // has no `Drop`.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    /// Hears what the user chooses from the menus given.
+    #[ivars = RefCell<Vec<BarKey>>]
+    /// Hears what the user chooses from the menus given, and knows the keys
+    /// they show.
     pub(super) struct MenuKeeper;
 
     // SAFETY: NSObject has all of it.
     unsafe impl NSObjectProtocol for MenuKeeper {}
-
-    // SAFETY: the protocol asks for no method.
-    unsafe impl NSMenuDelegate for MenuKeeper {}
 
     /// What the menus call.
     impl MenuKeeper {
@@ -59,21 +56,6 @@ define_class!(
                 client.choose(index);
             }
         }
-
-        // The keys shown go to the window like any other, for the app to
-        // find what they do.
-        // SAFETY: NSMenuDelegate's method has these types, and need not set
-        // what the pointers are to when it says no.
-        #[unsafe(method(menuHasKeyEquivalent:forEvent:target:action:))]
-        fn has_key_equivalent(
-            &self,
-            _: &NSMenu,
-            _: &NSEvent,
-            _: *mut *mut AnyObject,
-            _: *mut c_void,
-        ) -> bool {
-            false
-        }
     }
 );
 
@@ -83,7 +65,7 @@ define_class!(
 
 impl MenuKeeper {
     pub(super) fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(());
+        let this = Self::alloc(mtm).set_ivars(RefCell::default());
         // SAFETY: NSObject's `init` takes nothing and gives the object.
         unsafe { msg_send![super(this), init] }
     }
@@ -96,7 +78,6 @@ impl MenuKeeper {
         for menu in menus {
             let shown = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(&menu.title));
             shown.setAutoenablesItems(false);
-            shown.setDelegate(Some(ProtocolObject::from_ref(self)));
             for line in &menu.lines {
                 let Some(line) = line else {
                     shown.addItem(&NSMenuItem::separatorItem(mtm));
@@ -111,7 +92,19 @@ impl MenuKeeper {
             place.setSubmenu(Some(&shown));
             bar.addItem(&place);
         }
+        let lines = menus.iter().flat_map(|menu| &menu.lines).flatten();
+        self.ivars()
+            .replace(lines.filter_map(|line| line.key).collect());
         NSApplication::sharedApplication(mtm).setMainMenu(Some(&bar));
+    }
+
+    /// Whether a menu shows `key`. The window is to have it all the same, for
+    /// the app to find what it does.
+    pub(super) fn shows(&self, key: BarKey) -> bool {
+        self.ivars()
+            .borrow()
+            .iter()
+            .any(|shown| is_same(*shown, key))
     }
 
     /// An item for `line` that tells this.
@@ -232,6 +225,25 @@ fn equivalent(name: KeyName) -> char {
     }
 }
 
+/// Whether pressing `pressed` is pressing the key a menu shows as `shown`,
+/// whichever way each says that Shift is held.
+fn is_same(shown: BarKey, pressed: BarKey) -> bool {
+    let parts = |key: BarKey| {
+        let BarKey { modifiers, name } = key;
+        let (name, shift) = match name {
+            KeyName::Char(c) if c.is_alphabetic() => {
+                let small = c.to_lowercase().next().unwrap_or(c);
+                (KeyName::Char(small), modifiers.shift || c != small)
+            }
+            // The character says it already.
+            KeyName::Char(_) => (name, false),
+            _ => (name, modifiers.shift),
+        };
+        (name, Modifiers { shift, ..modifiers })
+    };
+    parts(shown) == parts(pressed)
+}
+
 /// `modifiers` as AppKit has them.
 fn flags(modifiers: Modifiers) -> NSEventModifierFlags {
     let mut flags = NSEventModifierFlags::empty();
@@ -246,4 +258,36 @@ fn flags(modifiers: Modifiers) -> NSEventModifierFlags {
         }
     }
     flags
+}
+
+// ========================================================================
+// Tests
+// ========================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_a_shown_key_is_known_however_shift_is_said() {
+        let key = |c, shift| BarKey {
+            modifiers: Modifiers {
+                logo: true,
+                shift,
+                ..Modifiers::default()
+            },
+            name: KeyName::Char(c),
+        };
+        assert!(is_same(key('J', false), key('j', true)));
+        assert!(is_same(key('?', false), key('?', true)));
+        assert!(!is_same(key('j', false), key('J', true)));
+        let with_ctrl = BarKey {
+            modifiers: Modifiers {
+                ctrl: true,
+                ..Modifiers::default()
+            },
+            name: KeyName::Char('j'),
+        };
+        assert!(!is_same(key('j', false), with_ctrl));
+    }
 }

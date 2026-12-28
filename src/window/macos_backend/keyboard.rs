@@ -2,7 +2,7 @@
 
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
 
-use super::super::{KeyEvent, KeyName, Modifiers, OptionAsAlt, WindowEvent};
+use super::super::{BarKey, KeyEvent, KeyName, Modifiers, OptionAsAlt, WindowEvent};
 use super::event_loop::Client;
 use super::window::{Handle, Surface};
 
@@ -92,6 +92,15 @@ impl Surface {
 // ========================================================================
 // Functions
 // ========================================================================
+
+/// The key of `event` as a menu would show it.
+pub(super) fn shown_key(event: &NSEvent) -> Option<BarKey> {
+    let typed = || typed_by(event, OptionAsAlt::Both).map(KeyName::Char);
+    Some(BarKey {
+        modifiers: modifiers_of(event.modifierFlags()),
+        name: name_of(event.keyCode()).or_else(typed)?,
+    })
+}
 
 /// Whether `event` is of a key pressed.
 pub(super) fn is_press(event: &NSEvent) -> bool {
