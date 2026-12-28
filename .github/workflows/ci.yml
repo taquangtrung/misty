@@ -1,7 +1,8 @@
 # Linux runs the full gate (`make check`, the offscreen render tests on
 # Mesa's software GL, and every example built). Windows and macOS build and
 # test everything; offscreen tests there run on whatever GPU adapter the
-# runner offers and skip, saying why, when it offers none.
+# runner offers and skip, saying why, when it offers none. One more Linux job
+# fails when a view draws much slower than before the change.
 #
 # The toolchain comes from rust-toolchain.toml: `rustup toolchain install`
 # with no name installs the pinned version and its components (rustup 1.28
@@ -45,6 +46,30 @@ jobs:
         run: make test-render
       - name: Build the examples
         run: cargo build --examples --all-features
+
+  benches:
+    name: Linux (no view drawn much slower)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Mesa, a virtual display, and fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            xvfb xauth libegl1 libegl-mesa0 libgl1-mesa-dri fonts-dejavu-core jq
+      # Against the branch a pull request is for, or what was pushed before;
+      # a first push or a forced one has no such commit.
+      - name: Time the benchmarks against the commit before
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git cat-file -e "${BASE}^{commit}" 2>/dev/null || BASE="HEAD^"
+          tools/dev/compare_benches.sh "${BASE}"
 
   desktop:
     name: ${{ matrix.os }} (build and test)
