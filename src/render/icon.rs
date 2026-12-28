@@ -1,6 +1,5 @@
-//! The icons misty draws itself, each an SVG document in `icons/`: a
-//! button's cross, a fold's chevron, a severity's sign, and the frames of a
-//! spinner. No icon is a character of a font, which would change with the
+//! The generic icons that come with misty, for its own widgets and for
+//! apps, each an SVG document in `icons/`, and the frames of a spinner. No icon is a character of a font, which would change with the
 //! font and sit off center. Also the logical to physical pixel rounding the
 //! sizes of bars and buttons go through.
 //!
@@ -40,58 +39,313 @@ const SPINNER_FIRST: (f32, f32) = (3.5, 4.5);
 const SPINNER_STEP: f32 = 5.0;
 const SPINNER_RADIUS: f32 = 1.6;
 
-/// How many icons there are.
-const ICON_COUNT: usize = 21;
-
 // ========================================================================
-// Data Structures
+// Macros
 // ========================================================================
 
-/// An icon misty draws itself.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Icon {
+/// Makes [`Icon`] of one line for each icon: its variant and its name, which
+/// its document in `icons/` is named by.
+macro_rules! icons {
+    ($($(#[$doc:meta])* $icon:ident => $name:literal,)*) => {
+        /// A generic icon that comes with misty, one color and drawn to match
+        /// the others, for what most apps need: draw it with
+        /// [`Frame::draw_icon`](crate::Frame::draw_icon), or give
+        /// [`Icon::svg`] to any widget that takes an icon. A picture of the
+        /// app's own is an [`Svg`] it parses itself.
+        ///
+        /// ```
+        /// use misty::Icon;
+        /// use misty::view::{Button, icon_button};
+        ///
+        /// struct Editor {
+        ///     saved: bool,
+        /// }
+        ///
+        /// let save: Button<'_, Editor> = icon_button(Icon::Save.svg(), "Save")
+        ///     .on_click(|editor: &mut Editor| editor.saved = true);
+        /// # let _ = save;
+        /// ```
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        #[non_exhaustive]
+        pub enum Icon {
+            $($(#[$doc])* $icon,)*
+        }
+
+        impl Icon {
+            /// Every icon, by name.
+            pub const ALL: &'static [Self] = &[$(Self::$icon,)*];
+
+            /// Its name (`arrow-down`), to keep it in an
+            /// [`IconSet`](crate::IconSet) by.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Self::$icon => $name,)*
+                }
+            }
+
+            /// Its SVG document.
+            fn document(self) -> &'static [u8] {
+                match self {
+                    $(Self::$icon => include_bytes!(concat!("icons/", $name, ".svg")),)*
+                }
+            }
+        }
+    };
+}
+
+icons! {
+    /// A storage box, for putting away.
+    Archive => "archive",
+    /// An arrow down.
+    ArrowDown => "arrow-down",
+    /// An arrow to the left, for going back.
+    ArrowLeft => "arrow-left",
+    /// An arrow to the right, for going forward.
+    ArrowRight => "arrow-right",
+    /// An arrow up, for the folder above.
+    ArrowUp => "arrow-up",
     /// A crossed circle, for a refusal.
-    Ban,
+    Ban => "ban",
+    /// A bell, for notifications.
+    Bell => "bell",
+    /// A bell with a dot, for notifications not yet read.
+    BellDot => "bell-dot",
+    /// A book, for documentation.
+    Book => "book",
+    /// A bookmark.
+    Bookmark => "bookmark",
+    /// A filled bookmark, for a page that has one.
+    BookmarkFilled => "bookmark-filled",
+    /// A calendar page.
+    Calendar => "calendar",
+    /// A bar chart.
+    ChartBar => "chart-bar",
+    /// A bubble holding lines, for a conversation.
+    Chat => "chat",
     /// A check mark, for a menu item that is on.
-    Check,
-    /// A downward-pointing angle, for an open fold and a list to open.
-    ChevronDown,
-    /// A left-pointing angle, for stepping back.
-    ChevronLeft,
-    /// A right-pointing angle, for stepping forward and a closed fold.
-    ChevronRight,
-    /// An upward-pointing angle, for an ascending sort.
-    ChevronUp,
-    /// A diagonal cross, for closing.
-    Close,
-    /// A disc, for a radio item that is on and a row's mark.
-    Dot,
-    /// A cross in a circle, for an error.
-    Error,
-    /// An information sign.
-    Info,
-    /// A square outline, for filling the screen.
-    Maximize,
-    /// Three level lines, for a menu.
-    Menu,
-    /// A level line, for taking away and minimizing.
-    Minus,
-    /// Three dots in a row, for what did not fit.
-    More,
-    /// An upright cross, for adding.
-    Plus,
-    /// Two overlapping square outlines, for leaving the full screen.
-    Restore,
-    /// A magnifying glass, for searching.
-    Search,
+    Check => "check",
+    /// A check mark in a circle, for success.
+    CheckCircle => "check-circle",
     /// A checked box, for a task that is done.
-    TaskDone,
+    CheckboxChecked => "checkbox-checked",
     /// An empty box, for a task to do.
-    TaskOpen,
+    CheckboxEmpty => "checkbox-empty",
+    /// A downward-pointing angle, for an open fold and a list to open.
+    ChevronDown => "chevron-down",
+    /// A left-pointing angle, for stepping back.
+    ChevronLeft => "chevron-left",
+    /// A right-pointing angle, for stepping forward and a closed fold.
+    ChevronRight => "chevron-right",
+    /// An upward-pointing angle, for an ascending sort.
+    ChevronUp => "chevron-up",
+    /// A clock face, for a time.
+    Clock => "clock",
+    /// A diagonal cross, for closing.
+    Close => "close",
+    /// A cloud, for what is kept online.
+    Cloud => "cloud",
+    /// Angles pointing in, for collapsing every branch.
+    CollapseAll => "collapse-all",
+    /// A prompt in a window, for finding a command.
+    CommandPalette => "command-palette",
+    /// An empty bubble, for a remark.
+    Comment => "comment",
+    /// Two sheets, for copying.
+    Copy => "copy",
+    /// Scissors, for cutting.
+    Cut => "cut",
+    /// A drum, for a database.
+    Database => "database",
+    /// A disc, for a radio item that is on and a row's mark.
+    Dot => "dot",
+    /// An arrow into a tray, for downloading.
+    Download => "download",
+    /// A pencil, for editing.
+    Edit => "edit",
+    /// A cross in a circle, for an error.
+    Error => "error",
+    /// Angles pointing out, for expanding every branch.
+    ExpandAll => "expand-all",
+    /// Building blocks, for extensions.
+    Extensions => "extensions",
+    /// An open eye, for showing.
+    Eye => "eye",
+    /// A crossed eye, for hiding.
+    EyeOff => "eye-off",
+    /// A sheet, for a file.
+    File => "file",
+    /// A sheet with a plus, for a new file.
+    FileNew => "file-new",
+    /// A funnel, for filtering.
+    Filter => "filter",
+    /// Corners around a box, for fitting all in the view.
+    FitView => "fit-view",
+    /// A folder.
+    Folder => "folder",
+    /// A folder with a plus, for a new folder.
+    FolderNew => "folder-new",
+    /// An open folder.
+    FolderOpen => "folder-open",
+    /// Four corners apart, for filling the screen.
+    Fullscreen => "fullscreen",
+    /// Four corners drawn in, for leaving the full screen.
+    FullscreenExit => "fullscreen-exit",
+    /// A globe, for the web or a language.
+    Globe => "globe",
+    /// Two columns of dots, for a handle to drag by.
+    GripVertical => "grip-vertical",
+    /// A heart, for a favorite.
+    Heart => "heart",
+    /// A filled heart, for one that is a favorite.
+    HeartFilled => "heart-filled",
+    /// A clock turning back, for what was done before.
+    History => "history",
+    /// A house, for the start.
+    Home => "home",
+    /// A picture.
+    Image => "image",
+    /// A tray, for what has come in.
+    Inbox => "inbox",
+    /// An information sign.
+    Info => "info",
+    /// A key, for a secret.
+    Key => "key",
+    /// A keyboard, for shortcuts.
+    Keyboard => "keyboard",
+    /// Four squares, for a grid of tiles.
+    LayoutGrid => "layout-grid",
+    /// A light bulb, for a hint.
+    Lightbulb => "lightbulb",
+    /// A link of a chain.
+    Link => "link",
+    /// An arrow leaving a box, for a link opening elsewhere.
+    LinkExternal => "link-external",
+    /// Lines behind bullets, for a list.
+    List => "list",
+    /// Lines set in, for a tree.
+    ListTree => "list-tree",
+    /// A closed padlock, for what is locked.
+    Lock => "lock",
+    /// An arrow into a door, for signing in.
+    Login => "login",
+    /// An arrow out of a door, for signing out.
+    Logout => "logout",
+    /// An envelope.
+    Mail => "mail",
+    /// A square outline, for filling the screen.
+    Maximize => "maximize",
+    /// Three level lines, for a menu.
+    Menu => "menu",
+    /// A microphone.
+    Mic => "mic",
+    /// A level line, for taking away and minimizing.
+    Minus => "minus",
+    /// A screen.
+    Monitor => "monitor",
+    /// A moon, for a dark theme.
+    Moon => "moon",
+    /// Three dots in a row, for what did not fit.
+    More => "more",
+    /// Three dots in a column, for a menu of more.
+    MoreVertical => "more-vertical",
+    /// A note, for music.
+    Music => "music",
+    /// A parcel, for a package.
+    Package => "package",
+    /// A painter's palette, for colors and themes.
+    Palette => "palette",
+    /// A window with a panel at its bottom.
+    PanelBottom => "panel-bottom",
+    /// A window with a panel at its left, for a sidebar.
+    PanelLeft => "panel-left",
+    /// A window with a panel at its right.
+    PanelRight => "panel-right",
+    /// A paper clip, for an attachment.
+    Paperclip => "paperclip",
+    /// A clipboard, for pasting.
+    Paste => "paste",
+    /// Two bars, for pausing.
+    Pause => "pause",
+    /// A pin, for keeping in place.
+    Pin => "pin",
+    /// A triangle, for playing or running.
+    Play => "play",
+    /// An upright cross, for adding.
+    Plus => "plus",
+    /// A printer.
+    Printer => "printer",
+    /// A question mark in a circle, for help.
+    Question => "question",
+    /// An arrow turning on, for doing again.
+    Redo => "redo",
+    /// Arrows in a ring, for loading again.
+    Refresh => "refresh",
+    /// Two overlapping square outlines, for leaving the full screen.
+    Restore => "restore",
+    /// A disk, for saving.
+    Save => "save",
+    /// A magnifying glass, for searching.
+    Search => "search",
+    /// A paper plane, for sending.
+    Send => "send",
+    /// A gear, for settings.
+    Settings => "settings",
+    /// Joined dots, for sharing.
+    Share => "share",
+    /// A shield, for security.
+    Shield => "shield",
+    /// Sliders, for options to adjust.
+    Sliders => "sliders",
+    /// Lines growing by an arrow, for sorting up.
+    SortAsc => "sort-asc",
+    /// Lines shrinking by an arrow, for sorting down.
+    SortDesc => "sort-desc",
+    /// A box split by an upright line, for areas side by side.
+    SplitHorizontal => "split-horizontal",
+    /// A box split by a level line, for areas one above the other.
+    SplitVertical => "split-vertical",
+    /// A star, for marking.
+    Star => "star",
+    /// A filled star, for one that is marked.
+    StarFilled => "star-filled",
+    /// A small square, for stopping.
+    Stop => "stop",
+    /// A sun, for a light theme.
+    Sun => "sun",
+    /// A table.
+    Table => "table",
+    /// A label on a string.
+    Tag => "tag",
     /// A heavy check mark, for a filled check box.
-    Tick,
+    Tick => "tick",
+    /// A bin, for deleting.
+    Trash => "trash",
+    /// An arrow turning back, for undoing.
+    Undo => "undo",
+    /// An open padlock, for what is not locked.
+    Unlock => "unlock",
+    /// A crossed pin, for letting go.
+    Unpin => "unpin",
+    /// An arrow out of a tray, for uploading.
+    Upload => "upload",
+    /// A person.
+    User => "user",
+    /// Two people, for a group.
+    Users => "users",
+    /// A play mark in a frame, for a video.
+    Video => "video",
+    /// A loudspeaker sounding.
+    Volume => "volume",
+    /// A silent loudspeaker.
+    VolumeMute => "volume-mute",
     /// A warning sign.
-    Warning,
+    Warning => "warning",
+    /// A wrench, for tools.
+    Wrench => "wrench",
+    /// A magnifying glass with a plus.
+    ZoomIn => "zoom-in",
+    /// A magnifying glass with a minus.
+    ZoomOut => "zoom-out",
 }
 
 // ========================================================================
@@ -99,32 +353,6 @@ pub(crate) enum Icon {
 // ========================================================================
 
 impl Icon {
-    /// Every icon, for tests to know one by its picture.
-    #[cfg(test)]
-    pub(crate) const ALL: [Self; ICON_COUNT] = [
-        Self::Ban,
-        Self::Check,
-        Self::ChevronDown,
-        Self::ChevronLeft,
-        Self::ChevronRight,
-        Self::ChevronUp,
-        Self::Close,
-        Self::Dot,
-        Self::Error,
-        Self::Info,
-        Self::Maximize,
-        Self::Menu,
-        Self::Minus,
-        Self::More,
-        Self::Plus,
-        Self::Restore,
-        Self::Search,
-        Self::TaskDone,
-        Self::TaskOpen,
-        Self::Tick,
-        Self::Warning,
-    ];
-
     /// The sign that marks `severity` before a message.
     pub(crate) fn of_severity(severity: Severity) -> Self {
         match severity {
@@ -135,67 +363,24 @@ impl Icon {
         }
     }
 
-    /// The icon's document, parsed once. Never `None`: a test parses each.
-    pub(crate) fn svg(self) -> Option<&'static Svg> {
-        static PARSED: [OnceLock<Option<Svg>>; ICON_COUNT] =
-            [const { OnceLock::new() }; ICON_COUNT];
-        PARSED[self as usize]
-            .get_or_init(|| Svg::parse(self.document()).ok())
-            .as_ref()
+    /// It as an SVG document, parsed on its first use and kept from then on.
+    pub fn svg(self) -> &'static Svg {
+        static PARSED: [OnceLock<Svg>; Icon::ALL.len()] =
+            [const { OnceLock::new() }; Icon::ALL.len()];
+        PARSED[self as usize].get_or_init(|| {
+            Svg::parse(self.document()).expect("every icon's document is parsed in a test")
+        })
     }
 
     /// The icon as it is in a window laid out from right to left, where one
     /// that points along the line points the other way.
     pub(crate) fn mirrored(self) -> Self {
         match self {
+            Self::ArrowLeft => Self::ArrowRight,
+            Self::ArrowRight => Self::ArrowLeft,
             Self::ChevronLeft => Self::ChevronRight,
             Self::ChevronRight => Self::ChevronLeft,
-            Self::Ban
-            | Self::Check
-            | Self::ChevronDown
-            | Self::ChevronUp
-            | Self::Close
-            | Self::Dot
-            | Self::Error
-            | Self::Info
-            | Self::Maximize
-            | Self::Menu
-            | Self::Minus
-            | Self::More
-            | Self::Plus
-            | Self::Restore
-            | Self::Search
-            | Self::TaskDone
-            | Self::TaskOpen
-            | Self::Tick
-            | Self::Warning => self,
-        }
-    }
-
-    /// The icon's SVG document.
-    fn document(self) -> &'static [u8] {
-        match self {
-            Self::Ban => include_bytes!("icons/ban.svg"),
-            Self::Check => include_bytes!("icons/check.svg"),
-            Self::ChevronDown => include_bytes!("icons/chevron-down.svg"),
-            Self::ChevronLeft => include_bytes!("icons/chevron-left.svg"),
-            Self::ChevronRight => include_bytes!("icons/chevron-right.svg"),
-            Self::ChevronUp => include_bytes!("icons/chevron-up.svg"),
-            Self::Close => include_bytes!("icons/close.svg"),
-            Self::Dot => include_bytes!("icons/dot.svg"),
-            Self::Error => include_bytes!("icons/error.svg"),
-            Self::Info => include_bytes!("icons/info.svg"),
-            Self::Maximize => include_bytes!("icons/maximize.svg"),
-            Self::Menu => include_bytes!("icons/menu.svg"),
-            Self::Minus => include_bytes!("icons/minus.svg"),
-            Self::More => include_bytes!("icons/more.svg"),
-            Self::Plus => include_bytes!("icons/plus.svg"),
-            Self::Restore => include_bytes!("icons/restore.svg"),
-            Self::Search => include_bytes!("icons/search.svg"),
-            Self::TaskDone => include_bytes!("icons/task-done.svg"),
-            Self::TaskOpen => include_bytes!("icons/task-open.svg"),
-            Self::Tick => include_bytes!("icons/tick.svg"),
-            Self::Warning => include_bytes!("icons/warning.svg"),
+            icon => icon,
         }
     }
 }
@@ -290,12 +475,10 @@ mod tests {
     #[test]
     fn test_every_icon_draws_something_of_its_own() {
         let side = ICON_SIZE as u32;
-        let drawn = Icon::ALL.map(|icon| {
-            let svg = icon
-                .svg()
-                .unwrap_or_else(|| panic!("{icon:?} does not parse"));
-            coverage(svg, side, side)
-        });
+        let drawn: Vec<Vec<u8>> = Icon::ALL
+            .iter()
+            .map(|icon| coverage(icon.svg(), side, side))
+            .collect();
         for (index, pixels) in drawn.iter().enumerate() {
             assert!(
                 pixels.iter().any(|&alpha| alpha > 0x80),
@@ -314,7 +497,7 @@ mod tests {
     fn test_level_strokes_fall_on_whole_pixels() {
         let side = ICON_SIZE as u32;
         for icon in [Icon::Minus, Icon::Plus] {
-            let pixels = coverage(icon.svg().expect("it parses"), side, side);
+            let pixels = coverage(icon.svg(), side, side);
             let middle = (side / 2 * side + side / 2) as usize;
             assert_eq!(pixels[middle], 0xff, "{icon:?} is solid at its middle");
             let (above, below) = (middle - side as usize - 2, middle + side as usize - 2);

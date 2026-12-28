@@ -1690,7 +1690,7 @@ mod tests {
             1,
             GutterMark {
                 color: ThemeToken::Accent,
-                icon: Icon::Plus.svg().expect("an icon").clone(),
+                icon: Icon::Plus.svg().clone(),
             },
         )]);
         let text = drawn_text(&draw(&window, &mut view));

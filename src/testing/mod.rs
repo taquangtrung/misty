@@ -421,9 +421,8 @@ pub fn drawn_text(frame: &Frame) -> Vec<String> {
 #[cfg(test)]
 pub(crate) fn drawn_icons(frame: &Frame) -> Vec<Icon> {
     let named = |source: &PictureSource| {
-        Icon::ALL
-            .into_iter()
-            .find(|icon| matches!(source, PictureSource::Svg(svg) if icon.svg() == Some(svg)))
+        let mut icons = Icon::ALL.iter().copied();
+        icons.find(|icon| matches!(source, PictureSource::Svg(svg) if icon.svg() == svg))
     };
     [&frame.draw, &frame.overlay]
         .into_iter()

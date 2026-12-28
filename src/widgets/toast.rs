@@ -449,12 +449,11 @@ impl Toasts {
                     }
                     (SeverityMark::Icon, Some(severity)) => {
                         let own = || Icon::of_severity(severity).svg();
-                        if let Some(svg) = icons.get(&severity).or_else(own) {
-                            let icon_y = (content.y + (content.height - icon_size) / 2.0).round();
-                            let icon_rect =
-                                Rect::new(content.x + padding_x, icon_y, icon_size, icon_size);
-                            frame.draw_icon(svg, icon_rect, color);
-                        }
+                        let svg = icons.get(&severity).unwrap_or_else(own);
+                        let icon_y = (content.y + (content.height - icon_size) / 2.0).round();
+                        let icon_rect =
+                            Rect::new(content.x + padding_x, icon_y, icon_size, icon_size);
+                        frame.draw_icon(svg, icon_rect, color);
                     }
                     (SeverityMark::Icon, None) => {}
                 }

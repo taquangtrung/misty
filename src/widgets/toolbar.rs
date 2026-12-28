@@ -866,7 +866,7 @@ impl<I: Copy + PartialEq> Widget for Toolbar<I> {
                     enabled: true,
                     focus_ring: ring(Stop::More),
                     hover: hover_light(lit(Stop::More)),
-                    icon: Icon::More.svg(),
+                    icon: Some(Icon::More.svg()),
                     label: "",
                     neutral_icon: false,
                     pressed: false,

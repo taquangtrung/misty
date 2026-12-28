@@ -1250,9 +1250,8 @@ fn with_progress(
 /// may be stopped, or `None`.
 fn cancel_task_segment(tasks: &[Task]) -> Option<StatusSegment> {
     tasks.first().filter(|task| task.cancellable)?;
-    let icon = Icon::Close.svg().map(SegmentIcon::Own);
     Some(StatusSegment {
-        icon,
+        icon: Some(SegmentIcon::Own(Icon::Close.svg())),
         ..StatusSegment::new(StyledText::new()).with_id(CANCEL_TASK_SEGMENT)
     })
 }

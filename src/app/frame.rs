@@ -962,9 +962,7 @@ impl Frame {
             true => icon.mirrored(),
             false => icon,
         };
-        if let Some(svg) = icon.svg() {
-            self.draw_icon(svg, rect, color);
-        }
+        self.draw_icon(icon.svg(), rect, color);
     }
 
     /// Draws misty's own `icon` in the middle of `button`, a small button or

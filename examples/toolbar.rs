@@ -26,8 +26,8 @@ use misty::widgets::{
 };
 use misty::{
     AccessAction, AppContext, Application, Control, Error, EventCx, FocusId, FocusTree, Frame,
-    IconSet, ImeFocus, Input, Key, KeyCode, MeasureCx, Mods, Point, Rect, Response, Route, Size,
-    Span, StyledText, Theme, ThemeToken, Widget, WindowId, WindowOptions,
+    Icon, ImeFocus, Input, Key, KeyCode, MeasureCx, Mods, Point, Rect, Response, Route, Size, Span,
+    StyledText, Theme, ThemeToken, Widget, WindowId, WindowOptions,
 };
 
 // ========================================================================
@@ -55,35 +55,6 @@ const START_PATH: &str = "/home/user/Documents/projects/misty/examples";
 
 /// What separates a path's segments.
 const PATH_SEPARATOR: char = '/';
-
-/// The demo's icons: one-color SVGs by name.
-const ICONS: &[(&str, &str)] = &[
-    (
-        "open",
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-        <path d="M2 5h8l2 2h10v12H2z" fill="#000"/></svg>"##,
-    ),
-    (
-        "save",
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-        <path d="M4 3h13l4 4v14H4zM8 3v6h8V3M7 14h10v7H7z" fill="#000" fill-rule="evenodd"/></svg>"##,
-    ),
-    (
-        "grid",
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-        <path d="M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z" fill="#000"/></svg>"##,
-    ),
-    (
-        "list",
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-        <path d="M3 4h18v3H3zM3 10.5h18v3H3zM3 17h18v3H3z" fill="#000"/></svg>"##,
-    ),
-    (
-        "home",
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-        <path d="M12 3l9 8h-3v10h-5v-6h-2v6H6V11H3z" fill="#000"/></svg>"##,
-    ),
-];
 
 /// The commands the toolbar's buttons are bound to.
 const COMMANDS: &[Command] = &[
@@ -113,8 +84,6 @@ struct Demo {
     controls: Controls,
     /// Which control has the keyboard.
     focus: FocusTree,
-    /// The icons, for the breadcrumb's first crumb.
-    icons: IconSet,
     /// Whether the input method is on: at the address field's caret.
     ime: ImeFocus,
     /// Where the options button was drawn last, for its menu to open
@@ -195,26 +164,25 @@ enum Event {
 
 impl Demo {
     /// The demo at start, the toolbar focused.
-    fn new(icons: IconSet) -> Self {
+    fn new() -> Self {
         let registry = CommandRegistry::new(COMMANDS).expect("the demo's commands parse");
-        let icon = |name: &str| icons.get(name).expect("the demo has the icon").clone();
         let mut toolbar = Toolbar::new(vec![
             ToolButton::new("file.open")
-                .with_icon(icon("open"))
+                .with_icon(Icon::FolderOpen.svg().clone())
                 .with_command("file.open")
                 .into(),
             ToolButton::new("file.save")
-                .with_icon(icon("save"))
+                .with_icon(Icon::Save.svg().clone())
                 .with_command("file.save")
                 .into(),
             ToolbarItem::Separator,
             ToolbarItem::Group(vec![
                 ToolButton::new("view.grid")
-                    .with_icon(icon("grid"))
+                    .with_icon(Icon::LayoutGrid.svg().clone())
                     .with_command("view.grid")
                     .toggle(true),
                 ToolButton::new("view.list")
-                    .with_icon(icon("list"))
+                    .with_icon(Icon::List.svg().clone())
                     .with_command("view.list"),
             ]),
             ToolbarItem::Separator,
@@ -239,7 +207,6 @@ impl Demo {
                 toolbar,
             },
             focus,
-            icons,
             ime: ImeFocus::new(),
             options_rect: Rect::default(),
             path: Vec::new(),
@@ -261,13 +228,12 @@ impl Demo {
             .filter(|segment| !segment.is_empty())
             .map(str::to_owned)
             .collect();
-        let home = self.icons.get("home").cloned();
         let crumbs = self
             .path
             .iter()
             .enumerate()
-            .map(|(index, segment)| match (index, &home) {
-                (0, Some(icon)) => Crumb::new(segment.as_str()).with_icon(icon.clone()),
+            .map(|(index, segment)| match index {
+                0 => Crumb::new(segment.as_str()).with_icon(Icon::Home.svg().clone()),
                 _ => Crumb::new(segment.as_str()),
             })
             .collect();
@@ -594,11 +560,5 @@ fn crumb(response: BreadcrumbResponse) -> (bool, Option<Event>) {
 }
 
 fn main() -> Result<(), Error> {
-    let icons = ICONS
-        .iter()
-        .try_fold(IconSet::new(), |set, (name, svg)| {
-            set.with(*name, svg.as_bytes())
-        })
-        .expect("the demo's icons parse");
-    misty::run(Demo::new(icons), WindowOptions::new(TITLE).with_size(SIZE))
+    misty::run(Demo::new(), WindowOptions::new(TITLE).with_size(SIZE))
 }

@@ -47,7 +47,8 @@
 //! Text is drawn in styled runs measured in cells with
 //! [`Frame::draw_text`], prose in the proportional font as wrapped rich
 //! [`Paragraph`]s with [`Frame::draw_paragraph`], and pictures with [`Frame::draw_image`] and
-//! [`Frame::draw_icon`] from an [`IconSet`]. A paragraph's spans take sizes, families
+//! [`Frame::draw_icon`]: a generic [`Icon`] that comes with misty, or the app's own [`Svg`],
+//! kept by name in an [`IconSet`]. A paragraph's spans take sizes, families
 //! (including fonts the app ships, loaded with [`load_font`], and those [`font_families`]
 //! lists for a font picker), exact colors, backgrounds, and strikethroughs; its lines
 //! are aligned or justified ([`TextAlign`]), it may hold [`InlineBox`]es the app paints
@@ -267,6 +268,7 @@ pub use render::app_fonts::{FontError, font_families, load_font};
 pub use render::draw::SolidFill;
 pub use render::font::{CellMetrics, Font, UiFont};
 pub use render::gpu::Gpu;
+pub use render::icon::Icon;
 #[cfg(feature = "icon-theme")]
 pub use render::icon_theme::{IconTheme, ThemeIcon};
 pub use render::image::{

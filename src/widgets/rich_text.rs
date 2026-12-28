@@ -2782,8 +2782,8 @@ fn draw_decor(
         }
         Decor::Task(task) if in_sight(&task.rect) => {
             let icon = match task.done {
-                true => Icon::TaskDone,
-                false => Icon::TaskOpen,
+                true => Icon::CheckboxChecked,
+                false => Icon::CheckboxEmpty,
             };
             let (side, rect) = (frame.line_icon_side(), moved(task.rect, shift));
             let square = Rect::new(rect.x, rect.y, side, rect.height);

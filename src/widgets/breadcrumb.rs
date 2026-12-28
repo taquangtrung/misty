@@ -793,7 +793,7 @@ fn ellipsis_face(ring: bool, hovered: bool) -> ButtonFace<'static> {
         enabled: true,
         focus_ring: ring,
         hover: hover_light(hovered),
-        icon: Icon::More.svg(),
+        icon: Some(Icon::More.svg()),
         label: "",
         neutral_icon: false,
         pressed: false,
