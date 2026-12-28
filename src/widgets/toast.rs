@@ -15,11 +15,18 @@
 //! called from [`Application::about_to_wait`](crate::Application::about_to_wait),
 //! drops the toasts whose time is up and returns when the next goes, or
 //! when a bar whose task has no known length moves next.
+//!
+//! [`Toasts::access`] describes the cards to screen readers, which read a
+//! toast out as it appears; [`Toasts::access_action`] answers their clicks.
 
 use std::collections::HashMap;
 use std::time::Instant;
 
+use accesskit::{Action, Live, Node, Role as AccessRole};
+
+use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
+use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Lent, Response, Widget};
 use super::super::base::box_style::BoxStyle;
@@ -83,6 +90,18 @@ const SOURCE_SEPARATOR: &str = ": ";
 /// What stands between a task's title and its step.
 const STEP_SEPARATOR: &str = " \u{00b7} ";
 
+/// The child of the cards' node that the toasts' nodes are named under.
+const TOAST_NODES: u64 = 0;
+
+/// The child of the cards' node that the tasks' nodes are named under.
+const TASK_NODES: u64 = 1;
+
+/// The child of a card's node that is its button.
+const BUTTON_NODE: u64 = 0;
+
+/// The child of a task's node that is its bar.
+const BAR_NODE: u64 = 1;
+
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -141,16 +160,22 @@ enum Card {
     Toast(ToastId),
 }
 
-/// Where a card was drawn, for the pointer.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A card as last drawn, for the pointer and screen readers.
+#[derive(Clone, Debug, PartialEq)]
 struct DrawnCard {
     /// Its button: a toast's close, a task's Cancel; `None` for a task that
     /// cannot be stopped.
     button: Option<Rect>,
+    /// What its button is called.
+    button_name: String,
     /// What it shows.
     card: Card,
     /// Its box.
     rect: Rect,
+    /// All it says, whole even where the card cuts it.
+    said: String,
+    /// How much it matters, when it is a toast.
+    severity: Option<Severity>,
 }
 
 /// What became of an input offered to the [`Toasts`].
@@ -289,23 +314,15 @@ impl Toasts {
                         .button
                         .is_some_and(|rect| rect.contains(button.position))
                 });
-                match pressed.copied() {
+                match pressed.map(|drawn| drawn.card) {
                     None => match self.card_at(button.position) {
                         Some(Card::Toast(toast)) => ToastsResponse::Opened(toast),
                         Some(Card::Task(_)) => ToastsResponse::Handled,
                         None => ToastsResponse::Ignored,
                     },
-                    Some(drawn) => {
+                    Some(card) => {
                         cx.request_redraw();
-                        match drawn.card {
-                            Card::Task(task) => ToastsResponse::Cancelled(task),
-                            Card::Toast(toast) => {
-                                self.hovered = None;
-                                effect.dismiss = Some(toast);
-                                effect.hold = Some(None);
-                                ToastsResponse::Closed(toast)
-                            }
-                        }
+                        return self.press_button(card);
                     }
                 }
             }
@@ -325,6 +342,117 @@ impl Toasts {
             | Input::Wheel(_) => ToastsResponse::Ignored,
         };
         (response, effect)
+    }
+
+    /// Presses the button of `card`: a task's Cancel asks to stop it, a
+    /// toast's close dismisses it.
+    fn press_button(&mut self, card: Card) -> (ToastsResponse, ToastEffect) {
+        match card {
+            Card::Task(task) => (ToastsResponse::Cancelled(task), ToastEffect::default()),
+            Card::Toast(toast) => {
+                self.hovered = None;
+                let effect = ToastEffect {
+                    dismiss: Some(toast),
+                    hold: Some(None),
+                };
+                (ToastsResponse::Closed(toast), effect)
+            }
+        }
+    }
+
+    /// Describes the cards as last drawn to screen readers as `id`: a group
+    /// of each toast, read out as it appears (an error at once, the rest
+    /// when the reader is next silent), and each task with its bar, all
+    /// with their buttons. Nothing while no card shows.
+    pub fn access(&self, frame: &mut Frame, id: FocusId) {
+        self.describe(frame, id, true);
+    }
+
+    /// Describes the cards as [`Toasts::access`] does, a toast itself
+    /// taking clicks only when it `opens`.
+    pub(crate) fn describe(&self, frame: &mut Frame, id: FocusId, opens: bool) {
+        let Some(area) = self.cards_rect() else {
+            return;
+        };
+        frame.enter_access(id, area, Node::new(AccessRole::Group));
+        for drawn in &self.drawn {
+            let card_id = drawn.card.node_id(id);
+            let mut node = match drawn.severity {
+                Some(Severity::Error) => {
+                    let mut node = Node::new(AccessRole::Alert);
+                    node.set_live(Live::Assertive);
+                    node
+                }
+                Some(Severity::Info | Severity::Refusal | Severity::Warning) => {
+                    let mut node = Node::new(AccessRole::Status);
+                    node.set_live(Live::Polite);
+                    node
+                }
+                None => Node::new(AccessRole::Group),
+            };
+            node.set_label(drawn.said.as_str());
+            if opens && drawn.severity.is_some() {
+                node.add_action(Action::Click);
+            }
+            frame.enter_access(card_id, drawn.rect, node);
+            if let Card::Task(task) = drawn.card
+                && let Some(bar) = self.bars.get(&task)
+            {
+                bar.access(frame, card_id.child(BAR_NODE));
+            }
+            if let Some(rect) = drawn.button {
+                let mut button = Node::new(AccessRole::Button);
+                button.set_label(drawn.button_name.as_str());
+                button.add_action(Action::Click);
+                // Not read out with the toast it closes.
+                button.set_live(Live::Off);
+                frame.access(card_id.child(BUTTON_NODE), rect, button);
+            }
+            frame.leave_access();
+        }
+        frame.leave_access();
+    }
+
+    /// Does what a screen reader's `action` on the cards described as `id`
+    /// asks: a click on a toast's or a task's button, or on a toast itself,
+    /// answers as the pointer's does, dismissing a toast closed from
+    /// `notifier`. Ignored for other actions and nodes.
+    pub fn access_action(
+        &mut self,
+        id: FocusId,
+        action: AccessAction,
+        notifier: &mut Notifier,
+    ) -> ToastsResponse {
+        let (response, effect) = self.follow_action(id, action);
+        effect.apply(notifier, clock::now());
+        response
+    }
+
+    /// What a screen reader's `action` answers, and what it does to the
+    /// notifier's toasts, for the caller to apply as with
+    /// [`Toasts::follow`].
+    pub(crate) fn follow_action(
+        &mut self,
+        id: FocusId,
+        action: AccessAction,
+    ) -> (ToastsResponse, ToastEffect) {
+        let ignored = (ToastsResponse::Ignored, ToastEffect::default());
+        let AccessAction::Click(target) = action else {
+            return ignored;
+        };
+        let button = |drawn: &&DrawnCard| {
+            drawn.button.is_some() && drawn.card.node_id(id).child(BUTTON_NODE) == target
+        };
+        if let Some(card) = self.drawn.iter().find(button).map(|drawn| drawn.card) {
+            return self.press_button(card);
+        }
+        self.drawn
+            .iter()
+            .find(|drawn| drawn.card.node_id(id) == target)
+            .and_then(|drawn| held_toast(Some(drawn.card)))
+            .map_or(ignored, |toast| {
+                (ToastsResponse::Opened(toast), ToastEffect::default())
+            })
     }
 
     /// The smallest rectangle around every card drawn last, or `None` when
@@ -494,8 +622,11 @@ impl Toasts {
             frame.close_box(open);
             self.drawn.push(DrawnCard {
                 button,
+                button_name: shown.button_name(&theme.strings).to_owned(),
                 card: shown.card(),
                 rect,
+                said: label.words(),
+                severity: shown.severity(),
             });
         }
     }
@@ -541,6 +672,21 @@ impl Widget for Lent<'_, Toasts, &mut Notifier> {
         bars.into_iter()
             .chain(notifier.toasts().next_expiry())
             .min()
+    }
+}
+
+// ========================================================================
+// Card Implementations
+// ========================================================================
+
+impl Card {
+    /// Its node's id among the cards described as `id`: its own for as long
+    /// as it shows, wherever it moves in the stack.
+    fn node_id(self, id: FocusId) -> FocusId {
+        match self {
+            Self::Task(task) => id.child(TASK_NODES).child(task.0),
+            Self::Toast(toast) => id.child(TOAST_NODES).child(toast.0),
+        }
     }
 }
 
@@ -612,6 +758,14 @@ impl Shown<'_> {
         match self {
             Self::Task(_) => 2,
             Self::Toast(_) => 1,
+        }
+    }
+
+    /// What its button is called, in `strings`' words.
+    fn button_name<'s>(&self, strings: &'s Strings) -> &'s str {
+        match self {
+            Self::Task(_) => &strings.cancel,
+            Self::Toast(_) => &strings.close,
         }
     }
 
@@ -726,9 +880,12 @@ fn stack_rects(
 mod tests {
     use super::*;
     use crate::app::offscreen;
+    use crate::base::notice::Routing;
     use crate::base::notice::{Notice, Progress, Severity};
     use crate::input::event::ButtonInput;
-    use crate::testing::{TestWindow, drawn_text, own_icons};
+    use crate::testing::{
+        TestWindow, access_node, access_tree, drawn_text, node_named, own_icons, ui_text,
+    };
 
     /// A left press at `point`.
     fn press(point: Point) -> Input {
@@ -914,5 +1071,73 @@ mod tests {
         let icon_rect = frame.overlay.pictures()[0].rect;
         assert_eq!(icon_rect.width, SEVERITY_ICON_SIZE);
         assert_eq!(icon_rect.height, SEVERITY_ICON_SIZE);
+    }
+
+    /// The cards' id in these tests.
+    const CARDS: FocusId = FocusId::new("cards");
+
+    /// What `toasts`, drawn from `notifier`, describe.
+    fn described(toasts: &mut Toasts, notifier: &mut Notifier) -> Frame {
+        let mut frame = offscreen::plain_frame(800, 600);
+        let bounds = frame.bounds();
+        toasts
+            .lend(notifier)
+            .draw(&mut frame, bounds, &Theme::dark());
+        toasts.access(&mut frame, CARDS);
+        frame
+    }
+
+    #[test]
+    fn test_the_cards_are_described_with_their_whole_text_and_toasts_are_read_out() {
+        let mut notifier = Notifier::new();
+        notifier.set_routing(Routing {
+            cards_from: Some(Severity::Info),
+            status_bar: true,
+        });
+        let mut toasts = Toasts::new();
+        let frame = described(&mut toasts, &mut notifier);
+        assert_eq!(ui_text(&frame, "w"), "Window \"w\" focused\n", "no cards");
+        let long = "x".repeat(200);
+        notifier.notify(Notice::error(long.as_str()).from_source("git"));
+        notifier.notify(Notice::info("saved"));
+        let task = Progress::new("Building").cancellable().as_card();
+        let task = notifier.start(task, Instant::now());
+        notifier.set_fraction(task, Some(0.5));
+        let frame = described(&mut toasts, &mut notifier);
+        let expected = format!(
+            "Window \"w\" focused\n  Group\n    Status \"saved\"\n      Button \"Close\"\n    \
+             Alert \"git: {long}\"\n      Button \"Close\"\n    Group \"Building\"\n      \
+             ProgressIndicator value=50\n      Button \"Cancel\"\n"
+        );
+        assert_eq!(ui_text(&frame, "w"), expected);
+        let tree = access_tree(&frame, "w");
+        let live = |name: &str| {
+            let id = node_named(&frame, name).expect(name);
+            access_node(&tree, id).and_then(Node::live)
+        };
+        assert_eq!(live("saved"), Some(Live::Polite));
+        assert_eq!(live(&format!("git: {long}")), Some(Live::Assertive));
+        assert_eq!(live("Building"), None, "a task's steps are not read out");
+        assert_eq!(live("Close"), Some(Live::Off), "nor a toast's button");
+    }
+
+    #[test]
+    fn test_a_screen_readers_click_on_a_card_answers_as_the_pointers() {
+        let mut notifier = Notifier::new();
+        notifier.notify(Notice::error("push failed"));
+        let task = Progress::new("Building").cancellable().as_card();
+        let task = notifier.start(task, Instant::now());
+        let mut toasts = Toasts::new();
+        let frame = described(&mut toasts, &mut notifier);
+        let toast = notifier.cards().next().expect("the toast").id;
+        let mut click = |name: &str| {
+            let id = node_named(&frame, name).expect(name);
+            toasts.access_action(CARDS, AccessAction::Click(id), &mut notifier)
+        };
+        assert_eq!(click("Cancel"), ToastsResponse::Cancelled(task));
+        assert_eq!(click("Building"), ToastsResponse::Ignored);
+        assert_eq!(click("push failed"), ToastsResponse::Opened(toast));
+        assert_eq!(click("Close"), ToastsResponse::Closed(toast));
+        assert_eq!(notifier.cards().count(), 0, "dismissed");
     }
 }

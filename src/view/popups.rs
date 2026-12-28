@@ -1489,16 +1489,18 @@ impl<A: 'static> Spec<A> for Toasts<'_, A> {
         widget.cards.cards_rect().unwrap_or_default().into()
     }
 
-    /// Nothing: the cards describe nothing to screen readers yet.
-    fn describe(&self, _widget: &ToastCards, _frame: &mut Frame, _id: FocusId) {}
+    fn describe(&self, widget: &ToastCards, frame: &mut Frame, id: FocusId) {
+        widget.cards.describe(frame, id, self.on_open.is_some());
+    }
 
     fn act(
         &self,
-        _widget: &mut ToastCards,
-        _id: FocusId,
-        _action: AccessAction,
+        widget: &mut ToastCards,
+        id: FocusId,
+        action: AccessAction,
     ) -> Option<CardsAnswer> {
-        None
+        let (response, effect) = widget.cards.follow_action(id, action);
+        Some(CardsAnswer { effect, response })
     }
 
     fn is_focusable(&self) -> bool {

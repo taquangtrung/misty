@@ -39,11 +39,19 @@
 //! loop's deadlines: the lent bar's [`Widget::about_to_wait`] returns when
 //! it turns next, and it stands still while motion is reduced
 //! ([`Frame::reduced_motion`]).
+//!
+//! [`StatusBar::access`] describes the bar to screen readers, which read
+//! the notifier's messages out as they come and the rest only when asked;
+//! [`StatusBar::access_action`] answers their clicks.
 
 use std::borrow::Cow;
 use std::time::Instant;
 
+use accesskit::{Action, Live, Node, Role as AccessRole};
+
+use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
+use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::widget::{Lent, Response, Widget};
 use super::super::base::clock;
@@ -61,7 +69,7 @@ use super::super::render::font::CellMetrics;
 use super::super::render::icon::{Icon, logical, spinner_frame};
 use super::super::render::image::Svg;
 use super::super::widgets::label::{draw_styled_label, label_space, styled_label_width};
-use crate::base::notice::{Notifier, ProgressId, Severity, Task};
+use crate::base::notice::{Notifier, ProgressId, Severity, Task, Toast, ToastId};
 
 // ========================================================================
 // Constants
@@ -110,6 +118,14 @@ const PERCENT: f32 = 100.0;
 /// tinted icon takes the muted color instead.
 const STALE_ICON_OPACITY: f32 = 0.5;
 
+/// The child of the bar's node that its clickable segments' nodes are named
+/// under; far past the parts' own places, which name the rest.
+const BUTTON_NODES: u64 = 1 << 32;
+
+/// The child of the bar's node that the notifier's messages are named
+/// under.
+const MESSAGE_NODES: u64 = BUTTON_NODES + 1;
+
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -133,10 +149,38 @@ pub struct StatusBar {
     /// Each segment only named shown in the last frame drawn, by name, with
     /// where it is.
     named: Vec<(&'static str, Rect)>,
+    /// Each part shown in the last frame drawn, left to right, for screen
+    /// readers.
+    parts: Vec<Part>,
     /// The segment under the pointer, clickable or named, by id.
     hovered: Option<&'static str>,
     /// The clickable segment pressed and not yet released, by id.
     pressed: Option<&'static str>,
+}
+
+/// A part of the bar as last drawn, for screen readers.
+#[derive(Clone, Debug, PartialEq)]
+struct Part {
+    /// What it is.
+    kind: PartKind,
+    /// Where it is.
+    rect: Rect,
+    /// All it says, whole even where the bar cuts it; empty for an icon
+    /// alone.
+    said: String,
+}
+
+/// What a [`Part`] is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PartKind {
+    /// The clickable segment with this id.
+    Button(&'static str),
+    /// This message of the notifier.
+    Message(ToastId, Severity),
+    /// The segment only named so.
+    Named(&'static str),
+    /// Any other text.
+    Text,
 }
 
 /// What became of an input offered to a [`StatusBar`].
@@ -383,6 +427,7 @@ impl StatusBar {
             right = right.into_iter().map(StatusSegment::shortened).collect();
             (layout, right_widths) = lay_out(&right);
         }
+        self.parts.clear();
         if let (Some(mode), Some((x, width))) = (&line.mode, layout.badge) {
             let origin = at(x);
             let badge = Rect::new(origin.x, bar.y, width, bar.height);
@@ -390,13 +435,23 @@ impl StatusBar {
             let label = mode.styled_label();
             let padding = BADGE_PADDING_SPACES * space;
             draw_styled_label(frame, theme, &label, at(x + padding), bar);
+            self.parts.push(Part::text(badge, mode.label.as_str()));
         }
-        if let (Some(pending), Some((x, _))) = (&line.pending, layout.pending) {
+        if let (Some(pending), Some((x, width))) = (&line.pending, layout.pending) {
             draw_styled_label(frame, theme, &pending_label(pending), at(x), bar);
+            let rect = Rect::new(at(x).x, bar.y, width, bar.height);
+            self.parts.push(Part::text(rect, pending.as_str()));
         }
         let (start, room) = layout.primary;
         let clip = Rect::new(at(start).x, bar.y, room, bar.height);
         draw_styled_label(frame, theme, &primary, at(start), clip);
+        self.parts.push(Part {
+            kind: match status_message(line, notifier) {
+                Some(toast) => PartKind::Message(toast.id, toast.severity),
+                None => PartKind::Text,
+            },
+            ..Part::text(clip, primary.words())
+        });
         if let Some(prompt) = &line.prompt {
             // The caret after what the line holds before it, measured in
             // the font the line is set in.
@@ -429,6 +484,18 @@ impl StatusBar {
         }
         for (segment, x, width) in segments {
             let origin = at(x);
+            self.parts.push(Part {
+                kind: match segment.id {
+                    Some(id) if segment.pressable => PartKind::Button(id),
+                    Some(id) => PartKind::Named(id),
+                    None => PartKind::Text,
+                },
+                rect: Rect::new(origin.x, bar.y, width, bar.height),
+                said: match segment.id {
+                    Some(CANCEL_TASK_SEGMENT) => theme.strings.cancel.to_string(),
+                    _ => segment.text.words(),
+                },
+            });
             if let Some(id) = segment.id {
                 // Half a space either side, so the light does not touch the
                 // text.
@@ -478,9 +545,92 @@ impl StatusBar {
             }
             draw_styled_label(frame, theme, &segment.shown_text(), text_origin, bar);
         }
+        // Read in the order seen, not the order drawn.
+        self.parts.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
         // Last, so the badge's and a hovered segment's fills leave it whole.
         frame.fill_rect_over_text(Rect::new(bar.x, bar.y, bar.width, stroke), theme.border);
         Rect::new(area.x, area.y, area.width, (area.height - height).max(0.0))
+    }
+
+    /// What a click on the clickable segment `id` answers.
+    fn click(&self, id: &'static str) -> StatusBarResponse {
+        match id {
+            PROGRESS_SEGMENT => StatusBarResponse::Progress,
+            CANCEL_TASK_SEGMENT => self
+                .cancellable
+                .map_or(StatusBarResponse::Handled, StatusBarResponse::CancelTask),
+            id => StatusBarResponse::Clicked(id),
+        }
+    }
+
+    /// Describes the bar as last drawn to screen readers as `id`: a status
+    /// bar of its parts, left to right, the clickable segments as buttons,
+    /// one showing only an icon named by its id. A message of the
+    /// notifier's is read out as it comes (an error at once, the rest when
+    /// the reader is next silent); the line's own text is not, since it may
+    /// change with every key. Nothing before the first frame.
+    pub fn access(&self, frame: &mut Frame, id: FocusId) {
+        self.describe(frame, id, |_| None);
+    }
+
+    /// Describes the bar as [`StatusBar::access`] does, the segments that
+    /// have `help` by their id with it: as the name of an icon alone, and
+    /// as more about one with a text.
+    pub(crate) fn describe<'h>(
+        &self,
+        frame: &mut Frame,
+        id: FocusId,
+        help: impl Fn(&str) -> Option<&'h str>,
+    ) {
+        let Some(bar) = self.bar else {
+            return;
+        };
+        frame.enter_access(id, bar, Node::new(AccessRole::Status));
+        for (index, part) in self.parts.iter().enumerate() {
+            let said = part.said.trim();
+            let help = part.kind.segment().and_then(&help);
+            let (name, more) = match (said.is_empty(), help, part.kind) {
+                (false, more, _) => (said, more),
+                (true, Some(help), _) => (help, None),
+                (true, None, PartKind::Button(segment)) => (segment, None),
+                (true, None, _) => continue,
+            };
+            let mut node = Node::new(part.kind.role());
+            match part.kind {
+                PartKind::Button(_) => {
+                    node.set_label(name);
+                    node.add_action(Action::Click);
+                }
+                PartKind::Message(_, severity) => {
+                    node.set_label(name);
+                    node.set_live(match severity {
+                        Severity::Error => Live::Assertive,
+                        Severity::Info | Severity::Refusal | Severity::Warning => Live::Polite,
+                    });
+                }
+                PartKind::Named(_) | PartKind::Text => node.set_value(name),
+            }
+            if let Some(more) = more {
+                node.set_description(more);
+            }
+            frame.access(part.kind.node_id(id, index), part.rect, node);
+        }
+        frame.leave_access();
+    }
+
+    /// Does what a screen reader's `action` on the bar described as `id`
+    /// asks: a click on a clickable segment answers as the pointer's does.
+    /// Ignored for other actions and nodes.
+    pub fn access_action(&mut self, id: FocusId, action: AccessAction) -> StatusBarResponse {
+        let AccessAction::Click(target) = action else {
+            return StatusBarResponse::Ignored;
+        };
+        self.clickable
+            .iter()
+            .find(|(segment, _)| PartKind::Button(segment).node_id(id, 0) == target)
+            .map_or(StatusBarResponse::Ignored, |(segment, _)| {
+                self.click(segment)
+            })
     }
 
     /// The clickable segment at `point` as last drawn, by id.
@@ -535,11 +685,7 @@ impl StatusBar {
                     (false, Some(pressed)) => {
                         cx.request_redraw();
                         match over == Some(pressed) {
-                            true if pressed == PROGRESS_SEGMENT => StatusBarResponse::Progress,
-                            true if pressed == CANCEL_TASK_SEGMENT => self
-                                .cancellable
-                                .map_or(StatusBarResponse::Handled, StatusBarResponse::CancelTask),
-                            true => StatusBarResponse::Clicked(pressed),
+                            true => self.click(pressed),
                             false => StatusBarResponse::Handled,
                         }
                     }
@@ -601,6 +747,52 @@ impl Widget for Lent<'_, StatusBar, (&StatusLine, &Notifier)> {
         let next = spinner::next_turn(task.started, clock::now());
         cx.request_redraw_at(next);
         Some(next)
+    }
+}
+
+// ========================================================================
+// Part Implementations
+// ========================================================================
+
+impl Part {
+    /// A part in `rect` saying `said`, and no more.
+    fn text(rect: Rect, said: impl Into<String>) -> Self {
+        Self {
+            kind: PartKind::Text,
+            rect,
+            said: said.into(),
+        }
+    }
+}
+
+impl PartKind {
+    /// Its node's id in the bar described as `id`, where it is the
+    /// `index`th part: a clickable segment's and a message's their own
+    /// wherever they are, so a new message is a new node, read out.
+    fn node_id(self, id: FocusId, index: usize) -> FocusId {
+        match self {
+            Self::Button(segment) => id.child(BUTTON_NODES).child(FocusId::new(segment).get()),
+            Self::Message(toast, _) => id.child(MESSAGE_NODES).child(toast.0),
+            Self::Named(_) | Self::Text => id.child(index as u64),
+        }
+    }
+
+    /// What it is to a screen reader.
+    fn role(self) -> AccessRole {
+        match self {
+            Self::Button(_) => AccessRole::Button,
+            Self::Message(_, Severity::Error) => AccessRole::Alert,
+            Self::Message(..) => AccessRole::Status,
+            Self::Named(_) | Self::Text => AccessRole::Label,
+        }
+    }
+
+    /// The id or the name of the segment it is, if it has one.
+    fn segment(self) -> Option<&'static str> {
+        match self {
+            Self::Button(segment) | Self::Named(segment) => Some(segment),
+            Self::Message(..) | Self::Text => None,
+        }
     }
 }
 
@@ -1113,15 +1305,20 @@ fn pending_label(pending: &str) -> StyledText {
     StyledText::plain(pending, ThemeToken::Accent.into())
 }
 
+/// The message of `notifier`'s that `line` shows in its primary text's
+/// place, if any: none while a prompt is typed there.
+fn status_message<'a>(line: &StatusLine, notifier: &'a Notifier) -> Option<&'a Toast> {
+    match &line.prompt {
+        Some(_) => None,
+        None => notifier.status_message(),
+    }
+}
+
 /// What `line` shows as its primary text: `notifier`'s message while it
 /// lasts and no prompt is typed, the prompt with its label, or the line's
 /// own text, with an ellipsis when cut.
 fn primary_text(line: &StatusLine, notifier: &Notifier, theme: &Theme) -> StyledText {
-    let message = match &line.prompt {
-        Some(_) => None,
-        None => notifier.status_message(),
-    };
-    let primary = match message {
+    let primary = match status_message(line, notifier) {
         Some(toast) => {
             let color = match toast.severity {
                 Severity::Error => ThemeToken::Danger,
@@ -1219,7 +1416,7 @@ mod tests {
     use crate::base::theme::LabelFont;
     use crate::input::event::ButtonInput;
     use crate::render::draw::PictureSource;
-    use crate::testing::TestWindow;
+    use crate::testing::{TestWindow, access_tree, node_named, ui_text};
 
     /// A press, or a release when not `pressed`, of the left button at `x`, `y`.
     fn left(pressed: bool, x: f32, y: f32) -> Input {
@@ -1316,6 +1513,90 @@ mod tests {
             send(left(true, 1.0, 10.0), &mut bar),
             StatusBarResponse::Ignored,
             "above the bar"
+        );
+    }
+
+    #[test]
+    fn test_the_bar_is_described_and_only_its_messages_are_read_out() {
+        const BAR: FocusId = FocusId::new("bar");
+        let window = TestWindow::new(900, 100);
+        let mut bar = StatusBar::new();
+        let mut notifier = Notifier::new();
+        let line = StatusLine::new(plain("notes.txt"))
+            .with_mode(ModeBadge::new("NORMAL", ThemeToken::Accent))
+            .with_left(
+                StatusSegment::new(plain("main"))
+                    .with_icon("branch")
+                    .with_id("branch"),
+            )
+            .with_segment(
+                StatusSegment::new(StyledText::new())
+                    .with_icon(red_square())
+                    .with_id("sync"),
+            )
+            .with_segment(StatusSegment::progress())
+            .with_right(plain("1:1"));
+        let area = Rect::new(0.0, 0.0, 900.0, 100.0);
+        let draw = |bar: &mut StatusBar, notifier: &Notifier| {
+            let mut frame = window.frame();
+            bar.lend(&line, notifier)
+                .draw(&mut frame, area, &Theme::dark());
+            bar.access(&mut frame, BAR);
+            frame
+        };
+        let click =
+            |frame: &Frame, name: &str| AccessAction::Click(node_named(frame, name).expect(name));
+        let frame = draw(&mut bar, &notifier);
+        assert_eq!(
+            ui_text(&frame, "w"),
+            "Window \"w\" focused\n  Status\n    Label value=\"NORMAL\"\n    Button \"main\"\n    \
+             Label value=\"notes.txt\"\n    Button \"sync\"\n    Label value=\"1:1\"\n"
+        );
+        let lives = |frame: &Frame| -> Vec<(FocusId, String, Live)> {
+            access_tree(frame, "w")
+                .nodes
+                .iter()
+                .filter_map(|(id, node)| {
+                    let name = node.label()?.to_owned();
+                    Some((FocusId::from_raw(id.0), name, node.live()?))
+                })
+                .collect()
+        };
+        assert_eq!(lives(&frame), [], "the line's own text is not read out");
+        assert_eq!(
+            bar.access_action(BAR, click(&frame, "main")),
+            StatusBarResponse::Clicked("branch")
+        );
+        assert_eq!(
+            bar.access_action(BAR, AccessAction::Click(BAR)),
+            StatusBarResponse::Ignored
+        );
+        notifier.set_routing(Routing {
+            cards_from: None,
+            status_bar: true,
+        });
+        notifier.notify(Notice::info("saved"));
+        let first = lives(&draw(&mut bar, &notifier));
+        assert!(
+            matches!(&first[..], [(_, name, Live::Polite)] if name == "saved"),
+            "{first:?}"
+        );
+        notifier.notify(Notice::error("disk full"));
+        let second = lives(&draw(&mut bar, &notifier));
+        assert!(
+            matches!(&second[..], [(_, name, Live::Assertive)] if name == "disk full"),
+            "{second:?}"
+        );
+        assert_ne!(first[0].0, second[0].0, "a new message is a new node");
+        let task = notifier.start(Progress::new("Building").cancellable(), Instant::now());
+        let frame = draw(&mut bar, &notifier);
+        assert_eq!(
+            bar.access_action(BAR, click(&frame, "Building")),
+            StatusBarResponse::Progress
+        );
+        assert_eq!(
+            bar.access_action(BAR, click(&frame, "Cancel")),
+            StatusBarResponse::CancelTask(task)
         );
     }
 

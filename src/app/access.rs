@@ -37,7 +37,7 @@ const TOOLKIT_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// shows through AccessKit, as a tree. The tree is built frame by frame, as the focus tree is. While
 /// rendering, widgets describe themselves into the frame: each widget
 /// with an `access` method (the title bar, tab strip, list, table, tree
-/// view, icon grid, menu, dialog, text field, and editor view) adds its node and its parts' nodes under the
+/// view, icon grid, menu, dialog, text field, toasts, status bar, and editor view) adds its node and its parts' nodes under the
 /// [`FocusId`] the app gives it, and the app adds any other node with
 /// [`Frame::access`](crate::Frame::access) (a drawing's words, say; a view
 /// tree describes its own texts), nesting nodes with

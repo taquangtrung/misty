@@ -167,7 +167,7 @@ pub struct Toast {
 
 /// Names one toast for as long as it is shown.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct ToastId(u64);
+pub struct ToastId(pub(crate) u64);
 
 /// How long a toast of each severity is shown: a few seconds by default,
 /// the more it matters the longer ([`Severity::duration`]); an app sets
@@ -226,7 +226,7 @@ pub struct Progress {
 
 /// Names one task for as long as it runs.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct ProgressId(u64);
+pub struct ProgressId(pub(crate) u64);
 
 /// A task under way.
 #[derive(Clone, Debug, PartialEq)]

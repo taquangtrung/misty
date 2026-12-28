@@ -3673,6 +3673,12 @@ mod tests {
         click_at(&mut window, at);
         assert!(window.app().opened);
         window.send(&Input::PointerLeft);
+        window.click(Role::Button, "Close");
+        assert_eq!(
+            window.app().notifier.toasts().iter().count(),
+            0,
+            "closed by a screen reader"
+        );
         let past = Instant::now() - Duration::from_secs(3600);
         window.update(|probe| {
             probe.notifier = Notifier::new();

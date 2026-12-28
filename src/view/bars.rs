@@ -1475,8 +1475,16 @@ impl<A: 'static> Spec<A> for StatusBar<'_, A> {
         rect.into()
     }
 
-    /// Nothing: the bar describes nothing to screen readers yet.
-    fn describe(&self, _widget: &StatusBox, _frame: &mut Frame, _id: FocusId) {}
+    /// The bar as it describes itself, its segments' tooltips saying more
+    /// about them.
+    fn describe(&self, widget: &StatusBox, frame: &mut Frame, id: FocusId) {
+        widget.bar.describe(frame, id, |segment| {
+            self.tips
+                .iter()
+                .find(|(tipped, _)| *tipped == segment)
+                .map(|(_, help)| help.as_str())
+        });
+    }
 
     fn tips(&self, widget: &StatusBox) -> Vec<(Rect, String)> {
         self.tips
@@ -1487,11 +1495,11 @@ impl<A: 'static> Spec<A> for StatusBar<'_, A> {
 
     fn act(
         &self,
-        _widget: &mut StatusBox,
-        _id: FocusId,
-        _action: AccessAction,
+        widget: &mut StatusBox,
+        id: FocusId,
+        action: AccessAction,
     ) -> Option<StatusBarResponse> {
-        None
+        Some(widget.bar.access_action(id, action))
     }
 
     fn handle(
@@ -2285,7 +2293,12 @@ mod tests {
             .expect("the segment was drawn");
         let at = Point::new(segment.x + 2.0, segment.y + segment.height / 2.0);
         window.click_at(at, PointerButton::Left);
-        assert_eq!(window.app().log, ["encoding"]);
+        window.click(Role::Button, "UTF-8");
+        assert_eq!(
+            window.app().log,
+            ["encoding", "encoding"],
+            "by the pointer, then by a screen reader"
+        );
     }
 
     #[test]
@@ -2341,6 +2354,7 @@ mod tests {
         status
             .lend(&line, &Notifier::new())
             .draw(&mut frame, below, &theme);
+        status.access(&mut frame, FocusId::new("status"));
         let hand_driven = ui_text(&frame, TITLE);
         let window = window(|probe| {
             column([

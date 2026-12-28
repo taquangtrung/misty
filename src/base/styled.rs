@@ -160,6 +160,11 @@ impl StyledText {
         self.ellipsis
     }
 
+    /// What the line says, without its colors and styles.
+    pub(crate) fn words(&self) -> String {
+        self.spans.iter().map(|span| span.text.as_str()).collect()
+    }
+
     /// The runs, left to right.
     pub fn spans(&self) -> &[Span] {
         &self.spans
