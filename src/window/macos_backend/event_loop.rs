@@ -319,7 +319,13 @@ impl ActiveLoop<'_> {
         self,
         attributes: &WindowAttributes,
     ) -> Result<Window, SystemError> {
-        let surface = Arc::new(Surface::open(attributes));
+        let parent = attributes.parent.and_then(|parent| {
+            let surfaces = self.0.surfaces.borrow();
+            let mut open = surfaces.iter().filter_map(Weak::upgrade);
+            let found = open.find(|surface| surface.handle.name() == parent.window)?;
+            Some(found.handle)
+        });
+        let surface = Arc::new(Surface::open(attributes, parent));
         self.0.surfaces.borrow_mut().push(Arc::downgrade(&surface));
         surface.settle(attributes);
         Ok(Window(surface))

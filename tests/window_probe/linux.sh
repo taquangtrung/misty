@@ -15,12 +15,17 @@ readonly LEFT=1
 readonly RIGHT=3
 readonly WHEEL_DOWN=5
 
+BUS_PID=""
 FAILURES=0
 METHOD_HOME=""
 METHOD_PID=""
 PROBE_LOG=""
 PROBE_NAME=""
 PROBE_PID=""
+SAVER_LOG=""
+SAVER_PID=""
+# Stands in for other apps; built beside the probe.
+PEER="${1:-}_peer"
 
 # Starts the probe under a name its log and pictures get, with its arguments.
 start_probe() {
@@ -171,7 +176,114 @@ expect_composing() {
 }
 
 has_not_said() {
-  ! has_said "$1"
+  ! has_said "$1" "${2:-0}"
+}
+
+# Checks what the open probe says of itself and its other windows, the same on
+# every desktop: a modal window that holds it back, the size the app gives it,
+# and the displays. The driver has the modal window's place and closes it.
+expect_family() {
+  local told
+  xdotool key F10
+  expect_line "display 1024x768 at 0,0 scaled 1"
+  xdotool key F5
+  expect "sized by the app" is_sized 420 260
+  expect_line "drawn 420x260"
+  xdotool key F4
+  expect "opens a modal window" has_modal
+  expect "the modal window has its size" is_modal_sized
+  save_picture 1-modal
+  told="$(said)"
+  click 20 80
+  sleep 0.5
+  check "a modal window holds back a press" has_not_said "pressed: true" "${told}"
+  close_modal
+  expect_line "closed another"
+  expect "the modal window is gone" has_no_modal
+  told="$(said)"
+  click 20 80
+  expect_line "pressed: true" "${told}"
+}
+
+# Starts a session bus with a screen saver service on it, which the stand-in
+# for other apps serves.
+start_desktop() {
+  local about
+  about="$(dbus-daemon --session --fork --print-address=1 --print-pid=1)"
+  DBUS_SESSION_BUS_ADDRESS="$(head -n 1 <<<"${about}")"
+  export DBUS_SESSION_BUS_ADDRESS
+  BUS_PID="$(tail -n 1 <<<"${about}")"
+  SAVER_LOG="${FOLDER}/saver.log"
+  "${PEER}" saver >"${SAVER_LOG}" 2>&1 &
+  SAVER_PID=$!
+  holds_within "${LINE_SECONDS}" saver_said "serves"
+}
+
+stop_desktop() {
+  local pid
+  for pid in ${SAVER_PID} ${BUS_PID}; do
+    kill "${pid}" 2>/dev/null || true
+  done
+  SAVER_PID="" BUS_PID=""
+  unset DBUS_SESSION_BUS_ADDRESS
+}
+
+saver_said() {
+  grep -F -- "$1" "${SAVER_LOG}" >/dev/null
+}
+
+# Checks that the probe has the screen kept awake, and lets it sleep, by the
+# desktop's service and by what the driver names: a command given true while
+# it is to be awake and false after.
+expect_awake() {
+  xdotool key F8
+  expect "asks the desktop to keep the screen awake" saver_said "waits for window_probe:"
+  expect "keeps the screen awake" "$1" true
+  xdotool key F8
+  expect "tells the desktop it may sleep" saver_said "waits no longer for 41"
+  expect "lets the screen sleep" "$1" false
+}
+
+# Checks that images and cut files go to other apps and come from them, by
+# the clipboard and by a drag. The driver has the tools that stand in for
+# another app: pasted gives what the clipboard holds as a kind, and copy_as
+# puts what it reads there as one.
+expect_exchange() {
+  local told
+  xdotool key F11
+  expect_line "copied an image: Ok"
+  expect "another app pastes the image" is_picture_pasted 300x300
+  xdotool key F12
+  expect_line "cut a file: Ok"
+  expect "another app is told of the cut" is_pasted x-special/gnome-copied-files \
+    $'cut\nfile:///tmp/cut%20me'
+  expect "in the words of KDE as well" is_pasted application/x-kde-cutselection 1
+  xdotool key Next
+  expect_line 'clipboard files ["/tmp/cut me"] Cut'
+  copy_as text/uri-list <<<"file:///tmp/cut%20me"
+  xdotool key Next
+  expect_line 'clipboard files ["/tmp/cut me"] Copy'
+  convert -size 5x4 xc:red png:- | copy_as image/png
+  xdotool key Next
+  expect_line "clipboard image 5x4"
+
+  told="$(said)"
+  xdotool key Prior
+  drag 100 150 60 20
+  expect_line "drags an image: true" "${told}"
+  expect_line "input ImageDropped(ImageInput { image: Image { height: 300" "${told}"
+}
+
+is_pasted() {
+  [[ "$(pasted "$1" 2>/dev/null)" == "$2" ]]
+}
+
+is_picture_pasted() {
+  [[ "$(pasted image/png 2>/dev/null | identify -format %wx%h - 2>/dev/null)" == "$1" ]]
+}
+
+has_no_modal() {
+  ! has_modal
 }
 
 # Says how it went, and fails if a check did.

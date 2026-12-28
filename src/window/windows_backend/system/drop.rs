@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use windows::Win32::Foundation::POINTL;
 use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL};
+use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::{
     CF_HDROP, CF_UNICODETEXT, CLIPBOARD_FORMAT, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE,
@@ -15,7 +16,7 @@ use windows::Win32::System::Ole::{
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
-use windows::core::{Ref, Result, implement};
+use windows::core::{Ref, Result, implement, w};
 
 use super::super::super::DragData;
 use super::super::event_loop::Client;
@@ -135,12 +136,26 @@ pub(super) fn watch(window: Handle) -> Result<()> {
     unsafe { RegisterDragDrop(window.raw(), &target) }
 }
 
-/// What misty takes of `object`: its files, or else its text.
+/// The format a picture is given in as a PNG file, which apps agree on by its
+/// name.
+pub(super) fn png_format() -> CLIPBOARD_FORMAT {
+    // SAFETY: the name is a constant, ended by a zero.
+    let number = unsafe { RegisterClipboardFormatW(w!("PNG")) };
+    // Windows numbers them in the upper half of 16 bits.
+    CLIPBOARD_FORMAT(number as u16)
+}
+
+/// What misty takes of `object`: its files, or else its picture, or else its
+/// text.
 pub(super) fn read(object: &IDataObject) -> Option<DragData> {
     let files = read_as(object, CF_HDROP, |memory| files_of(HDROP(memory)));
     files
         .filter(|files| !files.is_empty())
         .map(DragData::Files)
+        .or_else(|| {
+            let image = read_as(object, png_format(), bytes_of)?;
+            (!image.is_empty()).then_some(DragData::Image(image))
+        })
         .or_else(|| read_as(object, CF_UNICODETEXT, text_of).map(DragData::Text))
 }
 
@@ -183,6 +198,23 @@ fn files_of(dropped: HDROP) -> Vec<PathBuf> {
                 PathBuf::from(OsString::from_wide(&path[..length]))
             })
             .collect()
+    }
+}
+
+/// All that is in `memory`.
+fn bytes_of(memory: *mut std::ffi::c_void) -> Vec<u8> {
+    let memory = windows::Win32::Foundation::HGLOBAL(memory);
+    // SAFETY: the memory stays in place while it is locked, and is as large
+    // as Windows says.
+    unsafe {
+        let start = GlobalLock(memory).cast::<u8>();
+        if start.is_null() {
+            return Vec::new();
+        }
+        let bytes = std::slice::from_raw_parts(start, GlobalSize(memory)).to_vec();
+        // It fails to say that nothing holds the memory any more.
+        let _ = GlobalUnlock(memory);
+        bytes
     }
 }
 

@@ -20,7 +20,7 @@ use x11rb::protocol::xkb::{
 };
 use x11rb::protocol::xproto::{
     ChangeWindowAttributesAux, ClientMessageEvent, ConfigureNotifyEvent, ConnectionExt as _,
-    EventMask, FocusInEvent, KEY_PRESS_EVENT, KeyPressEvent, NotifyDetail, NotifyMode,
+    EventMask, FocusInEvent, KEY_PRESS_EVENT, KeyPressEvent, NotifyDetail, NotifyMode, Property,
     PropertyNotifyEvent,
 };
 
@@ -465,6 +465,10 @@ impl State {
                 let read = self.settings.read(&self.server);
                 self.rescale_after(read);
             }
+        } else if name == atoms.XdndSelection {
+            if event.state == Property::NEW_VALUE {
+                self.read_drag_piece(event.window);
+            }
         } else if let Some(window) = self.window(event.window) {
             if name == atoms._NET_WM_STATE {
                 let states = self.server.numbers(event.window, name);
@@ -738,6 +742,7 @@ impl State {
             self.lose_focus(before);
         }
         window.status().focused = true;
+        window.set_urgent(false);
         self.focus = Some(id);
         // The window manager may have raised the window over them.
         for popup in self.open_popups().filter(|popup| popup.owner == id) {

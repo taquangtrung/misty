@@ -37,8 +37,8 @@ pub(crate) use cursor_icon::CursorIcon;
 pub(crate) use dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 
 pub(crate) use attributes::{
-    ColorScheme, DragData, DragLabel, IconPixels, Monitor, OptionAsAlt, PopupAttributes, PopupEdge,
-    ResizeDirection, SystemError, WindowAttributes,
+    ColorScheme, DragData, DragLabel, IconPixels, Monitor, OptionAsAlt, Parent, PopupAttributes,
+    PopupEdge, ResizeDirection, SizeLimits, SystemError, WindowAttributes,
 };
 pub(crate) use backend::{
     AccessAdapter, ActiveLoop, DisplayHandle, DragIcon, EventLoop, PopupWindow, Proxy, RawEvent,

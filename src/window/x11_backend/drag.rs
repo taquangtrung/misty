@@ -28,6 +28,10 @@ const WANTS_EVERY_STEP: u32 = 2;
 /// In the answer to a drop, the bit saying it was taken.
 const TAKEN: u32 = 1;
 
+/// The most of what is dragged in that is read, a guard against an app that
+/// never ends.
+const MOST_BYTES: usize = 64 * 1024 * 1024;
+
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -43,6 +47,8 @@ pub(super) struct DragOver {
     is_asked: bool,
     /// The kind to ask for it as, if a window takes any it has.
     kind: Option<Kind>,
+    /// What has come of it, while it comes piece by piece.
+    pieces: Option<Vec<u8>>,
     /// The window it comes from.
     source: u32,
     /// The window it is over.
@@ -97,29 +103,72 @@ impl State {
         if event.selection != atoms.XdndSelection || event.requestor != drag.window {
             return;
         }
-        let text_kinds = [atoms.UTF8_STRING, AtomEnum::STRING.into()];
-        let contents = drag.kind.and_then(|kind| {
-            if event.property == x11rb::NONE {
-                return None;
-            }
-            let given = self.server.property(drag.window, event.property).ok()?;
-            let is_known = given.type_ == kind.atom || text_kinds.contains(&given.type_);
-            is_known.then(|| DragData::read(kind.name, &given.value))?
-        });
+        let given = match event.property {
+            x11rb::NONE => None,
+            property => self.server.property(drag.window, property).ok(),
+        };
+        // What is too large for one property comes piece by piece, the next
+        // once the last is deleted.
+        let is_first_of_many = given
+            .as_ref()
+            .is_some_and(|given| given.type_ == atoms.INCR);
+        drag.pieces = is_first_of_many.then(Vec::new);
         let window = drag.window;
-        drag.contents = Some(contents.clone());
         self.server.ask(|connection| {
             connection.delete_property(window, atoms.XdndSelection)?;
             Ok(())
         });
-        match contents {
-            Some(DragData::Files(files)) => {
-                for file in files {
-                    self.tell(window, WindowEvent::FileHovered(file));
-                }
+        if is_first_of_many {
+            return;
+        }
+        let text_kinds = [atoms.UTF8_STRING, AtomEnum::STRING.into()];
+        let is_known = |kind: &Kind, type_| type_ == kind.atom || text_kinds.contains(&type_);
+        let contents = drag
+            .kind
+            .zip(given)
+            .filter(|(kind, given)| is_known(kind, given.type_))
+            .and_then(|(kind, given)| DragData::read(kind.name, &given.value));
+        self.take_contents(contents);
+    }
+
+    /// Takes the next piece of what is dragged over `window`, an empty one
+    /// after the last.
+    pub(super) fn read_drag_piece(&mut self, window: u32) {
+        let Some(drag) = self.drag.as_mut().filter(|drag| drag.window == window) else {
+            return;
+        };
+        let (Some(pieces), Some(kind)) = (&mut drag.pieces, drag.kind) else {
+            return;
+        };
+        let name = self.server.atoms.XdndSelection;
+        let piece = match self.server.property(window, name) {
+            Ok(given) => given.value,
+            Err(error) => {
+                log::warn!("what is dragged is not all known: {error}");
+                Vec::new()
             }
-            Some(DragData::Text(_)) => self.tell(window, WindowEvent::TextHovered),
-            None => {}
+        };
+        self.server.ask(|connection| {
+            connection.delete_property(window, name)?;
+            Ok(())
+        });
+        pieces.extend_from_slice(&piece);
+        if piece.is_empty() || pieces.len() > MOST_BYTES {
+            let contents = DragData::read(kind.name, pieces);
+            drag.pieces = None;
+            self.take_contents(contents);
+        }
+    }
+
+    /// Tells the window what is dragged over it, now that it has come.
+    fn take_contents(&mut self, contents: Option<DragData>) {
+        let Some(drag) = &mut self.drag else {
+            return;
+        };
+        let window = drag.window;
+        drag.contents = Some(contents.clone());
+        for event in contents.into_iter().flat_map(DragData::hovered) {
+            self.tell(window, event);
         }
         self.finish_drop();
     }
@@ -142,6 +191,7 @@ impl State {
             dropped: false,
             is_asked: false,
             kind,
+            pieces: None,
             source,
             window,
         });
@@ -212,16 +262,8 @@ impl State {
             let data = [drag.window, flags, action, 0, 0];
             tell_app(server, drag.source, atoms.XdndFinished, data)
         });
-        match contents {
-            Some(DragData::Files(files)) => {
-                for file in files {
-                    self.tell(drag.window, WindowEvent::FileDropped(file));
-                }
-            }
-            Some(DragData::Text(text)) => {
-                self.tell(drag.window, WindowEvent::TextDropped(text));
-            }
-            None => {}
+        for event in contents.into_iter().flat_map(DragData::dropped) {
+            self.tell(drag.window, event);
         }
         // The pointer itself says where it is next.
         if drag.kind.is_some() {

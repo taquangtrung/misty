@@ -1,16 +1,13 @@
 //! [`SystemClipboard`]: the operating system's clipboard as text, as HTML
-//! with plain text for apps that paste only that, or as a list of files,
-//! and on X11 and Wayland the primary selection (selected text, pasted with
+//! with plain text for apps that paste only that, as an image, or as a list
+//! of files, and on X11 and Wayland the primary selection (selected text, pasted with
 //! the middle button) beside it.
 //!
 //! Files go as the platform's file list (`text/uri-list` on X11 and
 //! Wayland, `CF_HDROP` on Windows, file URLs on macOS), which file
-//! managers paste. Whether they were cut or copied travels only inside the
-//! app: a file manager's own cut arrives as a copy, and a cut here arrives
-//! in other apps as a copy, since the formats that carry it
-//! (`x-special/gnome-copied-files`, KDE's `application/x-kde-cutselection`,
-//! Windows' `Preferred DropEffect`) are out of reach of the clipboard
-//! library. Text holding `file://` URIs, one a line, also reads as files.
+//! managers paste. Whether they were cut or copied goes along on Linux, in
+//! the words of GNOME's file manager and of KDE's, and on Windows; macOS has
+//! no word for it, so there a cut stays one only inside the app. Text holding `file://` URIs, one a line, also reads as files.
 //!
 //! Every text written is also kept in the process, so copy and paste
 //! inside the app keep working when the system cannot be reached: no
@@ -27,6 +24,13 @@
 //! callback, through [`AppContext::clipboard`](crate::AppContext::clipboard)
 //! and [`EventCx::clipboard`](crate::EventCx::clipboard).
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "linux")]
+mod x11;
+
 use std::fmt;
 use std::path::PathBuf;
 
@@ -37,7 +41,7 @@ use std::path::PathBuf;
 use arboard::{GetExtLinux, LinuxClipboardKind, SetExtLinux};
 use thiserror::Error;
 
-use super::super::window::parse_uri_list;
+use super::super::window::{IconPixels, parse_uri_list};
 
 // ========================================================================
 // Constants
@@ -75,6 +79,8 @@ pub struct SystemClipboard {
     /// The files last written to the clipboard and how, kept in the
     /// process.
     files: Option<(Vec<PathBuf>, FileOperation)>,
+    /// The image last written to the clipboard, kept in the process.
+    image: Option<IconPixels>,
     /// The text last written to the primary selection, kept in the
     /// process.
     primary: Option<String>,
@@ -101,12 +107,12 @@ pub enum FileOperation {
     Cut,
 }
 
-/// Why text written to a [`SystemClipboard`] stayed in the process.
+/// Why what was written to a [`SystemClipboard`] stayed in the process.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum ClipboardError {
-    /// The system refused the text; the reason is for people to read.
-    #[error("the system clipboard refused the text: {0}")]
+    /// The system refused it; the reason is for people to read.
+    #[error("the system clipboard refused what was copied: {0}")]
     Refused(String),
     /// The platform has no such clipboard, such as the primary selection
     /// outside X11 and Wayland.
@@ -118,7 +124,13 @@ pub enum ClipboardError {
 }
 
 /// The arboard clipboard, the one real [`ClipboardBackend`].
-struct ArboardBackend(arboard::Clipboard);
+struct ArboardBackend {
+    clipboard: arboard::Clipboard,
+    /// Whether the files last written went out with whether they were cut,
+    /// so that files that do not say come from another app, which copied
+    /// them.
+    says_cut: bool,
+}
 
 // ========================================================================
 // Traits
@@ -135,8 +147,23 @@ trait ClipboardBackend: Send {
     /// The files on the clipboard.
     fn get_files(&mut self) -> Result<Vec<PathBuf>, arboard::Error>;
 
-    /// Puts `files` on the clipboard.
-    fn set_files(&mut self, files: &[PathBuf]) -> Result<(), arboard::Error>;
+    /// Puts `files` on the clipboard, copied or cut.
+    fn set_files(
+        &mut self,
+        files: &[PathBuf],
+        operation: FileOperation,
+    ) -> Result<(), arboard::Error>;
+
+    /// Whether the files on the clipboard were copied or cut, or `None`
+    /// where that is not known.
+    fn operation(&mut self) -> Option<FileOperation>;
+
+    /// The image on the clipboard.
+    fn get_image(&mut self) -> Result<IconPixels, arboard::Error>;
+
+    /// Puts `image` on the clipboard.
+    fn set_image(&mut self, image: &IconPixels) -> Result<(), arboard::Error>;
+
     /// Puts `html` on the clipboard, with `text` for apps that paste only
     /// plain text.
     fn set_html(&mut self, html: &str, text: &str) -> Result<(), arboard::Error>;
@@ -152,7 +179,7 @@ impl SystemClipboard {
     pub fn new() -> Self {
         let backend = arboard::Clipboard::new()
             .ok()
-            .map(|clipboard| Box::new(ArboardBackend(clipboard)) as Box<dyn ClipboardBackend>);
+            .map(|clipboard| Box::new(ArboardBackend::new(clipboard)) as Box<dyn ClipboardBackend>);
         Self::with_backend(backend)
     }
 
@@ -183,10 +210,11 @@ impl SystemClipboard {
     /// Puts `text` on `kind`, keeping it in the process too, so the app
     /// reads it back even when the system refused it, as the error says.
     pub fn write_text(&mut self, kind: ClipboardKind, text: &str) -> Result<(), ClipboardError> {
-        *self.slot(kind) = Some(text.to_owned());
         if kind == ClipboardKind::Clipboard {
+            self.forget_copies();
             self.note_copied(text);
         }
+        *self.slot(kind) = Some(text.to_owned());
         let Some(backend) = self.backend.as_mut() else {
             return Err(ClipboardError::Unavailable);
         };
@@ -197,6 +225,7 @@ impl SystemClipboard {
     /// plain text, keeping `text` in the process too, so the app reads it
     /// back even when the system refused it, as the error says.
     pub fn write_html(&mut self, html: &str, text: &str) -> Result<(), ClipboardError> {
+        self.forget_copies();
         self.clipboard = Some(text.to_owned());
         self.note_copied(text);
         let Some(backend) = self.backend.as_mut() else {
@@ -213,15 +242,16 @@ impl SystemClipboard {
         files: &[PathBuf],
         operation: FileOperation,
     ) -> Result<(), ClipboardError> {
+        self.forget_copies();
         self.files = Some((files.to_vec(), operation));
         let Some(backend) = self.backend.as_mut() else {
             return Err(ClipboardError::Unavailable);
         };
-        backend.set_files(files).map_err(write_error)
+        backend.set_files(files, operation).map_err(write_error)
     }
 
     /// The files on the clipboard and whether they were cut: the system's
-    /// file list (cut when it is the list this app cut last), else files
+    /// file list (on macOS, cut when it is the list this app cut last), else files
     /// named by `file://` URIs in its text; what the app last wrote when
     /// the system cannot be read; `None` when it holds no files.
     pub fn files(&mut self) -> Option<(Vec<PathBuf>, FileOperation)> {
@@ -238,11 +268,36 @@ impl SystemClipboard {
             }
             Some(Err(_)) | None => return self.files.clone(),
         };
-        let operation = match &self.files {
-            Some((own, operation)) if *own == files => *operation,
+        let told = self
+            .backend
+            .as_mut()
+            .and_then(|backend| backend.operation());
+        let operation = told.unwrap_or_else(|| match &self.files {
+            Some((own, operation)) if are_same(own, &files) => *operation,
             Some(_) | None => FileOperation::Copy,
-        };
+        });
         Some((files, operation))
+    }
+
+    /// The pixels of the image on the clipboard; what the app last wrote
+    /// when the system cannot be read.
+    pub(crate) fn read_pixels(&mut self) -> Option<IconPixels> {
+        match self.backend.as_mut().map(|backend| backend.get_image()) {
+            Some(Ok(image)) => Some(image),
+            Some(Err(arboard::Error::ContentNotAvailable)) => None,
+            Some(Err(_)) | None => self.image.clone(),
+        }
+    }
+
+    /// Puts an image of `pixels` on the clipboard, keeping it in the process
+    /// too.
+    pub(crate) fn write_pixels(&mut self, pixels: IconPixels) -> Result<(), ClipboardError> {
+        self.forget_copies();
+        let pixels = self.image.insert(pixels);
+        let Some(backend) = self.backend.as_mut() else {
+            return Err(ClipboardError::Unavailable);
+        };
+        backend.set_image(pixels).map_err(write_error)
     }
 
     /// A clipboard that never reaches the system, for tests.
@@ -258,8 +313,17 @@ impl SystemClipboard {
             clipboard: None,
             copied: Vec::new(),
             files: None,
+            image: None,
             primary: None,
         }
+    }
+
+    /// Lets go of what the process kept of the clipboard, which holds one
+    /// thing at a time.
+    fn forget_copies(&mut self) {
+        self.clipboard = None;
+        self.files = None;
+        self.image = None;
     }
 
     /// Keeps `text`, just written to the clipboard, for
@@ -299,29 +363,106 @@ impl fmt::Debug for SystemClipboard {
 // ArboardBackend Implementations
 // ========================================================================
 
+impl ArboardBackend {
+    fn new(clipboard: arboard::Clipboard) -> Self {
+        Self {
+            clipboard,
+            says_cut: false,
+        }
+    }
+
+    /// Puts `files` on the clipboard, with `operation` where other apps
+    /// read it.
+    #[cfg(target_os = "linux")]
+    fn write_files(
+        &mut self,
+        files: &[PathBuf],
+        operation: FileOperation,
+    ) -> Result<(), arboard::Error> {
+        let offered = linux::offer(files, operation);
+        self.says_cut = offered.is_ok();
+        offered.or_else(|error| {
+            log::warn!("files on the clipboard do not say whether they were cut: {error}");
+            self.clipboard.set().file_list(files)
+        })
+    }
+
+    #[cfg(target_os = "windows")]
+    fn write_files(
+        &mut self,
+        files: &[PathBuf],
+        operation: FileOperation,
+    ) -> Result<(), arboard::Error> {
+        self.clipboard.set().file_list(files)?;
+        let said = windows::say(operation);
+        self.says_cut = said.is_ok();
+        if let Err(error) = said {
+            log::warn!("files on the clipboard do not say whether they were cut: {error}");
+        }
+        Ok(())
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    fn write_files(
+        &mut self,
+        files: &[PathBuf],
+        _operation: FileOperation,
+    ) -> Result<(), arboard::Error> {
+        self.clipboard.set().file_list(files)
+    }
+
+    /// Whether the files on the clipboard were copied or cut, where that is
+    /// known.
+    fn read_operation(&self) -> Option<FileOperation> {
+        #[cfg(target_os = "linux")]
+        let told = linux::operation();
+        #[cfg(target_os = "windows")]
+        let told = windows::operation();
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        let told = None;
+        told.or_else(|| self.says_cut.then_some(FileOperation::Copy))
+    }
+}
+
 #[cfg(all(
     unix,
     not(any(target_os = "macos", target_os = "android", target_os = "emscripten"))
 ))]
 impl ClipboardBackend for ArboardBackend {
     fn get(&mut self, kind: ClipboardKind) -> Result<String, arboard::Error> {
-        self.0.get().clipboard(linux_kind(kind)).text()
+        self.clipboard.get().clipboard(linux_kind(kind)).text()
     }
 
     fn set(&mut self, kind: ClipboardKind, text: &str) -> Result<(), arboard::Error> {
-        self.0.set().clipboard(linux_kind(kind)).text(text)
+        self.clipboard.set().clipboard(linux_kind(kind)).text(text)
     }
 
     fn get_files(&mut self) -> Result<Vec<PathBuf>, arboard::Error> {
-        self.0.get().file_list()
+        self.clipboard.get().file_list()
     }
 
-    fn set_files(&mut self, files: &[PathBuf]) -> Result<(), arboard::Error> {
-        self.0.set().file_list(files)
+    fn set_files(
+        &mut self,
+        files: &[PathBuf],
+        operation: FileOperation,
+    ) -> Result<(), arboard::Error> {
+        self.write_files(files, operation)
+    }
+
+    fn operation(&mut self) -> Option<FileOperation> {
+        self.read_operation()
+    }
+
+    fn get_image(&mut self) -> Result<IconPixels, arboard::Error> {
+        self.clipboard.get_image().map(pixels_of)
+    }
+
+    fn set_image(&mut self, image: &IconPixels) -> Result<(), arboard::Error> {
+        self.clipboard.set_image(image_of(image))
     }
 
     fn set_html(&mut self, html: &str, text: &str) -> Result<(), arboard::Error> {
-        self.0.set_html(html, Some(text))
+        self.clipboard.set_html(html, Some(text))
     }
 }
 
@@ -332,28 +473,44 @@ impl ClipboardBackend for ArboardBackend {
 impl ClipboardBackend for ArboardBackend {
     fn get(&mut self, kind: ClipboardKind) -> Result<String, arboard::Error> {
         match kind {
-            ClipboardKind::Clipboard => self.0.get_text(),
+            ClipboardKind::Clipboard => self.clipboard.get_text(),
             ClipboardKind::Primary => Err(arboard::Error::ClipboardNotSupported),
         }
     }
 
     fn set(&mut self, kind: ClipboardKind, text: &str) -> Result<(), arboard::Error> {
         match kind {
-            ClipboardKind::Clipboard => self.0.set_text(text),
+            ClipboardKind::Clipboard => self.clipboard.set_text(text),
             ClipboardKind::Primary => Err(arboard::Error::ClipboardNotSupported),
         }
     }
 
     fn get_files(&mut self) -> Result<Vec<PathBuf>, arboard::Error> {
-        self.0.get().file_list()
+        self.clipboard.get().file_list()
     }
 
-    fn set_files(&mut self, files: &[PathBuf]) -> Result<(), arboard::Error> {
-        self.0.set().file_list(files)
+    fn set_files(
+        &mut self,
+        files: &[PathBuf],
+        operation: FileOperation,
+    ) -> Result<(), arboard::Error> {
+        self.write_files(files, operation)
+    }
+
+    fn operation(&mut self) -> Option<FileOperation> {
+        self.read_operation()
+    }
+
+    fn get_image(&mut self) -> Result<IconPixels, arboard::Error> {
+        self.clipboard.get_image().map(pixels_of)
+    }
+
+    fn set_image(&mut self, image: &IconPixels) -> Result<(), arboard::Error> {
+        self.clipboard.set_image(image_of(image))
     }
 
     fn set_html(&mut self, html: &str, text: &str) -> Result<(), arboard::Error> {
-        self.0.set_html(html, Some(text))
+        self.clipboard.set_html(html, Some(text))
     }
 }
 
@@ -367,6 +524,35 @@ fn write_error(error: arboard::Error) -> ClipboardError {
     match error {
         arboard::Error::ClipboardNotSupported => ClipboardError::Unsupported,
         error => ClipboardError::Refused(error.to_string()),
+    }
+}
+
+/// Whether both lists name the same files: a system may give back the path
+/// of one with its links followed.
+fn are_same(own: &[PathBuf], given: &[PathBuf]) -> bool {
+    let whole = |file: &PathBuf| file.canonicalize().unwrap_or_else(|_| file.clone());
+    own.len() == given.len()
+        && own
+            .iter()
+            .zip(given)
+            .all(|(own, given)| own == given || whole(own) == whole(given))
+}
+
+/// An image of arboard's as misty keeps one.
+fn pixels_of(image: arboard::ImageData<'_>) -> IconPixels {
+    IconPixels {
+        height: image.height as u32,
+        rgba: image.bytes.into_owned(),
+        width: image.width as u32,
+    }
+}
+
+/// `image` as arboard takes it.
+fn image_of(image: &IconPixels) -> arboard::ImageData<'_> {
+    arboard::ImageData {
+        bytes: image.rgba.as_slice().into(),
+        height: image.height as usize,
+        width: image.width as usize,
     }
 }
 
@@ -399,6 +585,8 @@ mod tests {
         files: Option<Vec<PathBuf>>,
         held: HashMap<ClipboardKind, String>,
         html: Option<String>,
+        image: Option<IconPixels>,
+        operation: Option<FileOperation>,
         unsupported: Vec<ClipboardKind>,
     }
 
@@ -428,8 +616,27 @@ mod tests {
             }
         }
 
-        fn set_files(&mut self, files: &[PathBuf]) -> Result<(), arboard::Error> {
+        fn set_files(
+            &mut self,
+            files: &[PathBuf],
+            _operation: FileOperation,
+        ) -> Result<(), arboard::Error> {
             self.files = Some(files.to_vec());
+            Ok(())
+        }
+
+        fn operation(&mut self) -> Option<FileOperation> {
+            self.operation
+        }
+
+        fn get_image(&mut self) -> Result<IconPixels, arboard::Error> {
+            self.image
+                .clone()
+                .ok_or(arboard::Error::ContentNotAvailable)
+        }
+
+        fn set_image(&mut self, image: &IconPixels) -> Result<(), arboard::Error> {
+            self.image = Some(image.clone());
             Ok(())
         }
 
@@ -531,12 +738,34 @@ mod tests {
             files: Some(vec![PathBuf::from("/elsewhere")]),
             ..FakeBackend::default()
         });
-        other.files = Some((files, FileOperation::Cut));
+        other.files = Some((files.clone(), FileOperation::Cut));
         assert_eq!(
             other.files(),
             Some((vec![PathBuf::from("/elsewhere")], FileOperation::Copy)),
             "another app's files arrive copied"
         );
+        // The same list, which another app copied since.
+        clipboard.backend = Some(Box::new(FakeBackend {
+            files: Some(files.clone()),
+            operation: Some(FileOperation::Copy),
+            ..FakeBackend::default()
+        }));
+        assert_eq!(clipboard.files(), Some((files, FileOperation::Copy)));
+    }
+
+    #[test]
+    fn test_a_cut_stays_one_when_the_system_gives_the_path_another_way() {
+        let folder = std::env::current_dir().expect("a folder");
+        let (cut, given) = (folder.join("src/../Cargo.toml"), folder.join("Cargo.toml"));
+        let mut clipboard = with_fake(FakeBackend::default());
+        clipboard
+            .set_files(&[cut], FileOperation::Cut)
+            .expect("the fake takes files");
+        clipboard.backend = Some(Box::new(FakeBackend {
+            files: Some(vec![given.clone()]),
+            ..FakeBackend::default()
+        }));
+        assert_eq!(clipboard.files(), Some((vec![given], FileOperation::Cut)));
     }
 
     #[test]

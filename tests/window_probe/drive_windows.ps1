@@ -25,6 +25,9 @@ public static class Desk {
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr window, ref Pt at);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr window, uint which);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern IntPtr GetWindowLongPtrW(IntPtr window, int which);
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, int data, UIntPtr extra);
     [DllImport("user32.dll")] static extern void keybd_event(byte key, byte place, uint flags, UIntPtr extra);
@@ -42,6 +45,11 @@ public static class Desk {
             return true;
         }, IntPtr.Zero);
         return found.ToArray();
+    }
+
+    // Whether the window's style, or its extended one, has the bit.
+    public static bool HasStyle(IntPtr window, bool extended, long bit) {
+        return (GetWindowLongPtrW(window, extended ? -20 : -16).ToInt64() & bit) != 0;
     }
 
     public static void Move(int x, int y) { SetCursorPos(x, y); mouse_event(1, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(60); }
@@ -73,7 +81,13 @@ public static class Desk {
 [Desk]::SetProcessDPIAware() | Out-Null
 
 $Shift, $Ctrl, $Alt = 0x10, 0x11, 0x12
-$End, $F1, $F2, $F3, $F4 = 0x23, 0x70, 0x71, 0x72, 0x73
+$PageUp, $PageDown, $End = 0x21, 0x22, 0x23
+$F1, $F2, $F3, $F4, $F5, $F6 = 0x70, 0x71, 0x72, 0x73, 0x74, 0x75
+$F7, $F8, $F9, $F10, $F11, $F12 = 0x76, 0x77, 0x78, 0x79, 0x7a, 0x7b
+# The frame a window is sized by, and that it stays above others.
+$SizingFrame, $OnTop = 0x40000, 0x8
+# Asks for the window another belongs to.
+$Owner = 4
 $script:Failures = 0
 
 function Start-Probe([string]$Name, [string[]]$Arguments) {
@@ -101,10 +115,12 @@ function Test-That([string]$What, [bool]$Holds) {
     $script:Failures += 1
 }
 
-function Wait-Line([string]$Line, [double]$Within = 5) {
+# Waits for the probe to say a line, after what it had said when it was that
+# long.
+function Wait-Line([string]$Line, [double]$Within = 5, [int]$Since = 0) {
     $end = (Get-Date).AddSeconds($Within)
     while ((Get-Date) -lt $end) {
-        if ((Read-Output).Contains($Line)) { Test-That $Line $true; return }
+        if ((Read-Output).Substring($Since).Contains($Line)) { Test-That $Line $true; return }
         Start-Sleep -Milliseconds 100
     }
     Test-That "said `"$Line`"" $false
@@ -167,6 +183,97 @@ function Stop-Probe {
         return
     }
     Test-That "ended well ($($script:Probe.ExitCode))" ($script:Probe.ExitCode -eq 0)
+}
+
+# Waits for something to come to hold.
+function Wait-That([string]$What, [scriptblock]$Holds) {
+    $end = (Get-Date).AddSeconds(5)
+    while (-not (& $Holds) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 100 }
+    Test-That $What ([bool](& $Holds))
+}
+
+# Windows that belong to one, sizes, and what is asked of the desktop.
+function Test-Family {
+    [Desk]::Press($F10)
+    Wait-Line "display $($screen.Bounds.Width)x$($screen.Bounds.Height) at 0,0"
+    [Desk]::Press($F5)
+    Wait-That "sized by the app" { (Get-ClientSize) -eq "420x260" }
+    [Desk]::Press($F6)
+    Wait-That "not sized by the user" { -not [Desk]::HasStyle($script:Window, $false, $SizingFrame) }
+    Test-That "keeps its size $(Get-ClientSize)" ((Get-ClientSize) -eq "420x260")
+    [Desk]::Press($F6)
+    Wait-That "sized by the user again" { [Desk]::HasStyle($script:Window, $false, $SizingFrame) }
+    [Desk]::Press($F9)
+    Wait-That "above others" { [Desk]::HasStyle($script:Window, $true, $OnTop) }
+    [Desk]::Press($F9)
+    Wait-That "no longer above" { -not [Desk]::HasStyle($script:Window, $true, $OnTop) }
+
+    [Desk]::Press($F8)
+    Wait-That "keeps the screen awake" { (powercfg /requests | Out-String) -match "window_probe" }
+    [Desk]::Press($F8)
+    Wait-That "lets it sleep" { (powercfg /requests | Out-String) -notmatch "window_probe" }
+
+    [Desk]::Press($F4)
+    Wait-That "opens a modal window" { (Get-Windows).Count -eq 2 }
+    Start-Sleep 1
+    Save-Picture "1-modal"
+    $modal = (Get-Windows) | Where-Object { $_ -ne $script:Window } | Select-Object -First 1
+    Test-That "belongs to the probe" ([Desk]::GetWindow($modal, $Owner) -eq $script:Window)
+    $told = (Read-Output).Length
+    Move-To 20 80
+    Invoke-Click
+    Test-That "a modal window holds back a press" `
+        (-not (Read-Output).Substring($told).Contains("pressed: true"))
+    [Desk]::SetForegroundWindow($modal) | Out-Null
+    Start-Sleep -Milliseconds 300
+    [Desk]::Press($F4, @($Alt))
+    Wait-Line "closed another"
+    Wait-That "the modal window is gone" { (Get-Windows).Count -eq 1 }
+    $told = (Read-Output).Length
+    Move-To 20 80
+    Invoke-Click
+    Wait-Line "pressed: true" -Since $told
+
+    # What flashes cannot be asked, but asking for it must do no harm.
+    [Desk]::Press($F7)
+    [Desk]::Press($F3)
+    Wait-That "opens a second window" { (Get-Windows).Count -eq 2 }
+    $told = (Read-Output).Length
+    Move-To 20 80
+    Invoke-Click
+    Wait-Line "pressed: true" -Since $told
+}
+
+# Images and cut files, to other apps and from them.
+function Test-Exchange {
+    $clipboard = [Windows.Forms.Clipboard]
+    [Desk]::Press($F11)
+    Wait-Line "copied an image: Ok"
+    $image = $clipboard::GetImage()
+    Test-That "another app pastes the image" ($image -and $image.Width -eq 300)
+    [Desk]::Press($F12)
+    Wait-Line "cut a file: Ok"
+    $effect = $clipboard::GetData("Preferred DropEffect")
+    Test-That "another app is told of the cut" ($effect -and $effect.ReadByte() -eq 2)
+    $files = $clipboard::GetFileDropList()
+    Test-That "with the file $files" ($files.Count -eq 1 -and $files[0].EndsWith("cut me"))
+    $told = (Read-Output).Length
+    [Desk]::Press($PageDown)
+    Wait-Line "cut me`"] Cut" -Since $told
+    $clipboard::SetFileDropList($files)
+    $told = (Read-Output).Length
+    [Desk]::Press($PageDown)
+    Wait-Line "cut me`"] Copy" -Since $told
+    $clipboard::SetImage([Drawing.Bitmap]::new(5, 4))
+    [Desk]::Press($PageDown)
+    Wait-Line "clipboard image 5x4"
+
+    $told = (Read-Output).Length
+    [Desk]::Press($PageUp)
+    Move-To 100 150
+    Invoke-Drag 60 20
+    Wait-Line "drags an image: true" -Since $told
+    Wait-Line "input ImageDropped(ImageInput { image: Image { height: 300" -Since $told
 }
 
 New-Item -ItemType Directory -Force $Folder | Out-Null
@@ -257,6 +364,15 @@ Move-To 100 150
 Invoke-Drag 80 50
 Test-That "moved by its content" ([Math]::Abs((Get-Frame).X - $before.X - 80) -lt 12)
 Save-Picture "2-moved"
+Stop-Probe
+
+Start-Probe "family"
+Wait-Line "drawn 360x200" 30
+Start-Sleep 2
+$script:Window = (Get-Windows)[0]
+Test-Family
+Test-Exchange
+Save-Picture "2-end"
 Stop-Probe
 
 if ($script:Failures) { Write-Host "$($script:Failures) failed"; exit 1 }

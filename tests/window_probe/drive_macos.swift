@@ -3,6 +3,7 @@
 //
 //     swift drive_macos.swift PROBE FOLDER
 
+import AppKit
 import CoreGraphics
 import Foundation
 
@@ -14,9 +15,15 @@ var failures: [String] = []
 let keys: [String: CGKeyCode] = [
     "h": 4, "e": 14, "l": 37, "o": 31, " ": 49, "1": 18, "a": 0, "c": 8, "v": 9, "q": 12, "j": 38,
     "enter": 36, "down": 125, "end": 119, "escape": 53, "f1": 122, "f2": 120, "f3": 99,
+    "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103,
+    "f12": 111, "pageup": 116, "pagedown": 121,
 ]
 
 func rest(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
+
+/// Held with the keys that the desktop has a use for on their own (F11 shows
+/// it), which the probe takes with any others.
+let mine: CGEventFlags = [.maskControl, .maskAlternate]
 
 func press(_ key: String, _ flags: CGEventFlags = []) {
     for isDown in [true, false] {
@@ -107,12 +114,23 @@ final class Run {
         shot.waitUntilExit()
     }
 
+    /// Waits until something holds.
+    func wait(_ what: String, _ holds: () -> Bool) {
+        let end = Date().addingTimeInterval(5)
+        while !holds() && Date() < end { rest(0.1) }
+        check(what, holds())
+    }
+
     /// Where the probe's windows are, the front one first.
-    var windows: [CGRect] {
+    var windows: [CGRect] { windows(above: false) }
+
+    /// Those windows, or the ones kept above all others.
+    func windows(above: Bool) -> [CGRect] {
+        let layer = Int(CGWindowLevelForKey(above ? .floatingWindow : .normalWindow))
         let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
         return (all as? [[String: Any]] ?? []).filter {
             $0[kCGWindowOwnerPID as String] as? Int32 == process.processIdentifier
-                && $0[kCGWindowLayer as String] as? Int == 0
+                && $0[kCGWindowLayer as String] as? Int == layer
         }.compactMap {
             CGRect(dictionaryRepresentation: $0[kCGWindowBounds as String] as! CFDictionary)
         }
@@ -254,8 +272,116 @@ func tryFrameless() {
     run.end()
 }
 
+/// What the system says keeps it awake.
+func assertions() -> String {
+    let asked = Process()
+    let answer = Pipe()
+    asked.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+    asked.arguments = ["-g", "assertions"]
+    asked.standardOutput = answer
+    try? asked.run()
+    let said = answer.fileHandleForReading.readDataToEndOfFile()
+    asked.waitUntilExit()
+    return String(decoding: said, as: UTF8.self)
+}
+
+/// Windows that belong to one, sizes, what is asked of the desktop, and what
+/// goes to other apps and comes from them.
+func tryFamily() {
+    let run = Run("family", [])
+    run.expect("drawn 360x200", within: 30)
+    rest(2)
+    let title = run.frame.height - 200
+    let screen = CGDisplayBounds(CGMainDisplayID())
+    press("f10")
+    run.expect("display \(Int(screen.width))x\(Int(screen.height)) at 0,0")
+
+    let before = run.frame
+    press("f5")
+    run.wait("sized by the app") {
+        run.frame.size == CGSize(width: 420, height: 260 + title)
+    }
+    run.check("its top left corner stays \(run.frame)", run.frame.origin == before.origin)
+    let corner = CGPoint(x: run.frame.maxX - 1, y: run.frame.maxY - 1)
+    press("f6")
+    rest(0.5)
+    drag(corner, by: 60, 40)
+    run.check("not sized by the user \(run.frame)", run.frame.width == 420)
+    press("f6")
+    press("f9")
+    run.wait("above others") { run.windows(above: true).count == 1 }
+    press("f9")
+    run.wait("no longer above") { run.windows(above: true).isEmpty }
+
+    let reason = "Showing something to watch"
+    press("f8")
+    run.wait("keeps the screen awake") { assertions().contains(reason) }
+    press("f8")
+    run.wait("lets it sleep") { !assertions().contains(reason) }
+
+    press("f4")
+    run.wait("opens a modal window") { run.windows.count == 2 }
+    rest(1)
+    run.picture("1-modal")
+    let modal = run.windows.first { $0.width == 220 } ?? .zero
+    let parent = run.windows.first { $0.width == 420 } ?? .zero
+    let inert = CGPoint(x: parent.minX + 20, y: parent.minY + title + 80)
+    var told = run.output.count
+    click(inert)
+    run.check(
+        "a modal window holds back a press",
+        !run.output.dropFirst(told).contains("pressed: true"))
+    run.check("it stays above the probe", run.windows.first?.width == 220)
+    // Its close button.
+    click(CGPoint(x: modal.minX + 16, y: modal.minY + title / 2))
+    run.expect("closed another")
+    run.wait("the modal window is gone") { run.windows.count == 1 }
+    told = run.output.count
+    click(inert)
+    run.expect("pressed: true", since: told)
+
+    let pasteboard = NSPasteboard.general
+    press("f11", mine)
+    run.expect("copied an image: Ok")
+    let image = NSImage(pasteboard: pasteboard)
+    run.check(
+        "another app pastes the image", image?.representations.first?.pixelsWide == 300)
+    press("f12", mine)
+    run.expect("cut a file: Ok")
+    let file = pasteboard.string(forType: .fileURL) ?? ""
+    run.check("another app pastes the file \(file)", !file.isEmpty)
+    press("pagedown")
+    run.expect("] Cut")
+    pasteboard.clearContents()
+    pasteboard.writeObjects([URL(fileURLWithPath: "/usr/bin/true") as NSURL])
+    press("pagedown")
+    run.expect("true\"] Copy")
+    let small = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: 5, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4,
+        hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0,
+        bitsPerPixel: 0)!
+    pasteboard.clearContents()
+    pasteboard.setData(small.representation(using: .png, properties: [:])!, forType: .png)
+    press("pagedown")
+    run.expect("clipboard image 5x4")
+
+    told = run.output.count
+    press("pageup")
+    drag(run.at(100, 150, title: title), by: 60, 20)
+    run.expect("drags an image: true", since: told)
+    run.expect("input ImageDropped(ImageInput { image: Image { height: 300", since: told)
+
+    // What bounces cannot be asked, but asking for it must do no harm.
+    press("f7")
+    press("f3")
+    run.wait("opens a second window") { run.windows.count == 2 }
+    run.picture("2-end")
+    run.end()
+}
+
 try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
 tryFramed()
 tryFrameless()
+tryFamily()
 print(failures.isEmpty ? "all well" : "\(failures.count) failed")
 exit(failures.isEmpty ? 0 : 1)

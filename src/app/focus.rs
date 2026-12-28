@@ -553,6 +553,7 @@ impl FocusTree {
             Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::PointerButton(_)
+            | Input::ImageDropped(_)
             | Input::TextDropped(_)
             | Input::Wheel(_) => self.route_pointer(input, &mut deliver),
             Input::AppearanceChanged(_) | Input::CloseRequested => Route::Unhandled,

@@ -44,11 +44,11 @@ pub(super) use input::{
 pub(super) use messages::{Answer, Message, WITHOUT_KEYBOARD};
 pub(super) use window::{
     Grip, Icon, Placement, Showing, accept_drawing, arrange_popup, close, color_scheme,
-    content_position, cut_corners, fill_screen, inner_size, is_maximized, is_minimized,
+    content_position, cut_corners, fill_screen, flash, inner_size, is_maximized, is_minimized,
     leave_taskbar, move_to, open_label, open_popup, open_system_menu, open_window, outer_position,
     place, placement, pointer_in, pointer_on_desktop, put_back, raise, room_around, round_corners,
-    scale_factor, set_icon, set_outer_size, set_scheme, set_title, set_transparent, show,
-    take_hold, with_frame,
+    scale_factor, set_icon, set_on_top, set_outer_size, set_resizable, set_scheme, set_title,
+    set_transparent, show, take_hold, with_frame,
 };
 
 // ========================================================================

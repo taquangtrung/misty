@@ -43,7 +43,7 @@ const PIXEL_SHIFT: u32 = 16;
 #[derive(Debug)]
 pub(super) struct DragOut {
     /// What the app it is dropped on is given.
-    contents: String,
+    contents: Vec<u8>,
     /// The label beside the pointer.
     icon: Option<Arc<IconSurface>>,
     /// The kinds it can ask for that as, three at most.
@@ -362,7 +362,7 @@ impl State {
             let property = match out {
                 Some(out) if out.kinds.contains(&request.target) => {
                     let kind = request.target;
-                    let contents = out.contents.as_bytes();
+                    let contents = &out.contents;
                     connection.change_property8(
                         PropMode::REPLACE,
                         requestor,

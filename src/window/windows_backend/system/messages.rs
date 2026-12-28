@@ -220,10 +220,21 @@ impl FrameArea<'_> {
 // ========================================================================
 
 impl SizeLimits<'_> {
-    /// Has the window get no smaller than `size`.
-    pub(crate) fn set_smallest(self, size: PhysicalSize<u32>) {
-        self.0.ptMinTrackSize.x = size.width.cast_signed();
-        self.0.ptMinTrackSize.y = size.height.cast_signed();
+    /// Has the window get no smaller than `smallest` and no larger than
+    /// `largest`, where they are given.
+    pub(crate) fn set(
+        self,
+        smallest: Option<PhysicalSize<u32>>,
+        largest: Option<PhysicalSize<u32>>,
+    ) {
+        if let Some(size) = smallest {
+            self.0.ptMinTrackSize.x = size.width.cast_signed();
+            self.0.ptMinTrackSize.y = size.height.cast_signed();
+        }
+        if let Some(size) = largest {
+            self.0.ptMaxTrackSize.x = size.width.cast_signed();
+            self.0.ptMaxTrackSize.y = size.height.cast_signed();
+        }
     }
 }
 

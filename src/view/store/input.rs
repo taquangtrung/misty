@@ -74,6 +74,13 @@ impl Store {
         self.follow_light(input);
         changed |= std::mem::take(&mut self.relit);
         self.file_drop.handle_event(input);
+        let image_drop = match input {
+            Input::PointerMoved(point) => Some(*point),
+            _ => self.image_drop,
+        };
+        let image_drop = image_drop.filter(|_| cx.is_image_dragged_over());
+        changed |= image_drop != self.image_drop;
+        self.image_drop = image_drop;
         // Esc, and the window losing the keyboard, cancel a drag between
         // elements, whatever has the focus.
         let escape = input.key() == Some(Key::new(KeyCode::Esc, Mods::NONE));
@@ -503,6 +510,7 @@ impl Store {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::ImageDropped(_)
             | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost

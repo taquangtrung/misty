@@ -109,6 +109,8 @@ pub struct TreeWindow<A: App> {
 struct Pane {
     /// The frame drawn last.
     frame: Frame,
+    /// The window it belongs to and closes with.
+    parent: Option<WindowId>,
     /// The tree's state.
     store: Store,
     /// The window's title.
@@ -613,6 +615,7 @@ impl<A: App> TreeWindow<A> {
             window.set_key_scheme(self.app.key_scheme());
             let mut pane = Pane {
                 frame: window.frame(),
+                parent: options.parent().map(|parent| WindowId(parent.window)),
                 store: Store::default(),
                 title: options.title().to_owned(),
                 window,
@@ -625,10 +628,20 @@ impl<A: App> TreeWindow<A> {
         }
     }
 
-    /// Notes that window `id` closed and tells the app, once.
+    /// Notes that window `id` closed, after those that belong to it, and
+    /// tells the app, once.
     fn close(&mut self, id: WindowId) {
         if self.closed.contains(&id) {
             return;
+        }
+        let children: Vec<WindowId> = self
+            .others
+            .iter()
+            .filter(|pane| pane.parent == Some(id))
+            .map(|pane| pane.window.id())
+            .collect();
+        for child in children {
+            self.close(child);
         }
         self.closed.push(id);
         self.others.retain(|pane| pane.window.id() != id);

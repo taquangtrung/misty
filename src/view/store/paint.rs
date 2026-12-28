@@ -586,6 +586,9 @@ impl Store {
         if extras.file_drop.is_some() {
             self.file_targets.push((shown, node.id));
         }
+        if extras.image_drop.is_some() {
+            self.image_targets.push((shown, node.id));
+        }
     }
 
     /// Notes where element `index` of `flat` was drawn, at `rect` inside

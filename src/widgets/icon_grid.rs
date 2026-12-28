@@ -504,6 +504,7 @@ impl IconGrid {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::ImageDropped(_)
             | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost
@@ -754,6 +755,7 @@ impl<S: GridSource + ?Sized> Widget for Lent<'_, IconGrid, GridData<'_, S>> {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::ImageDropped(_)
             | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost

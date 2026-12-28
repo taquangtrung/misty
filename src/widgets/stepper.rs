@@ -297,6 +297,7 @@ impl Stepper {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::ImageDropped(_)
             | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost
@@ -393,6 +394,7 @@ impl Widget for Stepper {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::ImageDropped(_)
             | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost

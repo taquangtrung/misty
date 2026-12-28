@@ -7,8 +7,9 @@ use dispatch2::MainThreadBound;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{
-    NSApplication, NSColor, NSFloatingWindowLevel, NSNormalWindowLevel, NSWindow, NSWindowButton,
-    NSWindowLevel, NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility,
+    NSApplication, NSColor, NSFloatingWindowLevel, NSNormalWindowLevel, NSRequestUserAttentionType,
+    NSWindow, NSWindowButton, NSWindowLevel, NSWindowStyleMask, NSWindowTabbingMode,
+    NSWindowTitleVisibility,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use raw_window_handle::{
@@ -16,8 +17,9 @@ use raw_window_handle::{
 };
 
 use super::super::{
-    ColorScheme, CursorIcon, IconPixels, LogicalPosition, OptionAsAlt, PhysicalPosition,
-    PhysicalSize, PointerButton, ResizeDirection, WindowAttributes, WindowEvent, WindowId,
+    ColorScheme, CursorIcon, IconPixels, LogicalPosition, LogicalSize, OptionAsAlt,
+    PhysicalPosition, PhysicalSize, PointerButton, ResizeDirection, SizeLimits, WindowAttributes,
+    WindowEvent, WindowId,
 };
 use super::app::main_thread;
 use super::desktop;
@@ -55,9 +57,9 @@ struct Parts {
 #[derive(Debug)]
 pub(super) struct Surface {
     pub(super) handle: Handle,
-    /// How far above others it is.
-    level: NSWindowLevel,
     native: Native,
+    /// The window it belongs to.
+    parent: Option<Handle>,
     status: Mutex<Status>,
 }
 
@@ -90,6 +92,8 @@ pub(super) struct Status {
     pub(super) focused: bool,
     fullscreen: Fullscreen,
     pub(super) ime_allowed: bool,
+    /// How far above others it is.
+    level: NSWindowLevel,
     pub(super) option_as_alt: OptionAsAlt,
     /// Where the pointer is in it or a popup of it, if it is.
     pub(super) pointer: Option<PointerPlace>,
@@ -218,9 +222,40 @@ impl Window {
         window.makeKeyAndOrderFront(None);
     }
 
+    /// MacOS has the app ask, not a window.
+    pub(crate) fn keep_awake(&self, _awake: bool) {}
+
     /// Minimizes it.
     pub(crate) fn minimize(&self) {
         self.0.window().miniaturize(None);
+    }
+
+    /// Bounces the app's icon in the Dock once, unless the user is in the app.
+    pub(crate) fn request_attention(&self) {
+        NSApplication::sharedApplication(main_thread())
+            .requestUserAttention(NSRequestUserAttentionType::InformationalRequest);
+    }
+
+    /// Gives it `size` without the frame, its top left corner kept.
+    pub(crate) fn resize(&self, size: LogicalSize<u32>) {
+        let window = self.0.window();
+        let before = window.frame();
+        let mut content = window.contentRectForFrameRect(before);
+        content.size = NSSize::new(size.width.into(), size.height.into());
+        let mut frame = window.frameRectForContentRect(content);
+        frame.origin.x = before.origin.x;
+        frame.origin.y = before.origin.y + before.size.height - frame.size.height;
+        window.setFrame_display(frame, true);
+    }
+
+    /// Whether it stays above other windows.
+    pub(crate) fn set_always_on_top(&self, on_top: bool) {
+        let level = level_of(on_top);
+        self.0.status().level = level;
+        // Filling the screen it is at the level of others, until after.
+        if !self.is_fullscreen() {
+            self.0.window().setLevel(level);
+        }
     }
 
     /// Shows the pointer over it as `cursor`.
@@ -270,6 +305,11 @@ impl Window {
         self.0.set_maximized(maximized, self.is_maximized());
     }
 
+    /// Has the user resize it within `limits` only.
+    pub(crate) fn set_limits(&self, limits: SizeLimits) {
+        self.0.set_limits(limits);
+    }
+
     /// Makes the Option keys `keys` names act as Alt.
     pub(crate) fn set_option_as_alt(&self, keys: OptionAsAlt) {
         self.0.status().option_as_alt = keys;
@@ -297,6 +337,7 @@ impl Window {
     pub(crate) fn set_visible(&self, visible: bool) {
         let window = self.0.window();
         if !visible {
+            window_class::detach(window);
             window.orderOut(None);
             return;
         }
@@ -305,6 +346,14 @@ impl Window {
         match stays_behind {
             true => window.orderFront(None),
             false => window.makeKeyAndOrderFront(None),
+        }
+        // Only now: one that belongs to another shows as soon as it does.
+        let parent = self.0.parent.and_then(|parent| {
+            let client = Client::of_thread()?;
+            client.surface(parent)
+        });
+        if let Some(parent) = parent {
+            window_class::attach(window, parent.window());
         }
     }
 }
@@ -381,9 +430,7 @@ impl Drop for Native {
         self.0.get_on_main(|parts| {
             let window = &parts.window;
             window.setDelegate(None);
-            if let Some(parent) = window.parentWindow() {
-                parent.removeChildWindow(window);
-            }
+            window_class::detach(window);
             window.close();
         });
     }
@@ -399,23 +446,20 @@ impl Surface {
     // --------------------------------------------------------------------
 
     /// Opens a window with `attributes`, hidden, which has its place and
-    /// looks once it is settled.
-    pub(super) fn open(attributes: &WindowAttributes) -> Self {
+    /// looks once it is settled, and stays above `parent` once it shows.
+    pub(super) fn open(attributes: &WindowAttributes, parent: Option<Handle>) -> Self {
         let mtm = main_thread();
         let size = NSSize::new(attributes.size.width.into(), attributes.size.height.into());
         let window = window_class::open(size, style_of(attributes), true, mtm);
         let handle = Handle::of(&window);
         let native = Native::new(window, Part::Window(handle));
-        let level = match attributes.always_on_top {
-            true => NSFloatingWindowLevel,
-            false => NSNormalWindowLevel,
-        };
         let status = Status {
             buttons: Vec::new(),
             cursor: CursorIcon::Default,
             focused: false,
             fullscreen: Fullscreen::default(),
             ime_allowed: false,
+            level: level_of(attributes.always_on_top),
             option_as_alt: attributes.option_as_alt,
             pointer: None,
             position: PhysicalPosition::new(0, 0),
@@ -430,8 +474,8 @@ impl Surface {
         };
         Self {
             handle,
-            level,
             native,
+            parent,
             status: Mutex::new(status),
         }
     }
@@ -439,7 +483,7 @@ impl Surface {
     /// Gives it what `attributes` ask for, now that the loop knows it.
     pub(super) fn settle(&self, attributes: &WindowAttributes) {
         let window = self.window();
-        window.setLevel(self.level);
+        window.setLevel(level_of(attributes.always_on_top));
         window.setTitle(&NSString::from_str(&attributes.title));
         // Misty's tabs are inside its windows.
         window.setTabbingMode(NSWindowTabbingMode::Disallowed);
@@ -448,9 +492,7 @@ impl Surface {
             hide_title_bar(window);
         }
         set_transparent(window, attributes.transparent);
-        if let Some(size) = attributes.min_size {
-            window.setContentMinSize(NSSize::new(size.width.into(), size.height.into()));
-        }
+        self.set_limits(attributes.limits);
         match attributes.position {
             Some(position) => self.move_to(position),
             None => window.center(),
@@ -545,7 +587,8 @@ impl Surface {
             (style, status.fullscreen.wanted.take())
         };
         if !fullscreen {
-            self.window().setLevel(self.level);
+            let level = self.status().level;
+            self.window().setLevel(level);
         }
         if let Some(style) = style {
             self.set_style(style);
@@ -614,6 +657,34 @@ impl Surface {
     fn move_to(&self, position: LogicalPosition<i32>) {
         let corner = desktop::point_at(position.x.into(), position.y.into());
         self.window().setFrameTopLeftPoint(corner);
+    }
+
+    /// Has the user resize it within `limits` only.
+    fn set_limits(&self, limits: SizeLimits) {
+        let window = self.window();
+        let points = |size: LogicalSize<u32>| NSSize::new(size.width.into(), size.height.into());
+        window.setContentMinSize(limits.min.map_or(NSSize::ZERO, points));
+        // What AppKit itself has for no limit.
+        let any = NSSize::new(f64::from(f32::MAX), f64::from(f32::MAX));
+        window.setContentMaxSize(limits.max.map_or(any, points));
+        let mut style = window.styleMask();
+        let is_full = {
+            let mut status = self.status();
+            let is_full = status.fullscreen.is_on || status.fullscreen.is_changing;
+            if is_full {
+                style = status.restored_style.unwrap_or(style);
+                style.remove(NSWindowStyleMask::FullScreen);
+            }
+            style.set(NSWindowStyleMask::Resizable, limits.resizable);
+            // Only one that can be resized fills the screen.
+            if is_full {
+                status.restored_style = Some(style);
+            }
+            is_full
+        };
+        if !is_full && style != window.styleMask() {
+            self.set_style(style);
+        }
     }
 
     /// Gives it the frame `style`.
@@ -696,6 +767,14 @@ pub(super) fn set_transparent(window: &NSWindow, transparent: bool) {
         false => NSColor::windowBackgroundColor(),
     };
     window.setBackgroundColor(Some(&color));
+}
+
+/// How far above others a window is.
+fn level_of(on_top: bool) -> NSWindowLevel {
+    match on_top {
+        true => NSFloatingWindowLevel,
+        false => NSNormalWindowLevel,
+    }
 }
 
 /// The frame of a window with `attributes`.

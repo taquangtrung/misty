@@ -20,7 +20,7 @@ use super::super::app::hang::HangPhase;
 use super::super::app::menu_bar::{self, BarEntry, BarMenu};
 use super::super::app::popup_places::PopupPlaces;
 use super::super::app::window::{
-    Position, ShowPolicy, Size, WindowGeometry, WindowOptions, icon_pixels, monitors,
+    Position, ShowPolicy, Size, WindowGeometry, WindowOptions, displays, icon_pixels,
 };
 use super::super::base::appearance::{Appearance, ColorScheme};
 use super::super::base::cursor::CursorIcon;
@@ -31,6 +31,7 @@ use super::super::input::event::{Input, InputReader};
 #[cfg(target_os = "macos")]
 use super::super::input::window_keys::bar_key;
 use super::super::platform::appearance;
+use super::super::platform::awake::Awake;
 use super::super::platform::clipboard::SystemClipboard;
 use super::super::platform::compositor;
 use super::super::platform::error::Error;
@@ -47,7 +48,8 @@ use super::super::render::{Fonts, FrameTarget, Renderer, ShapingFont};
 use super::super::widgets::drag::draw_drag_label;
 use super::super::window::{
     self, AccessAdapter, AccessRequest, ActiveLoop, DisplayHandle, EventLoop, LogicalPosition,
-    LoopHandler, PhysicalPosition, PhysicalSize, Proxy, RawEvent, Window, WindowEvent,
+    LoopHandler, Parent, PhysicalPosition, PhysicalSize, Proxy, RawEvent, SizeLimits, TouchPhase,
+    Window, WindowEvent,
 };
 use super::drag_label::{ShownLabel, label_around};
 use super::guard::{PanicRate, survive};
@@ -75,6 +77,8 @@ const MAX_POPUP_TRIES: usize = 8;
 struct Runtime<A: Application> {
     /// The app being run.
     app: A,
+    /// Keeps the screen awake while a window asks for it.
+    awake: Awake,
     /// The user's appearance settings, as last read.
     appearance: Appearance,
     /// The clipboard lent to every callback.
@@ -149,6 +153,10 @@ struct OpenWindow {
     cursor: CursorIcon,
     /// Reads the window's events into inputs.
     input: InputReader,
+    /// Whether the screen stays awake for the window.
+    keeps_awake: bool,
+    /// The sizes the user may give the window.
+    limits: SizeLimits,
     /// Whether the window is maximized, read again after each resize.
     maximized: bool,
     /// Where the window was last while not maximized, where the window
@@ -158,6 +166,8 @@ struct OpenWindow {
     normal_size: PhysicalSize<u32>,
     /// The size of a cell in `font` at the window's scale factor.
     metrics: CellMetrics,
+    /// The window it belongs to, which closes it too.
+    parent: Option<Parent>,
     /// The popups outside the window, closed before it.
     popups: PopupWindows,
     /// The window's pipelines.
@@ -187,6 +197,20 @@ struct Settlement {
     exit: bool,
     /// The windows to redraw, each once, none of them closing.
     redraw: Vec<WindowId>,
+}
+
+/// What an event says of a user at a window that a modal one blocks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Attempt {
+    /// Nothing, or the end of what began before: the window hears it.
+    Harmless,
+    /// They only pass by: the window does not hear it.
+    Passing,
+    /// They turned to the window, which hears it and the modal one is to
+    /// have the keyboard instead.
+    Turning,
+    /// They try to use it: the modal one is shown to them instead.
+    Using,
 }
 
 // ========================================================================
@@ -285,10 +309,13 @@ impl<A: Application> Runtime<A> {
             id,
             cursor: CursorIcon::Default,
             input: InputReader::default(),
+            keeps_awake: false,
+            limits: options.limits(),
             maximized,
             metrics,
             normal_position: window.outer_position(),
             normal_size,
+            parent: options.parent(),
             drag_label: None,
             popups: PopupWindows::default(),
             renderer,
@@ -435,7 +462,7 @@ impl<A: Application> Runtime<A> {
         let open: Vec<WindowId> = self.windows.iter().map(|open| open.id).collect();
         let settlement = settle(
             &open,
-            &closed,
+            &with_children(&self.family(), &closed),
             &redraws,
             exit,
             self.app.exit_when_last_window_closes(),
@@ -454,6 +481,11 @@ impl<A: Application> Runtime<A> {
                 open.window.request_redraw();
             }
         }
+        let resized: Vec<WindowId> = actions
+            .iter()
+            .filter(|(_, action)| matches!(action, WindowAction::SetSize(_)))
+            .map(|(id, _)| *id)
+            .collect();
         for (id, action) in actions {
             let Some(open) = self.windows.iter_mut().find(|open| open.id == id) else {
                 continue;
@@ -486,10 +518,48 @@ impl<A: Application> Runtime<A> {
                 (action, _) => open.carry_out(action),
             }
         }
+        for id in resized {
+            // Winit gives some windows their size at once, with no event.
+            let is_behind = self.find(id).is_some_and(|open| {
+                let size = open.window.inner_size();
+                open.surface.size() != (size.width, size.height)
+            });
+            if is_behind {
+                self.follow_resize(event_loop, id, &WindowEvent::Resized);
+            }
+        }
         self.show_cursors();
+        self.awake
+            .keep(self.windows.iter().any(|open| open.keeps_awake));
         if settlement.exit {
             event_loop.exit();
         }
+    }
+
+    /// The open windows that belong to others, the last opened first, each
+    /// with what it belongs to.
+    fn family(&self) -> Vec<(WindowId, Parent)> {
+        let windows = self.windows.iter().rev();
+        windows
+            .filter_map(|open| Some((open.id, open.parent?)))
+            .collect()
+    }
+
+    /// Whether window `id` is blocked by a modal one, which keeps it from
+    /// `event`. The user is turned to the modal one where they try to use
+    /// the window.
+    fn holds_back(&self, id: WindowId, event: &WindowEvent) -> bool {
+        let attempt = attempt_of(event);
+        if attempt == Attempt::Harmless {
+            return false;
+        }
+        let Some(modal) = blocker(&self.family(), id).and_then(|id| self.find(id)) else {
+            return false;
+        };
+        if attempt != Attempt::Passing {
+            modal.window.focus();
+        }
+        attempt != Attempt::Turning
     }
 
     /// An empty frame of window `id` as it is now; `None` once it closed.
@@ -500,6 +570,7 @@ impl<A: Application> Runtime<A> {
         let mut frame = open.frame_of(shared, open.surface.size());
         frame.set_frameless(open.frameless);
         frame.set_maximized(open.maximized);
+        frame.set_resizable(open.limits.resizable);
         // Rounded only while its edges float on the desktop, and only where
         // the surface shows what is behind it.
         if let Some(radius) = open
@@ -618,6 +689,19 @@ impl<A: Application> Runtime<A> {
                 open.cursor = icon;
                 open.window.set_cursor(cursor_shape(icon));
             }
+        }
+    }
+
+    /// Follows the resize or scale change of window `id`, and tells the app.
+    fn follow_resize(&mut self, event_loop: ActiveLoop<'_>, id: WindowId, event: &WindowEvent) {
+        self.follow_window_size(id, event);
+        if let Some(open) = self.find(id) {
+            let scale_factor = open.window.scale_factor();
+            let size = open.window.inner_size().to_logical::<u32>(scale_factor);
+            let size = Size::new(size.width, size.height);
+            self.call_app(event_loop, |app, cx| {
+                app.resized(cx, id, size, scale_factor)
+            });
         }
     }
 
@@ -778,6 +862,7 @@ impl OpenWindow {
             pointer: self.input.pointer(),
             // The context fills it in from the app's override and settings.
             reduced_motion: false,
+            image_over: self.input.is_image_over(),
             text_over: self.input.is_text_over(),
         }
     }
@@ -785,16 +870,40 @@ impl OpenWindow {
     /// Asks `action` of the window system. A move or resize is refused
     /// when no button is down or the platform cannot; either way there is
     /// nothing to do.
-    fn carry_out(&self, action: WindowAction) {
+    fn carry_out(&mut self, action: WindowAction) {
         let window = &self.window;
         match action {
             WindowAction::Drag => window.drag(),
             WindowAction::Focus => window.focus(),
+            WindowAction::KeepAwake(awake) => {
+                self.keeps_awake = awake;
+                window.keep_awake(awake);
+            }
             WindowAction::Minimize => window.minimize(),
             WindowAction::Move(position) => {
                 window.set_position(LogicalPosition::new(position.x, position.y));
             }
+            WindowAction::RequestAttention if window.has_focus() => {}
+            WindowAction::RequestAttention => window.request_attention(),
+            WindowAction::Resize(_) if !self.limits.resizable => {}
             WindowAction::Resize(edge) => window.drag_resize(edge.direction()),
+            WindowAction::SetLevel(level) => window.set_always_on_top(level.is_on_top()),
+            WindowAction::SetMaxSize(max) => {
+                self.limits.max = max.map(Size::to_logical);
+                window.set_limits(self.limits);
+            }
+            WindowAction::SetMinSize(min) => {
+                self.limits.min = min.map(Size::to_logical);
+                window.set_limits(self.limits);
+            }
+            WindowAction::SetResizable(resizable) => {
+                self.limits.resizable = resizable;
+                window.set_limits(self.limits);
+                window.request_redraw();
+            }
+            // Filling the desktop or the screen, it has no size of its own.
+            WindowAction::SetSize(_) if window.is_maximized() || window.is_fullscreen() => {}
+            WindowAction::SetSize(size) => window.resize(self.limits.hold(size.to_logical())),
             WindowAction::SetImeAllowed(allowed) => window.set_ime_allowed(allowed),
             WindowAction::SetOptionAsAlt(option_as_alt) => {
                 window.set_option_as_alt(option_as_alt.keys())
@@ -808,6 +917,7 @@ impl OpenWindow {
             }
             WindowAction::SetVisible(visible) => window.set_visible(visible),
             WindowAction::ToggleFullscreen => window.set_fullscreen(!window.is_fullscreen()),
+            WindowAction::ToggleMaximize if !(self.limits.resizable || window.is_maximized()) => {}
             WindowAction::ToggleMaximize => window.set_maximized(!window.is_maximized()),
             // Carried out with the shared GPU and fonts, or on the window's
             // own state, before any reach here.
@@ -841,11 +951,14 @@ impl OpenWindow {
     /// Has the drag under way go on to other apps as `drag`, its label
     /// drawn with the next frame. Without a label it goes on all the same.
     fn drag_out(&mut self, event_loop: ActiveLoop<'_>, shared: &Shared, drag: &DragOut) {
+        let Some(data) = drag.data.to_data() else {
+            return;
+        };
         let mut frame = self.frame_of(shared, LABEL_ROOM);
         let rect = draw_drag_label(&mut frame, Point::new(0.0, 0.0), &drag.label, &drag.theme);
         let places = frame.popup_places.take();
         let label = label_around(rect, places.corner_radius(), places.shadow());
-        let Some(icon) = event_loop.drag_out(&self.window, &drag.data, &label) else {
+        let Some(icon) = event_loop.drag_out(&self.window, &data, &label) else {
             return;
         };
         self.drag_label = ShownLabel::new(&shared.gpu, icon, frame)
@@ -882,7 +995,7 @@ impl<A: Application> LoopHandler<UserEvent<A::Message>> for Runtime<A> {
             None => options,
         };
         let opened = event_loop
-            .create_window(&options.window_attributes(&monitors(event_loop)))
+            .create_window(&options.window_attributes(&displays(event_loop)))
             .map_err(Error::create_window)
             .and_then(|window| self.set_up_window(event_loop, Arc::new(window), &options));
         if let Err(error) = opened {
@@ -955,15 +1068,7 @@ impl<A: Application> LoopHandler<UserEvent<A::Message>> for Runtime<A> {
             return;
         }
         if let WindowEvent::Resized | WindowEvent::ScaleFactorChanged(_) = event {
-            self.follow_window_size(id, event);
-            if let Some(open) = self.find(id) {
-                let scale_factor = open.window.scale_factor();
-                let size = open.window.inner_size().to_logical::<u32>(scale_factor);
-                let size = Size::new(size.width, size.height);
-                self.call_app(event_loop, |app, cx| {
-                    app.resized(cx, id, size, scale_factor)
-                });
-            }
+            self.follow_resize(event_loop, id, event);
             return;
         }
         if let WindowEvent::Moved(position) = event {
@@ -985,6 +1090,9 @@ impl<A: Application> LoopHandler<UserEvent<A::Message>> for Runtime<A> {
         if let WindowEvent::Focused(true) = event {
             let appearance = appearance::refresh(self.appearance);
             self.follow_appearance(event_loop, appearance);
+        }
+        if self.holds_back(id, event) {
+            return;
         }
         let Some(open) = self.windows.iter_mut().find(|open| open.id == id) else {
             return;
@@ -1084,6 +1192,7 @@ pub fn run<A: Application>(app: A, options: WindowOptions) -> Result<(), Error> 
     let mut runtime = Runtime {
         app,
         appearance,
+        awake: Awake::default(),
         beat,
         key_scheme,
         clipboard: SystemClipboard::new(),
@@ -1101,6 +1210,8 @@ pub fn run<A: Application>(app: A, options: WindowOptions) -> Result<(), Error> 
         windows: Vec::new(),
     };
     event_loop.run(&mut runtime).map_err(Error::event_loop)?;
+    // The last first: Windows closes those that belong to another with it.
+    while runtime.windows.pop().is_some() {}
     runtime.error.map_or(Ok(()), Err)
 }
 
@@ -1162,6 +1273,71 @@ fn cursor_shape(icon: CursorIcon) -> window::CursorIcon {
     }
 }
 
+/// `closed` and every window that belongs to one of them by `family`, each
+/// before the window it belongs to, as Windows needs them closed.
+fn with_children(family: &[(WindowId, Parent)], closed: &[WindowId]) -> Vec<WindowId> {
+    let mut all = Vec::new();
+    for id in closed {
+        let children: Vec<WindowId> = family
+            .iter()
+            .filter(|(_, parent)| parent.window == id.0)
+            .map(|(child, _)| *child)
+            .collect();
+        all.extend(with_children(family, &children));
+        all.push(*id);
+    }
+    all
+}
+
+/// The window to answer before `id` can be used, by `family`: the last modal
+/// one opened over it or over a window that belongs to it.
+fn blocker(family: &[(WindowId, Parent)], id: WindowId) -> Option<WindowId> {
+    family
+        .iter()
+        .filter(|(_, parent)| parent.window == id.0)
+        .find_map(|(child, parent)| {
+            let deeper = blocker(family, *child);
+            deeper.or_else(|| parent.is_blocked.then_some(*child))
+        })
+}
+
+/// What `event` says of the user at a blocked window.
+fn attempt_of(event: &WindowEvent) -> Attempt {
+    match event {
+        WindowEvent::Focused(true) => Attempt::Turning,
+        WindowEvent::CloseRequested | WindowEvent::PointerButton(_, true) => Attempt::Using,
+        WindowEvent::Key(key) if key.pressed => Attempt::Using,
+        WindowEvent::Touched(touch) => match touch.phase {
+            TouchPhase::Started => Attempt::Using,
+            TouchPhase::Moved => Attempt::Passing,
+            TouchPhase::Cancelled | TouchPhase::Ended => Attempt::Harmless,
+        },
+        WindowEvent::FileDropped(_)
+        | WindowEvent::FileHovered(_)
+        | WindowEvent::Ime(_)
+        | WindowEvent::Pinched(_)
+        | WindowEvent::PointerMoved(_)
+        | WindowEvent::Wheel(_) => Attempt::Passing,
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        WindowEvent::ImageDropped(_)
+        | WindowEvent::ImageHovered
+        | WindowEvent::TextDropped(_)
+        | WindowEvent::TextHovered => Attempt::Passing,
+        WindowEvent::FileHoverCancelled
+        | WindowEvent::Focused(false)
+        | WindowEvent::Key(_)
+        | WindowEvent::ModifiersChanged(_)
+        | WindowEvent::Moved(_)
+        | WindowEvent::Other
+        | WindowEvent::PointerButton(_, false)
+        | WindowEvent::PointerLeft
+        | WindowEvent::RedrawRequested
+        | WindowEvent::Resized
+        | WindowEvent::ScaleFactorChanged(_)
+        | WindowEvent::SchemeChanged(_) => Attempt::Harmless,
+    }
+}
+
 /// What to do after a callback in which the app asked to close `closed`,
 /// redraw `redraws`, and quit when `exit`, while `open` windows are open:
 /// close each open window asked for once, redraw each open window asked
@@ -1204,6 +1380,36 @@ mod tests {
 
     fn id(raw: u64) -> WindowId {
         WindowId(window::WindowId::from(raw))
+    }
+
+    /// The window `raw`, belonging to `parent` and blocking it or not.
+    fn child(raw: u64, parent: u64, is_blocked: bool) -> (WindowId, Parent) {
+        let window = window::WindowId::from(parent);
+        (id(raw), Parent { is_blocked, window })
+    }
+
+    #[test]
+    fn test_a_window_closes_with_those_that_belong_to_it_before_it() {
+        let family = [child(4, 3, true), child(3, 1, false), child(5, 2, false)];
+        assert_eq!(with_children(&family, &[id(1)]), [id(4), id(3), id(1)]);
+        assert_eq!(with_children(&family, &[id(4)]), [id(4)]);
+    }
+
+    #[test]
+    fn test_a_modal_window_blocks_all_it_belongs_to_and_not_itself() {
+        let family = [child(4, 3, true), child(3, 1, false), child(5, 2, false)];
+        assert_eq!(blocker(&family, id(3)), Some(id(4)));
+        assert_eq!(blocker(&family, id(1)), Some(id(4)), "through the tool");
+        assert_eq!(blocker(&family, id(4)), None);
+        assert_eq!(blocker(&family, id(2)), None, "a tool window blocks none");
+    }
+
+    #[test]
+    fn test_a_blocked_window_hears_a_button_let_go_but_not_pressed() {
+        let button = |pressed| WindowEvent::PointerButton(window::PointerButton::Left, pressed);
+        assert_eq!(attempt_of(&button(true)), Attempt::Using);
+        assert_eq!(attempt_of(&button(false)), Attempt::Harmless);
+        assert_eq!(attempt_of(&WindowEvent::CloseRequested), Attempt::Using);
     }
 
     #[test]

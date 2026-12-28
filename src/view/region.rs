@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use accesskit::{Action, Node as AccessNode, Role};
 
+use super::super::app::context::DragContents;
 use super::super::app::context::EventCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
@@ -19,9 +20,8 @@ use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{KeyCode, Mods};
 use super::super::base::theme::Theme;
-use super::super::input::event::{Input, PointerButton, WheelInput};
+use super::super::input::event::{ImageInput, Input, PointerButton, WheelInput};
 use super::super::widgets::drag::{Drag, DragResponse, Dropped, FileDropped};
-use super::super::window::DragData;
 use super::controls::call;
 use super::node::Call;
 use super::props::{Extras, Payload, PointerDrag, Press};
@@ -88,7 +88,7 @@ pub(crate) struct RegionCx<'c, 'w> {
     /// The window's one drag between elements.
     pub(crate) drag: &'c mut Drag<Payload>,
     /// What the drag gives another app when it leaves the window.
-    pub(crate) drag_data: &'c mut Option<DragData>,
+    pub(crate) drag_data: &'c mut Option<DragContents>,
     /// What the label following the drag says.
     pub(crate) drag_label: &'c mut String,
     /// The scale factor the window was last drawn at.
@@ -111,7 +111,7 @@ impl RegionBox {
     /// Hands `input` to the region of the element with `extras`: a press
     /// runs `on_press` (and arms a drag source's drag), the pointer
     /// coming and going runs `on_hover`, the wheel `on_scroll`, a file
-    /// dropped `on_file_drop`, and Enter or Space while it has the
+    /// dropped `on_file_drop`, an image `on_image_drop`, and Enter or Space while it has the
     /// keyboard press it.
     pub(crate) fn handle<A: 'static>(
         &mut self,
@@ -204,6 +204,16 @@ impl RegionBox {
                     position: file.position.map(|point| local(point, origin)),
                 };
                 if let Some(apply) = call(extras.file_drop.as_ref(), file) {
+                    answer.calls.push(apply);
+                    answer.used = true;
+                }
+            }
+            Input::ImageDropped(dropped) => {
+                let dropped = ImageInput {
+                    image: dropped.image.clone(),
+                    position: dropped.position.map(|point| local(point, origin)),
+                };
+                if let Some(apply) = call(extras.image_drop.as_ref(), dropped) {
                     answer.calls.push(apply);
                     answer.used = true;
                 }

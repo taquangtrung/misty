@@ -66,6 +66,7 @@ x11rb::atom_manager! {
     /// The names the desktop's conventions give things.
     pub(super) Atoms: AtomsCookie {
         MANAGER,
+        INCR,
         TARGETS,
         TEXT_URI_LIST: b"text/uri-list",
         UTF8_STRING,
@@ -97,9 +98,12 @@ x11rb::atom_manager! {
         _NET_WM_STATE_FULLSCREEN,
         _NET_WM_STATE_MAXIMIZED_HORZ,
         _NET_WM_STATE_MAXIMIZED_VERT,
+        _NET_WM_STATE_MODAL,
+        _NET_WM_STATE_SKIP_TASKBAR,
         _NET_WM_SYNC_REQUEST,
         _NET_WM_SYNC_REQUEST_COUNTER,
         _NET_WM_WINDOW_TYPE,
+        _NET_WM_WINDOW_TYPE_DIALOG,
         _NET_WM_WINDOW_TYPE_DND,
         _NET_WM_WINDOW_TYPE_NORMAL,
         _NET_WM_WINDOW_TYPE_POPUP_MENU,

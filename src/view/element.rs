@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use super::super::app::context::DragContents;
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, Mods};
@@ -17,10 +18,11 @@ use super::super::base::look::Role;
 use super::super::base::split::Axis;
 use super::super::base::styled::{Span, StyledText, TextColor, TextSize};
 use super::super::base::theme::{ControlSize, Emphasis, LabelFont, ThemeToken};
+use super::super::input::event::ImageInput;
 use super::super::input::event::WheelInput;
+use super::super::render::image::Image;
 use super::super::render::layout::{Align, Justify};
 use super::super::widgets::drag::FileDropped;
-use super::super::window::DragData;
 use super::controls::Callback;
 use super::floating::Floating;
 use super::lazy::LazySource;
@@ -807,7 +809,7 @@ impl<'a, A> Element<'a, A> {
     pub fn drag_files(mut self, files: impl IntoIterator<Item = impl Into<PathBuf>>) -> Self {
         if let Some(source) = self.extras().drag.as_mut() {
             let files: Vec<PathBuf> = files.into_iter().map(Into::into).collect();
-            source.data = (!files.is_empty()).then_some(DragData::Files(files));
+            source.data = (!files.is_empty()).then_some(DragContents::Files(files));
         }
         self
     }
@@ -821,7 +823,19 @@ impl<'a, A> Element<'a, A> {
     /// that is no drag source it does nothing.
     pub fn drag_text(mut self, text: impl Into<String>) -> Self {
         if let Some(source) = self.extras().drag.as_mut() {
-            source.data = Some(DragData::Text(text.into()));
+            source.data = Some(DragContents::Text(text.into()));
+        }
+        self
+    }
+
+    /// The image this drag source ([`Element::drag_source`]) stands for:
+    /// dragged past the window's edge it goes on to the desktop, and the app
+    /// it is dropped on takes it as a picture. Otherwise as
+    /// [`Element::drag_text`]; back over the window it is an image dragged
+    /// in, for [`Element::on_image_drop`].
+    pub fn drag_image(mut self, image: &Image) -> Self {
+        if let Some(source) = self.extras().drag.as_mut() {
+            source.data = Some(DragContents::Image(image.clone()));
         }
         self
     }
@@ -872,6 +886,18 @@ impl<'a, A> Element<'a, A> {
     /// element takes goes to [`App::file_dropped`](crate::App::file_dropped).
     pub fn on_file_drop(mut self, apply: impl Fn(&mut A, FileDropped) + 'static) -> Self {
         self.extras().file_drop = Some(Rc::new(apply));
+        self
+    }
+
+    /// What runs on the app's state when an image dragged in from another app
+    /// is dropped on this element: a picture itself, as from a browser or a
+    /// drawing app, its position from the element's top left; the element is
+    /// marked while one is held over it. A file of a picture goes to
+    /// [`Element::on_file_drop`]. The innermost such element under the
+    /// pointer takes it. On Windows and macOS only where misty opens its
+    /// windows itself (`MISTY_WINDOW=own`).
+    pub fn on_image_drop(mut self, apply: impl Fn(&mut A, ImageInput) + 'static) -> Self {
+        self.extras().image_drop = Some(Rc::new(apply));
         self
     }
 

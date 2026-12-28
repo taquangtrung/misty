@@ -51,6 +51,9 @@ pub(crate) struct TitleBarLayout {
     /// The room between the menus and the window buttons, where the title
     /// or the tabs go.
     pub(crate) middle: Rect,
+    /// Whether the user may resize the window; one of one size has no
+    /// maximize button and no resize border.
+    pub(crate) resizable: bool,
     /// Physical pixels per logical pixel.
     pub(crate) scale_factor: f64,
     /// The whole window.
@@ -83,7 +86,8 @@ impl TitleBarLayout {
     /// takes a window button's width). The app's buttons sit at the end of
     /// the room, beside the menu button when the window buttons are at the
     /// left and beside the window buttons otherwise. Titles and app buttons
-    /// that would reach what sits beside them are left out.
+    /// that would reach what sits beside them are left out. A window that is
+    /// not `resizable` has no maximize button.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         window: Rect,
@@ -95,6 +99,7 @@ impl TitleBarLayout {
         menu_widths: &[f32],
         app_widths: &[f32],
         buttons: WindowButtons,
+        resizable: bool,
     ) -> Self {
         let height = bar_height(metrics, height_ratio);
         let button_width = (height * BUTTON_WIDTH_RATIO).round();
@@ -118,9 +123,13 @@ impl TitleBarLayout {
         };
         // Close is outermost at either edge; the left edge then reads
         // close, minimize, maximize, the right minimize, maximize, close.
-        let (close, maximize, minimize) = match buttons {
-            WindowButtons::Left => (button(0.0), button(2.0), button(1.0)),
-            WindowButtons::None | WindowButtons::Right => (button(0.0), button(1.0), button(2.0)),
+        // A window of one size has no maximize button, and leaves no gap.
+        let (close, maximize, minimize) = match (buttons, resizable) {
+            (_, false) => (button(0.0), None, button(1.0)),
+            (WindowButtons::Left, true) => (button(0.0), button(2.0), button(1.0)),
+            (WindowButtons::None | WindowButtons::Right, true) => {
+                (button(0.0), button(1.0), button(2.0))
+            }
         };
         let menu = has_menu_button.then(|| match buttons {
             WindowButtons::Left => Rect::new(right - button_width, window.y, button_width, height),
@@ -132,7 +141,9 @@ impl TitleBarLayout {
         // right one, where the menubar's titles go first.
         let (mut x, room_end) = match buttons {
             WindowButtons::Left => (
-                maximize.map_or(window.x, |rect| rect.x + rect.width),
+                maximize
+                    .or(minimize)
+                    .map_or(window.x, |rect| rect.x + rect.width),
                 menu.map_or(right, |menu| menu.x),
             ),
             WindowButtons::None | WindowButtons::Right => (
@@ -188,6 +199,7 @@ impl TitleBarLayout {
             menu_titles,
             middle: Rect::new(x, window.y, (end - x).max(0.0), height),
             minimize,
+            resizable,
             scale_factor,
             window,
         }
@@ -209,6 +221,7 @@ impl TitleBarLayout {
         let framed = self.buttons == WindowButtons::None;
         if !maximized
             && !framed
+            && self.resizable
             && let Some(edge) = ResizeEdge::at(point, self.window, self.scale_factor)
         {
             return Some(TitleBarHit::Resize(edge));

@@ -8,8 +8,8 @@ use raw_window_handle::{
 
 use super::super::{
     ColorScheme, CursorIcon, IconPixels, LogicalPosition, LogicalSize, OptionAsAlt,
-    PhysicalPosition, PhysicalSize, PointerButton, ResizeDirection, SystemError, WindowAttributes,
-    WindowId,
+    PhysicalPosition, PhysicalSize, PointerButton, ResizeDirection, SizeLimits, SystemError,
+    WindowAttributes, WindowId,
 };
 use super::system::{self, Grip, Handle, Icon, Placement, Showing};
 
@@ -27,8 +27,6 @@ pub(super) struct Surface {
     /// Whether the system draws its frame.
     pub(super) decorations: bool,
     pub(super) handle: Handle,
-    /// The smallest the user may make it.
-    pub(super) min_size: Option<LogicalSize<u32>>,
     status: Mutex<Status>,
     /// Whether the task bar lists it.
     taskbar: bool,
@@ -44,7 +42,7 @@ pub(super) struct PointerPlace {
 }
 
 /// What is known of a window now.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Status {
     /// The buttons held that were pressed over it.
     pub(super) buttons: Vec<PointerButton>,
@@ -53,6 +51,8 @@ pub(super) struct Status {
     icon: Option<Icon>,
     /// How to show it the first time, until it was.
     first: Option<Showing>,
+    /// The sizes the user may give it.
+    pub(super) limits: SizeLimits,
     /// Where the pointer is in it or a popup of it, if it is.
     pub(super) pointer: Option<PointerPlace>,
     /// Whether it is to be drawn.
@@ -157,9 +157,28 @@ impl Window {
         system::raise(self.0.handle);
     }
 
+    /// Windows has the thread ask, not a window.
+    pub(crate) fn keep_awake(&self, _awake: bool) {}
+
     /// Minimizes it.
     pub(crate) fn minimize(&self) {
         system::show(self.0.handle, Showing::Minimized);
+    }
+
+    /// Flashes its task bar entry until it comes to the front.
+    pub(crate) fn request_attention(&self) {
+        system::flash(self.0.handle);
+    }
+
+    /// Gives it `size` without the frame.
+    pub(crate) fn resize(&self, size: LogicalSize<u32>) {
+        let size = self.0.with_frame(size.to_physical(self.scale_factor()));
+        system::set_outer_size(self.0.handle, size);
+    }
+
+    /// Whether it stays above other windows.
+    pub(crate) fn set_always_on_top(&self, on_top: bool) {
+        system::set_on_top(self.0.handle, on_top);
     }
 
     /// Shows the pointer over it as `cursor`.
@@ -228,6 +247,22 @@ impl Window {
         }
     }
 
+    /// Has the user resize it within `limits` only.
+    pub(crate) fn set_limits(&self, limits: SizeLimits) {
+        let is_full = {
+            let mut status = self.0.status();
+            status.limits = limits;
+            if let Some(restored) = &mut status.restored {
+                restored.set_resizable(limits.resizable);
+            }
+            status.restored.is_some()
+        };
+        // Filling the screen it has no frame, and gets the new one after.
+        if !is_full {
+            system::set_resizable(self.0.handle, limits.resizable);
+        }
+    }
+
     /// Only macOS has Option keys.
     pub(crate) fn set_option_as_alt(&self, _keys: OptionAsAlt) {}
 
@@ -284,8 +319,12 @@ impl HasWindowHandle for Window {
 
 impl Surface {
     /// Opens a window with `attributes`, hidden, which has its place and
-    /// looks once it is settled.
-    pub(super) fn open(attributes: &WindowAttributes) -> Result<Self, SystemError> {
+    /// looks once it is settled. Windows keeps one that belongs to `parent`
+    /// above it, and off the task bar.
+    pub(super) fn open(
+        attributes: &WindowAttributes,
+        parent: Option<&Self>,
+    ) -> Result<Self, SystemError> {
         let first = match (attributes.maximized, attributes.active) {
             (true, _) => Showing::Maximized,
             (false, true) => Showing::Normal,
@@ -293,11 +332,25 @@ impl Surface {
         };
         Ok(Self {
             decorations: attributes.decorations,
-            handle: system::open_window(&attributes.title, attributes.always_on_top)?,
-            min_size: attributes.min_size,
+            handle: system::open_window(
+                &attributes.title,
+                attributes.always_on_top,
+                parent.map(|parent| parent.handle),
+            )?,
             status: Mutex::new(Status {
+                buttons: Vec::new(),
+                cursor: CursorIcon::Default,
                 first: Some(first),
-                ..Status::default()
+                focused: false,
+                icon: None,
+                limits: attributes.limits,
+                pointer: None,
+                redraw: false,
+                restored: None,
+                scale_factor: 1.0,
+                scheme: None,
+                size: PhysicalSize::new(0, 0),
+                text_area: None,
             }),
             taskbar: attributes.taskbar,
         })
@@ -324,6 +377,9 @@ impl Surface {
             system::round_corners(handle);
         }
         system::set_transparent(handle, attributes.transparent);
+        if !attributes.limits.resizable {
+            system::set_resizable(handle, false);
+        }
         system::allow_fingers(handle);
         system::allow_input_method(handle, false);
         let size = self.with_frame(attributes.size.to_physical(scale_factor));

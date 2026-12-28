@@ -199,8 +199,8 @@ pub use app::single_instance::{Claim, SingleInstance, SingleInstanceError};
 pub use app::tray::{Tray, TrayEntry, TrayError, TrayEvent, TrayItem, TrayOptions, TraySubmenu};
 pub use app::widget::{Lent, Response, Widget};
 pub use app::window::{
-    Decorations, GeometryError, OptionAsAlt, Position, ShowPolicy, Size, WindowGeometry,
-    WindowLevel, WindowOptions,
+    Decorations, DisplayInfo, GeometryError, OptionAsAlt, Position, ShowPolicy, Size,
+    WindowGeometry, WindowLevel, WindowOptions,
 };
 pub use base::appearance::{Appearance, ColorScheme};
 pub use base::box_style::{Border, BoxStyle, Shadow};
@@ -242,8 +242,8 @@ pub use base::theme::{
 pub use base::theme_file::{InvalidColor, ThemeFileError};
 pub use base::transform::Transform;
 pub use input::event::{
-    ButtonInput, Composition, FileInput, ImeInput, Input, PointerButton, TextInput, WheelDelta,
-    WheelInput, set_wheel_lines, wheel_lines,
+    ButtonInput, Composition, FileInput, ImageInput, ImeInput, Input, PointerButton, TextInput,
+    WheelDelta, WheelInput, set_wheel_lines, wheel_lines,
 };
 pub use platform::clipboard::{ClipboardError, ClipboardKind, FileOperation, SystemClipboard};
 pub use platform::deadlines::Deadlines;

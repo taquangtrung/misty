@@ -7,6 +7,7 @@
 //! [`AppContext::event_cx`](crate::AppContext::event_cx), and a test from
 //! the `testing` feature's `TestWindow`.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -21,7 +22,9 @@ use super::super::platform::window_id::WindowId;
 use super::super::render::font::{Font, UiFont};
 use super::super::render::image::Image;
 use super::super::window::{self, ActiveLoop, DragData, Window};
-use super::window::{OptionAsAlt, Position, WindowGeometry, WindowOptions, monitors};
+use super::window::{
+    DisplayInfo, OptionAsAlt, Position, Size, WindowGeometry, WindowLevel, WindowOptions, displays,
+};
 
 // ========================================================================
 // Constants
@@ -83,6 +86,8 @@ pub(crate) struct WindowState {
     pub(crate) pointer: Option<Point>,
     /// Whether widgets cut their animations short.
     pub(crate) reduced_motion: bool,
+    /// Whether an image is dragged over the window.
+    pub(crate) image_over: bool,
     /// Whether text is dragged over the window.
     pub(crate) text_over: bool,
 }
@@ -122,11 +127,20 @@ pub(crate) struct NewWindow {
     pub(crate) window: Arc<Window>,
 }
 
+/// What a drag gives the app it is dropped on.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum DragContents {
+    /// Files, which the app copies.
+    Files(Vec<PathBuf>),
+    Image(Image),
+    Text(String),
+}
+
 /// A drag that goes on outside its window.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DragOut {
     /// What the app it is dropped on is given.
-    pub(crate) data: DragData,
+    pub(crate) data: DragContents,
     /// What the label following the pointer says.
     pub(crate) label: String,
     /// The theme the label is drawn in.
@@ -142,14 +156,29 @@ pub(crate) enum WindowAction {
     DragOut(Box<DragOut>),
     /// Raise the window and give it the keyboard focus.
     Focus,
+    /// Keep the screen awake while the window is open (`true`), or no
+    /// longer.
+    KeepAwake(bool),
     /// Minimize the window.
     Minimize,
     /// Move the window's outer top left corner here on the desktop.
     Move(Position),
+    /// Point the user to the window.
+    RequestAttention,
     /// Let the user resize the window from this edge with the pointer.
     Resize(ResizeEdge),
     /// Draw the window's text in this font from the next frame.
     SetFont(Font),
+    /// Stack the window so.
+    SetLevel(WindowLevel),
+    /// Let the user make the window no larger than this.
+    SetMaxSize(Option<Size>),
+    /// Let the user make the window no smaller than this.
+    SetMinSize(Option<Size>),
+    /// Let the user resize the window (`true`) or not.
+    SetResizable(bool),
+    /// Give the window this inner size.
+    SetSize(Size),
     /// Draw the window's proportional text in this font from the next
     /// frame.
     SetUiFont(UiFont),
@@ -173,6 +202,22 @@ pub(crate) enum WindowAction {
     ToggleFullscreen,
     /// Maximize the window, or restore it when it is maximized.
     ToggleMaximize,
+}
+
+// ========================================================================
+// DragContents Implementations
+// ========================================================================
+
+impl DragContents {
+    /// It as the window system takes it, or `None` when that cannot be made
+    /// of it.
+    pub(crate) fn to_data(&self) -> Option<DragData> {
+        Some(match self {
+            Self::Files(files) => DragData::Files(files.clone()),
+            Self::Image(image) => DragData::Image(image.to_png()?),
+            Self::Text(text) => DragData::Text(text.clone()),
+        })
+    }
 }
 
 // ========================================================================
@@ -227,7 +272,7 @@ impl<'a> EventCx<'a> {
     /// the window system refuses.
     pub(crate) fn open_window(&mut self, options: WindowOptions) -> Result<WindowId, Error> {
         if let Some(event_loop) = self.event_loop {
-            let attributes = options.window_attributes(&monitors(event_loop));
+            let attributes = options.window_attributes(&displays(event_loop));
             let window = Arc::new(
                 event_loop
                     .create_window(&attributes)
@@ -381,7 +426,7 @@ impl<'a> EventCx<'a> {
         if can_drag {
             let line = text.lines().map(str::trim).find(|line| !line.is_empty());
             self.drag_out(DragOut {
-                data: DragData::Text(text.to_owned()),
+                data: DragContents::Text(text.to_owned()),
                 label: line.unwrap_or_default().to_owned(),
                 theme: theme.clone(),
             });
@@ -396,6 +441,29 @@ impl<'a> EventCx<'a> {
     }
 
     /// Has the drag under way go on outside the window, as `drag`.
+    /// Has the left press under way drag `image`, which any app that takes
+    /// pictures can take, this one included
+    /// ([`Input::ImageDropped`](crate::Input::ImageDropped)), with `label`
+    /// beside the pointer in `theme`'s look. Whether it does, and what the
+    /// window hears, is as for [`EventCx::drag_text`].
+    pub fn drag_image(&mut self, image: &Image, label: &str, theme: &Theme) -> bool {
+        let can_drag = self.can_drag_text();
+        if can_drag {
+            self.drag_out(DragOut {
+                data: DragContents::Image(image.clone()),
+                label: label.to_owned(),
+                theme: theme.clone(),
+            });
+        }
+        can_drag
+    }
+
+    /// Whether an image is being dragged over the window, from another app or
+    /// this one, so that the pointer's moves say where it would be dropped.
+    pub fn is_image_dragged_over(&self) -> bool {
+        self.state.image_over
+    }
+
     pub(crate) fn drag_out(&mut self, drag: DragOut) {
         self.act(WindowAction::DragOut(Box::new(drag)));
     }
@@ -405,6 +473,61 @@ impl<'a> EventCx<'a> {
     /// system does not support it, nothing happens.
     pub fn drag_resize_window(&mut self, edge: ResizeEdge) {
         self.act(WindowAction::Resize(edge));
+    }
+
+    /// Gives the window the inner size `size`, held within its size limits.
+    /// A window that is maximized or fills the screen keeps its size, and a
+    /// tiling window manager decides on its own.
+    /// [`Application::resized`](crate::Application::resized) says what it
+    /// became.
+    pub fn resize_window(&mut self, size: Size) {
+        self.act(WindowAction::SetSize(size));
+    }
+
+    /// Lets the user make the window no smaller than `min_size`, or as small
+    /// as they like with `None`. The window keeps its size until then.
+    pub fn set_min_size(&mut self, min_size: Option<Size>) {
+        self.act(WindowAction::SetMinSize(min_size));
+    }
+
+    /// Lets the user make the window no larger than `max_size`, or as large
+    /// as they like with `None`. The window keeps its size until then.
+    pub fn set_max_size(&mut self, max_size: Option<Size>) {
+        self.act(WindowAction::SetMaxSize(max_size));
+    }
+
+    /// Lets the user resize and maximize the window (`true`) or not, as
+    /// [`WindowOptions::with_resizable`] does when it opens.
+    pub fn set_resizable(&mut self, resizable: bool) {
+        self.act(WindowAction::SetResizable(resizable));
+    }
+
+    /// Stacks the window as `level` says, as [`WindowOptions::with_level`]
+    /// does when it opens: for an "always on top" setting. Wayland lets no
+    /// app do so.
+    pub fn set_level(&mut self, level: WindowLevel) {
+        self.act(WindowAction::SetLevel(level));
+    }
+
+    /// Points the user to the window until they turn to it, such as when a
+    /// long job is done: its task bar entry flashes on Windows and is marked
+    /// on Linux, and the app's icon bounces once in the Dock on macOS.
+    /// Nothing happens while the window has the keyboard.
+    pub fn request_attention(&mut self) {
+        self.act(WindowAction::RequestAttention);
+    }
+
+    /// Keeps the screen from dimming, sleeping, and locking while the window
+    /// is open (`true`), as a video or a slide show needs, or lets it again
+    /// (`false`). Asked for by any window, it holds for them all.
+    pub fn keep_awake(&mut self, awake: bool) {
+        self.act(WindowAction::KeepAwake(awake));
+    }
+
+    /// The displays of the desktop now, to place a window on one of them
+    /// with [`WindowOptions::with_position`]. Empty in a headless test.
+    pub fn displays(&self) -> Vec<DisplayInfo> {
+        self.event_loop.map(displays).unwrap_or_default()
     }
 
     /// Minimizes the window.

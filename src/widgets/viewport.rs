@@ -375,6 +375,7 @@ impl Widget for Viewport {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::ImageDropped(_)
             | Input::TextDropped(_)
             | Input::FocusGained
             | Input::Ime(_)

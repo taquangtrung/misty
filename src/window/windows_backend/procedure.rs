@@ -1,6 +1,6 @@
 //! What misty's windows do with each message Windows sends them.
 
-use super::super::{Modifiers, PhysicalPosition, PhysicalSize, WindowEvent};
+use super::super::{LogicalSize, Modifiers, PhysicalPosition, PhysicalSize, WindowEvent};
 use super::event_loop::Client;
 use super::popup::PopupSurface;
 use super::system::{self, Answer, Handle, Message};
@@ -170,8 +170,9 @@ impl Client {
             }
             Message::SettingsChanged => self.follow_scheme(surface),
             Message::SizeLimits(limits) => {
-                if let Some(size) = surface.min_size() {
-                    limits.set_smallest(size);
+                let (smallest, largest) = surface.size_limits();
+                if smallest.is_some() || largest.is_some() {
+                    limits.set(smallest, largest);
                     return Answer::Done(0);
                 }
             }
@@ -231,10 +232,14 @@ impl Surface {
         (!system::is_minimized(self.handle)).then(|| system::outer_position(self.handle))
     }
 
-    /// The smallest the user may make it, its frame included, if there is a
-    /// limit.
-    fn min_size(&self) -> Option<PhysicalSize<u32>> {
-        let size = self.min_size?.to_physical(self.status().scale_factor);
-        Some(self.with_frame(size))
+    /// The smallest and the largest the user may make it, its frame
+    /// included, where there is a limit.
+    fn size_limits(&self) -> (Option<PhysicalSize<u32>>, Option<PhysicalSize<u32>>) {
+        let (limits, scale_factor) = {
+            let status = self.status();
+            (status.limits, status.scale_factor)
+        };
+        let whole = |size: LogicalSize<u32>| self.with_frame(size.to_physical(scale_factor));
+        (limits.min.map(whole), limits.max.map(whole))
     }
 }

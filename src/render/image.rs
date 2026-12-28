@@ -19,12 +19,14 @@ use std::time::Duration;
 
 use image::codecs::gif::GifDecoder;
 use image::codecs::webp::WebPDecoder;
-use image::{AnimationDecoder, Frames, ImageFormat, RgbaImage, imageops};
+use image::{AnimationDecoder, ExtendedColorType, Frames, ImageFormat, RgbaImage, imageops};
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{Options, Tree};
 use thiserror::Error;
 
 use super::super::base::geometry::Rect;
+use super::super::platform::clipboard::{ClipboardError, SystemClipboard};
+use super::super::window::IconPixels;
 
 // ========================================================================
 // Constants
@@ -228,6 +230,25 @@ impl Image {
         Self::from_rgba(rgba.width(), rgba.height(), rgba.into_raw())
     }
 
+    /// The image as the bytes of a PNG file, or `None` when it cannot be
+    /// written as one.
+    pub(crate) fn to_png(&self) -> Option<Vec<u8>> {
+        let mut png = Cursor::new(Vec::new());
+        let color = ExtendedColorType::Rgba8;
+        let (width, height) = (self.width, self.height);
+        image::write_buffer_with_format(
+            &mut png,
+            &self.pixels,
+            width,
+            height,
+            color,
+            ImageFormat::Png,
+        )
+        .inspect_err(|error| log::warn!("an image is not dragged: {error}"))
+        .ok()?;
+        Some(png.into_inner())
+    }
+
     /// The width in pixels.
     pub fn width(&self) -> u32 {
         self.width
@@ -290,6 +311,29 @@ impl PartialEq for Image {
 }
 
 impl Eq for Svg {}
+
+// ========================================================================
+// SystemClipboard Implementations
+// ========================================================================
+
+impl SystemClipboard {
+    /// The image on the clipboard, copied here or in another app; `None`
+    /// when it holds no image.
+    pub fn read_image(&mut self) -> Option<Image> {
+        let pixels = self.read_pixels()?;
+        Image::from_rgba(pixels.width, pixels.height, pixels.rgba).ok()
+    }
+
+    /// Puts `image` on the clipboard, keeping it in the process too, so the
+    /// app reads it back even when the system refused it, as the error says.
+    pub fn write_image(&mut self, image: &Image) -> Result<(), ClipboardError> {
+        self.write_pixels(IconPixels {
+            height: image.height,
+            rgba: image.pixels.to_vec(),
+            width: image.width,
+        })
+    }
+}
 
 // ========================================================================
 // AnimatedImage Implementations

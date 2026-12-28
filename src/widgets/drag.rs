@@ -191,6 +191,7 @@ impl<P: Clone> Drag<P> {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::ImageDropped(_)
             | Input::TextDropped(_)
             | Input::FocusGained
             | Input::Ime(_)
@@ -318,6 +319,7 @@ impl FileDrop {
             Input::KeyReleased(_)
             | Input::AppearanceChanged(_)
             | Input::CloseRequested
+            | Input::ImageDropped(_)
             | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost

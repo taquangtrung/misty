@@ -4,9 +4,9 @@
 use std::error::Error;
 use std::path::PathBuf;
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use super::WindowEvent;
-use super::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
+use super::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize, WindowId};
 
 // ========================================================================
 // Data Structures
@@ -28,12 +28,14 @@ pub(crate) struct WindowAttributes {
     pub(crate) decorations: bool,
     /// Its picture, or the system's default.
     pub(crate) icon: Option<IconPixels>,
+    /// The sizes the user may give it.
+    pub(crate) limits: SizeLimits,
     /// Whether it fills the desktop.
     pub(crate) maximized: bool,
-    /// The smallest the user may make it.
-    pub(crate) min_size: Option<LogicalSize<u32>>,
     /// The Option keys that act as Alt on macOS.
     pub(crate) option_as_alt: OptionAsAlt,
+    /// The window it belongs to, above which it stays.
+    pub(crate) parent: Option<Parent>,
     /// Where on the desktop, or left to the system.
     pub(crate) position: Option<LogicalPosition<i32>>,
     /// Whether the system is to round its corners when it draws no frame.
@@ -46,6 +48,26 @@ pub(crate) struct WindowAttributes {
     pub(crate) title: String,
     /// Whether what is left transparent shows the desktop.
     pub(crate) transparent: bool,
+}
+
+/// The sizes the user may give a window.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SizeLimits {
+    /// The largest, or none.
+    pub(crate) max: Option<LogicalSize<u32>>,
+    /// The smallest, or none.
+    pub(crate) min: Option<LogicalSize<u32>>,
+    /// Whether the user may give it any other than it has.
+    pub(crate) resizable: bool,
+}
+
+/// The window another belongs to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Parent {
+    /// Whether the other is to be answered before the parent is used again.
+    /// The system is only told: what comes to the parent is not held back.
+    pub(crate) is_blocked: bool,
+    pub(crate) window: WindowId,
 }
 
 /// What to open a popup with, in the pixels of the window it belongs to.
@@ -71,6 +93,8 @@ pub(crate) struct PopupAttributes {
 pub(crate) enum DragData {
     /// Files, which the app copies.
     Files(Vec<PathBuf>),
+    /// An image, as the bytes of a file of one: a PNG when it is misty's.
+    Image(Vec<u8>),
     Text(String),
 }
 
@@ -148,15 +172,46 @@ pub(crate) enum ResizeDirection {
 }
 
 // ========================================================================
+// SizeLimits Implementations
+// ========================================================================
+
+impl SizeLimits {
+    /// The size nearest to `size` within the limits, the smallest first
+    /// where they contradict each other.
+    pub(crate) fn hold(&self, size: LogicalSize<u32>) -> LogicalSize<u32> {
+        let max = self.max.unwrap_or(LogicalSize::new(u32::MAX, u32::MAX));
+        let min = self.min.unwrap_or(LogicalSize::new(1, 1));
+        LogicalSize::new(
+            size.width.min(max.width).max(min.width),
+            size.height.min(max.height).max(min.height),
+        )
+    }
+
+    /// The smallest and the largest size the user may give a window that is
+    /// `size` large now.
+    #[cfg(target_os = "linux")]
+    pub(super) fn around(
+        &self,
+        size: LogicalSize<u32>,
+    ) -> (Option<LogicalSize<u32>>, Option<LogicalSize<u32>>) {
+        match self.resizable {
+            true => (self.min, self.max),
+            false => (Some(size), Some(size)),
+        }
+    }
+}
+
+// ========================================================================
 // DragData Implementations
 // ========================================================================
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl DragData {
     /// What a window is told of it dragged over the window.
     pub(super) fn hovered(self) -> Vec<WindowEvent> {
         match self {
             Self::Files(files) => files.into_iter().map(WindowEvent::FileHovered).collect(),
+            Self::Image(_) => vec![WindowEvent::ImageHovered],
             Self::Text(_) => vec![WindowEvent::TextHovered],
         }
     }
@@ -165,7 +220,37 @@ impl DragData {
     pub(super) fn dropped(self) -> Vec<WindowEvent> {
         match self {
             Self::Files(files) => files.into_iter().map(WindowEvent::FileDropped).collect(),
+            Self::Image(bytes) => vec![WindowEvent::ImageDropped(bytes)],
             Self::Text(text) => vec![WindowEvent::TextDropped(text)],
         }
+    }
+}
+
+// ========================================================================
+// Tests
+// ========================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_a_size_is_held_within_the_limits_and_the_smallest_wins() {
+        let limits = SizeLimits {
+            max: Some(LogicalSize::new(300, 50)),
+            min: Some(LogicalSize::new(100, 80)),
+            resizable: true,
+        };
+        assert_eq!(
+            limits.hold(LogicalSize::new(400, 10)),
+            LogicalSize::new(300, 80)
+        );
+        let free = SizeLimits {
+            max: None,
+            min: None,
+            resizable: false,
+        };
+        let size = LogicalSize::new(0, 40);
+        assert_eq!(free.hold(size), LogicalSize::new(1, 40), "never nothing");
     }
 }

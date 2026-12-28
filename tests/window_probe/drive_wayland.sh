@@ -5,7 +5,7 @@
 #
 # Usage: xvfb-run -a -s "-screen 0 1024x768x24" drive_wayland.sh PROBE FOLDER
 #
-# Needs sway, xdotool, xwininfo, ImageMagick, jq, and fcitx5 with its pinyin. The X11 display gives sway a
+# Needs sway, xdotool, xwininfo, ImageMagick, jq, wl-clipboard, dbus-daemon, and fcitx5 with its pinyin. The X11 display gives sway a
 # keyboard and a pointer, which a headless one lacks. Sway has no maximized windows, so filling
 # the desktop is left to the drivers of the other systems.
 set -euo pipefail
@@ -22,6 +22,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/linux.sh"
 clean_up() {
   local pid
   stop_input_method
+  stop_desktop
   for pid in ${PROBE_PID} ${SWAY_PID}; do
     kill "${pid}" 2>/dev/null || true
   done
@@ -205,6 +206,53 @@ try_scaled() {
   SCALE=1
 }
 
+try_family() {
+  open_probe "$1" family
+  expect_family
+
+  expect_awake is_inhibiting
+
+  xdotool key F7 F3
+  expect "asks for the user" is_told "misty probe" .urgent true
+  swaymsg -q '[title="misty probe"] focus'
+  expect "asks no longer" is_told "misty probe" .urgent false
+  expect_exchange
+  swaymsg -q '[title="misty probe"] kill'
+  expect_end
+}
+
+is_inhibiting() {
+  is_told "misty probe" .inhibit_idle "$1"
+}
+
+pasted() {
+  wl-paste --no-newline --type "$1"
+}
+
+copy_as() {
+  wl-copy --type "$1" >/dev/null 2>&1
+}
+
+has_modal() {
+  [[ -n "$(place_of "misty modal")" ]]
+}
+
+is_modal_sized() {
+  local width height
+  read -r _ _ width height < <(place_of "misty modal")
+  ((width == 220 && height == 90))
+}
+
+close_modal() {
+  swaymsg -q '[title="misty modal"] kill'
+}
+
+# Whether sway says this of the window with this title.
+is_told() {
+  swaymsg -t get_tree | jq -e --arg title "$1" --argjson told "$3" "
+    [.. | objects | select(.name? == \$title and .pid? != null) | $2] == [\$told]" >/dev/null
+}
+
 try_composing() {
   start_input_method env -u DISPLAY
   open_probe "$1" composing
@@ -225,6 +273,9 @@ main() {
   try_framed "$1"
   try_frameless "$1"
   try_scaled "$1"
+  start_desktop
+  try_family "$1"
+  stop_desktop
   try_composing "$1"
   report
 }

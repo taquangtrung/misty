@@ -1621,6 +1621,7 @@ impl RichText {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::ImageDropped(_)
             | Input::TextDropped(_)
             | Input::FocusGained
             | Input::Ime(_)
@@ -2379,6 +2380,7 @@ impl Widget for RichText {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::ImageDropped(_)
             | Input::TextDropped(_)
             | Input::FocusGained
             | Input::Ime(_) => RichTextResponse::Ignored,

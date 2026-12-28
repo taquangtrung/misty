@@ -20,17 +20,17 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::rc::Rc;
 
+use super::super::app::context::DragContents;
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::Mods;
 use super::super::base::look::Role;
 use super::super::base::theme::{ControlSize, Spacing, ThemeToken};
-use super::super::input::event::{PointerButton, WheelInput};
+use super::super::input::event::{ImageInput, PointerButton, WheelInput};
 pub use super::super::render::layout::Extent;
 pub(crate) use super::super::render::layout::TextUnit;
 use super::super::render::layout::{Align, Edges, Justify};
 use super::super::widgets::drag::FileDropped;
-use super::super::window::DragData;
 use super::controls::Callback;
 
 // ========================================================================
@@ -153,6 +153,8 @@ pub(crate) struct Extras<'a, A> {
     pub(crate) drop: Option<DropTarget<'a, A>>,
     /// What dropping a file from another app on it runs.
     pub(crate) file_drop: Option<Callback<A, FileDropped>>,
+    /// What dropping an image from another app on it runs.
+    pub(crate) image_drop: Option<Callback<A, ImageInput>>,
     /// What screen readers call it as an image: a symbol whose meaning
     /// shows only as a picture.
     pub(crate) image_name: Option<&'a str>,
@@ -258,7 +260,7 @@ pub(crate) struct Surface {
 pub(crate) struct DragSource<'a> {
     /// What another app is given when the drag leaves the window, if
     /// anything.
-    pub(crate) data: Option<DragData>,
+    pub(crate) data: Option<DragContents>,
     /// What the label following the pointer says.
     pub(crate) label: Cow<'a, str>,
     /// The modifiers a press must hold to start it, if any: such a press
@@ -341,6 +343,7 @@ impl<A> Extras<'_, A> {
             || self.drag.is_some()
             || self.drop.is_some()
             || self.file_drop.is_some()
+            || self.image_drop.is_some()
             || self.image_name.is_some()
             || self.surface.role.is_some()
             || self.cursor.is_some()
@@ -373,6 +376,7 @@ impl<A> Default for Extras<'_, A> {
             drag: None,
             drop: None,
             file_drop: None,
+            image_drop: None,
             image_name: None,
             keep_in_view: false,
             on_hover: None,

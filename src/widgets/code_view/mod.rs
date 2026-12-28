@@ -1156,6 +1156,7 @@ impl Widget for CodeView {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::ImageDropped(_)
             | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost
@@ -1417,13 +1418,13 @@ fn row_breaks(line: &str, cols: usize) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::context::DragContents;
     use crate::app::context::WindowAction;
     use crate::app::offscreen;
     use crate::base::color::Rgb;
     use crate::base::key::parse_key;
     use crate::input::event::ButtonInput;
     use crate::testing::{TestWindow, drawn_text, ui_text};
-    use crate::window::DragData;
 
     const SOURCE: &str = "fn main() {\n\tlet x = 1;\n}\n";
 
@@ -1695,7 +1696,7 @@ mod tests {
             WindowAction::DragOut(drag) => Some((drag.data, drag.label)),
             _ => None,
         });
-        let whole = DragData::Text(SOURCE.to_owned());
+        let whole = DragContents::Text(SOURCE.to_owned());
         assert_eq!(out, Some((whole, "fn main() {".to_owned())));
         assert_eq!(view.selected_text(), Some(SOURCE), "kept while it is out");
         let release = Input::PointerButton(ButtonInput::release(PointerButton::Left, inside));

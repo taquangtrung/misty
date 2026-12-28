@@ -29,6 +29,12 @@ pub(crate) enum WindowEvent {
     FileHovered(PathBuf),
     /// It gained the keyboard (`true`) or lost it.
     Focused(bool),
+    /// An image was dropped on it: the bytes of a file of one.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    ImageDropped(Vec<u8>),
+    /// An image is dragged over it.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    ImageHovered,
     /// An input method did something.
     Ime(ImeEvent),
     /// A key was pressed, repeated, or released.
@@ -197,5 +203,11 @@ pub(crate) enum AccessRequest {
 impl From<u64> for WindowId {
     fn from(raw: u64) -> Self {
         Self(raw)
+    }
+}
+
+impl From<WindowId> for u64 {
+    fn from(id: WindowId) -> Self {
+        id.0
     }
 }

@@ -286,6 +286,12 @@ impl TestWindow {
         self.input.note_text_over();
     }
 
+    /// Has an image dragged over the window from here on.
+    #[cfg(test)]
+    pub(crate) fn drag_image_over(&mut self) {
+        self.input.note_image_over();
+    }
+
     /// What was asked of the window system since the last call, in order.
     #[cfg(test)]
     pub(crate) fn take_actions(&mut self) -> Vec<WindowAction> {
@@ -359,6 +365,7 @@ impl TestWindow {
             physical_key: self.physical_key,
             pointer: self.input.pointer(),
             reduced_motion: self.reduced_motion,
+            image_over: self.input.is_image_over(),
             text_over: self.input.is_text_over(),
         }
     }

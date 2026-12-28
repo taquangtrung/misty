@@ -28,10 +28,14 @@ use smithay_client_toolkit::reexports::protocols::wp::pointer_gestures::zv1::cli
 use smithay_client_toolkit::reexports::protocols::wp::pointer_gestures::zv1::client::zwp_pointer_gestures_v1::ZwpPointerGesturesV1;
 use smithay_client_toolkit::reexports::protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::{self, WpFractionalScaleManagerV1};
 use smithay_client_toolkit::reexports::protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{self, WpFractionalScaleV1};
+use smithay_client_toolkit::reexports::protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibit_manager_v1::{self, ZwpIdleInhibitManagerV1};
+use smithay_client_toolkit::reexports::protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibitor_v1::{self, ZwpIdleInhibitorV1};
 use smithay_client_toolkit::reexports::protocols::wp::text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3;
 use smithay_client_toolkit::reexports::protocols::wp::viewporter::client::wp_viewport::{self, WpViewport};
 use smithay_client_toolkit::reexports::protocols::wp::viewporter::client::wp_viewporter::{self, WpViewporter};
 use smithay_client_toolkit::reexports::csd_frame::{self, FrameAction, FrameClick};
+use smithay_client_toolkit::reexports::protocols::xdg::dialog::v1::client::xdg_dialog_v1::{self, XdgDialogV1};
+use smithay_client_toolkit::reexports::protocols::xdg::dialog::v1::client::xdg_wm_dialog_v1::{self, XdgWmDialogV1};
 use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::seat::pointer::{
@@ -83,6 +87,8 @@ pub(super) struct State {
     /// Has files dragged from other apps, once there is a pointer.
     pub(super) drag_target: Option<DataDevice>,
     pub(super) data_devices: Option<DataDeviceManagerState>,
+    /// Marks windows to be answered before the ones they belong to.
+    pub(super) dialogs: Option<XdgWmDialogV1>,
     /// The files dragged over a window.
     pub(super) drag: Option<DragOver>,
     /// What happened and is still to be handed on, oldest first.
@@ -92,6 +98,8 @@ pub(super) struct State {
     /// The fingers down, each with where it last was.
     fingers: Vec<Finger>,
     pub(super) fractional_scales: Option<WpFractionalScaleManagerV1>,
+    /// Keeps the screen awake for a window.
+    inhibitors: Option<ZwpIdleInhibitManagerV1>,
     /// The keyboard's object, let go of when the seat loses it.
     keyboard: Option<WlKeyboard>,
     pub(super) keys: Keyboard,
@@ -161,12 +169,14 @@ impl State {
             activation: ActivationState::bind(globals, queue).ok(),
             compositor: Arc::new(compositor),
             data_devices: DataDeviceManagerState::bind(globals, queue).ok(),
+            dialogs: globals.bind(queue, 1..=1, GlobalData).ok(),
             drag: None,
             drag_target: None,
             events: VecDeque::new(),
             drag_out: None,
             fingers: Vec::new(),
             fractional_scales: globals.bind(queue, 1..=1, GlobalData).ok(),
+            inhibitors: globals.bind(queue, 1..=1, GlobalData).ok(),
             keyboard: None,
             keys: Keyboard::default(),
             last_used: None,
@@ -220,6 +230,45 @@ impl State {
             && let Some(repeat) = self.keys.take_repeat(now)
         {
             self.events.push_back((id, WindowEvent::Key(repeat)));
+        }
+    }
+
+    /// Has the screen kept awake for the windows that want it, and no longer
+    /// for those that do not.
+    pub(super) fn apply_awake(&self, queue: &QueueHandle<Self>) {
+        let Some(inhibitors) = &self.inhibitors else {
+            return;
+        };
+        for window in self.surfaces() {
+            let is_wanted = window.status().awake;
+            let mut inhibitor = window
+                .inhibitor
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            match (is_wanted, inhibitor.is_some()) {
+                (true, false) => {
+                    let surface = window.wl_surface();
+                    *inhibitor = Some(inhibitors.create_inhibitor(surface, queue, GlobalData));
+                }
+                (false, true) => {
+                    if let Some(inhibitor) = inhibitor.take() {
+                        inhibitor.destroy();
+                    }
+                }
+                (true, true) | (false, false) => {}
+            }
+        }
+    }
+
+    /// Gives the windows the sizes the app asked for.
+    pub(super) fn apply_sizes(&mut self) {
+        let surfaces: Vec<Arc<Surface>> = self.surfaces().collect();
+        for window in surfaces {
+            let is_new = window.status().take_wanted();
+            if is_new {
+                window.apply_size();
+                self.events.push_back((window.id, WindowEvent::Resized));
+            }
         }
     }
 
@@ -485,6 +534,7 @@ impl WindowHandler for State {
             // Answered with a frame, whatever changed, and at once.
             status.redraw = true;
             status.waiting = false;
+            status.tiled = configure.is_tiled();
             status.configure(
                 (width.map(u32::from), height),
                 bounds,
@@ -942,6 +992,58 @@ impl Dispatch<WpViewport, GlobalData> for State {
         _: &mut Self,
         _: &WpViewport,
         _: wp_viewport::Event,
+        _: &GlobalData,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+// ========================================================================
+// Dialogs and the screen kept awake
+// ========================================================================
+
+impl Dispatch<XdgWmDialogV1, GlobalData> for State {
+    fn event(
+        _: &mut Self,
+        _: &XdgWmDialogV1,
+        _: xdg_wm_dialog_v1::Event,
+        _: &GlobalData,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<XdgDialogV1, GlobalData> for State {
+    fn event(
+        _: &mut Self,
+        _: &XdgDialogV1,
+        _: xdg_dialog_v1::Event,
+        _: &GlobalData,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwpIdleInhibitManagerV1, GlobalData> for State {
+    fn event(
+        _: &mut Self,
+        _: &ZwpIdleInhibitManagerV1,
+        _: zwp_idle_inhibit_manager_v1::Event,
+        _: &GlobalData,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwpIdleInhibitorV1, GlobalData> for State {
+    fn event(
+        _: &mut Self,
+        _: &ZwpIdleInhibitorV1,
+        _: zwp_idle_inhibitor_v1::Event,
         _: &GlobalData,
         _: &Connection,
         _: &QueueHandle<Self>,

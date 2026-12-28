@@ -146,6 +146,8 @@ impl<T: 'static> EventLoop<T> {
         state.apply_cursor(&client.connection);
         state.apply_text_wish();
         state.apply_raises(&queue.handle());
+        state.apply_awake(&queue.handle());
+        state.apply_sizes();
         client.connection.flush().or_else(accept_full)?;
         // Without a guard there are events read already.
         if let Some(guard) = queue.prepare_read() {
@@ -266,22 +268,40 @@ impl ActiveLoop<'_> {
         if attributes.maximized {
             toplevel.set_maximized();
         }
+        let parent = attributes.parent;
+        if let Some(parent) = parent.and_then(|parent| state.window(parent.window)) {
+            toplevel.set_parent(Some(&parent.toplevel));
+        }
+        let dialog = state
+            .dialogs
+            .as_ref()
+            .filter(|_| parent.is_some_and(|parent| parent.is_blocked))
+            .map(|dialogs| {
+                let toplevel = toplevel.xdg_toplevel();
+                let dialog = dialogs.get_xdg_dialog(toplevel, &handle, GlobalData);
+                dialog.set_modal();
+                dialog
+            });
         toplevel.commit();
         let id = client.last_window.get() + 1;
         client.last_window.set(id);
         let surface = Arc::new(Surface {
             backend: client.connection.backend(),
             compositor: Arc::clone(&state.compositor),
+            dialog,
             fractional_scale,
             id: WindowId::from(id),
-            min_size: attributes.min_size,
+            inhibitor: Mutex::default(),
             press: Arc::clone(&state.press),
             queue: handle,
             status: Mutex::new(Status {
+                attention: false,
+                awake: false,
                 configured: false,
                 cursor: CursorIcon::Default,
                 focused: false,
                 fullscreen: false,
+                limits: attributes.limits,
                 maximized: attributes.maximized,
                 raise: false,
                 redraw: false,
@@ -289,8 +309,10 @@ impl ActiveLoop<'_> {
                 scale_factor: 1.0,
                 size: attributes.size,
                 text: TextWish::default(),
+                tiled: false,
                 transparent: attributes.transparent,
                 waiting: false,
+                wanted: None,
             }),
             title_bar: Mutex::new(TitleBar::new(&attributes.title, attributes.decorations)),
             toplevel,

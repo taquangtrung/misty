@@ -120,6 +120,8 @@ pub struct Frame {
     label_font: Option<LabelFont>,
     /// Whether the window is maximized, as the window system last said.
     maximized: bool,
+    /// Whether the user may resize the window.
+    resizable: bool,
     /// The size of a cell in the window's font.
     metrics: CellMetrics,
     /// What is drawn over the base layer.
@@ -214,6 +216,7 @@ impl Frame {
             frameless: false,
             in_overlay: false,
             maximized: false,
+            resizable: true,
             label_font: None,
             metrics,
             overlay: DrawList::default(),
@@ -256,6 +259,17 @@ impl Frame {
     /// Says whether the window is maximized.
     pub(crate) fn set_maximized(&mut self, maximized: bool) {
         self.maximized = maximized;
+    }
+
+    /// Whether the user may resize and maximize the window: what a title bar
+    /// has a maximize button and resize edges for.
+    pub fn is_resizable(&self) -> bool {
+        self.resizable
+    }
+
+    /// Says whether the user may resize the window.
+    pub(crate) fn set_resizable(&mut self, resizable: bool) {
+        self.resizable = resizable;
     }
 
     /// Whether to cut animations short while drawing: scrolls jump, fades

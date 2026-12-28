@@ -24,7 +24,7 @@ use super::context::{EventCx, NewWindow, Requests, WindowState};
 use super::frame::Frame;
 use super::hang::HangWatch;
 use super::menu_bar::BarMenu;
-use super::window::{Size, WindowGeometry, WindowOptions, monitors};
+use super::window::{Size, WindowGeometry, WindowOptions, displays};
 
 // ========================================================================
 // Data Structures
@@ -342,7 +342,7 @@ impl<'a, M: 'static> AppContext<'a, M> {
     /// it, and with [`Error::Headless`] in a headless test.
     pub fn open_window(&mut self, options: WindowOptions) -> Result<WindowId, Error> {
         let event_loop = self.event_loop.ok_or(Error::Headless)?;
-        let attributes = options.window_attributes(&monitors(event_loop));
+        let attributes = options.window_attributes(&displays(event_loop));
         let window = Arc::new(
             event_loop
                 .create_window(&attributes)
@@ -353,8 +353,9 @@ impl<'a, M: 'static> AppContext<'a, M> {
         Ok(id)
     }
 
-    /// Closes `window` once the callback returns; no more inputs or frames
-    /// come for it. Closing the last window quits the app unless
+    /// Closes `window` once the callback returns, and the windows opened with
+    /// it as their parent; no more inputs or frames
+    /// come for them. Closing the last window quits the app unless
     /// [`Application::exit_when_last_window_closes`] says otherwise.
     pub fn close_window(&mut self, window: WindowId) {
         self.requests.closed.push(window);

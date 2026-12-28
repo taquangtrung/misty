@@ -240,9 +240,16 @@ pub(super) fn open(
     window
 }
 
-/// Shows `popup` right above `owner`, with which it moves from here on.
-pub(super) fn attach(popup: &NSWindow, owner: &NSWindow) {
-    // SAFETY: both are open, and a popup is taken off its owner before it
+/// Shows `window` right above `owner`, with which it moves from here on.
+pub(super) fn attach(window: &NSWindow, owner: &NSWindow) {
+    // SAFETY: both are open, and a window is taken off its owner before it
     // closes.
-    unsafe { owner.addChildWindow_ordered(popup, NSWindowOrderingMode::Above) };
+    unsafe { owner.addChildWindow_ordered(window, NSWindowOrderingMode::Above) };
+}
+
+/// Takes `window` off the window it was attached to, if it was.
+pub(super) fn detach(window: &NSWindow) {
+    if let Some(owner) = window.parentWindow() {
+        owner.removeChildWindow(window);
+    }
 }

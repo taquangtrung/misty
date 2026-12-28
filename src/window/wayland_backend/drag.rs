@@ -62,7 +62,7 @@ pub(super) struct DragOver {
 /// What is dragged out of a window, until the app it went to has it.
 pub(super) struct DragOut {
     /// What the app it is dropped on is given.
-    contents: Arc<str>,
+    contents: Arc<[u8]>,
     /// The label beside the pointer.
     icon: Arc<IconSurface>,
     /// The kinds it can be asked for as.
@@ -112,15 +112,9 @@ impl State {
             return;
         }
         let window = drag.window;
-        match drag.contents.as_ref().and_then(Option::as_ref) {
-            Some(DragData::Files(files)) => {
-                let hovered = files.iter().cloned().map(WindowEvent::FileHovered);
-                self.events.extend(hovered.map(|event| (window, event)));
-            }
-            Some(DragData::Text(_)) => {
-                self.events.push_back((window, WindowEvent::TextHovered));
-            }
-            None => {}
+        if let Some(data) = drag.contents.clone().flatten() {
+            let hovered = data.hovered().into_iter();
+            self.events.extend(hovered.map(|event| (window, event)));
         }
         self.finish_drop();
     }
@@ -190,17 +184,10 @@ impl State {
             }
             offer.destroy();
         }
-        match contents {
-            Some(DragData::Files(files)) => {
-                let dropped = files.into_iter().map(WindowEvent::FileDropped);
-                self.events
-                    .extend(dropped.map(|event| (drag.window, event)));
-            }
-            Some(DragData::Text(text)) => {
-                let dropped = WindowEvent::TextDropped(text);
-                self.events.push_back((drag.window, dropped));
-            }
-            None => {}
+        if let Some(data) = contents {
+            let dropped = data.dropped().into_iter();
+            self.events
+                .extend(dropped.map(|event| (drag.window, event)));
         }
         // The pointer itself says where it is next.
         self.events
@@ -382,9 +369,9 @@ fn drag_offer(device: &WlDataDevice) -> Option<DragOffer> {
 
 /// Writes `contents` to `pipe`, waiting where the app at its other end is slow
 /// to read.
-fn write_contents(pipe: OwnedFd, contents: &str) -> io::Result<()> {
+fn write_contents(pipe: OwnedFd, contents: &[u8]) -> io::Result<()> {
     let mut pipe = File::from(pipe);
-    let mut left = contents.as_bytes();
+    let mut left = contents;
     while !left.is_empty() {
         match pipe.write(left) {
             Ok(written) => left = &left[written..],

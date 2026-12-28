@@ -14,6 +14,7 @@ use rustix::system::uname;
 use x11rb::connection::Connection;
 use x11rb::errors::ConnectionError;
 use x11rb::properties::{WmHints, WmSizeHints, WmSizeHintsSpecification};
+use x11rb::protocol::screensaver::ConnectionExt as _;
 use x11rb::protocol::sync::{ConnectionExt as _, Counter, Int64};
 use x11rb::protocol::xinput::{
     ConnectionExt as _, Device, EventMask as InputEvents, GESTURE_PINCH_BEGIN_EVENT,
@@ -29,7 +30,8 @@ use x11rb::wrapper::ConnectionExt as _;
 
 use super::super::{
     ColorScheme, CursorIcon, IconPixels, LogicalPosition, LogicalSize, OptionAsAlt,
-    PhysicalPosition, PhysicalSize, ResizeDirection, SystemError, WindowAttributes, WindowId,
+    PhysicalPosition, PhysicalSize, ResizeDirection, SizeLimits, SystemError, WindowAttributes,
+    WindowId,
 };
 use super::server::Server;
 use super::text_input::TextWish;
@@ -85,11 +87,13 @@ pub(super) struct Surface {
     counter: Option<Counter>,
     /// The window's number on the server.
     pub(super) id: u32,
-    /// The smallest its content may be.
-    min_size: Option<LogicalSize<u32>>,
+    /// Whether it is to be answered before the window it belongs to.
+    is_modal: bool,
     pub(super) server: Arc<Server>,
     /// What changes while the window is open.
     status: Mutex<Status>,
+    /// Whether the task bar lists it.
+    taskbar: bool,
 }
 
 /// What changes while a window is open.
@@ -97,6 +101,8 @@ pub(super) struct Surface {
 pub(super) struct Status {
     /// Whether it stays above other windows.
     above: bool,
+    /// Whether it keeps the screen awake.
+    awake: bool,
     /// The shape the pointer has over the window.
     pub(super) cursor: CursorIcon,
     /// Whether it has the keyboard.
@@ -105,6 +111,8 @@ pub(super) struct Status {
     pub(super) frame: FrameWidths,
     /// Whether it fills the screen.
     pub(super) fullscreen: bool,
+    /// The sizes the user may give it.
+    limits: SizeLimits,
     /// Whether the window manager has put it on the screen.
     pub(super) mapped: bool,
     /// Whether it fills the desktop.
@@ -124,6 +132,8 @@ pub(super) struct Status {
     pub(super) size: PhysicalSize<u32>,
     /// Whether and where text is composed in it.
     pub(super) text: TextWish,
+    /// Whether the user is pointed to it, until it has the keyboard.
+    urgent: bool,
 }
 
 /// How wide the frame a window manager put around a window is on each side.
@@ -273,6 +283,11 @@ impl Window {
         });
     }
 
+    /// Keeps the server's own screen saver off, or no longer.
+    pub(crate) fn keep_awake(&self, awake: bool) {
+        self.0.keep_awake(awake);
+    }
+
     /// Minimizes it.
     pub(crate) fn minimize(&self) {
         let server = &self.0.server;
@@ -280,6 +295,29 @@ impl Window {
             let data = [MINIMIZED, 0, 0, 0, 0];
             server.tell_manager(self.0.id, server.atoms.WM_CHANGE_STATE, data)
         });
+    }
+
+    /// Marks it as wanting the user, until it has the keyboard.
+    pub(crate) fn request_attention(&self) {
+        self.0.set_urgent(true);
+    }
+
+    /// Gives it `size` without the frame.
+    pub(crate) fn resize(&self, size: LogicalSize<u32>) {
+        let size: PhysicalSize<u32> = size.to_physical(self.scale_factor());
+        self.0.server.ask(|connection| {
+            // The hints first: a window manager holds the new size to them.
+            self.0.write_size_hints(None, size)?;
+            self.0.write_size(connection, size)
+        });
+    }
+
+    /// Whether it stays above other windows.
+    pub(crate) fn set_always_on_top(&self, on_top: bool) {
+        // Kept for when it shows again as well: the manager forgets it.
+        self.0.status().above = on_top;
+        let above = self.0.server.atoms._NET_WM_STATE_ABOVE;
+        self.0.set_state(on_top, [above, x11rb::NONE], |_| {});
     }
 
     /// Shows the pointer over it as `cursor`.
@@ -351,6 +389,16 @@ impl Window {
         ];
         self.0
             .set_state(maximized, states, |status| status.maximized = maximized);
+    }
+
+    /// Has the user resize it within `limits` only.
+    pub(crate) fn set_limits(&self, limits: SizeLimits) {
+        let size = {
+            let mut status = self.0.status();
+            status.limits = limits;
+            status.size
+        };
+        self.0.server.ask(|_| self.0.write_size_hints(None, size));
     }
 
     /// Only macOS has Option keys.
@@ -472,14 +520,16 @@ impl Surface {
         let surface = Self {
             counter,
             id,
-            min_size: attributes.min_size,
+            is_modal: attributes.parent.is_some_and(|parent| parent.is_blocked),
             server: Arc::clone(server),
             status: Mutex::new(Status {
                 above: attributes.always_on_top,
+                awake: false,
                 cursor: CursorIcon::Default,
                 focused: false,
                 frame: FrameWidths::default(),
                 fullscreen: false,
+                limits: attributes.limits,
                 mapped: false,
                 maximized: attributes.maximized,
                 position,
@@ -489,10 +539,12 @@ impl Surface {
                 shown: false,
                 size,
                 text: TextWish::default(),
+                urgent: false,
             }),
+            taskbar: attributes.taskbar,
         };
         surface.describe(attributes)?;
-        surface.write_size_hints(attributes.position.map(|_| position))?;
+        surface.write_size_hints(attributes.position.map(|_| position), size)?;
         server.settle()?;
         Ok(surface)
     }
@@ -559,10 +611,17 @@ impl Surface {
             uname().nodename().to_bytes(),
         )?;
         // Window managers keep utility windows off the task bar.
-        let kind = match attributes.taskbar {
-            true => atoms._NET_WM_WINDOW_TYPE_NORMAL,
-            false => atoms._NET_WM_WINDOW_TYPE_UTILITY,
+        let kind = match (self.is_modal, attributes.taskbar) {
+            (true, _) => atoms._NET_WM_WINDOW_TYPE_DIALOG,
+            (false, true) => atoms._NET_WM_WINDOW_TYPE_NORMAL,
+            (false, false) => atoms._NET_WM_WINDOW_TYPE_UTILITY,
         };
+        if let Some(parent) = &attributes.parent {
+            // Every window of the app is one of this server's.
+            let parent = u64::from(parent.window) as u32;
+            let kind = AtomEnum::WINDOW;
+            write(AtomEnum::WM_TRANSIENT_FOR.into(), kind, &[parent])?;
+        }
         write(atoms._NET_WM_WINDOW_TYPE, AtomEnum::ATOM, &[kind])?;
         write(atoms.XdndAware, AtomEnum::ATOM, &[DRAG_VERSION])?;
         if !attributes.decorations {
@@ -596,29 +655,77 @@ impl Surface {
         Ok(())
     }
 
-    /// Tells the window manager how small the window may be and, when the
-    /// app chose it, where it goes.
+    /// Tells the window manager how small and large the window may be, how
+    /// large it is going to be, `size`, and, when the app chose it, where it
+    /// goes.
     fn write_size_hints(
         &self,
         position: Option<PhysicalPosition<i32>>,
+        size: PhysicalSize<u32>,
     ) -> Result<(), ConnectionError> {
         let Status {
-            scale_factor, size, ..
+            limits,
+            scale_factor,
+            ..
         } = *self.status();
         let mut hints = WmSizeHints::new();
-        hints.min_size = self.min_size.map(|min_size| {
-            let min_size: PhysicalSize<i32> = min_size.to_physical(scale_factor);
-            (min_size.width, min_size.height)
-        });
+        let pixels = |limit: LogicalSize<u32>| {
+            let limit: PhysicalSize<i32> = limit.to_physical(scale_factor);
+            (limit.width, limit.height)
+        };
+        let whole = (size.width.cast_signed(), size.height.cast_signed());
+        (hints.min_size, hints.max_size) = match limits.resizable {
+            true => (limits.min.map(pixels), limits.max.map(pixels)),
+            false => (Some(whole), Some(whole)),
+        };
         hints.position = position.map(|at| (WmSizeHintsSpecification::UserSpecified, at.x, at.y));
-        hints.size = Some((
-            WmSizeHintsSpecification::ProgramSpecified,
-            size.width.cast_signed(),
-            size.height.cast_signed(),
-        ));
+        hints.size = Some((WmSizeHintsSpecification::ProgramSpecified, whole.0, whole.1));
         hints.win_gravity = Some(Gravity::NORTH_WEST);
         hints.set_normal_hints(&self.server.connection, self.id)?;
         Ok(())
+    }
+
+    /// Asks for the window to be `size` large.
+    fn write_size(
+        &self,
+        connection: &RustConnection,
+        size: PhysicalSize<u32>,
+    ) -> Result<(), ConnectionError> {
+        let sized = ConfigureWindowAux::new()
+            .width(size.width.max(1))
+            .height(size.height.max(1));
+        connection.configure_window(self.id, &sized)?;
+        Ok(())
+    }
+
+    /// Points the user to the window, or no longer, where that changed.
+    pub(super) fn set_urgent(&self, urgent: bool) {
+        if std::mem::replace(&mut self.status().urgent, urgent) == urgent {
+            return;
+        }
+        let connection = &self.server.connection;
+        let changed = || -> Result<(), SystemError> {
+            // The other hints are kept: another connection wrote some.
+            let hints = WmHints::get(connection, self.id)?.reply()?;
+            let mut hints = hints.unwrap_or_default();
+            hints.urgent = urgent;
+            hints.set(connection, self.id)?;
+            Ok(())
+        };
+        if let Err(error) = changed() {
+            log::warn!("the user is not pointed to the window: {error}");
+        }
+    }
+
+    /// Keeps the server's own screen saver off, or no longer. The server
+    /// counts how often it was asked, so it is asked only for a change.
+    fn keep_awake(&self, awake: bool) {
+        if std::mem::replace(&mut self.status().awake, awake) != awake {
+            self.server.ask(|connection| {
+                connection.screensaver_suspend(awake.into())?;
+                Ok(())
+            });
+        }
     }
 
     /// Gives the window the `states`, or takes them away: asked of the
@@ -659,6 +766,8 @@ impl Surface {
             (fullscreen, atoms._NET_WM_STATE_FULLSCREEN),
             (maximized, atoms._NET_WM_STATE_MAXIMIZED_HORZ),
             (maximized, atoms._NET_WM_STATE_MAXIMIZED_VERT),
+            (self.is_modal, atoms._NET_WM_STATE_MODAL),
+            (!self.taskbar, atoms._NET_WM_STATE_SKIP_TASKBAR),
         ]
         .into_iter()
         .filter_map(|(given, state)| given.then_some(state))
@@ -764,15 +873,13 @@ impl Surface {
             let fills = status.maximized || status.fullscreen;
             (!fills).then(|| logical.to_physical::<u32>(scale_factor))
         };
+        let size = asked.unwrap_or(self.status().size);
         self.server.ask(|connection| {
-            self.write_size_hints(None)?;
-            if let Some(size) = asked {
-                let sized = ConfigureWindowAux::new()
-                    .width(size.width)
-                    .height(size.height);
-                connection.configure_window(self.id, &sized)?;
+            self.write_size_hints(None, size)?;
+            match asked {
+                Some(size) => self.write_size(connection, size),
+                None => Ok(()),
             }
-            Ok(())
         });
         true
     }
@@ -799,6 +906,7 @@ impl Surface {
 
 impl Drop for Surface {
     fn drop(&mut self) {
+        self.keep_awake(false);
         self.server.ask(|connection| {
             if let Some(counter) = self.counter {
                 connection.sync_destroy_counter(counter)?;

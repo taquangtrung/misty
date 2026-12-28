@@ -24,6 +24,7 @@ use windows::Win32::UI::Shell::{DROPFILES, SHCreateStdEnumFmtEtc};
 use windows::core::{BOOL, Error, HRESULT, Ref, Result, implement};
 
 use super::super::super::DragData;
+use super::drop::png_format;
 
 // ========================================================================
 // Data Structures
@@ -53,6 +54,7 @@ impl Contents {
     fn new(data: &DragData) -> Self {
         let (format, bytes) = match data {
             DragData::Files(files) => (CF_HDROP, bytes_of_files(files)),
+            DragData::Image(bytes) => (png_format(), bytes.clone()),
             DragData::Text(text) => (CF_UNICODETEXT, bytes_of_text(text)),
         };
         Self {
@@ -240,6 +242,7 @@ mod tests {
     fn test_what_is_dragged_out_reads_the_same_dropped_in() {
         for data in [
             DragData::Files(vec![r"C:\a b.txt".into(), r"C:\ö🙂.txt".into()]),
+            DragData::Image(vec![1, 0, 2, 0, 0]),
             DragData::Text("two\nlines, café".to_owned()),
         ] {
             let object = IDataObject::from(Contents::new(&data));

@@ -18,8 +18,12 @@
 //!   outside its own windows. Inside one, an input's position plus the
 //!   window's [`WindowGeometry::position`] is the pointer on the desktop
 //!   (not on Wayland, which does not say where windows are).
-//! - Always on top: X11, Windows, and macOS; on Wayland only where the
-//!   compositor offers it.
+//! - Always on top: X11, Windows, and macOS; Wayland has no such request.
+//! - A parent ([`WindowOptions::with_parent`]): a window stays above its
+//!   parent and off the task bar on X11, Wayland, and Windows, and also
+//!   moves with it on macOS. Where winit opens the windows, only Windows
+//!   has it so. A modal one blocks its parent everywhere.
+//! - Size limits: all four; a tiling window manager may pass over them.
 //! - No task bar entry: Windows; on X11 the window is marked a utility
 //!   window, which most window managers keep off the task bar; macOS shows
 //!   apps in the Dock, never windows, and Wayland has no such request.
@@ -27,8 +31,9 @@
 //!   Windows and macOS through the system's own request; X11 through the
 //!   EWMH hint that a window wants no focus when first shown, which window
 //!   managers that follow EWMH honor; Wayland has no such request, and the
-//!   compositor decides (misty passes it no activation token, which a
-//!   compositor that prevents focus stealing takes as not asking). An app
+//!   compositor decides. The first window asks for the keyboard there only
+//!   with the token of whatever started the app (`XDG_ACTIVATION_TOKEN`),
+//!   which shows that the user did. An app
 //!   that `tools/dev/watch.sh` restarts after a rebuild opens its first
 //!   window so, where the last one was, unless that one had the keyboard.
 //! - Transparency: where the GPU surface composites with alpha (most
@@ -40,12 +45,13 @@ use std::str::FromStr;
 
 use thiserror::Error;
 
-use super::super::base::geometry::{Point, Rect};
+use super::super::platform::window_id::WindowId;
 use super::super::render::DEFAULT_BUDGET_BYTES;
 use super::super::render::font::{Font, UiFont};
 use super::super::render::image::Image;
 use super::super::window::{
-    self, ActiveLoop, IconPixels, LogicalPosition, LogicalSize, WindowAttributes,
+    self, ActiveLoop, IconPixels, LogicalPosition, LogicalSize, Parent, SizeLimits,
+    WindowAttributes,
 };
 
 // ========================================================================
@@ -99,10 +105,16 @@ pub struct WindowOptions {
     maximized: bool,
     /// The font proportional text is drawn in.
     ui_font: UiFont,
+    /// The largest size the user may resize to, or `None` for no limit.
+    max_size: Option<Size>,
     /// The smallest size the user may resize to, or `None` for no limit.
     min_size: Option<Size>,
+    /// The window this one belongs to.
+    parent: Option<Parent>,
     /// Where the window opens, or `None` to let the system place it.
     position: Option<Position>,
+    /// Whether the user may resize the window.
+    resizable: bool,
     /// The radius a frameless window's corners are rounded by, in logical
     /// pixels, or `None` for square corners.
     rounded_corners: Option<u16>,
@@ -201,14 +213,18 @@ pub enum GeometryError {
     ZeroSize(String),
 }
 
-/// A display's area on the desktop in physical pixels and its scale factor,
-/// to tell whether a saved position is still on one.
+/// One display of the desktop, as
+/// [`EventCx::displays`](crate::EventCx::displays) lists them.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Monitor {
-    /// The display's area.
-    pub(crate) area: Rect,
+#[non_exhaustive]
+pub struct DisplayInfo {
+    /// Its top left corner on the desktop, in logical pixels of its own
+    /// scale: a window opened at this position is in that corner.
+    pub position: Position,
     /// Its physical pixels per logical pixel.
-    pub(crate) scale_factor: f64,
+    pub scale_factor: f64,
+    /// Its size in logical pixels, the task bar and panels included.
+    pub size: Size,
 }
 
 /// Who draws the frame around a window.
@@ -228,7 +244,7 @@ pub enum Decorations {
 #[non_exhaustive]
 pub enum WindowLevel {
     /// Above every window that is not on top itself, as a popup or a
-    /// floating tool is. Not every Wayland compositor allows it.
+    /// floating tool is. Wayland does not allow it.
     AlwaysOnTop,
     /// Stacked with the others, raised when the user picks it.
     #[default]
@@ -266,8 +282,11 @@ impl WindowOptions {
             level: WindowLevel::default(),
             maximized: false,
             option_as_alt: OptionAsAlt::default(),
+            max_size: None,
             min_size: None,
+            parent: None,
             position: None,
+            resizable: true,
             show: ShowPolicy::default(),
             size: DEFAULT_SIZE,
             ui_font: UiFont::desktop(),
@@ -438,11 +457,77 @@ impl WindowOptions {
     }
 
     /// These options with the window resizable down to `min_size` and no
-    /// smaller.
+    /// smaller. [`EventCx::set_min_size`](crate::EventCx::set_min_size)
+    /// changes it later.
     pub fn with_min_size(self, min_size: Size) -> Self {
         Self {
             min_size: Some(min_size),
             ..self
+        }
+    }
+
+    /// These options with the window resizable up to `max_size` and no
+    /// larger. [`EventCx::set_max_size`](crate::EventCx::set_max_size)
+    /// changes it later.
+    pub fn with_max_size(self, max_size: Size) -> Self {
+        Self {
+            max_size: Some(max_size),
+            ..self
+        }
+    }
+
+    /// These options with the user able to resize and maximize the window
+    /// (`true`, the default), or not, as suits a small dialog whose content
+    /// has one size. The app still can, with
+    /// [`EventCx::resize_window`](crate::EventCx::resize_window), and
+    /// [`EventCx::set_resizable`](crate::EventCx::set_resizable) changes
+    /// this later.
+    pub fn with_resizable(self, resizable: bool) -> Self {
+        Self { resizable, ..self }
+    }
+
+    /// These options with the window belonging to `parent`, as a tool
+    /// window or a settings window does: it stays above its parent, has no
+    /// task bar entry of its own, and closes when its parent does. The
+    /// user can use both. See the module docs for which window systems
+    /// honor what.
+    pub fn with_parent(self, parent: WindowId) -> Self {
+        Self {
+            parent: Some(Parent {
+                is_blocked: false,
+                window: parent.0,
+            }),
+            ..self
+        }
+    }
+
+    /// These options with the window belonging to `parent` as
+    /// [`WindowOptions::with_parent`] has it, and to be answered first: until
+    /// it closes, `parent` takes no presses, keys, or drops, cannot be
+    /// closed by the user, and turns them to this window instead. For a
+    /// question inside one window, a [`Dialog`](crate::widgets::Dialog)
+    /// needs no window of its own.
+    pub fn with_modal_parent(self, parent: WindowId) -> Self {
+        Self {
+            parent: Some(Parent {
+                is_blocked: true,
+                window: parent.0,
+            }),
+            ..self
+        }
+    }
+
+    /// The window this one belongs to.
+    pub(crate) fn parent(&self) -> Option<Parent> {
+        self.parent
+    }
+
+    /// The sizes the user may give the window.
+    pub(crate) fn limits(&self) -> SizeLimits {
+        SizeLimits {
+            max: self.max_size.map(Size::to_logical),
+            min: self.min_size.map(Size::to_logical),
+            resizable: self.resizable,
         }
     }
 
@@ -509,32 +594,44 @@ impl WindowOptions {
     /// The attributes this window opens with: always hidden, since the
     /// accessibility adapter must be made before a window first shows; the
     /// runtime shows it as [`WindowOptions::show`] says. A position is
-    /// kept only while it lies on one of `monitors`.
-    pub(crate) fn window_attributes(&self, monitors: &[Monitor]) -> WindowAttributes {
+    /// kept only while it lies on one of `displays`.
+    pub(crate) fn window_attributes(&self, displays: &[DisplayInfo]) -> WindowAttributes {
         WindowAttributes {
             active: self.active,
-            always_on_top: match self.level {
-                WindowLevel::AlwaysOnTop => true,
-                WindowLevel::Normal => false,
-            },
+            always_on_top: self.level.is_on_top(),
             app_id: self.app_id.clone(),
             decorations: match self.decorations {
                 Decorations::Frameless => false,
                 Decorations::System => true,
             },
             icon: self.icon.as_ref().map(icon_pixels),
+            limits: self.limits(),
             maximized: self.maximized,
-            min_size: self.min_size.map(Size::to_logical),
             option_as_alt: self.option_as_alt.keys(),
+            parent: self.parent,
             position: self
                 .position
-                .filter(|position| position.is_on(monitors))
+                .filter(|position| position.is_on(displays))
                 .map(|position| LogicalPosition::new(position.x, position.y)),
             rounded: self.rounded_corners.is_some(),
-            size: self.size.to_logical(),
-            taskbar: self.taskbar,
+            size: self.limits().hold(self.size.to_logical()),
+            taskbar: self.taskbar && self.parent.is_none(),
             title: self.title.clone(),
             transparent: self.transparent(),
+        }
+    }
+}
+
+// ========================================================================
+// WindowLevel Implementations
+// ========================================================================
+
+impl WindowLevel {
+    /// Whether the window stays above the others.
+    pub(crate) fn is_on_top(self) -> bool {
+        match self {
+            Self::AlwaysOnTop => true,
+            Self::Normal => false,
         }
     }
 }
@@ -565,13 +662,16 @@ impl Position {
         Self { x, y }
     }
 
-    /// Whether this position lies on one of `monitors`, each scaling it by
-    /// its own factor.
-    fn is_on(self, monitors: &[Monitor]) -> bool {
-        monitors.iter().any(|monitor| {
-            let scale = monitor.scale_factor as f32;
-            let point = Point::new(self.x as f32 * scale, self.y as f32 * scale);
-            monitor.area.contains(point)
+    /// Whether this position lies on one of `displays`.
+    fn is_on(self, displays: &[DisplayInfo]) -> bool {
+        let is_within = |at: i32, start: i32, length: u32| {
+            at.checked_sub(start)
+                .and_then(|past| u32::try_from(past).ok())
+                .is_some_and(|past| past < length)
+        };
+        displays.iter().any(|display| {
+            is_within(self.x, display.position.x, display.size.width)
+                && is_within(self.y, display.position.y, display.size.height)
         })
     }
 }
@@ -656,18 +756,18 @@ impl FromStr for WindowGeometry {
 // ========================================================================
 
 /// The displays `event_loop` knows of now.
-pub(crate) fn monitors(event_loop: ActiveLoop<'_>) -> Vec<Monitor> {
+pub(crate) fn displays(event_loop: ActiveLoop<'_>) -> Vec<DisplayInfo> {
     event_loop
         .monitors()
         .into_iter()
-        .map(|monitor| Monitor {
-            area: Rect::new(
-                monitor.position.x as f32,
-                monitor.position.y as f32,
-                monitor.size.width as f32,
-                monitor.size.height as f32,
-            ),
-            scale_factor: monitor.scale_factor,
+        .map(|monitor| {
+            let position = monitor.position.to_logical(monitor.scale_factor);
+            let size = monitor.size.to_logical(monitor.scale_factor);
+            DisplayInfo {
+                position: Position::new(position.x, position.y),
+                scale_factor: monitor.scale_factor,
+                size: Size::new(size.width, size.height),
+            }
         })
         .collect()
 }
@@ -688,6 +788,33 @@ pub(crate) fn icon_pixels(image: &Image) -> IconPixels {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A display at `position`, `size` large.
+    fn display(position: (i32, i32), size: (u32, u32)) -> DisplayInfo {
+        DisplayInfo {
+            position: Position::new(position.0, position.1),
+            scale_factor: 1.0,
+            size: Size::new(size.0, size.1),
+        }
+    }
+
+    #[test]
+    fn test_a_window_opens_within_its_limits_and_a_child_is_on_no_task_bar() {
+        let parent = WindowId(window::WindowId::from(7));
+        let attributes = WindowOptions::new("t")
+            .with_size(Size::new(900, 20))
+            .with_min_size(Size::new(100, 80))
+            .with_max_size(Size::new(300, 200))
+            .with_modal_parent(parent)
+            .window_attributes(&[]);
+        assert_eq!(attributes.size, LogicalSize::new(300, 80));
+        assert!(!attributes.taskbar);
+        let expected = Parent {
+            is_blocked: true,
+            window: parent.0,
+        };
+        assert_eq!(attributes.parent, Some(expected));
+    }
 
     #[test]
     fn test_the_texture_budget_is_256_mib_unless_set() {
@@ -732,10 +859,7 @@ mod tests {
             .with_level(WindowLevel::AlwaysOnTop)
             .with_transparent(true)
             .with_position(Position::new(100, 100))
-            .window_attributes(&[Monitor {
-                area: Rect::new(0.0, 0.0, 1920.0, 1080.0),
-                scale_factor: 1.0,
-            }]);
+            .window_attributes(&[display((0, 0), (1920, 1080))]);
         assert!(attributes.always_on_top);
         assert!(attributes.transparent);
         assert!(attributes.position.is_some());
@@ -816,23 +940,17 @@ mod tests {
 
     #[test]
     fn test_a_saved_position_is_kept_only_while_a_display_holds_it() {
-        let monitors = [
-            Monitor {
-                area: Rect::new(0.0, 0.0, 1920.0, 1080.0),
-                scale_factor: 1.0,
-            },
-            Monitor {
-                area: Rect::new(1920.0, 0.0, 3840.0, 2160.0),
-                scale_factor: 2.0,
-            },
+        let displays = [
+            display((0, 0), (1920, 1080)),
+            display((1920, -200), (1920, 1080)),
         ];
-        assert!(Position::new(100, 100).is_on(&monitors));
+        assert!(Position::new(100, 100).is_on(&displays));
         assert!(
-            Position::new(1500, 500).is_on(&monitors),
-            "on the second display at twice the scale"
+            Position::new(2000, -100).is_on(&displays),
+            "on the second display, higher up"
         );
         assert!(
-            !Position::new(-500, 100).is_on(&monitors),
+            !Position::new(-500, 100).is_on(&displays),
             "a display since unplugged"
         );
         let geometry = WindowGeometry {
@@ -842,7 +960,7 @@ mod tests {
         };
         let attributes = WindowOptions::new("t")
             .with_geometry(geometry)
-            .window_attributes(&monitors);
+            .window_attributes(&displays);
         assert_eq!(attributes.position, None, "left to the system");
         assert!(attributes.maximized);
         let kept = WindowOptions::new("t")
@@ -850,7 +968,7 @@ mod tests {
                 position: Some(Position::new(100, 100)),
                 ..geometry
             })
-            .window_attributes(&monitors);
+            .window_attributes(&displays);
         assert!(kept.position.is_some());
     }
 }

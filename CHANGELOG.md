@@ -23,6 +23,15 @@ The first release whose changes are recorded here; the [README](README.md) says 
 - Edit code of any length in a `CodeView` with `CodeView::set_editable`, and change its text with `CodeView::replace`.
 - Select a word or a line of a `CodeView` with a double or a triple press.
 - Add `Widget::drags_at`, for a widget to say where a finger drags rather than scrolls.
+- Open a window that belongs to another, stays above it, and closes with it, with `WindowOptions::with_parent`, or holds it back until it is answered, with `WindowOptions::with_modal_parent`.
+- Limit a window's size with `WindowOptions::with_max_size` and `WindowOptions::with_resizable`.
+- Size an open window, change its limits, and keep it above others with `EventCx::resize_window`, `set_min_size`, `set_max_size`, `set_resizable`, and `set_level`.
+- Point the user to a window with `EventCx::request_attention`.
+- Keep the screen awake with `EventCx::keep_awake`.
+- List the displays with `EventCx::displays`.
+- Copy and paste images with `SystemClipboard::write_image` and `SystemClipboard::read_image`.
+- Tell other apps on Linux and Windows whether files on the clipboard were cut, and hear it from them.
+- Drag images out with `Element::drag_image` and `EventCx::drag_image`, and take them with `Element::on_image_drop` and `Input::ImageDropped`.
 
 ### Changed
 

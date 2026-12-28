@@ -17,9 +17,9 @@ use super::macos_backend;
 #[cfg(target_os = "windows")]
 use super::windows_backend;
 use super::{
-    ColorScheme, CursorIcon, DragData, DragLabel, IconPixels, LogicalPosition, LoopHandler,
-    Monitor, OptionAsAlt, PhysicalPosition, PhysicalSize, PopupAttributes, ResizeDirection,
-    SystemError, WindowAttributes, WindowId, winit_backend,
+    ColorScheme, CursorIcon, DragData, DragLabel, IconPixels, LogicalPosition, LogicalSize,
+    LoopHandler, Monitor, OptionAsAlt, PhysicalPosition, PhysicalSize, PopupAttributes,
+    ResizeDirection, SizeLimits, SystemError, WindowAttributes, WindowId, winit_backend,
 };
 #[cfg(target_os = "linux")]
 use super::{linux, wayland_backend, x11_backend};
@@ -561,9 +561,31 @@ impl Window {
         inner!(Self, self, window => window.focus());
     }
 
+    /// Keeps the screen lit and unlocked while it shows, or no longer, where
+    /// the system has windows ask for that.
+    pub(crate) fn keep_awake(&self, awake: bool) {
+        inner!(Self, self, window => window.keep_awake(awake));
+    }
+
     /// Minimizes it.
     pub(crate) fn minimize(&self) {
         inner!(Self, self, window => window.minimize());
+    }
+
+    /// Has the desktop point the user to it, until they turn to it.
+    pub(crate) fn request_attention(&self) {
+        inner!(Self, self, window => window.request_attention());
+    }
+
+    /// Gives it `size` without the frame, but not while it fills the desktop
+    /// or the screen.
+    pub(crate) fn resize(&self, size: LogicalSize<u32>) {
+        inner!(Self, self, window => window.resize(size));
+    }
+
+    /// Whether it stays above other windows.
+    pub(crate) fn set_always_on_top(&self, on_top: bool) {
+        inner!(Self, self, window => window.set_always_on_top(on_top));
     }
 
     /// Shows the pointer over it as `cursor`.
@@ -595,6 +617,11 @@ impl Window {
     /// Fills the desktop with it, or puts it back.
     pub(crate) fn set_maximized(&self, maximized: bool) {
         inner!(Self, self, window => window.set_maximized(maximized));
+    }
+
+    /// Has the user resize it within `limits` only.
+    pub(crate) fn set_limits(&self, limits: SizeLimits) {
+        inner!(Self, self, window => window.set_limits(limits));
     }
 
     /// Makes the Option keys `keys` names act as Alt; only macOS has them.

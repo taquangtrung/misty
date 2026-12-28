@@ -4,12 +4,13 @@
 #
 # Usage: xvfb-run -a -s "-screen 0 1024x768x24" drive_x11.sh PROBE FOLDER
 #
-# Needs openbox, xdotool, xwininfo, ImageMagick, and fcitx5 with its pinyin. It moves the pointer and
+# Needs openbox, xdotool, xwininfo, ImageMagick, xclip, dbus-daemon, and fcitx5 with its pinyin. It moves the pointer and
 # starts a window manager, so give it a display of its own.
 set -euo pipefail
 
 FOLDER="${2:-}"
 MANAGER_PID=""
+MODAL=""
 WINDOW=""
 
 # shellcheck source=tests/window_probe/linux.sh
@@ -18,6 +19,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/linux.sh"
 clean_up() {
   local pid
   stop_input_method
+  stop_desktop
   for pid in ${PROBE_PID} ${MANAGER_PID}; do
     kill "${pid}" 2>/dev/null || true
   done
@@ -187,6 +189,86 @@ try_composing() {
   stop_input_method
 }
 
+try_family() {
+  open_probe "$1" family
+  expect_family
+
+  xdotool key F6
+  expect "one size only" has_property "${WINDOW}" WM_NORMAL_HINTS "maximum size: 420 by 260"
+  xdotool key F6
+  expect "any size again" lacks_property "${WINDOW}" WM_NORMAL_HINTS "maximum size"
+  xdotool key F9
+  expect "above others" has_property "${WINDOW}" _NET_WM_STATE _NET_WM_STATE_ABOVE
+  xdotool key F9
+  expect "no longer above" lacks_property "${WINDOW}" _NET_WM_STATE _NET_WM_STATE_ABOVE
+
+  expect_awake is_unblanked
+
+  xdotool key F7 F3
+  expect "asks for the user" has_property "${WINDOW}" WM_HINTS "urgency hint bit is set"
+  xdotool windowactivate --sync "${WINDOW}"
+  expect "asks no longer" lacks_property "${WINDOW}" WM_HINTS "urgency hint bit is set"
+  expect_exchange
+  expect_pieces
+  xdotool key alt+F4
+  expect_end
+}
+
+# Whether the X server's own screen saver stays off, or comes on.
+is_unblanked() {
+  local comes_on=false
+  [[ "$1" == true ]] || comes_on=true
+  "${PEER}" blank | grep -F "comes on: ${comes_on}" >/dev/null
+}
+
+# Checks that a large image, which X11 apps give in pieces, comes whole when
+# it is dropped before the last of them.
+expect_pieces() {
+  local told
+  told="$(said)"
+  read_place
+  check "another app drags an image in" \
+    "${PEER}" drag "${WINDOW}" "$((X + 100))" "$((Y + 150))"
+  expect_line "input ImageDropped(ImageInput { image: Image { height: 250" "${told}"
+}
+
+pasted() {
+  xclip -selection clipboard -t "$1" -o
+}
+
+copy_as() {
+  # It stays to give it, and would hold the output open.
+  xclip -selection clipboard -t "$1" -i >/dev/null 2>&1
+}
+
+has_modal() {
+  MODAL="$(windows_named "misty modal")"
+  [[ -n "${MODAL}" ]]
+}
+
+is_modal_sized() {
+  xwininfo -id "${MODAL}" | grep -q -- "-geometry 220x90"
+}
+
+# Checks what the manager is told of the modal window, and closes it.
+close_modal() {
+  local parent
+  parent="$(printf '0x%x' "${WINDOW}")"
+  check "belongs to the probe" has_property "${MODAL}" WM_TRANSIENT_FOR "${parent}"
+  check "is a dialog" has_property "${MODAL}" _NET_WM_WINDOW_TYPE _NET_WM_WINDOW_TYPE_DIALOG
+  check "is modal" has_property "${MODAL}" _NET_WM_STATE _NET_WM_STATE_MODAL
+  xdotool windowactivate --sync "${MODAL}" key alt+F4
+}
+
+# Whether a window's property says this.
+has_property() {
+  xprop -id "$1" "$2" | grep -F -- "$3" >/dev/null
+}
+
+lacks_property() {
+  ! has_property "$@"
+}
+
 # Whether the manager put nothing around the window.
 has_no_frame() {
   xprop -id "${WINDOW}" _NET_FRAME_EXTENTS | grep -q "= 0, 0, 0, 0"
@@ -210,6 +292,9 @@ main() {
   try_framed "$1"
   try_frameless "$1"
   try_scaled "$1"
+  start_desktop
+  try_family "$1"
+  stop_desktop
   try_composing "$1"
   report
 }

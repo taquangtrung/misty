@@ -23,11 +23,12 @@ use winit::raw_window_handle::RawWindowHandle;
 use winit::raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
 };
-use winit::window::{self, Fullscreen, Icon, WindowLevel};
+use winit::window::{self, Fullscreen, Icon, UserAttentionType, WindowLevel};
 
 use super::super::{
-    ColorScheme, CursorIcon, IconPixels, LogicalPosition, OptionAsAlt, PhysicalPosition,
-    PhysicalSize, ResizeDirection, SystemError, WindowAttributes, WindowId,
+    ColorScheme, CursorIcon, IconPixels, LogicalPosition, LogicalSize, OptionAsAlt,
+    PhysicalPosition, PhysicalSize, ResizeDirection, SizeLimits, SystemError, WindowAttributes,
+    WindowId,
 };
 use super::event::scheme_of;
 
@@ -155,9 +156,28 @@ impl Window {
         self.0.focus_window();
     }
 
+    /// Winit asks no system for it.
+    pub(crate) fn keep_awake(&self, _awake: bool) {}
+
     /// Minimizes it.
     pub(crate) fn minimize(&self) {
         self.0.set_minimized(true);
+    }
+
+    /// Has the desktop point the user to it.
+    pub(crate) fn request_attention(&self) {
+        self.0
+            .request_user_attention(Some(UserAttentionType::Informational));
+    }
+
+    /// Gives it `size` without the frame.
+    pub(crate) fn resize(&self, size: LogicalSize<u32>) {
+        let _ = self.0.request_inner_size(size);
+    }
+
+    /// Whether it stays above other windows.
+    pub(crate) fn set_always_on_top(&self, on_top: bool) {
+        self.0.set_window_level(level_of(on_top));
     }
 
     /// Shows the pointer over it as `cursor`.
@@ -190,6 +210,13 @@ impl Window {
     /// Fills the desktop with it, or puts it back.
     pub(crate) fn set_maximized(&self, maximized: bool) {
         self.0.set_maximized(maximized);
+    }
+
+    /// Has the user resize it within `limits` only.
+    pub(crate) fn set_limits(&self, limits: SizeLimits) {
+        self.0.set_min_inner_size(limits.min);
+        self.0.set_max_inner_size(limits.max);
+        self.0.set_resizable(limits.resizable);
     }
 
     /// Makes the Option keys `keys` names act as Alt; only macOS has them.
@@ -245,12 +272,17 @@ pub(super) fn id_of(id: window::WindowId) -> WindowId {
     WindowId::from(u64::from(id))
 }
 
-/// `attributes` as winit takes them.
-fn winit_attributes(attributes: &WindowAttributes) -> window::WindowAttributes {
-    let level = match attributes.always_on_top {
+/// How winit names whether a window stays above others.
+fn level_of(on_top: bool) -> WindowLevel {
+    match on_top {
         true => WindowLevel::AlwaysOnTop,
         false => WindowLevel::Normal,
-    };
+    }
+}
+
+/// `attributes` as winit takes them. Only Windows takes a parent through it:
+/// winit has none for the others that is safe to give.
+fn winit_attributes(attributes: &WindowAttributes) -> window::WindowAttributes {
     let mut winit = window::WindowAttributes::default()
         .with_active(attributes.active)
         .with_decorations(attributes.decorations)
@@ -260,12 +292,16 @@ fn winit_attributes(attributes: &WindowAttributes) -> window::WindowAttributes {
         .with_transparent(attributes.transparent)
         .with_visible(false)
         .with_window_icon(attributes.icon.as_ref().and_then(winit_icon))
-        .with_window_level(level);
+        .with_window_level(level_of(attributes.always_on_top))
+        .with_resizable(attributes.limits.resizable);
     if let Some(position) = attributes.position {
         winit = winit.with_position(position);
     }
-    if let Some(min_size) = attributes.min_size {
+    if let Some(min_size) = attributes.limits.min {
         winit = winit.with_min_inner_size(min_size);
+    }
+    if let Some(max_size) = attributes.limits.max {
+        winit = winit.with_max_inner_size(max_size);
     }
     with_platform_attributes(winit, attributes)
 }
@@ -302,6 +338,10 @@ fn with_platform_attributes(
     let winit = winit
         .with_undecorated_shadow(!attributes.decorations)
         .with_skip_taskbar(!attributes.taskbar);
+    let winit = match attributes.parent {
+        Some(parent) => winit.with_owner_window(u64::from(parent.window) as isize),
+        None => winit,
+    };
     // Windows 11 rounds a frameless window when asked; Windows 10 ignores it.
     match attributes.rounded && !attributes.decorations {
         true => winit.with_corner_preference(CornerPreference::Round),
@@ -373,9 +413,14 @@ mod tests {
                 rgba: vec![u8::MAX; 16],
                 width: 2,
             }),
+            limits: SizeLimits {
+                max: None,
+                min: Some(LogicalSize::new(10, 20)),
+                resizable: false,
+            },
             maximized: true,
-            min_size: Some(LogicalSize::new(10, 20)),
             option_as_alt: OptionAsAlt::None,
+            parent: None,
             position: Some(LogicalPosition::new(3, 4)),
             rounded: true,
             size: LogicalSize::new(30, 40),
@@ -392,6 +437,7 @@ mod tests {
         assert!(winit.position.is_some());
         assert_ne!(winit.inner_size, winit.min_inner_size);
         assert!(winit.min_inner_size.is_some());
+        assert!(!winit.resizable);
         // macOS keeps the system's frame, hidden, to round the corners.
         assert_eq!(winit.decorations, cfg!(target_os = "macos"));
     }

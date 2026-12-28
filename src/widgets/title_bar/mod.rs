@@ -692,6 +692,9 @@ impl TitleBar {
     /// rather than waiting for the window system, which not every platform
     /// reports; the next resize corrects it if the guess was wrong.
     fn toggle_maximize(&mut self, cx: &mut EventCx<'_>) {
+        if self.layout.as_ref().is_some_and(|layout| !layout.resizable) {
+            return;
+        }
         cx.toggle_maximize();
         self.maximized = !self.maximized;
         cx.request_redraw();
@@ -712,6 +715,7 @@ impl TitleBar {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::ImageDropped(_)
             | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost
@@ -837,6 +841,7 @@ impl Widget for TitleBar {
             | Input::Ime(_)
             | Input::Key(_)
             | Input::PointerButton(_)
+            | Input::ImageDropped(_)
             | Input::TextDropped(_)
             | Input::Wheel(_) => TitleBarResponse::Ignored,
         }
@@ -874,6 +879,7 @@ impl Widget for TitleBar {
             &menu_widths,
             &app_widths,
             self.buttons,
+            frame.is_resizable(),
         );
         let stroke = logical(STROKE, scale_factor);
         let bar = layout.bar;
@@ -1138,6 +1144,7 @@ mod tests {
             &[],
             &[],
             WindowButtons::Right,
+            true,
         )
     }
 
@@ -1216,6 +1223,27 @@ mod tests {
     }
 
     #[test]
+    fn test_a_window_of_one_size_has_no_maximize_button_and_no_resize_border() {
+        let layout = TitleBarLayout::new(
+            WINDOW,
+            METRICS,
+            METRICS.width,
+            None,
+            1.0,
+            false,
+            &[],
+            &[],
+            WindowButtons::Right,
+            false,
+        );
+        assert_eq!(layout.button(WindowButton::Maximize), None);
+        let close = layout.button(WindowButton::Close).expect("a close button");
+        let minimize = layout.button(WindowButton::Minimize).expect("another");
+        assert_eq!(minimize.x + minimize.width, close.x, "no gap");
+        assert_eq!(layout.hit(Point::new(2.0, 300.0), false), None);
+    }
+
+    #[test]
     fn test_the_menu_button_sits_at_the_left_inside_the_resize_border() {
         let layout = TitleBarLayout::new(
             WINDOW,
@@ -1227,6 +1255,7 @@ mod tests {
             &[],
             &[],
             WindowButtons::Right,
+            true,
         );
         let hit = |x: f32, y: f32| layout.hit(Point::new(x, y), false);
         assert_eq!(hit(20.0, 16.0), Some(TitleBarHit::MenuButton));
@@ -1265,6 +1294,7 @@ mod tests {
             &menu_widths(),
             &[],
             WindowButtons::Left,
+            true,
         );
         let hit = |x: f32| layout.hit(Point::new(x, 16.0), true);
         assert_eq!(hit(20.0), Some(TitleBarHit::Button(WindowButton::Close)));
@@ -1292,6 +1322,7 @@ mod tests {
             &menu_widths(),
             &[],
             WindowButtons::None,
+            true,
         );
         let hit = |x: f32, y: f32| layout.hit(Point::new(x, y), false);
         assert_eq!(layout.close, None);
@@ -1371,6 +1402,7 @@ mod tests {
             &menu_widths(),
             &[],
             WindowButtons::Right,
+            true,
         );
         // Each title is 4 cells and a cell of padding either side: 60 wide.
         let xs: Vec<(f32, f32)> = layout
@@ -1399,6 +1431,7 @@ mod tests {
             &menu_widths(),
             &[],
             WindowButtons::Right,
+            true,
         );
         assert_eq!(layout.menu_titles.len(), 2);
         assert_eq!(layout.middle.x, 120.0);
@@ -1418,6 +1451,7 @@ mod tests {
             &menu_widths(),
             &[],
             WindowButtons::Right,
+            true,
         ));
         let mut send = |input: Input, bar: &mut TitleBar| {
             window.send(&input, |input, cx| bar.handle(input, cx))
@@ -1666,6 +1700,7 @@ mod tests {
             &[],
             &[0.0, 60.0],
             WindowButtons::Left,
+            true,
         );
         assert_eq!(layout.app_buttons[0], Rect::new(624.0, 0.0, 48.0, 32.0));
         assert_eq!(layout.app_buttons[1], Rect::new(672.0, 0.0, 80.0, 32.0));
@@ -1689,6 +1724,7 @@ mod tests {
             &[],
             &[0.0],
             WindowButtons::Right,
+            true,
         );
         assert_eq!(
             right.app_buttons[0].x + right.app_buttons[0].width,
@@ -1710,6 +1746,7 @@ mod tests {
             &[],
             &[0.0; 4],
             WindowButtons::Right,
+            true,
         );
         // The window buttons take 144 of 300: three 48 wide buttons fit.
         assert_eq!(layout.app_buttons.len(), 3);

@@ -250,6 +250,7 @@ impl Widget for Lent<'_, SplitView, &mut SplitTree> {
             | Input::FileDropped(_)
             | Input::FileHovered(_)
             | Input::FileHoverCancelled
+            | Input::ImageDropped(_)
             | Input::TextDropped(_)
             | Input::FocusGained
             | Input::FocusLost

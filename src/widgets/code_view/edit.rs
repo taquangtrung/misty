@@ -379,6 +379,7 @@ impl CodeView {
             | Input::CloseRequested
             | Input::FileDropped(_)
             | Input::FileHoverCancelled
+            | Input::ImageDropped(_)
             | Input::FileHovered(_)
             | Input::FocusGained
             | Input::FocusLost

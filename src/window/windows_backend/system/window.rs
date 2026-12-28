@@ -25,16 +25,18 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CW_USEDEFAULT, CreateIcon, CreateWindowExW, DestroyIcon, DestroyWindow, GWL_EXSTYLE, GWL_STYLE,
-    GetClientRect, GetCursorPos, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HICON,
-    HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
-    HTTOPRIGHT, HWND_TOP, ICON_BIG, ICON_SMALL, IsIconic, IsWindowVisible, IsZoomed, LWA_ALPHA,
+    CW_USEDEFAULT, CreateIcon, CreateWindowExW, DestroyIcon, DestroyWindow, FLASHW_TIMERNOFG,
+    FLASHW_TRAY, FLASHWINFO, FlashWindowEx, GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetCursorPos,
+    GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HICON, HTBOTTOM, HTBOTTOMLEFT,
+    HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST,
+    HWND_TOP, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IsIconic, IsWindowVisible, IsZoomed, LWA_ALPHA,
     PostMessageW, SC_KEYMENU, SET_WINDOW_POS_FLAGS, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
     SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW,
     SetWindowPlacement, SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE,
     WINDOWPLACEMENT, WM_NCLBUTTONDOWN, WM_SETICON, WM_SYSCOMMAND, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_OVERLAPPEDWINDOW, WS_POPUP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_OVERLAPPEDWINDOW,
+    WS_POPUP, WS_THICKFRAME,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
@@ -133,8 +135,29 @@ impl Drop for Icon {
 }
 
 // ========================================================================
+// Placement Implementations
+// ========================================================================
+
+impl Placement {
+    /// Has the window come back as one the user may resize, or not.
+    pub(crate) fn set_resizable(&mut self, resizable: bool) {
+        self.style = style_for(self.style, resizable);
+    }
+}
+
+// ========================================================================
 // Functions
 // ========================================================================
+
+/// The window style `style` with what the user resizes and maximizes a
+/// window by, or without.
+fn style_for(style: isize, resizable: bool) -> isize {
+    let grips = (WS_THICKFRAME | WS_MAXIMIZEBOX).0 as isize;
+    match resizable {
+        true => style | grips,
+        false => style & !grips,
+    }
+}
 
 /// Logs that `doing` was refused, if it was.
 fn note(doing: &str, done: windows::core::Result<()>) {
@@ -147,14 +170,19 @@ fn note(doing: &str, done: windows::core::Result<()>) {
 // Opening and closing
 // ------------------------------------------------------------------------
 
-/// Opens a hidden window named `title`, which things can be dropped on.
-pub(crate) fn open_window(title: &str, on_top: bool) -> Result<Handle, SystemError> {
+/// Opens a hidden window named `title`, which things can be dropped on, and
+/// which stays above `owner` where it has one.
+pub(crate) fn open_window(
+    title: &str,
+    on_top: bool,
+    owner: Option<Handle>,
+) -> Result<Handle, SystemError> {
     let look = match on_top {
         true => WS_EX_TOPMOST,
         false => WINDOW_EX_STYLE::default(),
     };
-    // SAFETY: the class is registered, the title lives through the call, and
-    // the window takes no parameter.
+    // SAFETY: the class is registered, the title lives through the call, the
+    // owner is one of this thread's, and the window takes no parameter.
     let window: Handle = unsafe {
         CreateWindowExW(
             look,
@@ -165,7 +193,7 @@ pub(crate) fn open_window(title: &str, on_top: bool) -> Result<Handle, SystemErr
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            None,
+            owner.map(Handle::raw),
             None,
             Some(instance()),
             None,
@@ -409,6 +437,44 @@ pub(crate) fn set_outer_size(window: Handle, size: PhysicalSize<u32>) {
         top: 0,
     };
     arrange(window, area, SWP_NOMOVE | SWP_FRAMECHANGED);
+}
+
+/// Keeps `window` above the others, or no longer.
+pub(crate) fn set_on_top(window: Handle, on_top: bool) {
+    let after = match on_top {
+        true => HWND_TOPMOST,
+        false => HWND_NOTOPMOST,
+    };
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    // SAFETY: takes numbers only.
+    let done = unsafe { SetWindowPos(window.raw(), Some(after), 0, 0, 0, 0, flags) };
+    note("a place above others", done);
+}
+
+/// Lets the user resize and maximize `window`, or not; its content keeps
+/// its size.
+pub(crate) fn set_resizable(window: Handle, resizable: bool) {
+    // SAFETY: takes numbers only; Windows is told below that the frame is
+    // another.
+    unsafe {
+        let style = GetWindowLongPtrW(window.raw(), GWL_STYLE);
+        SetWindowLongPtrW(window.raw(), GWL_STYLE, style_for(style, resizable));
+    }
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED;
+    arrange(window, RECT::default(), flags);
+}
+
+/// Flashes the task bar entry of `window` until it comes to the front.
+pub(crate) fn flash(window: Handle) {
+    let flash = FLASHWINFO {
+        cbSize: size_of::<FLASHWINFO>() as u32,
+        dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG,
+        hwnd: window.raw(),
+        ..FLASHWINFO::default()
+    };
+    // SAFETY: what is read is as large as it says; it gives whether the
+    // window was in front before.
+    let _ = unsafe { FlashWindowEx(&raw const flash) };
 }
 
 /// Shows `window` as `showing` says.

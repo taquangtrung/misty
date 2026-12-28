@@ -30,6 +30,7 @@ use super::super::base::appearance::Appearance;
 use super::super::base::clock;
 use super::super::base::geometry::Point;
 use super::super::base::key::{Key, Mods, PhysicalKey};
+use super::super::render::image::Image;
 use super::super::window::{self, ImeEvent, WindowEvent};
 use super::click::ClickCounter;
 use super::touch::{Gestures, Touch, TouchPhase};
@@ -96,6 +97,14 @@ pub enum Input {
     PointerLeft,
     /// The pointer moved to this position in the window.
     PointerMoved(Point),
+    /// An image dragged in from another app, or from this one, was dropped
+    /// on the window: a picture itself, where a file of one is
+    /// [`Input::FileDropped`]. While it is dragged over the window the
+    /// pointer's moves tell where, and
+    /// [`EventCx::is_image_dragged_over`](crate::EventCx::is_image_dragged_over)
+    /// says that they do. Only where misty opens its windows itself, as for
+    /// [`Input::TextDropped`].
+    ImageDropped(ImageInput),
     /// Text dragged in from another app, or from this one, was dropped on
     /// the window. While it is dragged over the window the pointer's moves
     /// tell where, and
@@ -129,6 +138,15 @@ pub struct ButtonInput {
 pub struct FileInput {
     /// The file.
     pub path: PathBuf,
+    /// Where the pointer was last seen in the window.
+    pub position: Option<Point>,
+}
+
+/// An image dropped on the window, and where.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImageInput {
+    /// The image.
+    pub image: Image,
     /// Where the pointer was last seen in the window.
     pub position: Option<Point>,
 }
@@ -231,6 +249,8 @@ pub(crate) struct InputReader {
     pointer: Option<Point>,
     /// Whether the last key pressed is a repeat of a key held down.
     repeat: bool,
+    /// Whether an image is dragged over the window.
+    image_over: bool,
     /// Whether text is dragged over the window.
     text_over: bool,
 }
@@ -245,6 +265,7 @@ impl Input {
     pub fn position(&self) -> Option<Point> {
         match self {
             Self::FileDropped(file) | Self::FileHovered(file) => file.position,
+            Self::ImageDropped(image) => image.position,
             Self::TextDropped(text) => text.position,
             Self::PointerButton(button) => Some(button.position),
             Self::PointerMoved(position) => Some(*position),
@@ -271,6 +292,7 @@ impl Input {
             | Self::FileDropped(_)
             | Self::FileHovered(_)
             | Self::FileHoverCancelled
+            | Self::ImageDropped(_)
             | Self::TextDropped(_)
             | Self::FocusGained
             | Self::FocusLost
@@ -291,6 +313,7 @@ impl Input {
             | Self::FileDropped(_)
             | Self::FileHovered(_)
             | Self::FileHoverCancelled
+            | Self::ImageDropped(_)
             | Self::TextDropped(_)
             | Self::FocusGained
             | Self::FocusLost
@@ -313,6 +336,7 @@ impl Input {
             | Self::FileDropped(_)
             | Self::FileHovered(_)
             | Self::FileHoverCancelled
+            | Self::ImageDropped(_)
             | Self::TextDropped(_)
             | Self::FocusGained
             | Self::FocusLost
@@ -401,6 +425,17 @@ impl InputReader {
         self.text_over
     }
 
+    /// Whether an image is dragged over the window.
+    pub(crate) fn is_image_over(&self) -> bool {
+        self.image_over
+    }
+
+    /// Notes that an image is dragged over the window.
+    #[cfg(test)]
+    pub(crate) fn note_image_over(&mut self) {
+        self.image_over = true;
+    }
+
     /// Notes that text is dragged over the window.
     #[cfg(test)]
     pub(crate) fn note_text_over(&mut self) {
@@ -449,9 +484,13 @@ impl InputReader {
             Input::Wheel(WheelInput { mods, .. }) => self.mods = *mods,
             Input::PointerLeft => {
                 self.pointer = None;
+                self.image_over = false;
                 self.text_over = false;
             }
-            Input::FileHoverCancelled | Input::TextDropped(_) => self.text_over = false,
+            Input::FileHoverCancelled | Input::ImageDropped(_) | Input::TextDropped(_) => {
+                self.image_over = false;
+                self.text_over = false;
+            }
             Input::PointerMoved(position) => {
                 self.pointer = Some(*position);
                 self.last_position = *position;
@@ -490,6 +529,22 @@ impl InputReader {
             WindowEvent::Focused(false) => Input::FocusLost,
             WindowEvent::FileHovered(path) => Input::FileHovered(self.file(path)),
             WindowEvent::FileHoverCancelled => Input::FileHoverCancelled,
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+            WindowEvent::ImageDropped(bytes) => {
+                self.image_over = false;
+                let image = Image::decode(bytes)
+                    .inspect_err(|error| log::warn!("an image dropped is not read: {error}"))
+                    .ok()?;
+                Input::ImageDropped(ImageInput {
+                    image,
+                    position: self.pointer,
+                })
+            }
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+            WindowEvent::ImageHovered => {
+                self.image_over = true;
+                return None;
+            }
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             WindowEvent::TextDropped(text) => Input::TextDropped(TextInput {
                 position: self.pointer,

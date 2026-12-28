@@ -14,7 +14,7 @@ use super::{Flat, FlatKind, Store};
 
 impl Store {
     /// Marks the drop target of `flat` the drag under way, or the files
-    /// held over the window, would land on, and draws the drag's label at
+    /// or the image held over the window, would land on, and draws the drag's label at
     /// the pointer.
     pub(super) fn draw_drops<A>(&self, flat: &[Flat<'_, A>], frame: &mut Frame, theme: &Theme) {
         if let (Some(point), Some(payload)) = (self.drag.position(), self.drag.payload()) {
@@ -25,15 +25,17 @@ impl Store {
             self.draw_target(flat, moving.position, &moving.payload, frame, theme);
             draw_drag_label(frame, moving.position, &moving.label, theme);
         }
-        if self.file_drop.is_hovering()
-            && let Some(point) = self.file_drop.position()
-            && let Some((rect, _)) = self
-                .file_targets
-                .iter()
-                .rev()
-                .find(|(rect, _)| rect.contains(point))
-        {
-            draw_drop_target(frame, *rect, true, theme);
+        let files = self.file_drop.position();
+        let files = files.filter(|_| self.file_drop.is_hovering());
+        for (point, targets) in [
+            (files, &self.file_targets),
+            (self.image_drop, &self.image_targets),
+        ] {
+            if let Some(point) = point
+                && let Some((rect, _)) = targets.iter().rev().find(|(rect, _)| rect.contains(point))
+            {
+                draw_drop_target(frame, *rect, true, theme);
+            }
         }
     }
 

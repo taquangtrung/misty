@@ -35,11 +35,17 @@ pub(super) struct Raise {
 // ========================================================================
 
 impl State {
-    /// Asks to bring the windows that want it to the front.
+    /// Asks to bring the windows that want it to the front, or to have them
+    /// marked for the user.
     pub(super) fn apply_raises(&mut self, queue: &QueueHandle<Self>) {
         for window in self.surfaces() {
-            let wanted = mem::take(&mut window.status().raise);
-            if !wanted || window.status().focused {
+            let (is_raised, is_marked, is_focused) = {
+                let mut status = window.status();
+                let is_raised = mem::take(&mut status.raise);
+                let is_marked = mem::take(&mut status.attention);
+                (is_raised, is_marked, status.focused)
+            };
+            if is_focused || !(is_raised || is_marked) {
                 continue;
             }
             let Some(activation) = &self.activation else {
@@ -47,13 +53,14 @@ impl State {
                 continue;
             };
             let user = self.keys.focus.and_then(|id| self.window(id));
+            // Without a sign of the user, the compositor only marks it.
+            let press = self.last_used.clone().filter(|_| is_raised);
             let request = RequestData {
                 app_id: None,
-                seat_and_serial: self
-                    .last_used
-                    .clone()
-                    .map(|press| (press.seat, press.serial)),
-                surface: user.map(|user| user.wl_surface().clone()),
+                seat_and_serial: press.map(|press| (press.seat, press.serial)),
+                surface: user
+                    .filter(|_| is_raised)
+                    .map(|user| user.wl_surface().clone()),
             };
             let raise = Raise {
                 request,

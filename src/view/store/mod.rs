@@ -60,6 +60,7 @@ use std::time::Instant;
 
 use accesskit::{Node as AccessNode, Role};
 
+use super::super::app::context::DragContents;
 use super::super::app::context::EventCx;
 use super::super::app::control::MeasureCx;
 use super::super::app::focus::{FocusId, FocusTree};
@@ -79,7 +80,6 @@ use super::super::widgets::hints::Hints;
 use super::super::widgets::popup::draw_backdrop;
 use super::super::widgets::scroll_view::ScrollView;
 use super::super::widgets::tooltip::Tooltip;
-use super::super::window::DragData;
 use super::app::App;
 use super::bars::SplitBox;
 use super::controls::{Callback, call};
@@ -203,7 +203,7 @@ pub(crate) struct Store {
     /// The drag between elements under way, if any.
     drag: Drag<Payload>,
     /// What that drag gives another app when it leaves the window.
-    drag_data: Option<DragData>,
+    drag_data: Option<DragContents>,
     /// What the label following the drag says.
     drag_label: String,
     /// The drag between elements a control carries out itself (a tab
@@ -221,6 +221,11 @@ pub(crate) struct Store {
     /// Where each element taking dropped files was drawn last, outermost
     /// first, by id.
     file_targets: Vec<(Rect, FocusId)>,
+    /// Where an image dragged in from another app is over the window.
+    image_drop: Option<Point>,
+    /// Where each element taking dropped images was drawn last, outermost
+    /// first, by id.
+    image_targets: Vec<(Rect, FocusId)>,
     /// Which control has the keyboard.
     focus: FocusTree,
     /// The hint labels over the controls, while they show
@@ -695,6 +700,7 @@ impl Store {
         self.drops.clear();
         self.drops_covered = 0;
         self.file_targets.clear();
+        self.image_targets.clear();
         self.hits.clear();
         self.app_regions.clear();
         self.shapes.clear();
@@ -1343,7 +1349,8 @@ mod tests {
     use crate::base::key::{Key, KeyCode, Mods, parse_key};
     use crate::base::notice::{Notice, Notifier, Severity};
     use crate::base::theme::ThemeToken;
-    use crate::input::event::{ButtonInput, Input, PointerButton, TextInput};
+    use crate::input::event::{ButtonInput, ImageInput, Input, PointerButton, TextInput};
+    use crate::render::image::Image;
     use crate::render::layout::Justify;
     use crate::render::paragraph::Paragraph;
     use crate::testing::{TreeWindow, access_tree};
@@ -1363,6 +1370,7 @@ mod tests {
     use crate::widgets::menu::{MenuEntry, MenuItem};
     use crate::widgets::number_range::NumberRange;
     use crate::widgets::title_bar::TitleBarButton;
+    use crate::window::DragData;
 
     /// The values the probe's slider takes.
     const RANGE: NumberRange = NumberRange::new(0.0, 10.0, 1.0);
@@ -1810,11 +1818,60 @@ mod tests {
                 theme: Theme::default(),
             }))
         };
-        let files = out(DragData::Files(vec!["/tmp/a.txt".into()]), "file");
+        let files = out(DragContents::Files(vec!["/tmp/a.txt".into()]), "file");
         assert_eq!(drag(file, outside), (0.0, vec![files]), "once");
         assert_eq!(drag(other, outside), (0.0, vec![]), "it gives nothing");
-        let words = out(DragData::Text("some words".into()), "words");
+        let words = out(DragContents::Text("some words".into()), "words");
         assert_eq!(drag(words_at, outside), (0.0, vec![words]));
+        let picture = probe_image();
+        let data = DragContents::Image(picture.clone()).to_data();
+        let Some(DragData::Image(bytes)) = data else {
+            panic!("an image goes out as one, not as {data:?}");
+        };
+        let read = Image::decode(&bytes).expect("a file of an image");
+        assert_eq!(read.pixels(), picture.pixels(), "with its alpha");
+    }
+
+    /// Two pixels, one of them half clear.
+    fn probe_image() -> Image {
+        Image::from_rgba(2, 1, vec![255, 0, 0, 255, 0, 80, 255, 128]).expect("two pixels")
+    }
+
+    #[test]
+    fn test_an_image_dropped_reaches_the_element_that_takes_images() {
+        /// A text over one that takes images, noting where one landed.
+        fn boxes(_probe: &Probe) -> Element<'_, Probe> {
+            column([
+                Element::from(text("words").monospace()),
+                Element::from(text("images").monospace())
+                    .grow(1.0)
+                    .on_image_drop(|probe: &mut Probe, dropped| {
+                        let width = f64::from(dropped.image.width());
+                        let at = dropped.position.map_or(0.0, |point| point.y);
+                        probe.value = width * 1000.0 + f64::from(at);
+                    }),
+            ])
+        }
+        let mut window = window(300, boxes);
+        let drop_at = |y: f32| {
+            Input::ImageDropped(ImageInput {
+                image: probe_image(),
+                position: Some(Point::new(20.0, y)),
+            })
+        };
+        let over = Point::new(20.0, 100.0);
+        window.window().drag_image_over();
+        window.send(&Input::PointerMoved(over));
+        assert_eq!(window.store().image_drop, Some(over), "it is marked");
+        window.send(&drop_at(5.0));
+        assert_eq!(window.app().value, 0.0, "the words take none");
+        window.send(&drop_at(100.0));
+        assert_eq!(window.store().image_drop, None, "no longer");
+        let value = window.app().value;
+        assert!(
+            (2001.0..2100.0).contains(&value),
+            "from its own top: {value}"
+        );
     }
 
     /// A slider storing its value in the probe's value.

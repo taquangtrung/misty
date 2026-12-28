@@ -6,10 +6,13 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{AnyThread, ClassType};
 use objc2_app_kit::{
-    NSDraggingItem, NSEvent, NSImage, NSPasteboard, NSPasteboardType, NSPasteboardTypeFileURL,
-    NSPasteboardTypeString, NSPasteboardURLReadingFileURLsOnlyKey, NSPasteboardWriting,
+    NSDraggingItem, NSEvent, NSImage, NSPasteboard, NSPasteboardItem, NSPasteboardType,
+    NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF,
+    NSPasteboardURLReadingFileURLsOnlyKey, NSPasteboardWriting,
 };
-use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString, NSURL};
+use objc2_foundation::{
+    NSArray, NSData, NSDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString, NSURL,
+};
 
 use super::super::DragData;
 use super::view::View;
@@ -21,16 +24,31 @@ use super::view::View;
 /// The kinds of things a window takes.
 pub(super) fn kinds() -> Retained<NSArray<NSPasteboardType>> {
     // SAFETY: constants of AppKit's, which it never changes.
-    let kinds = unsafe { [NSPasteboardTypeFileURL, NSPasteboardTypeString] };
+    let kinds = unsafe {
+        [
+            NSPasteboardTypeFileURL,
+            NSPasteboardTypePNG,
+            NSPasteboardTypeTIFF,
+            NSPasteboardTypeString,
+        ]
+    };
     NSArray::from_slice(&kinds)
 }
 
-/// What is on `pasteboard`, if misty takes it: files before text, as files
-/// come with their names as text.
+/// What is on `pasteboard`, if misty takes it: files before a picture, as
+/// they come with their icons as one, and that before text.
 pub(super) fn read(pasteboard: &NSPasteboard) -> Option<DragData> {
     let files = files_on(pasteboard);
     if !files.is_empty() {
         return Some(DragData::Files(files));
+    }
+    // SAFETY: constants of AppKit's, which it never changes.
+    let pictures = unsafe { [NSPasteboardTypePNG, NSPasteboardTypeTIFF] };
+    let picture = pictures
+        .into_iter()
+        .find_map(|kind| pasteboard.dataForType(kind));
+    if let Some(picture) = picture.filter(|picture| !picture.is_empty()) {
+        return Some(DragData::Image(picture.to_vec()));
     }
     // SAFETY: a constant of AppKit's, which it never changes.
     let kind = unsafe { NSPasteboardTypeString };
@@ -71,6 +89,13 @@ pub(super) fn drag(view: &View, press: &NSEvent, data: &DragData) -> bool {
             .iter()
             .map(|file| item_of(ProtocolObject::from_ref(&*url_of(file)), at))
             .collect(),
+        DragData::Image(bytes) => {
+            let picture = NSPasteboardItem::new();
+            // SAFETY: a constant of AppKit's, which it never changes.
+            let kind = unsafe { NSPasteboardTypePNG };
+            picture.setData_forType(&NSData::with_bytes(bytes), kind);
+            vec![item_of(ProtocolObject::from_ref(&*picture), at)]
+        }
         DragData::Text(text) => {
             let text = NSString::from_str(text);
             vec![item_of(ProtocolObject::from_ref(&*text), at)]

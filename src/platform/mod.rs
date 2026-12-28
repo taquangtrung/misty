@@ -1,6 +1,6 @@
 //! The layer above `base`: what talks to the operating system and the event
 //! loop without drawing or knowing about widgets: the user's
-//! [`appearance`] settings, the [`clipboard`], whether the desktop
+//! [`appearance`] settings, keeping the screen [`awake`], the [`clipboard`], whether the desktop
 //! [`compositor`] blends windows,
 //! [`error`]s, window [`resize`] edges, the [`waker`] other threads post
 //! through, the pool of background [`jobs`] that posts through it, keyed
@@ -8,6 +8,7 @@
 //! the keyboard ([`focus`]), and each window's [`window_id`].
 
 pub(crate) mod appearance;
+pub(crate) mod awake;
 pub(crate) mod clipboard;
 pub(crate) mod compositor;
 pub(crate) mod deadlines;

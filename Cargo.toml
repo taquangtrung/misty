@@ -44,7 +44,7 @@ tray = ["dep:ksni", "dep:tray-icon"]
 accesskit = "0.25"
 # accesskit_winit 0.34 pairs with winit 0.30 and accesskit 0.25: move all three together.
 accesskit_winit = "0.34"
-arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+arboard = { version = "3", default-features = false, features = ["image-data", "wayland-data-control"] }
 # As winit 0.30 has them, for its fallback to share: the cursor names and the sizes and places.
 cursor-icon = "1"
 dpi = "0.1"
@@ -86,8 +86,10 @@ rustix = { version = "1", features = ["event", "system"] }
 sctk-adwaita = "0.10"
 smithay-client-toolkit = { version = "0.19", default-features = false }
 wayland-backend = { version = "0.3", features = ["client_system", "dlopen", "rwh_06"] }
+# The version arboard uses, so only one of it is built.
+wl-clipboard-rs = "0.9"
 xim = { version = "0.6", features = ["x11rb-client"] }
-x11rb = { version = "0.14", default-features = false, features = ["cursor", "dl-libxcb", "randr", "raw-window-handle", "shape", "sync", "xinput", "xkb"] }
+x11rb = { version = "0.14", default-features = false, features = ["cursor", "dl-libxcb", "randr", "raw-window-handle", "screensaver", "shape", "sync", "xinput", "xkb"] }
 
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
 # Its Linux backend (GTK) stays off: ksni serves Linux and the BSDs.
@@ -96,10 +98,12 @@ tray-icon = { version = "0.24", default-features = false, optional = true }
 [target.'cfg(target_os = "windows")'.dependencies]
 # The versions accesskit_winit 0.34 uses, so only one of each is built.
 accesskit_windows = "0.35"
+# The version arboard uses, so only one of it is built.
+clipboard-win = "5"
 interprocess = { version = "2", default-features = false, optional = true }
-windows = { version = "0.62", features = ["Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Com_StructuredStorage", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_Ime", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Touch", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Com_StructuredStorage", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_Ime", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Touch", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 windows-core = "0.62"
-windows-sys = { version = "0.61", features = ["Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The version accesskit_winit 0.34 uses, so only one of it is built.
@@ -107,14 +111,18 @@ accesskit_macos = "0.27"
 block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAccessibility", "NSAppearance", "NSApplication", "NSButton", "NSColor", "NSControl", "NSCursor", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSScreen", "NSTextInputClient", "NSTextInputContext", "NSTrackingArea", "NSView", "NSWindow", "NSWindowRestoration", "NSWorkspace", "block2", "objc2-core-foundation", "std"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAccessibility", "NSAppearance", "NSApplication", "NSButton", "NSColor", "NSControl", "NSCursor", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSMenu", "NSMenuItem", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSScreen", "NSTextInputClient", "NSTextInputContext", "NSTrackingArea", "NSView", "NSWindow", "NSWindowRestoration", "NSWorkspace", "block2", "objc2-core-foundation", "std"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFDate", "CFRunLoop", "std"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSAttributedString", "NSBundle", "NSDictionary", "NSGeometry", "NSNotification", "NSObjCRuntime", "NSObject", "NSProcessInfo", "NSRange", "NSString", "NSURL", "NSUserDefaults", "NSValue", "std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSAttributedString", "NSBundle", "NSData", "NSDictionary", "NSGeometry", "NSNotification", "NSObjCRuntime", "NSObject", "NSProcessInfo", "NSRange", "NSString", "NSURL", "NSUserDefaults", "NSValue", "std"] }
 
 # The examples below run their headless tests with `cargo test` (feature `testing`).
 [[example]]
 name = "window_probe"
 path = "tests/window_probe/probe.rs"
+
+[[example]]
+name = "window_probe_peer"
+path = "tests/window_probe/peer.rs"
 
 [[example]]
 name = "plot"

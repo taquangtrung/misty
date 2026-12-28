@@ -12,7 +12,9 @@ use smithay_client_toolkit::reexports::client::protocol::wl_seat::WlSeat;
 use smithay_client_toolkit::reexports::client::protocol::wl_surface::WlSurface;
 use smithay_client_toolkit::reexports::client::{Proxy as _, QueueHandle};
 use smithay_client_toolkit::reexports::protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
+use smithay_client_toolkit::reexports::protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1;
 use smithay_client_toolkit::reexports::protocols::wp::viewporter::client::wp_viewport::WpViewport;
+use smithay_client_toolkit::reexports::protocols::xdg::dialog::v1::client::xdg_dialog_v1::XdgDialogV1;
 use smithay_client_toolkit::reexports::protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shell::xdg::XdgSurface;
@@ -21,7 +23,7 @@ use wayland_backend::client::Backend;
 
 use super::super::{
     ColorScheme, CursorIcon, IconPixels, LogicalPosition, LogicalSize, OptionAsAlt,
-    PhysicalPosition, PhysicalSize, ResizeDirection, WindowId,
+    PhysicalPosition, PhysicalSize, ResizeDirection, SizeLimits, WindowId,
 };
 use super::popup::LogicalRect;
 use super::state::State;
@@ -43,12 +45,15 @@ pub(super) struct Surface {
     pub(super) backend: Backend,
     /// Makes the region the window covers whole.
     pub(super) compositor: Arc<CompositorState>,
+    /// Says that the window is to be answered before the one it belongs to,
+    /// where it is and the compositor can be told.
+    pub(super) dialog: Option<XdgDialogV1>,
     /// Reports the window's scale, where the compositor has fractional ones.
     pub(super) fractional_scale: Option<WpFractionalScaleV1>,
     /// The window's name.
     pub(super) id: WindowId,
-    /// The smallest its content may be.
-    pub(super) min_size: Option<LogicalSize<u32>>,
+    /// Keeps the screen awake while the window shows and has one.
+    pub(super) inhibitor: Mutex<Option<ZwpIdleInhibitorV1>>,
     /// The last press on any window, which a move or resize must name.
     pub(super) press: Arc<Mutex<Option<Press>>>,
     /// The queue the window's events come through.
@@ -67,6 +72,10 @@ pub(super) struct Surface {
 /// What changes while a window is open.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Status {
+    /// Whether the user is to be pointed to it, not yet asked for.
+    pub(super) attention: bool,
+    /// Whether it is to keep the screen awake, for the event loop to ask.
+    pub(super) awake: bool,
     /// Whether the compositor has said how big the window may be; nothing
     /// may be drawn before.
     pub(super) configured: bool,
@@ -76,6 +85,8 @@ pub(super) struct Status {
     pub(super) focused: bool,
     /// Whether it fills the screen.
     pub(super) fullscreen: bool,
+    /// The sizes the user may give it.
+    pub(super) limits: SizeLimits,
     /// Whether it fills the desktop.
     pub(super) maximized: bool,
     /// Whether it is to be brought to the front, not yet asked for.
@@ -90,11 +101,16 @@ pub(super) struct Status {
     pub(super) size: LogicalSize<u32>,
     /// Whether and where text is composed in it.
     pub(super) text: TextWish,
+    /// Whether the compositor keeps it beside others or an edge, at the size
+    /// it gives it.
+    pub(super) tiled: bool,
     /// Whether what is left transparent shows the desktop.
     pub(super) transparent: bool,
     /// Whether the compositor has yet to show the last frame, so another
     /// would be drawn for nothing.
     pub(super) waiting: bool,
+    /// The size the app asked for, for the event loop to give it.
+    pub(super) wanted: Option<LogicalSize<u32>>,
 }
 
 /// A press of a pointer button or finger, as a request that must follow
@@ -214,10 +230,28 @@ impl Window {
         self.0.status().raise = true;
     }
 
+    /// Keeps the screen awake while it shows, asked for by the event loop.
+    pub(crate) fn keep_awake(&self, awake: bool) {
+        self.0.status().awake = awake;
+    }
+
     /// Minimizes it.
     pub(crate) fn minimize(&self) {
         self.0.toplevel.set_minimized();
     }
+
+    /// Has the compositor mark it, asked for by the event loop.
+    pub(crate) fn request_attention(&self) {
+        self.0.status().attention = true;
+    }
+
+    /// Gives it `size`, by the event loop.
+    pub(crate) fn resize(&self, size: LogicalSize<u32>) {
+        self.0.status().wanted = Some(size);
+    }
+
+    /// Wayland lets no app keep its windows above others.
+    pub(crate) fn set_always_on_top(&self, _on_top: bool) {}
 
     /// Shows the pointer over it as `cursor`, set by the event loop.
     pub(crate) fn set_cursor(&self, cursor: CursorIcon) {
@@ -254,6 +288,17 @@ impl Window {
             true => self.0.toplevel.set_maximized(),
             false => self.0.toplevel.unset_maximized(),
         }
+    }
+
+    /// Has the user resize it within `limits` only.
+    pub(crate) fn set_limits(&self, limits: SizeLimits) {
+        {
+            let mut status = self.0.status();
+            status.limits = limits;
+            // The compositor takes them with the next frame.
+            status.redraw = true;
+        }
+        self.0.apply_size();
     }
 
     /// Only macOS has Option keys.
@@ -322,6 +367,8 @@ impl Surface {
     /// its buffer is scaled, and whether it covers what is behind it.
     pub(super) fn apply_size(&self) {
         let Status {
+            limits,
+            restored,
             scale_factor,
             size,
             transparent,
@@ -337,10 +384,12 @@ impl Surface {
             whole.size.width,
             whole.size.height,
         );
-        if let Some(min_size) = self.min_size {
-            let LogicalSize { width, height } = title_bar.around(min_size).size.cast();
-            self.toplevel.set_min_size(Some((width, height)));
-        }
+        let limit = |size: Option<LogicalSize<u32>>| {
+            size.map(|size| title_bar.around(size).size.cast::<u32>().into())
+        };
+        let (min, max) = limits.around(restored);
+        self.toplevel.set_min_size(limit(min));
+        self.toplevel.set_max_size(limit(max));
         match &self.viewport {
             Some(viewport) => viewport.set_destination(width, height),
             None => self.wl_surface().set_buffer_scale(scale_factor as i32),
@@ -367,6 +416,16 @@ impl Drop for Surface {
     /// Lets go of what hangs on the surface before the surface itself, which
     /// goes with the toplevel.
     fn drop(&mut self) {
+        if let Some(dialog) = &self.dialog {
+            dialog.destroy();
+        }
+        let inhibitor = self
+            .inhibitor
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(inhibitor) = inhibitor.take() {
+            inhibitor.destroy();
+        }
         if let Some(fractional_scale) = &self.fractional_scale {
             fractional_scale.destroy();
         }
@@ -384,6 +443,25 @@ impl Status {
     /// The window's size in the pixels it is drawn with.
     pub(super) fn physical_size(&self) -> PhysicalSize<u32> {
         self.size.to_physical(self.scale_factor)
+    }
+
+    /// Takes the size the app asked for, if it did and the compositor leaves
+    /// it to choose, and says whether that is a change.
+    pub(super) fn take_wanted(&mut self) -> bool {
+        // Asked for before the compositor first spoke, it waits.
+        if !self.configured {
+            return false;
+        }
+        let Some(size) = self.wanted.take() else {
+            return false;
+        };
+        if self.fullscreen || self.maximized || self.tiled || size == self.size {
+            return false;
+        }
+        self.restored = size;
+        self.size = size;
+        self.redraw = true;
+        true
     }
 
     /// Takes the state the compositor gives the window, its size `width` by
@@ -442,9 +520,16 @@ mod tests {
         let size = LogicalSize::new(640, 480);
         Status {
             configured: false,
+            attention: false,
+            awake: false,
             cursor: CursorIcon::Default,
             focused: false,
             fullscreen: false,
+            limits: SizeLimits {
+                max: None,
+                min: None,
+                resizable: true,
+            },
             maximized: false,
             raise: false,
             redraw: false,
@@ -452,8 +537,10 @@ mod tests {
             scale_factor: 1.5,
             size,
             text: TextWish::default(),
+            tiled: false,
             transparent: false,
             waiting: false,
+            wanted: None,
         }
     }
 
@@ -484,6 +571,21 @@ mod tests {
         assert_eq!(status.size, LogicalSize::new(640, 400));
         status.configure((Some(900), Some(500)), bounds, false, false);
         assert_eq!(status.size, LogicalSize::new(900, 500), "told, not chosen");
+    }
+
+    #[test]
+    fn test_a_size_asked_for_is_taken_only_where_the_window_may_choose() {
+        let mut status = status();
+        let size = LogicalSize::new(300, 200);
+        status.wanted = Some(size);
+        assert!(!status.take_wanted(), "not before it was told anything");
+        status.configure((None, None), None, false, false);
+        assert!(status.take_wanted());
+        assert_eq!((status.size, status.restored), (size, size));
+        status.configure((Some(1920), Some(1080)), None, true, false);
+        status.wanted = Some(LogicalSize::new(400, 400));
+        assert!(!status.take_wanted(), "maximized");
+        assert_eq!(status.restored, size);
     }
 
     #[test]
