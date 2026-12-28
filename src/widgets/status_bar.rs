@@ -11,9 +11,7 @@
 //! its caret drawn where it is, in the frame's label font as the rest.
 //! The right segments (counts, a position) sit at the right edge and are never cut: when they do not all fit, the leftmost go first.
 //! A right segment ([`StatusSegment`]) may show an icon before its text,
-//! one from the bar's [`IconSet`] or SVG data of its own
-//! ([`StatusSegment::with_svg_icon`]), parsed once and kept while segments
-//! show it. A segment marked stale ([`StatusSegment::with_stale`]), what it
+//! which is any [`AnyIcon`]. A segment marked stale ([`StatusSegment::with_stale`]), what it
 //! says perhaps out of date, is drawn dimmed. One given an id is clickable: it lights
 //! under the pointer, and a click on it answers
 //! [`StatusBarResponse::Clicked`] with its id, for the app to act on (open
@@ -43,8 +41,6 @@
 //! ([`Frame::reduced_motion`]).
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 use std::time::Instant;
 
 use super::super::app::context::EventCx;
@@ -60,9 +56,10 @@ use super::super::base::styled::{Span, StyledText};
 use super::super::base::text;
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
+use super::super::render::any_icon::{AnyIcon, IconPaint};
 use super::super::render::font::CellMetrics;
 use super::super::render::icon::{Icon, logical, spinner_frame};
-use super::super::render::image::{IconSet, Svg};
+use super::super::render::image::Svg;
 use super::super::widgets::label::{draw_styled_label, label_space, styled_label_width};
 use crate::base::notice::{Notifier, ProgressId, Severity, Task};
 
@@ -138,14 +135,8 @@ pub struct StatusBar {
     named: Vec<(&'static str, Rect)>,
     /// The segment under the pointer, clickable or named, by id.
     hovered: Option<&'static str>,
-    /// The icons segments name.
-    icons: IconSet,
     /// The clickable segment pressed and not yet released, by id.
     pressed: Option<&'static str>,
-    /// The SVG data segments carry as their icons, parsed, or `None` when
-    /// it is not an SVG document; only the data shown in the last frame
-    /// drawn is kept.
-    svg_icons: HashMap<Arc<[u8]>, Option<Svg>>,
 }
 
 /// What became of an input offered to a [`StatusBar`].
@@ -237,15 +228,10 @@ struct ProgressMark {
 /// The icon before a [`StatusSegment`]'s text.
 #[derive(Clone, Debug, PartialEq)]
 enum SegmentIcon {
-    /// The icon of this name in the bar's [`IconSet`], tinted unless the
-    /// set says it keeps its own colors.
-    Named(String),
-    /// One of misty's own, tinted.
-    Own(&'static Svg),
+    /// One given to the segment.
+    Given(AnyIcon),
     /// A frame of the spinner, as tall as the line, as text beside it is.
     Spinner(&'static Svg),
-    /// This SVG document's data, drawn in its own colors.
-    Svg(Arc<[u8]>),
 }
 
 /// A mode's name on a colored badge, such as `INSERT` on the accent color.
@@ -280,14 +266,9 @@ struct StatusLayout {
 // ========================================================================
 
 impl StatusBar {
-    /// A bar with no icons.
+    /// A bar in the bars' surface color.
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// This bar drawing the icons segments name from `icons`.
-    pub fn with_icons(self, icons: IconSet) -> Self {
-        Self { icons, ..self }
     }
 
     /// This bar filled with the theme color `background` rather than the
@@ -308,12 +289,6 @@ impl StatusBar {
         notifier: &'a Notifier,
     ) -> Lent<'a, Self, (&'a StatusLine, &'a Notifier)> {
         Lent::new(self, (line, notifier))
-    }
-
-    /// The icons segments name, for an app that adds them as segments
-    /// naming them come in rather than all up front.
-    pub fn icons_mut(&mut self) -> &mut IconSet {
-        &mut self.icons
     }
 
     /// Where the clickable or named segment `id` was last drawn, for a
@@ -442,7 +417,6 @@ impl StatusBar {
         self.bar = Some(bar);
         self.clickable.clear();
         self.named.clear();
-        let mut shown_svgs = HashSet::new();
         let mut segments: Vec<(&StatusSegment, f32, f32)> = Vec::new();
         for &(index, x) in &layout.left {
             segments.push((&left[index], x, left_widths[index]));
@@ -483,52 +457,30 @@ impl StatusBar {
                 text_origin.x += size + segment.icon_gap(space);
                 let y = (interior_y + (interior_h - size) / 2.0).round();
                 let rect = Rect::new(origin.x, y, size, size);
-                let svg = match icon {
-                    SegmentIcon::Named(_) | SegmentIcon::Own(_) | SegmentIcon::Spinner(_) => None,
-                    SegmentIcon::Svg(data) => {
-                        shown_svgs.insert(Arc::clone(data));
-                        self.parsed_svg(data)
-                    }
-                };
-                let own_colors = match icon {
-                    SegmentIcon::Named(name) => self.icons.is_colored(name),
-                    SegmentIcon::Own(_) | SegmentIcon::Spinner(_) => false,
-                    SegmentIcon::Svg(_) => true,
-                };
-                let opacity = match segment.stale && own_colors {
-                    true => STALE_ICON_OPACITY,
-                    false => 1.0,
-                };
                 let tint = segment.color(theme);
-                let icons = &self.icons;
-                frame.with_opacity(opacity, |frame| match (icon, &svg) {
-                    (SegmentIcon::Named(name), _) => {
-                        frame.draw_named_icon(icons, name, rect, tint);
+                match icon {
+                    SegmentIcon::Given(icon) => {
+                        if let Some(icon) = frame.find_icon(icon, theme) {
+                            let opacity = match segment.stale && icon.paint != IconPaint::Beside {
+                                true => STALE_ICON_OPACITY,
+                                false => 1.0,
+                            };
+                            frame.with_opacity(opacity, |frame| {
+                                frame.draw_found_icon(&icon, rect, theme, tint);
+                            });
+                        }
                     }
-                    (SegmentIcon::Own(svg), _) => frame.draw_icon(svg, rect, tint),
-                    (SegmentIcon::Spinner(svg), _) => {
+                    SegmentIcon::Spinner(svg) => {
                         let line = Rect::new(rect.x, text_origin.y, size, metrics.height);
-                        frame.draw_icon(svg, line, tint);
+                        frame.draw_tinted_svg(svg, line, tint);
                     }
-                    (SegmentIcon::Svg(_), Some(svg)) => frame.draw_svg(svg, rect),
-                    (SegmentIcon::Svg(_), None) => {}
-                });
+                }
             }
             draw_styled_label(frame, theme, &segment.shown_text(), text_origin, bar);
         }
-        self.svg_icons.retain(|data, _| shown_svgs.contains(data));
         // Last, so the badge's and a hovered segment's fills leave it whole.
         frame.fill_rect_over_text(Rect::new(bar.x, bar.y, bar.width, stroke), theme.border);
         Rect::new(area.x, area.y, area.width, (area.height - height).max(0.0))
-    }
-
-    /// The SVG document `data` holds, parsed on its first use and kept
-    /// from then on; `None` when it is not an SVG document.
-    fn parsed_svg(&mut self, data: &Arc<[u8]>) -> Option<Svg> {
-        self.svg_icons
-            .entry(Arc::clone(data))
-            .or_insert_with(|| Svg::parse(data).ok())
-            .clone()
     }
 
     /// The clickable segment at `point` as last drawn, by id.
@@ -851,25 +803,11 @@ impl StatusSegment {
         }
     }
 
-    /// This segment with the icon named `icon` in the bar's [`IconSet`]
-    /// before its text, in place of any icon given before.
-    pub fn with_icon(self, icon: impl Into<String>) -> Self {
+    /// This segment with `icon` before its text, in place of any icon given
+    /// before.
+    pub fn with_icon(self, icon: impl Into<AnyIcon>) -> Self {
         Self {
-            icon: Some(SegmentIcon::Named(icon.into())),
-            ..self
-        }
-    }
-
-    /// This segment with the SVG document `data` as its icon, drawn in its
-    /// own colors before its text, in place of any icon given before: a
-    /// logo the app holds as bytes, needing no name in the bar's
-    /// [`IconSet`]. The bar parses it the first time it is drawn and keeps
-    /// it while segments show it, so passing the same data every frame
-    /// costs no parse. Data that is not an SVG document draws no icon, its
-    /// cells left blank.
-    pub fn with_svg_icon(self, data: impl Into<Arc<[u8]>>) -> Self {
-        Self {
-            icon: Some(SegmentIcon::Svg(data.into())),
+            icon: Some(SegmentIcon::Given(icon.into())),
             ..self
         }
     }
@@ -939,25 +877,11 @@ impl StatusSegment {
         self.priority
     }
 
-    /// The name of its icon in the bar's [`IconSet`], or `None` when it
-    /// has none or carries SVG data instead.
-    pub fn icon(&self) -> Option<&str> {
+    /// Its icon, or `None` when it has none.
+    pub fn icon(&self) -> Option<&AnyIcon> {
         match &self.icon {
-            Some(SegmentIcon::Named(name)) => Some(name),
-            Some(SegmentIcon::Own(_) | SegmentIcon::Spinner(_) | SegmentIcon::Svg(_)) | None => {
-                None
-            }
-        }
-    }
-
-    /// The SVG data of its icon, or `None` when it has none or names one
-    /// in the bar's [`IconSet`] instead.
-    pub fn svg_icon(&self) -> Option<&Arc<[u8]>> {
-        match &self.icon {
-            Some(SegmentIcon::Svg(data)) => Some(data),
-            Some(SegmentIcon::Named(_) | SegmentIcon::Own(_) | SegmentIcon::Spinner(_)) | None => {
-                None
-            }
+            Some(SegmentIcon::Given(icon)) => Some(icon),
+            Some(SegmentIcon::Spinner(_)) | None => None,
         }
     }
 
@@ -1251,7 +1175,7 @@ fn with_progress(
 fn cancel_task_segment(tasks: &[Task]) -> Option<StatusSegment> {
     tasks.first().filter(|task| task.cancellable)?;
     Some(StatusSegment {
-        icon: Some(SegmentIcon::Own(Icon::Close.svg())),
+        icon: Some(SegmentIcon::Given(Icon::Close.into())),
         ..StatusSegment::new(StyledText::new()).with_id(CANCEL_TASK_SEGMENT)
     })
 }
@@ -1306,6 +1230,11 @@ mod tests {
     /// `text` in the foreground color.
     fn plain(text: &str) -> StyledText {
         StyledText::plain(text, ThemeToken::Foreground.into())
+    }
+
+    /// A red square, as an app's own icon.
+    fn red_square() -> AnyIcon {
+        Svg::parse(RED_SQUARE).expect("a valid svg").into()
     }
 
     #[test]
@@ -1722,7 +1651,7 @@ mod tests {
             .with_id("quota")
             .with_priority(3)
             .with_stale(true)
-            .with_svg_icon(RED_SQUARE);
+            .with_icon(red_square().colored());
         let line = StatusLine::new(plain("/query"))
             .with_mode(ModeBadge::new("INSERT", ThemeToken::Warning))
             .with_pending("2d")
@@ -1744,8 +1673,7 @@ mod tests {
         let [left] = line.left() else {
             panic!("one left segment: {:?}", line.left());
         };
-        assert_eq!(left.icon(), Some("branch"));
-        assert_eq!(left.svg_icon(), None);
+        assert_eq!(left.icon(), Some(&"branch".into()));
         assert!(!left.is_stale());
         let [right] = line.right() else {
             panic!("one right segment: {:?}", line.right());
@@ -1755,12 +1683,11 @@ mod tests {
         assert_eq!(right.id(), Some("quota"));
         assert_eq!(right.priority(), 3);
         assert!(right.is_stale());
-        assert_eq!(
+        assert_ne!(
             right.icon(),
-            None,
-            "the SVG data took the named icon's place"
+            Some(&"quota".into()),
+            "the later icon took the earlier one's place"
         );
-        assert_eq!(right.svg_icon().map(|data| &data[..]), Some(RED_SQUARE));
     }
 
     #[test]
@@ -1776,38 +1703,23 @@ mod tests {
     }
 
     #[test]
-    fn test_a_segments_svg_icon_is_drawn_unregistered_and_parsed_once_while_shown() {
-        let data: Arc<[u8]> = RED_SQUARE.into();
-        let line = StatusLine::new(plain("f"))
-            .with_segment(StatusSegment::new(plain("logo")).with_svg_icon(Arc::clone(&data)));
-        let mut bar = StatusBar::new();
-        let svg_drawn = |frame: &Frame| {
+    fn test_a_stale_segments_icon_is_faded_in_its_own_colors_and_muted_otherwise() {
+        let theme = Theme::dark();
+        let drawn = |icon: AnyIcon, stale: bool| {
+            let segment = StatusSegment::new(plain("logo"))
+                .with_icon(icon)
+                .with_stale(stale);
+            let line = StatusLine::new(plain("f")).with_segment(segment);
+            let frame = draw_plain(&mut StatusBar::new(), &line);
             let [picture] = frame.draw.pictures() else {
                 panic!("one picture: {}", frame.draw.pictures().len());
             };
-            assert_eq!(picture.tint, None, "in its own colors");
-            match &picture.source {
-                PictureSource::Svg(svg) => (svg.id(), picture.opacity),
-                other => panic!("an SVG: {other:?}"),
-            }
+            (picture.tint, picture.opacity)
         };
-        let (first, opacity) = svg_drawn(&draw_plain(&mut bar, &line));
-        assert_eq!(opacity, 1.0);
-        let (again, _) = svg_drawn(&draw_plain(&mut bar, &line));
-        assert_eq!(first, again, "the parsed document is kept");
-        assert!(bar.icons.get("logo").is_none(), "nothing registered");
-        let stale = StatusLine::new(plain("f")).with_segment(
-            StatusSegment::new(plain("logo"))
-                .with_svg_icon(data)
-                .with_stale(true),
-        );
-        let (_, faded) = svg_drawn(&draw_plain(&mut bar, &stale));
-        assert_eq!(
-            faded, STALE_ICON_OPACITY,
-            "a stale icon in its own colors is faded"
-        );
-        draw_plain(&mut bar, &StatusLine::new(plain("f")));
-        assert!(bar.svg_icons.is_empty(), "dropped once no segment shows it");
+        let colored = red_square().colored();
+        assert_eq!(drawn(colored.clone(), false), (None, 1.0));
+        assert_eq!(drawn(colored, true), (None, STALE_ICON_OPACITY));
+        assert_eq!(drawn(red_square(), true), (Some(theme.muted), 1.0));
     }
 
     #[test]

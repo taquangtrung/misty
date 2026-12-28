@@ -751,7 +751,7 @@ mod tests {
         let (mut view, _window) = editor("let a = 1;\nlet b = 2;\nlet c = 3;\n");
         let mark = |icon: Icon| GutterMark {
             color: ThemeToken::Accent,
-            icon: icon.svg().clone(),
+            icon: icon.into(),
         };
         view.set_highlights(vec![
             Highlight::new(0..3, "keyword"),

@@ -166,7 +166,7 @@ pub use rich_text::{
     ContextPress, Mark, MarkStyle, PageSize, Paged, PlacedBlock, RichText, RichTextPos,
     RichTextResponse, ScrollAmount,
 };
-pub use row_content::{Badge, RowContent, RowIcon};
+pub use row_content::{Badge, RowContent};
 pub use scroll_view::{ScrollView, ScrollViewResponse};
 pub use scrollbar::{ScrollMetrics, Scrollbar, ScrollbarResponse};
 pub use select::{Select, SelectProps, SelectResponse};

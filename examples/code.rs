@@ -85,7 +85,7 @@ impl Demo {
         code.set_highlights(highlighter.highlight(SOURCE, LANGUAGE));
         let mark = GutterMark {
             color: ThemeToken::Accent,
-            icon: Icon::BookmarkFilled.svg().clone(),
+            icon: Icon::BookmarkFilled.into(),
         };
         code.set_marks([(0, mark)]);
         code.set_focused(true);

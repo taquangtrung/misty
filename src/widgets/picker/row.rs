@@ -3,6 +3,8 @@
 
 use std::ops::BitOr;
 
+use super::super::super::render::any_icon::AnyIcon;
+
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -29,9 +31,8 @@ pub struct Row {
     /// Drawn dim at the line's right, for a key chord or a digit that picks the row only.
     /// Empty for none.
     pub hint: String,
-    /// The name of the icon drawn before its label, in the app's
-    /// [`IconSet`](crate::IconSet): a file's type, a folder.
-    pub icon: Option<String>,
+    /// The icon drawn before its label: a file's type, a folder.
+    pub icon: Option<AnyIcon>,
     /// What names the row to its source, which holds the data behind it.
     pub key: RowKey,
     /// More words a query finds the row by, never drawn: another name for
@@ -161,8 +162,8 @@ impl Row {
         }
     }
 
-    /// The same row, with the icon named `icon` before its label.
-    pub fn with_icon(self, icon: impl Into<String>) -> Self {
+    /// The same row, with `icon` before its label.
+    pub fn with_icon(self, icon: impl Into<AnyIcon>) -> Self {
         Self {
             icon: Some(icon.into()),
             ..self

@@ -27,9 +27,9 @@ use super::super::base::spinner;
 use super::super::base::split::{Axis, SplitId, SplitTree};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
+use super::super::render::any_icon::AnyIcon;
 use super::super::render::font::Font;
 use super::super::render::icon::{logical, outline};
-use super::super::render::image::IconSet;
 use super::super::widgets::drag::Dropped;
 use super::super::widgets::split_view::{SplitView, SplitViewResponse};
 use super::super::widgets::status_bar::{self, StatusBarResponse, StatusLine};
@@ -110,8 +110,8 @@ pub struct Tab<'a, K> {
     busy: bool,
     /// Whether it can be closed from the strip.
     closable: bool,
-    /// The name of its icon in the strip's [`TabStrip::icons`], if any.
-    icon: Option<&'a str>,
+    /// The icon before its title, if any.
+    icon: Option<AnyIcon>,
     /// What the app knows it by.
     key: K,
     /// Whether it holds unsaved changes, which shows a dot.
@@ -140,8 +140,6 @@ pub struct TabStrip<'a, A, K> {
     /// The strip's height as a multiple of the cell height, or `None` for
     /// the default.
     height_ratio: Option<f32>,
-    /// The icons its tabs name, if they name any.
-    icons: Option<&'a IconSet>,
     /// What clicking a tab runs, with its key.
     on_activate: Option<Callback<A, K>>,
     /// What a tab's close button or a middle click runs, with its key.
@@ -178,8 +176,6 @@ pub struct StatusBar<'a, A> {
     background: Option<ThemeToken>,
     /// The font its words are set in, or `None` for the frame's.
     font: Option<&'a Font>,
-    /// The icons its segments name, if they name any.
-    icons: Option<&'a IconSet>,
     /// What the bar shows.
     line: StatusLine,
     /// The notifier whose newest message and tasks the bar shows, if any.
@@ -197,8 +193,6 @@ pub struct StatusBar<'a, A> {
 pub(crate) struct StatusProps<'a> {
     /// The font its words are set in, or `None` for the frame's.
     font: Option<&'a Font>,
-    /// The icons its segments name.
-    icons: Option<&'a IconSet>,
 }
 
 /// The widget kept for a [`TitleBar`]: misty's bar, what it was built
@@ -285,8 +279,6 @@ pub(crate) struct TabsBox<K> {
     cursor: Option<TabId>,
     /// Whether the strip has the keyboard.
     focused: bool,
-    /// Whether the strip has taken the app's icons, which it does once.
-    has_icons: bool,
     /// Each app tab's key and the strip's id for it, in no order.
     keys: Vec<(K, TabId)>,
     /// The strip.
@@ -301,8 +293,6 @@ pub(crate) struct TabsProps<'a, K> {
     focused: bool,
     /// The strip's height as a multiple of the cell height.
     height_ratio: Option<f32>,
-    /// The icons its tabs name.
-    icons: Option<&'a IconSet>,
     /// The tabs, left to right.
     tabs: &'a [Tab<'a, K>],
 }
@@ -339,8 +329,6 @@ pub(crate) struct StatusBox {
     empty: Notifier,
     /// The font its words are set in, or `None` for the frame's.
     font: Option<Font>,
-    /// Whether the bar has taken the app's icons, which it does once.
-    has_icons: bool,
     /// When the oldest task shown last started, or `None` while none ran.
     task_started: Option<Instant>,
 }
@@ -756,11 +744,10 @@ impl Response for TitleReply {
 // ========================================================================
 
 impl<'a, K> Tab<'a, K> {
-    /// This tab drawn with the icon named `name` in the strip's
-    /// [`TabStrip::icons`], before its title.
-    pub fn icon(self, name: &'a str) -> Self {
+    /// This tab drawn with `icon` before its title.
+    pub fn icon(self, icon: impl Into<AnyIcon>) -> Self {
         Self {
-            icon: Some(name),
+            icon: Some(icon.into()),
             ..self
         }
     }
@@ -789,15 +776,6 @@ impl<'a, K> Tab<'a, K> {
 // ========================================================================
 
 impl<'a, A, K> TabStrip<'a, A, K> {
-    /// This strip drawing the icons its tabs name ([`Tab::icon`]) from
-    /// `icons`, taken the first time the strip is drawn.
-    pub fn icons(self, icons: &'a IconSet) -> Self {
-        Self {
-            icons: Some(icons),
-            ..self
-        }
-    }
-
     /// This strip in a pane that has the keyboard (`true`, the default),
     /// its active tab marked with the accent, or in one that has not, as
     /// one of several editor groups.
@@ -949,7 +927,6 @@ impl<A: 'static, K: Clone + PartialEq + 'static> Spec<A> for TabStrip<'_, A, K> 
         TabsBox {
             cursor: None,
             focused: false,
-            has_icons: false,
             keys: Vec::new(),
             strip,
         }
@@ -960,7 +937,6 @@ impl<A: 'static, K: Clone + PartialEq + 'static> Spec<A> for TabStrip<'_, A, K> 
             active: self.active.as_ref(),
             focused: self.focused,
             height_ratio: self.height_ratio,
-            icons: self.icons,
             tabs: &self.tabs,
         }
     }
@@ -1178,10 +1154,6 @@ impl<K: Clone + PartialEq + 'static> Control for TabsBox<K> {
     /// takes their titles and marks, and activates the app's active tab.
     fn sync(&mut self, props: TabsProps<'_, K>) {
         self.strip.set_height_ratio(props.height_ratio);
-        if let Some(icons) = props.icons.filter(|_| !self.has_icons) {
-            self.strip.set_icons(icons.clone());
-            self.has_icons = true;
-        }
         let gone: Vec<TabId> = self
             .keys
             .iter()
@@ -1210,7 +1182,7 @@ impl<K: Clone + PartialEq + 'static> Control for TabsBox<K> {
             self.strip.set_modified(id, tab.modified);
             self.strip.set_busy(id, tab.busy);
             self.strip.set_closable(id, tab.closable);
-            self.strip.set_icon(id, tab.icon.map(str::to_owned));
+            self.strip.set_icon(id, tab.icon.clone());
         }
         let active = props.active.and_then(|key| self.id(key));
         if let Some(active) = active
@@ -1410,16 +1382,6 @@ impl<'a, A> StatusBar<'a, A> {
         }
     }
 
-    /// This bar drawing the icons its segments name
-    /// ([`StatusSegment::with_icon`](crate::widgets::StatusSegment::with_icon))
-    /// from `icons`, taken the first time the bar is drawn.
-    pub fn icons(self, icons: &'a IconSet) -> Self {
-        Self {
-            icons: Some(icons),
-            ..self
-        }
-    }
-
     /// This bar showing `help` as the tooltip of its part `id`: a segment
     /// given that id or name, the mode badge, or the tasks' item
     /// ([`StatusSegment::PROGRESS_ID`](crate::widgets::StatusSegment::PROGRESS_ID)).
@@ -1479,16 +1441,12 @@ impl<A: 'static> Spec<A> for StatusBar<'_, A> {
             },
             empty: Notifier::new(),
             font: None,
-            has_icons: false,
             task_started: None,
         }
     }
 
     fn props<'b>(&'b self, _name: Option<&'b str>) -> StatusProps<'b> {
-        StatusProps {
-            font: self.font,
-            icons: self.icons,
-        }
+        StatusProps { font: self.font }
     }
 
     fn call(&self, response: StatusBarResponse) -> Option<Call<A>> {
@@ -1593,15 +1551,10 @@ impl Control for StatusBox {
     type Props<'a> = StatusProps<'a>;
     type Value = StatusBarResponse;
 
-    /// Takes the font, and the icons the first time; the line and the
-    /// notifier are lent at each draw.
+    /// Takes the font; the line and the notifier are lent at each draw.
     fn sync(&mut self, props: StatusProps<'_>) {
         if self.font.as_ref() != props.font {
             self.font = props.font.cloned();
-        }
-        if let Some(icons) = props.icons.filter(|_| !self.has_icons) {
-            *self.bar.icons_mut() = icons.clone();
-            self.has_icons = true;
         }
     }
 
@@ -1684,7 +1637,6 @@ pub fn tab_strip<'a, A, K: Clone>(
         active: active.cloned(),
         focused: true,
         height_ratio: None,
-        icons: None,
         on_activate: None,
         on_close: None,
         on_context_menu: None,
@@ -1729,7 +1681,6 @@ pub fn status_bar<'a, A>(line: StatusLine) -> StatusBar<'a, A> {
     StatusBar {
         background: None,
         font: None,
-        icons: None,
         line,
         notifier: None,
         on_click: None,

@@ -539,7 +539,7 @@ mod tests {
     use crate::app::offscreen;
     use crate::base::key::parse_key;
     use crate::input::event::ButtonInput;
-    use crate::testing::{TestWindow, drawn_icons, drawn_text, ui_text};
+    use crate::testing::{TestWindow, drawn_text, own_icons, ui_text};
 
     const TAB_WIDTH: NumberRange = NumberRange::new(1.0, 16.0, 1.0);
 
@@ -598,7 +598,7 @@ mod tests {
         let bounds = frame.bounds();
         stepper.draw(&mut frame, bounds, &Theme::dark());
         assert_eq!(drawn_text(&frame), ["4"], "the label is the app's to draw");
-        assert_eq!(drawn_icons(&frame), [Icon::Minus, Icon::Plus]);
+        assert_eq!(own_icons(&frame), [Icon::Minus, Icon::Plus]);
         let layout = stepper.layout.expect("drawn");
         assert_eq!(
             click(&mut window, &mut stepper, layout.increment),

@@ -5,6 +5,7 @@ use std::sync::mpsc::Receiver;
 
 use super::super::super::base::key::Key;
 use super::super::super::base::theme::LabelFont;
+use super::super::super::render::any_icon::AnyIcon;
 use super::row::{Highlights, MatchOn, Row, RowKey};
 
 // ========================================================================
@@ -83,9 +84,9 @@ pub struct ActionId(pub &'static str);
 /// One thing a row can do, as the action menu and the row's buttons show it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Action {
-    /// The name of the icon, in the app's [`IconSet`](crate::IconSet),
-    /// the row shows for it under the pointer, when it is a button.
-    pub button: Option<String>,
+    /// The icon the row shows for it under the pointer, when it is a
+    /// button.
+    pub button: Option<AnyIcon>,
     /// What it is bound and run by.
     pub id: ActionId,
     /// What the menu calls it.

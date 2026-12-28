@@ -25,7 +25,7 @@
 //! [`draw_drop_target`](crate::widgets::draw_drop_target) over its
 //! [`DropZone::rect`](crate::widgets::DropZone::rect) shows it.
 //!
-//! A tab may show an icon from the app's [`IconSet`] before its title
+//! A tab may show an icon ([`AnyIcon`]) before its title
 //! ([`TabStrip::set_icon`]), a spinner in place of its close button while
 //! its work is under way ([`TabStrip::set_busy`]; call
 //! [`TabStrip::about_to_wait`] so it turns; in a strip of icons alone it
@@ -80,15 +80,14 @@ use super::super::base::strings::Strings;
 use super::super::base::styled::{StyledText, TextColor};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton, WheelDelta};
+use super::super::render::any_icon::AnyIcon;
 use super::super::render::icon::{Icon, logical};
-use super::super::render::image::IconSet;
 use super::super::widgets::drag::{Drag, DragResponse, Dropped};
 use super::super::widgets::label::{draw_styled_label, label_space, styled_label_width};
 use super::super::widgets::menu::{Menu, MenuEntry, MenuItem, MenuResponse};
 use super::super::widgets::popup::PopupSide;
 
 use super::super::render::font::{CellMetrics, Font};
-use super::super::widgets::row_content::{RowIcon, draw_row_icon};
 use layout::{TabOptions, TabSlot, TabStripLayout, strip_height};
 
 // ========================================================================
@@ -220,8 +219,6 @@ pub struct TabStrip {
     first: usize,
     /// What the pointer is over.
     hovered: Option<TabStripHit>,
-    /// The icons tabs name.
-    icons: IconSet,
     /// Where the parts were in the last frame drawn, or `None` before it.
     layout: Option<TabStripLayout>,
     /// What the new-tab button is called on this strip, in place of the
@@ -323,8 +320,8 @@ struct Tab {
     /// Whether it can be closed from the strip: its close button and a
     /// middle click.
     closable: bool,
-    /// The name of its icon in the strip's [`IconSet`], or `None`.
-    icon: Option<String>,
+    /// The icon before its title, or `None`.
+    icon: Option<AnyIcon>,
     /// What the app knows the tab by.
     id: TabId,
     /// The color of a line of its own where the accent line goes, drawn
@@ -365,8 +362,8 @@ pub struct TabBadge {
 /// What a [`TabBadge`] draws.
 #[derive(Clone, Debug, PartialEq)]
 enum BadgeMark {
-    /// A symbol, tinted as it says.
-    Icon(RowIcon),
+    /// A symbol.
+    Icon(AnyIcon),
     /// A spinner in a theme color, for work under way apart from the
     /// tab's own, which spins in the busy color.
     Spinner(ThemeToken),
@@ -520,16 +517,6 @@ impl TabStrip {
         self.accent_line(slot, layout.scale_factor)
     }
 
-    /// This strip drawing the icons tabs name from `icons`.
-    pub fn with_icons(self, icons: IconSet) -> Self {
-        Self { icons, ..self }
-    }
-
-    /// Draws the icons tabs name from `icons` from now on.
-    pub fn set_icons(&mut self, icons: IconSet) {
-        self.icons = icons;
-    }
-
     /// This strip showing its tabs' close buttons as `close` says.
     pub fn with_close_buttons(self, close: TabClose) -> Self {
         let options = TabOptions {
@@ -645,11 +632,6 @@ impl TabStrip {
         self.options.height_ratio = ratio.map(|ratio| ratio.max(1.0));
     }
 
-    /// The icons tabs name, to add the ones new tabs bring as they come.
-    pub fn icons_mut(&mut self) -> &mut IconSet {
-        &mut self.icons
-    }
-
     /// Adds a tab titled `title` at `index` (held to the end) and makes it
     /// active: a tab dragged in from another strip.
     pub fn insert(&mut self, index: usize, title: impl Into<String>) -> TabId {
@@ -737,9 +719,8 @@ impl TabStrip {
         true
     }
 
-    /// Shows the icon named `icon` in the strip's [`IconSet`] before the
-    /// title of tab `id`, or none; `false` when no tab has that id.
-    pub fn set_icon(&mut self, id: TabId, icon: Option<String>) -> bool {
+    /// Shows `icon` before the title of tab `id`, or none; `false` when no tab has that id.
+    pub fn set_icon(&mut self, id: TabId, icon: Option<AnyIcon>) -> bool {
         self.update_tab(id, |tab| tab.icon = icon)
     }
 
@@ -1306,8 +1287,8 @@ impl TabStrip {
         if tab.busy && self.options.width == TabWidth::Icon {
             return self.draw_spinner(frame, theme, lead, top);
         }
-        if let Some(name) = tab.icon.as_deref() {
-            frame.draw_named_icon(&self.icons, name, lead, color);
+        if let Some(icon) = &tab.icon {
+            frame.draw_icon(icon, lead, theme, color);
         }
     }
 
@@ -2080,12 +2061,12 @@ impl Response for TabStripResponse {
 
 impl TabBadge {
     /// A badge of the symbol `icon`, standing for `name`, counting one.
-    pub fn new(icon: RowIcon, name: impl Into<String>) -> Self {
+    pub fn new(icon: impl Into<AnyIcon>, name: impl Into<String>) -> Self {
         Self {
             calm: false,
             count: 1,
             counts: Vec::new(),
-            mark: BadgeMark::Icon(icon),
+            mark: BadgeMark::Icon(icon.into()),
             name: name.into(),
             small: false,
         }
@@ -2291,7 +2272,9 @@ fn draw_badge(
     };
     let count = counted(badge.count);
     match (&badge.mark, spinning) {
-        (BadgeMark::Icon(icon), _) => draw_row_icon(frame, icon, mark, theme),
+        (BadgeMark::Icon(icon), _) => {
+            frame.draw_icon(icon, mark, theme, theme.foreground);
+        }
         (BadgeMark::Spinner(color), Some((epoch, top))) => {
             let counts = badge.row_counts();
             let spinner = (epoch, top, badge.calm);
@@ -3015,7 +2998,7 @@ mod tests {
               <rect width='8' height='8'/></svg>",
         )
         .expect("an svg");
-        TabBadge::new(RowIcon::tinted(svg, tint), "Two shells running").with_count(count)
+        TabBadge::new(AnyIcon::from(svg).tinted(tint), "Two shells running").with_count(count)
     }
 
     #[test]
@@ -3124,7 +3107,7 @@ mod tests {
             for glyph in spinner::FRAMES {
                 let svg = spinner_frame(glyph).expect("a frame");
                 let cell = Rect::new(10.0, top, line.width, line.height);
-                frame.draw_icon(svg, cell, white);
+                frame.draw_tinted_svg(svg, cell, white);
             }
             frame.with_font(&font, |frame| {
                 let y = count_top(line, small, top);

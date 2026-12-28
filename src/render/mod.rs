@@ -13,6 +13,7 @@
 //! starts the next batch. Text drawn inside a transform is drawn as
 //! pictures ([`text_raster`]).
 
+pub(crate) mod any_icon;
 pub(crate) mod app_fonts;
 mod corner_mask;
 mod desktop_font;

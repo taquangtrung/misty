@@ -75,9 +75,9 @@ use super::super::base::text;
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
 use super::super::platform::clipboard::{ClipboardKind, SystemClipboard};
+use super::super::render::any_icon::AnyIcon;
 use super::super::render::font::CellMetrics;
 use super::super::render::icon::{centered, line_side, logical};
-use super::super::render::image::Svg;
 use super::find::{Find, find_all};
 use super::flow_list::ScrollAlign;
 use super::scroll_view::ScrollView;
@@ -202,8 +202,8 @@ pub struct Highlight {
 pub struct GutterMark {
     /// Its color, by theme role.
     pub color: ThemeToken,
-    /// What it shows: a one-color icon, tinted in the color.
-    pub icon: Svg,
+    /// What it shows, drawn in the color.
+    pub icon: AnyIcon,
 }
 
 /// What became of an input offered to a [`CodeView`].
@@ -1189,7 +1189,7 @@ impl CodeView {
                 metrics.height,
             );
             let square = centered(room, line_side(metrics.height));
-            frame.draw_icon(&mark.icon, square, theme.color(mark.color));
+            frame.draw_icon(&mark.icon, square, theme, theme.color(mark.color));
         }
         let pad = " ".repeat(MARK_CELLS + digits.saturating_sub(number.len()));
         shown.push(Span::new(format!("{pad}{number}"), TextColor::Token(color)));
@@ -1498,7 +1498,7 @@ mod tests {
     use crate::base::key::parse_key;
     use crate::input::event::ButtonInput;
     use crate::render::icon::Icon;
-    use crate::testing::{TestWindow, drawn_icons, drawn_text, ui_text};
+    use crate::testing::{TestWindow, drawn_text, own_icons, ui_text};
 
     const SOURCE: &str = "fn main() {\n\tlet x = 1;\n}\n";
 
@@ -1690,13 +1690,13 @@ mod tests {
             1,
             GutterMark {
                 color: ThemeToken::Accent,
-                icon: Icon::Plus.svg().clone(),
+                icon: Icon::Plus.into(),
             },
         )]);
         let text = drawn_text(&draw(&window, &mut view));
         assert!(text.iter().any(|piece| piece == "  1"), "{text:?}");
         assert!(text.iter().any(|piece| piece == "  2"), "{text:?}");
-        assert_eq!(drawn_icons(&draw(&window, &mut view)), [Icon::Plus]);
+        assert_eq!(own_icons(&draw(&window, &mut view)), [Icon::Plus]);
         assert!(
             text.iter().any(|piece| piece == "    let x = 1;"),
             "the tab drawn as spaces"

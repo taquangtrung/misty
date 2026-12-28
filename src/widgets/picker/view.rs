@@ -50,7 +50,6 @@ use super::super::super::base::theme::{LabelFont, POPUP_TITLE_SCALE, Theme, Them
 use super::super::super::input::event::{Input, PointerButton, WheelDelta, wheel_lines};
 use super::super::super::platform::waker::Waker;
 use super::super::super::render::icon::logical;
-use super::super::super::render::image::IconSet;
 use super::super::super::render::layout::{Extent, Length, TextUnit};
 use super::super::super::render::paragraph::Paragraph;
 use super::super::command::CommandRegistry;
@@ -207,8 +206,6 @@ pub struct Picker<O, P = ()> {
     /// When the busy rows' spinners started turning, or `None` while no
     /// row shown is busy.
     spinner_epoch: Option<Instant>,
-    /// The icons rows and buttons name.
-    icons: IconSet,
     /// Where the parts were last drawn, or `None` before the first frame.
     layout: Option<PickLayout>,
     /// How far the user moved the picker from its place.
@@ -370,7 +367,6 @@ impl<O, P> Picker<O, P> {
             hint_keys: HashMap::new(),
             hovered: None,
             hovered_close: false,
-            icons: IconSet::default(),
             icons_seen: false,
             spinner_epoch: None,
             layout: None,
@@ -423,11 +419,6 @@ impl<O, P> Picker<O, P> {
             anchor: Some(anchor),
             ..self
         }
-    }
-
-    /// This picker drawing the icons its rows and buttons name from `icons`.
-    pub fn with_icons(self, icons: IconSet) -> Self {
-        Self { icons, ..self }
     }
 
     /// This picker, placed in the window, taking `width` and `height` of the
@@ -487,12 +478,6 @@ impl<O, P> Picker<O, P> {
     /// for an anchor that moves, such as the cursor of the text it acts on.
     pub fn set_anchor(&mut self, anchor: Option<Rect>) {
         self.anchor = anchor;
-    }
-
-    /// The icons rows and buttons name, for an app that adds them as rows
-    /// naming them come in rather than all up front.
-    pub fn icons_mut(&mut self) -> &mut IconSet {
-        &mut self.icons
     }
 
     /// Names `key` for `act` in the hints line: the key an app's own keymap
@@ -1274,8 +1259,8 @@ impl<O, P> Picker<O, P> {
         let mut x = band.x + side;
         if look.has_icons {
             let rect = icon_rect(x, top, line_height);
-            if let Some(name) = row.icon.as_deref() {
-                frame.draw_named_icon(&self.icons, name, rect, foreground);
+            if let Some(icon) = &row.icon {
+                frame.draw_icon(icon, rect, theme, foreground);
             }
             // The icon, then a gap before the label, whether this row has an
             // icon or not, so the labels line up.
@@ -1300,16 +1285,13 @@ impl<O, P> Picker<O, P> {
         let mut drawn = Vec::new();
         if look.with_buttons {
             for action in shown.buttons.iter().rev() {
-                let Some(name) = action
-                    .button
-                    .as_deref()
-                    .filter(|name| self.icons.get(name).is_some())
-                else {
+                let icon = action.button.as_ref();
+                let Some(icon) = icon.and_then(|icon| frame.find_icon(icon, theme)) else {
                     continue;
                 };
                 right -= units.button;
                 let rect = icon_rect(right, top, line_height);
-                frame.draw_named_icon(&self.icons, name, rect, foreground);
+                frame.draw_found_icon(&icon, rect, theme, foreground);
                 let rect = Rect::new(right, top, units.button, line_height);
                 drawn.push((rect, action.id, action.title.clone()));
             }

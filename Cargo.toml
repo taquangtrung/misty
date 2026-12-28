@@ -177,6 +177,10 @@ test = true
 
 # Drives the widgets headlessly, and reads every format an app may.
 [[test]]
+name = "icons"
+required-features = ["testing"]
+
+[[test]]
 name = "random"
 required-features = ["html", "kdl", "markdown", "testing"]
 

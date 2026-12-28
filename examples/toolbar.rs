@@ -168,21 +168,21 @@ impl Demo {
         let registry = CommandRegistry::new(COMMANDS).expect("the demo's commands parse");
         let mut toolbar = Toolbar::new(vec![
             ToolButton::new("file.open")
-                .with_icon(Icon::FolderOpen.svg().clone())
+                .with_icon(Icon::FolderOpen)
                 .with_command("file.open")
                 .into(),
             ToolButton::new("file.save")
-                .with_icon(Icon::Save.svg().clone())
+                .with_icon(Icon::Save)
                 .with_command("file.save")
                 .into(),
             ToolbarItem::Separator,
             ToolbarItem::Group(vec![
                 ToolButton::new("view.grid")
-                    .with_icon(Icon::LayoutGrid.svg().clone())
+                    .with_icon(Icon::LayoutGrid)
                     .with_command("view.grid")
                     .toggle(true),
                 ToolButton::new("view.list")
-                    .with_icon(Icon::List.svg().clone())
+                    .with_icon(Icon::List)
                     .with_command("view.list"),
             ]),
             ToolbarItem::Separator,
@@ -233,7 +233,7 @@ impl Demo {
             .iter()
             .enumerate()
             .map(|(index, segment)| match index {
-                0 => Crumb::new(segment.as_str()).with_icon(Icon::Home.svg().clone()),
+                0 => Crumb::new(segment.as_str()).with_icon(Icon::Home),
                 _ => Crumb::new(segment.as_str()),
             })
             .collect();

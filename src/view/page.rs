@@ -1060,7 +1060,7 @@ mod tests {
     use super::super::super::render::Fonts;
     use super::super::super::render::font::{CellMetrics, FaceWeights};
     use super::super::super::render::icon::Icon;
-    use super::super::super::testing::{TreeWindow, drawn_icons, drawn_text};
+    use super::super::super::testing::{TreeWindow, drawn_text, own_icons};
     use super::super::app::App;
     use super::super::controls::{button, checkbox, text_field};
     use super::super::segmented::segmented;
@@ -1629,7 +1629,7 @@ mod tests {
         let drawn = window.drawn_text().join(" ");
         assert!(drawn.contains("STAGED"), "uppercase title in {drawn:?}");
         assert!(drawn.contains("3"), "count pill in {drawn:?}");
-        assert_eq!(drawn_icons(window.frame()), [Icon::ChevronDown], "open");
+        assert_eq!(own_icons(window.frame()), [Icon::ChevronDown], "open");
 
         window.click(Role::Button, "Add");
         assert_eq!(window.app().added, 1);
@@ -1640,7 +1640,7 @@ mod tests {
 
         window.click(Role::Button, "STAGED 3");
         assert!(!window.app().open, "clicking header toggles open state");
-        assert_eq!(drawn_icons(window.frame()), [Icon::ChevronRight], "closed");
+        assert_eq!(own_icons(window.frame()), [Icon::ChevronRight], "closed");
     }
 
     struct StyledHeaderDemo {

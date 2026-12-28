@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use super::super::base::styled::TextColor;
 use super::super::base::theme::ThemeToken;
-use super::super::render::image::Svg;
+use super::super::render::any_icon::AnyIcon;
 use super::super::render::layout::Align;
 use super::custom::canvas;
 use super::element::{Element, row, text};
@@ -33,8 +33,8 @@ const ICON_GAP: f32 = 0.5;
 pub struct Figure<'a> {
     /// The color of the value.
     color: TextColor,
-    /// The one-color icon before it.
-    icon: Option<(&'a Svg, ThemeToken)>,
+    /// The icon before it.
+    icon: Option<(AnyIcon, ThemeToken)>,
     /// What the value is.
     label: Cow<'a, str>,
     /// The value.
@@ -55,10 +55,10 @@ impl<'a> Figure<'a> {
         }
     }
 
-    /// This figure after `icon`, a one-color SVG drawn in `tone`.
-    pub fn icon(self, icon: &'a Svg, tone: ThemeToken) -> Self {
+    /// This figure after `icon`, drawn in `tone`.
+    pub fn icon(self, icon: impl Into<AnyIcon>, tone: ThemeToken) -> Self {
         Self {
-            icon: Some((icon, tone)),
+            icon: Some((icon.into(), tone)),
             ..self
         }
     }
@@ -100,7 +100,7 @@ pub fn figures<'a, A: 'static>(figures: impl IntoIterator<Item = Figure<'a>>) ->
                 return words;
             };
             let icon = canvas(move |frame, area, theme| {
-                frame.draw_icon(icon, area, theme.color(tone));
+                frame.draw_icon(&icon, area, theme, theme.color(tone));
             });
             let icon = Element::from(icon)
                 .width(Extent::Px(ICON_PX))
@@ -124,6 +124,7 @@ mod tests {
     use super::super::super::testing::TreeWindow;
     use super::super::app::App;
     use super::*;
+    use crate::render::image::Svg;
 
     /// A filled square.
     const DOT: &[u8] =

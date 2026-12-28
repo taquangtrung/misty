@@ -3,14 +3,12 @@
 //! [`Svg`] documents, rasterized at the size they are drawn so an icon is
 //! sharp at any scale. An [`AnimatedImage`] holds every frame of an
 //! animated GIF or WebP with how long each shows, for the app to step
-//! through. An [`IconSet`] names the SVG icons an app ships, for widgets
-//! to draw by name in a theme color.
+//! through.
 //!
 //! Both kinds are cheap to clone (the pixels or the parsed document are
 //! shared) and carry an identity the renderer caches their textures by:
 //! an image is uploaded once, an SVG once per size it is drawn at.
 
-use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io::Cursor;
 use std::sync::Arc;
@@ -145,15 +143,6 @@ pub struct Svg {
     id: PictureId,
     /// The document.
     tree: Arc<Tree>,
-}
-
-/// SVG icons by name, as an app ships them, for widgets to draw.
-#[derive(Clone, Debug, Default)]
-pub struct IconSet {
-    /// The names of the icons drawn in their own colors rather than tinted.
-    colored: HashSet<String>,
-    /// The icons.
-    icons: HashMap<String, Svg>,
 }
 
 /// Why a picture could not be made.
@@ -456,50 +445,6 @@ impl PartialEq for Svg {
 }
 
 // ========================================================================
-// IconSet Implementations
-// ========================================================================
-
-impl IconSet {
-    /// No icons.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// This set with the SVG document in `data` named `name`, replacing
-    /// any icon of that name.
-    pub fn with(mut self, name: impl Into<String>, data: &[u8]) -> Result<Self, ImageError> {
-        self.insert(name, Svg::parse(data)?);
-        Ok(self)
-    }
-
-    /// Names `svg` `name`, replacing any icon of that name. Widgets draw
-    /// it tinted in their text's color, as a one-color icon is.
-    pub fn insert(&mut self, name: impl Into<String>, svg: Svg) {
-        let name = name.into();
-        self.colored.remove(&name);
-        self.icons.insert(name, svg);
-    }
-
-    /// Names `svg` `name`, replacing any icon of that name, drawn in its
-    /// own colors: a file type's colored badge.
-    pub fn insert_colored(&mut self, name: impl Into<String>, svg: Svg) {
-        let name = name.into();
-        self.colored.insert(name.clone());
-        self.icons.insert(name, svg);
-    }
-
-    /// Whether the icon named `name` is drawn in its own colors.
-    pub fn is_colored(&self, name: &str) -> bool {
-        self.colored.contains(name)
-    }
-
-    /// The icon named `name`.
-    pub fn get(&self, name: &str) -> Option<&Svg> {
-        self.icons.get(name)
-    }
-}
-
-// ========================================================================
 // PictureId Implementations
 // ========================================================================
 
@@ -587,18 +532,6 @@ mod tests {
     /// A 2 by 1 unit wide rectangle, red.
     const WIDE_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10">
         <rect width="20" height="10" fill="#ff0000"/></svg>"##;
-
-    #[test]
-    fn test_an_icon_put_in_again_plainly_is_tinted_once_more() {
-        let svg = Svg::parse(b"<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>")
-            .expect("an svg");
-        let mut icons = IconSet::new();
-        icons.insert_colored("rust", svg.clone());
-        assert!(icons.is_colored("rust"));
-        icons.insert("rust", svg);
-        assert!(!icons.is_colored("rust"), "replaced by a plain icon");
-        assert!(!icons.is_colored("missing"));
-    }
 
     #[test]
     fn test_rgba_pixels_must_match_the_size_and_the_size_must_not_be_empty() {

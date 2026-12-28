@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use super::super::base::look::Role;
 use super::super::base::theme::ThemeToken;
-use super::super::render::image::Svg;
+use super::super::render::any_icon::AnyIcon;
 use super::super::render::layout::Align;
 use super::controls::Callback;
 use super::custom::canvas;
@@ -53,8 +53,8 @@ pub struct Sidebar<'a, A> {
 
 /// An entry of a [`Sidebar`]: its name, and the icon left of it.
 pub struct SidebarEntry<'a> {
-    /// The one-color icon left of the name, if any.
-    icon: Option<&'a Svg>,
+    /// The icon left of the name, if any.
+    icon: Option<AnyIcon>,
     /// What it says.
     name: Cow<'a, str>,
 }
@@ -109,11 +109,11 @@ impl<'a> SidebarEntry<'a> {
         }
     }
 
-    /// This entry with `icon`, a one-color SVG, left of its name: drawn in
+    /// This entry with `icon` left of its name: drawn in
     /// the accent while the entry is shown, muted otherwise.
-    pub fn icon(self, icon: &'a Svg) -> Self {
+    pub fn icon(self, icon: impl Into<AnyIcon>) -> Self {
         Self {
-            icon: Some(icon),
+            icon: Some(icon.into()),
             ..self
         }
     }
@@ -135,7 +135,7 @@ impl<'a> SidebarEntry<'a> {
         if let Some(icon) = self.icon {
             parts.push(
                 Element::from(canvas(move |frame, area, theme| {
-                    frame.draw_icon(icon, area, theme.color(tint));
+                    frame.draw_icon(&icon, area, theme, theme.color(tint));
                 }))
                 .width(Extent::Px(ICON_PX))
                 .height(Extent::Px(ICON_PX)),
@@ -210,6 +210,7 @@ mod tests {
     use super::super::app::App;
     use super::super::controls::button;
     use super::*;
+    use crate::render::image::Svg;
 
     /// A square icon.
     const SQUARE: &[u8] =

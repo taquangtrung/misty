@@ -26,7 +26,7 @@ use super::super::base::geometry::Rect;
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::Input;
-use super::super::render::image::Svg;
+use super::super::render::any_icon::AnyIcon;
 use super::super::widgets::button::{self, ButtonProps, ButtonResponse, ButtonVariant};
 use super::super::widgets::checkbox::{self, CheckboxProps, CheckboxResponse};
 use super::super::widgets::loading::LoadingIndicator;
@@ -59,7 +59,7 @@ pub struct Button<'a, A> {
     /// Whether it takes input.
     enabled: bool,
     /// The icon left of its label, if any.
-    icon: Option<&'a Svg>,
+    icon: Option<AnyIcon>,
     /// What it says; empty for an icon-only button.
     label: Cow<'a, str>,
     /// What an icon-only button is called: its tooltip and its name for
@@ -236,15 +236,14 @@ impl<'a, A> Button<'a, A> {
         Self { enabled, ..self }
     }
 
-    /// This button showing `icon`, a one-color SVG (as a title bar's app
-    /// buttons take), left of its label, drawn a row square in the theme's
+    /// This button showing `icon` (as a title bar's app buttons take) left of its label, drawn a row square in the theme's
     /// text color (muted while disabled) whatever the button's state; the
     /// button is as much wider. A button with no label shows only the icon
     /// and must be named: build it with [`icon_button`], which takes the
     /// name.
-    pub fn icon(self, icon: &'a Svg) -> Self {
+    pub fn icon(self, icon: impl Into<AnyIcon>) -> Self {
         Self {
-            icon: Some(icon),
+            icon: Some(icon.into()),
             ..self
         }
     }
@@ -323,7 +322,7 @@ impl<A: 'static> Spec<A> for Button<'_, A> {
         rect: Rect,
         theme: &Theme,
     ) -> Drawn {
-        widget.show_icon(self.icon, self.name);
+        widget.show_icon(self.icon.as_ref(), self.name);
         widget.show_tone(self.tone);
         widget.show_variant(self.variant);
         widget.draw(frame, rect, theme).into()
@@ -335,7 +334,7 @@ impl<A: 'static> Spec<A> for Button<'_, A> {
             frame,
             theme,
             &self.label,
-            self.icon,
+            self.icon.as_ref(),
             self.compact,
         ))
     }
@@ -1235,14 +1234,14 @@ pub fn button<'a, A>(label: impl Into<Cow<'a, str>>) -> Button<'a, A> {
     }
 }
 
-/// A push button showing only `icon`, a one-color SVG drawn a row square
+/// A push button showing only `icon`, drawn a row square
 /// in the theme's text color, called `name`: the tooltip shown while the
 /// pointer rests on it and its name for screen readers, which an icon
 /// alone cannot give. As square as it is tall; [`Button::toggle`] makes it
 /// a toggle.
-pub fn icon_button<'a, A>(icon: &'a Svg, name: &'a str) -> Button<'a, A> {
+pub fn icon_button<'a, A>(icon: impl Into<AnyIcon>, name: &'a str) -> Button<'a, A> {
     Button {
-        icon: Some(icon),
+        icon: Some(icon.into()),
         name: Some(name),
         ..button("")
     }

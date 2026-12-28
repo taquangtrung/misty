@@ -39,8 +39,8 @@ use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::strings::Strings;
 use super::super::base::theme::{ControlSize, Theme};
 use super::super::input::event::{Input, PointerButton};
+use super::super::render::any_icon::AnyIcon;
 use super::super::render::icon::Icon;
-use super::super::render::image::Svg;
 use super::button::{ButtonFace, ButtonVariant, hover_light};
 use super::label::label_space;
 use super::menu::{Menu, MenuEntry, MenuItem, MenuResponse};
@@ -63,6 +63,9 @@ const FIELD_NODE: u64 = 1 << 33;
 
 /// The child index, under the ellipsis's node, of its menu's node.
 const MENU_NODE: u64 = 0;
+
+/// The icon of the button that opens what does not fit.
+static MORE_ICON: AnyIcon = AnyIcon::own(Icon::More);
 
 // ========================================================================
 // Data Structures
@@ -100,7 +103,7 @@ pub struct Breadcrumb {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Crumb {
     /// The icon left of the label, if any.
-    icon: Option<Svg>,
+    icon: Option<AnyIcon>,
     /// What it says.
     label: String,
 }
@@ -752,10 +755,10 @@ impl Crumb {
         }
     }
 
-    /// This segment showing `icon`, a one-color SVG, left of its label.
-    pub fn with_icon(self, icon: Svg) -> Self {
+    /// This segment showing `icon` left of its label.
+    pub fn with_icon(self, icon: impl Into<AnyIcon>) -> Self {
         Self {
-            icon: Some(icon),
+            icon: Some(icon.into()),
             ..self
         }
     }
@@ -793,7 +796,7 @@ fn ellipsis_face(ring: bool, hovered: bool) -> ButtonFace<'static> {
         enabled: true,
         focus_ring: ring,
         hover: hover_light(hovered),
-        icon: Some(Icon::More.svg()),
+        icon: Some(&MORE_ICON),
         label: "",
         neutral_icon: false,
         pressed: false,

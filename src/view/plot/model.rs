@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use super::super::super::base::theme::ThemeToken;
-use super::super::super::render::image::Svg;
+use super::super::super::render::any_icon::AnyIcon;
 
 // ========================================================================
 // Constants
@@ -20,10 +20,10 @@ const MIN_SPAN: usize = 5;
 /// Something that happened at a point of a [`plot`](crate::view::plot),
 /// such as a release or a payment: an icon under the point's first series,
 /// and a line on the point card.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Mark<'a> {
-    /// The one-color icon.
-    pub(crate) icon: &'a Svg,
+    /// The icon.
+    pub(crate) icon: AnyIcon,
     /// The point it is at.
     pub(crate) point: usize,
     /// What happened.
@@ -46,20 +46,20 @@ pub struct Ohlc {
     pub open: f64,
 }
 
-/// The one-color icons a point card puts before a candle's prices, the
+/// The icons a point card puts before a candle's prices, the
 /// close's saying whether the period rose, in the color it did.
-#[derive(Clone, Copy)]
-pub struct OhlcIcons<'a> {
+#[derive(Clone)]
+pub struct OhlcIcons {
     /// The close of a period that fell.
-    pub falling: &'a Svg,
+    pub falling: AnyIcon,
     /// The highest price.
-    pub high: &'a Svg,
+    pub high: AnyIcon,
     /// The lowest price.
-    pub low: &'a Svg,
+    pub low: AnyIcon,
     /// The first price.
-    pub open: &'a Svg,
+    pub open: AnyIcon,
     /// The close of a period that rose.
-    pub rising: &'a Svg,
+    pub rising: AnyIcon,
 }
 
 /// A band of a [`plot`](crate::view::plot) sharing its points' positions
@@ -83,14 +83,14 @@ pub struct Pane<'a> {
 /// A run of values a [`Pane`] draws, one per point of the plot, as a line,
 /// an area, columns, or candles.
 pub struct Series<'a> {
-    /// The one-color icon before its name on the point card.
-    pub(crate) icon: Option<&'a Svg>,
+    /// The icon before its name on the point card.
+    pub(crate) icon: Option<AnyIcon>,
     /// How it is drawn and from what.
     pub(crate) kind: SeriesKind<'a>,
     /// What the pane's legend calls it.
     pub(crate) name: Option<&'a str>,
     /// The icons before a candle's prices on the point card.
-    pub(crate) price_icons: Option<OhlcIcons<'a>>,
+    pub(crate) price_icons: Option<OhlcIcons>,
     /// Its color, where its kind has one.
     pub(crate) tone: ThemeToken,
 }
@@ -144,11 +144,11 @@ pub(crate) enum ColumnTones<'a> {
 // ========================================================================
 
 impl<'a> Mark<'a> {
-    /// `text` happening at `point`, shown by `icon`, a one-color SVG, in
+    /// `text` happening at `point`, shown by `icon` in
     /// the accent color.
-    pub fn new(point: usize, icon: &'a Svg, text: &'a str) -> Self {
+    pub fn new(point: usize, icon: impl Into<AnyIcon>, text: &'a str) -> Self {
         Self {
-            icon,
+            icon: icon.into(),
             point,
             text,
             tone: ThemeToken::Accent,
@@ -396,15 +396,15 @@ impl<'a> Series<'a> {
         self
     }
 
-    /// This series with `icon`, a one-color SVG, before its name on the
+    /// This series with `icon` before its name on the
     /// point card, in the series' color.
-    pub fn icon(mut self, icon: &'a Svg) -> Self {
-        self.icon = Some(icon);
+    pub fn icon(mut self, icon: impl Into<AnyIcon>) -> Self {
+        self.icon = Some(icon.into());
         self
     }
 
     /// These candles with `icons` before their prices on the point card.
-    pub fn price_icons(mut self, icons: OhlcIcons<'a>) -> Self {
+    pub fn price_icons(mut self, icons: OhlcIcons) -> Self {
         self.price_icons = Some(icons);
         self
     }

@@ -934,7 +934,7 @@ mod tests {
         let Some(snapshot) = offscreen::render(100, 50, |frame| {
             frame.clear(Rgba::from(theme.background));
             frame.draw_image(&image, Rect::new(0.0, 0.0, 40.0, 40.0));
-            frame.draw_icon(&icon, Rect::new(50.0, 0.0, 40.0, 40.0), theme.accent);
+            frame.draw_tinted_svg(&icon, Rect::new(50.0, 0.0, 40.0, 40.0), theme.accent);
         }) else {
             return;
         };

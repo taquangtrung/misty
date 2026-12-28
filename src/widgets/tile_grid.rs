@@ -62,12 +62,13 @@ use super::super::base::styled::{Span, StyledText, TextColor};
 use super::super::base::theme::{LabelFont, Theme, ThemeToken};
 use super::super::input::click::is_double_click;
 use super::super::input::event::{Input, PointerButton, WheelDelta};
+use super::super::render::any_icon::AnyIcon;
 use super::super::render::icon::logical;
 use super::super::render::paragraph::TextAlign;
 use super::glide::RowGlide;
 use super::icon_grid::{GridAt, step_in_grid};
 use super::list_keys::{CountedKey, ListKey, ListKeys, Motion, Read};
-use super::row_content::{Badge, RowContent, RowFont, RowIcon, draw_content_in, draw_row_icon};
+use super::row_content::{Badge, RowContent, RowFont, draw_content_in};
 
 // ========================================================================
 // Constants
@@ -193,7 +194,7 @@ pub struct Tile {
     /// of another kind asks for its own ([`Tile::with_spinner`]).
     pub spinner: ThemeToken,
     /// The icon at its top left, before the title.
-    pub icon: Option<RowIcon>,
+    pub icon: Option<AnyIcon>,
     /// The lines under the title, each on one line, cut with an ellipsis.
     pub lines: Vec<RowContent>,
     /// The title, on one line in the theme's stressed weight, cut with an
@@ -284,7 +285,7 @@ enum StateMark<'a> {
     /// The spinner, while the tile is busy.
     Spinner,
     /// Its symbol badge.
-    Symbol(&'a RowIcon),
+    Symbol(&'a AnyIcon),
 }
 
 /// How a tile is drawn besides what it shows.
@@ -352,9 +353,9 @@ impl Tile {
     }
 
     /// This tile with `icon` at its top left.
-    pub fn with_icon(self, icon: RowIcon) -> Self {
+    pub fn with_icon(self, icon: impl Into<AnyIcon>) -> Self {
         Self {
-            icon: Some(icon),
+            icon: Some(icon.into()),
             ..self
         }
     }
@@ -383,8 +384,8 @@ impl Tile {
 
     /// This tile with the symbol `icon` at its title line's right, standing
     /// for `name`: screen readers say it, and the tooltip opens with it.
-    pub fn with_badge_icon(self, icon: RowIcon, name: impl Into<String>) -> Self {
-        let mark = Badge::Icon(icon);
+    pub fn with_badge_icon(self, icon: impl Into<AnyIcon>, name: impl Into<String>) -> Self {
+        let mark = Badge::Icon(icon.into());
         Self {
             badge: Some(TileBadge {
                 mark,
@@ -1398,7 +1399,7 @@ fn draw_tile(
             let side = (line * STATE_ICON_SHARE).round();
             let inset = ((line - side) / 2.0).round();
             let square = Rect::new(cell.x + inset, cell.y + inset, side, side);
-            draw_row_icon(frame, symbol, square, theme);
+            frame.draw_icon(symbol, square, theme, theme.foreground);
         }
         None => {}
     }
@@ -1790,7 +1791,7 @@ mod tests {
         let bare = Tile::new("agent").with_line("editing");
         let working = bare
             .clone()
-            .with_badge_icon(RowIcon::tinted(svg, ThemeToken::Busy), "Working");
+            .with_badge_icon(AnyIcon::from(svg).tinted(ThemeToken::Busy), "Working");
         assert_eq!(bare.state_mark(), None);
         let Some(Badge::Icon(icon)) = working.badge.as_ref().map(|badge| &badge.mark) else {
             panic!("a symbol badge");

@@ -2111,7 +2111,7 @@ mod tests {
     use crate::app::offscreen;
     use crate::base::color::{Rgb, Rgba};
     use crate::base::key::parse_key;
-    use crate::testing::{drawn_icons, drawn_text};
+    use crate::testing::{drawn_text, own_icons};
 
     /// Files as rows: a name and a size.
     struct Files;
@@ -2413,7 +2413,7 @@ mod tests {
         let area = Rect::new(0.0, 0.0, 300.0, 200.0);
         let mut frame = offscreen::plain_frame(300, 200);
         table.lend(&Files).draw(&mut frame, area, &theme);
-        assert_eq!(drawn_icons(&frame), [Icon::ChevronDown], "the arrow");
+        assert_eq!(own_icons(&frame), [Icon::ChevronDown], "the arrow");
         let arrow = frame.draw.pictures()[0].rect;
         assert!(
             arrow.x > 150.0 && arrow.x + arrow.width <= 200.0,

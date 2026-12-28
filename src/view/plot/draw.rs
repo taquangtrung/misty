@@ -11,7 +11,7 @@ use super::super::super::base::paint::Stroke;
 use super::super::super::base::path::VectorPath;
 use super::super::super::base::styled::{Span, StyledText};
 use super::super::super::base::theme::{Theme, ThemeToken};
-use super::super::super::render::image::Svg;
+use super::super::super::render::any_icon::AnyIcon;
 use super::super::super::widgets::label::{
     draw_styled_label, label_space, label_width, styled_label_width,
 };
@@ -103,7 +103,7 @@ const HALF: f32 = 0.5;
 // ========================================================================
 
 /// An icon and the color it is drawn in.
-type Tinted<'a> = (&'a Svg, ThemeToken);
+type Tinted<'a> = (&'a AnyIcon, ThemeToken);
 
 /// A line of the point card.
 struct CardLine<'a> {
@@ -647,14 +647,14 @@ fn draw_crosshair<A>(
 fn readings_at<'t>(
     theme: &'t Theme,
     pane: &PaneLayout<'_, '_>,
-    series: &Series<'t>,
+    series: &'t Series<'_>,
     at: usize,
 ) -> Vec<Reading<'t>> {
     let values = match &series.kind {
         SeriesKind::Area(values) | SeriesKind::Line(values) => values,
         SeriesKind::Candles(periods) => {
             return periods.get(at).map_or_else(Vec::new, |period| {
-                candle_readings(theme, pane, series.price_icons, period)
+                candle_readings(theme, pane, series.price_icons.as_ref(), period)
             });
         }
         SeriesKind::Columns(columns) => columns.values,
@@ -662,7 +662,7 @@ fn readings_at<'t>(
     let value = values.get(at).copied().flatten();
     value
         .map(|value| Reading {
-            icon: series.icon.map(|icon| (icon, series.tone)),
+            icon: series.icon.as_ref().map(|icon| (icon, series.tone)),
             label: None,
             value: pane.reading(value),
         })
@@ -675,28 +675,28 @@ fn readings_at<'t>(
 fn candle_readings<'t>(
     theme: &'t Theme,
     pane: &PaneLayout<'_, '_>,
-    icons: Option<OhlcIcons<'t>>,
+    icons: Option<&'t OhlcIcons>,
     period: &Ohlc,
 ) -> Vec<Reading<'t>> {
     let words = &theme.strings;
     let plain = |icon| (icon, ThemeToken::Muted);
-    let close = |icons: OhlcIcons<'t>| match period.is_rising() {
-        true => (icons.rising, direction(true)),
-        false => (icons.falling, direction(false)),
+    let close = |icons: &'t OhlcIcons| match period.is_rising() {
+        true => (&icons.rising, direction(true)),
+        false => (&icons.falling, direction(false)),
     };
     [
         (
-            icons.map(|icons| plain(icons.open)),
+            icons.map(|icons| plain(&icons.open)),
             &words.price_open,
             period.open,
         ),
         (
-            icons.map(|icons| plain(icons.high)),
+            icons.map(|icons| plain(&icons.high)),
             &words.price_high,
             period.high,
         ),
         (
-            icons.map(|icons| plain(icons.low)),
+            icons.map(|icons| plain(&icons.low)),
             &words.price_low,
             period.low,
         ),
@@ -793,7 +793,7 @@ fn draw_marks(
         frame.fill_path(&disc, theme.color(ThemeToken::Raised));
         let corner = ((x - side * HALF).round(), (center - side * HALF).round());
         let at = Rect::new(corner.0, corner.1, side, side);
-        frame.draw_icon(mark.icon, at, theme.color(mark.tone));
+        frame.draw_icon(&mark.icon, at, theme, theme.color(mark.tone));
     }
 }
 
@@ -818,7 +818,10 @@ fn draw_point_card<A>(
         ThemeToken::Foreground.into(),
     ));
     let mut lines = vec![CardLine {
-        icon: plot.label_icon.map(|icon| (icon, ThemeToken::Muted)),
+        icon: plot
+            .label_icon
+            .as_ref()
+            .map(|icon| (icon, ThemeToken::Muted)),
         text: title,
     }];
     for pane in panes {
@@ -847,7 +850,7 @@ fn draw_point_card<A>(
     }
     let happened = plot.marks.iter().filter(|mark| mark.point == cursor);
     lines.extend(happened.map(|mark| CardLine {
-        icon: Some((mark.icon, mark.tone)),
+        icon: Some((&mark.icon, mark.tone)),
         text: StyledText::new().with(Span::new(mark.text, ThemeToken::Foreground.into())),
     }));
     let widest = lines
@@ -886,7 +889,7 @@ fn draw_point_card<A>(
         if let Some((icon, tone)) = line.icon {
             let top = (origin.y + (metrics.height - side) * HALF).round();
             let at = Rect::new((card.x + padding).round(), top, side, side);
-            frame.draw_icon(icon, at, theme.color(tone));
+            frame.draw_icon(icon, at, theme, theme.color(tone));
         }
         draw_styled_label(frame, theme, &line.text, origin, card);
     }

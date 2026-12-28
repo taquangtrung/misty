@@ -12,8 +12,8 @@ use super::super::app::frame::Frame;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::styled::{Span, StyledText, TextColor};
 use super::super::base::theme::{LabelFont, Theme, ThemeToken};
+use super::super::render::any_icon::AnyIcon;
 use super::super::render::icon::{Icon, centered, logical};
-use super::super::render::image::Svg;
 use super::super::render::paragraph::TextAlign;
 use super::label::{fit_proportional, styled_paragraph};
 
@@ -58,19 +58,9 @@ pub struct RowContent {
     /// The badges at the end, left to right.
     badges: Vec<Badge>,
     /// The icon before the text.
-    icon: Option<RowIcon>,
+    icon: Option<AnyIcon>,
     /// The text.
     text: StyledText,
-}
-
-/// The icon at the start of a row: an SVG, tinted one theme color (a
-/// symbolic icon) or drawn in its own colors (a colored file type icon).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RowIcon {
-    /// The document.
-    svg: Svg,
-    /// The theme color it is drawn in, or `None` for its own colors.
-    tint: Option<ThemeToken>,
 }
 
 /// The font a widget sets its rows' text in.
@@ -90,7 +80,7 @@ pub enum Badge {
     Dot(ThemeToken),
     /// A symbol a cell tall, such as a state's: give its words where the
     /// reader can find them (a tooltip, what screen readers say).
-    Icon(RowIcon),
+    Icon(AnyIcon),
     /// A short text, such as a git status letter (`M`, `A`, `?`).
     Text(Span),
 }
@@ -117,9 +107,9 @@ impl RowContent {
     }
 
     /// This row with `icon` before its text.
-    pub fn with_icon(self, icon: RowIcon) -> Self {
+    pub fn with_icon(self, icon: impl Into<AnyIcon>) -> Self {
         Self {
-            icon: Some(icon),
+            icon: Some(icon.into()),
             ..self
         }
     }
@@ -137,26 +127,6 @@ impl RowContent {
             .iter()
             .map(|span| span.text.as_str())
             .collect()
-    }
-}
-
-// ========================================================================
-// RowIcon Implementations
-// ========================================================================
-
-impl RowIcon {
-    /// `svg` drawn in the theme color `tint`, as a symbolic icon (a folder
-    /// outline) is.
-    pub fn tinted(svg: Svg, tint: ThemeToken) -> Self {
-        Self {
-            svg,
-            tint: Some(tint),
-        }
-    }
-
-    /// `svg` drawn in its own colors, as a colored file type icon is.
-    pub fn colored(svg: Svg) -> Self {
-        Self { svg, tint: None }
     }
 }
 
@@ -230,14 +200,6 @@ impl RowFont {
 // Functions
 // ========================================================================
 
-/// Draws `icon` filling `square`: tinted as it says, or in its own colors.
-pub(crate) fn draw_row_icon(frame: &mut Frame, icon: &RowIcon, square: Rect, theme: &Theme) {
-    match icon.tint {
-        Some(tint) => frame.draw_icon(&icon.svg, square, theme.color(tint)),
-        None => frame.draw_svg(&icon.svg, square),
-    }
-}
-
 /// Draws `content` on one line in `rect` with its text in `font`: the
 /// badges at its right end, as many as fit, and the icon and text placed
 /// by `align` in the room left, the text cut with an ellipsis.
@@ -272,7 +234,7 @@ pub(crate) fn draw_content_in(
                 frame.draw_own_icon(Icon::Dot, square, theme.color(*token));
             }
             (Badge::Icon(icon), _) => {
-                draw_row_icon(frame, icon, icon_square(frame, x, rect), theme)
+                frame.draw_icon(icon, icon_square(frame, x, rect), theme, theme.foreground);
             }
             (_, Some(text)) => {
                 let clip = Rect::new(x, rect.y, width.ceil(), rect.height);
@@ -302,7 +264,7 @@ pub(crate) fn draw_content_in(
     if let Some(icon) = &content.icon
         && icon_room <= room
     {
-        draw_row_icon(frame, icon, icon_square(frame, x, rect), theme);
+        frame.draw_icon(icon, icon_square(frame, x, rect), theme, theme.foreground);
     }
     let text_x = (x + icon_room).round();
     let clip = Rect::new(text_x, rect.y, (right - text_x).max(0.0), rect.height);

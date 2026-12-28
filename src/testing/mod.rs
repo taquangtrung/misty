@@ -3,7 +3,8 @@
 //! widgets [`Input`]s through a real [`EventCx`] and reads back what they
 //! asked of the runtime (a redraw, a pointer shape) and wrote to the
 //! clipboard, with no event loop and no display. Frames are built with
-//! [`TestWindow::frame`] and inspected with [`drawn_text`] and, for what
+//! [`TestWindow::frame`] and inspected with [`drawn_text`],
+//! [`drawn_icons`], and, for what
 //! they describe to screen readers, [`access_tree`] and [`access_node`], or
 //! rendered to pixels with [`TestWindow::render`] on whatever GPU adapter
 //! is found (`None`, after saying why once, when there is none).
@@ -50,11 +51,10 @@ use super::base::theme::Theme;
 use super::input::event::{Input, InputReader};
 use super::platform::clipboard::SystemClipboard;
 use super::platform::window_id::WindowId;
-#[cfg(test)]
 use super::render::draw::PictureSource;
 use super::render::gpu::Gpu;
-#[cfg(test)]
-use super::render::icon::Icon;
+use super::render::icon::{self, Icon};
+use super::render::image::Svg;
 use super::window;
 
 pub use super::app::offscreen::{FrameTimes, Snapshot, time_frames};
@@ -102,6 +102,20 @@ const UI_TEXT_INDENT: &str = "  ";
 // ========================================================================
 // Data Structures
 // ========================================================================
+
+/// An icon a frame shows, as [`drawn_icons`] lists it.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct DrawnIcon {
+    /// Its name in the app's [`IconSet`](crate::IconSet), or that of
+    /// misty's [`Icon`]; `None` for an [`Svg`] in neither and
+    /// for a spinner.
+    pub name: Option<String>,
+    /// Where it is, in physical pixels.
+    pub rect: Rect,
+    /// Whether it is a spinner, at the frame it has turned to.
+    pub spinner: bool,
+}
 
 /// A window with no window system behind it: what lasts between inputs,
 /// what widgets asked for, and a clipboard that never leaves the process.
@@ -416,19 +430,46 @@ pub fn drawn_text(frame: &Frame) -> Vec<String> {
         .collect()
 }
 
-/// Misty's own icons on `frame`, in the order drawn: the base layer, then
-/// the overlay. An app's own SVGs and spinners are left out.
-#[cfg(test)]
-pub(crate) fn drawn_icons(frame: &Frame) -> Vec<Icon> {
-    let named = |source: &PictureSource| {
-        let mut icons = Icon::ALL.iter().copied();
-        icons.find(|icon| matches!(source, PictureSource::Svg(svg) if icon.svg() == svg))
-    };
+/// The icons on `frame`, spinners included, in the order drawn: the base
+/// layer, then the overlay. Every [`Svg`] drawn counts as one.
+pub fn drawn_icons(frame: &Frame) -> Vec<DrawnIcon> {
     [&frame.draw, &frame.overlay]
         .into_iter()
         .flat_map(|layer| layer.pictures())
-        .filter_map(|picture| named(&picture.source))
+        .filter_map(|picture| match &picture.source {
+            PictureSource::Svg(svg) => Some(DrawnIcon {
+                name: icon_name(frame, svg),
+                rect: picture.rect,
+                spinner: icon::is_spinner(svg),
+            }),
+            PictureSource::Image(_) | PictureSource::Texture(_) => None,
+        })
         .collect()
+}
+
+/// What `svg` is called: its name in `frame`'s set, else misty's.
+fn icon_name(frame: &Frame, svg: &Svg) -> Option<String> {
+    let mut icons = Icon::ALL.iter();
+    let own = || icons.find(|icon| icon.svg() == svg).map(|icon| icon.name());
+    frame.icons.name_of(svg).or_else(own).map(str::to_owned)
+}
+
+/// The names icons were asked for by while drawing `frame` that the app's
+/// [`IconSet`](crate::IconSet) lacks, in order, for a test to assert there
+/// are none: nothing is drawn for them.
+pub fn missing_icons(frame: &Frame) -> Vec<String> {
+    frame.missing_icons.iter().cloned().collect()
+}
+
+/// Misty's own icons on `frame`, in the order drawn: the base layer, then
+/// the overlay. An app's own SVGs and spinners are left out.
+#[cfg(test)]
+pub(crate) fn own_icons(frame: &Frame) -> Vec<Icon> {
+    let own = |icon: &DrawnIcon| {
+        let name = icon.name.as_deref()?;
+        Icon::ALL.iter().copied().find(|icon| icon.name() == name)
+    };
+    drawn_icons(frame).iter().filter_map(own).collect()
 }
 
 /// The accessibility tree `frame` describes, as the window would send it to

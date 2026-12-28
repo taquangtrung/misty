@@ -59,9 +59,9 @@ use super::super::base::theme::Theme;
 use super::super::input::click::is_double_click;
 use super::super::input::event::{Input, PointerButton};
 use super::super::platform::resize::ResizeEdge;
+use super::super::render::any_icon::AnyIcon;
 use super::super::render::font::CellMetrics;
 use super::super::render::icon::{Icon, logical};
-use super::super::render::image::Svg;
 use super::super::widgets::label::{draw_label, draw_styled_label, label_space, label_width};
 use super::tab_strip::{TabStrip, TabStripResponse};
 use layout::{TitleBarLayout, bar_height};
@@ -163,8 +163,8 @@ pub struct TitleBar {
 /// button; give it a tooltip, which also names it for screen readers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TitleBarButton {
-    /// The one-color SVG icon it shows, left of its label, if any.
-    icon: Option<Svg>,
+    /// The icon it shows, left of its label, if any.
+    icon: Option<AnyIcon>,
     /// What it says; may be empty.
     label: String,
     /// The help shown while the pointer rests on it, if any.
@@ -985,11 +985,11 @@ impl Response for TitleBarResponse {
 // ========================================================================
 
 impl TitleBarButton {
-    /// A button showing `icon`, a one-color SVG, with `tooltip` as its
+    /// A button showing `icon`, with `tooltip` as its
     /// help and its name for screen readers.
-    pub fn icon(icon: Svg, tooltip: impl Into<String>) -> Self {
+    pub fn icon(icon: impl Into<AnyIcon>, tooltip: impl Into<String>) -> Self {
         Self {
-            icon: Some(icon),
+            icon: Some(icon.into()),
             label: String::new(),
             tooltip: Some(tooltip.into()),
         }
@@ -1004,10 +1004,10 @@ impl TitleBarButton {
         }
     }
 
-    /// This button showing `icon`, a one-color SVG, left of its label.
-    pub fn with_icon(self, icon: Svg) -> Self {
+    /// This button showing `icon` left of its label.
+    pub fn with_icon(self, icon: impl Into<AnyIcon>) -> Self {
         Self {
-            icon: Some(icon),
+            icon: Some(icon.into()),
             ..self
         }
     }
@@ -1056,7 +1056,7 @@ impl TitleBarButton {
         let y = (rect.y + (rect.height - metrics.height) / 2.0).round();
         frame.clipped(rect, |frame| {
             if let Some(icon) = &self.icon {
-                frame.draw_icon(icon, Rect::new(x, y, side, side), color);
+                frame.draw_icon(icon, Rect::new(x, y, side, side), theme, color);
                 x += side + (APP_ICON_GAP_SPACES * label_space(frame, theme)).round();
             }
             if !self.label.is_empty() {

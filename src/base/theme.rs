@@ -658,6 +658,12 @@ impl Theme {
         }
     }
 
+    /// Whether it is a light theme: dark text on a light background.
+    pub fn is_light(&self) -> bool {
+        let black = Rgb::new(0, 0, 0);
+        self.foreground.contrast(black) <= self.background.contrast(black)
+    }
+
     /// This theme in high contrast, for a user who asked for it: text black
     /// on white, or white on black where the theme's text is the lighter;
     /// every other color kept, but moved toward the text color until it
@@ -669,10 +675,9 @@ impl Theme {
     /// set.
     pub fn with_high_contrast(self) -> Self {
         let (black, white) = (Rgb::new(0, 0, 0), Rgb::new(0xff, 0xff, 0xff));
-        let is_dark = self.foreground.contrast(black) > self.background.contrast(black);
-        let (background, foreground) = match is_dark {
-            true => (black, white),
-            false => (white, black),
+        let (background, foreground) = match self.is_light() {
+            true => (white, black),
+            false => (black, white),
         };
         let text = |color: Rgb| color.standing_out(background, HIGH_CONTRAST_TEXT, foreground);
         let row_text =

@@ -17,7 +17,6 @@ use super::super::app::widget::Widget;
 use super::super::base::geometry::Rect;
 use super::super::base::theme::Theme;
 use super::super::input::event::Input;
-use super::super::render::image::IconSet;
 use super::super::widgets;
 use super::super::widgets::picker::{PickerSession, Reply};
 use super::controls::{Callback, call};
@@ -32,8 +31,6 @@ use super::node::{Call, Drawn, Spec};
 /// layer. Made by [`picker`], shown with
 /// [`Element::overlay_if`](crate::Element::overlay_if).
 pub struct Picker<'a, A, O, P = ()> {
-    /// The icons the rows name, when they name any.
-    icons: Option<&'a IconSet>,
     /// What closing the picker without a choice runs.
     on_close: Option<Callback<A, ()>>,
     /// What choosing a row runs, with what the row does.
@@ -62,16 +59,6 @@ pub(crate) enum Picked<O> {
 // ========================================================================
 
 impl<'a, A, O, P> Picker<'a, A, O, P> {
-    /// This picker drawing the icons its rows name
-    /// ([`Row::with_icon`](crate::picker::Row::with_icon)) from
-    /// `icons`; taken when the picker first shows.
-    pub fn icons(self, icons: &'a IconSet) -> Self {
-        Self {
-            icons: Some(icons),
-            ..self
-        }
-    }
-
     /// What runs on the app's state with what the row the user chose does
     /// (Enter, a click): carry it out, and close the picker by no longer
     /// showing it.
@@ -99,12 +86,7 @@ impl<A: 'static, O: 'static, P: 'static> Spec<A> for Picker<'_, A, O, P> {
 
     fn create(&self) -> PickBox<O, P> {
         let pick = widgets::Picker::new((self.open)());
-        PickBox {
-            pick: match self.icons {
-                Some(icons) => pick.with_icons(icons.clone()),
-                None => pick,
-            },
-        }
+        PickBox { pick }
     }
 
     fn props<'b>(&'b self, _name: Option<&'b str>) {}
@@ -273,7 +255,6 @@ impl<O: 'static, P: 'static> Control for PickBox<O, P> {
 /// `PickerSession::open(source, memory, waker.clone())`.
 pub fn picker<'a, A, O, P>(open: impl Fn() -> PickerSession<O, P> + 'a) -> Picker<'a, A, O, P> {
     Picker {
-        icons: None,
         on_close: None,
         on_run: None,
         open: Box::new(open),

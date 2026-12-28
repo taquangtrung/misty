@@ -20,6 +20,8 @@ Misty uses one set of words from the API to the code to the docs. Use them in ev
 | Picker          | Popup widget (`widgets::Picker`, `view::picker`) over a session.     |
 | Picker session  | Headless engine (`picker::PickerSession`): sources, matcher, rows.   |
 | Gallery         | Modal popup (`Gallery`) of tiles, built on a floating window.        |
+| Icon            | Small SVG picture: misty's `Icon`, or any icon given as `AnyIcon`.   |
+| Icon set        | The app's icons by name (`IconSet`), one for the whole app.          |
 | Row             | Entry in a list, table, tree, or picker (never a candidate or tile). |
 | Tile            | Card in a `TileGrid` or `Gallery`: icon, title, lines, badge.        |
 | Page            | Structured view surface (`view::page`), either scrolling or filled.  |

@@ -563,11 +563,11 @@ mod tests {
     use crate::base::key::KeyScheme;
     use crate::base::theme::ThemeToken;
     use crate::platform::window_id::WindowId;
+    use crate::render::any_icon::AnyIcon;
     use crate::render::image::Svg;
     use crate::testing::TreeWindow;
     use crate::view::app::App;
     use crate::view::element::{column, text};
-    use crate::widgets::row_content::RowIcon;
     use crate::widgets::tile_grid::Tile;
 
     /// The agent whose tile shows a state symbol.
@@ -590,7 +590,7 @@ mod tests {
             match index == BADGED {
                 true => {
                     let svg = Svg::parse(SQUARE).expect("a valid svg");
-                    tile.with_badge_icon(RowIcon::tinted(svg, ThemeToken::Warning), "Waiting")
+                    tile.with_badge_icon(AnyIcon::from(svg).tinted(ThemeToken::Warning), "Waiting")
                         .with_tooltip("~/work")
                 }
                 false => tile,

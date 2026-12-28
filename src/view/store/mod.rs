@@ -637,6 +637,9 @@ impl Store {
     pub(crate) fn render<A: App>(&mut self, app: &A, window: WindowId, frame: &mut Frame) {
         let theme = app.theme();
         frame.clear(theme.background.into());
+        if let Some(icons) = app.icons() {
+            frame.set_icons(icons);
+        }
         let bounds = frame.bounds();
         self.render_view(app.view(window), theme, frame, bounds);
         if frame.is_frameless() {
@@ -1376,7 +1379,7 @@ mod tests {
     use crate::render::image::Image;
     use crate::render::layout::Justify;
     use crate::render::paragraph::Paragraph;
-    use crate::testing::{TreeWindow, access_tree, drawn_icons};
+    use crate::testing::{TreeWindow, access_tree, own_icons};
     use crate::view::app::AppCx;
     use crate::view::bars::{split, tab, tab_strip, title_bar};
     use crate::view::controls::{
@@ -2700,7 +2703,7 @@ mod tests {
             column([value_slider(probe)]).overlay_if(probe.extra, asking)
         });
         window.update(|probe| probe.extra = true);
-        assert_eq!(drawn_icons(window.frame()), [Icon::Warning]);
+        assert_eq!(own_icons(window.frame()), [Icon::Warning]);
         window.press("k");
         assert_eq!(window.app().chosen, Some(0), "k chose Keep");
         window.press("d");
@@ -2739,7 +2742,7 @@ mod tests {
             column([value_slider(probe)]).overlay_if(probe.extra, asking)
         });
         window.update(|probe| probe.extra = true);
-        let icons = drawn_icons(window.frame());
+        let icons = own_icons(window.frame());
         assert_eq!(icons, [Icon::Warning], "a destructive one warns");
         for (key, chosen) in [
             ("d", 1),
@@ -3435,10 +3438,10 @@ mod tests {
         let mut window = window(200, |_| {
             row([
                 Element::from(
-                    icon_button(&ICON, "Back").on_click(|probe: &mut Probe| probe.opened = true),
+                    icon_button(&*ICON, "Back").on_click(|probe: &mut Probe| probe.opened = true),
                 )
                 .id("back"),
-                button("Open").icon(&ICON).into(),
+                button("Open").icon(&*ICON).into(),
                 button("Open").into(),
             ])
         });
@@ -3489,7 +3492,7 @@ mod tests {
             let click = |_: &mut Probe| {};
             row([
                 button("Find").variant(ghost).on_click(click).into(),
-                icon_button(&ICON, "Back")
+                icon_button(&*ICON, "Back")
                     .variant(ghost)
                     .on_click(click)
                     .into(),

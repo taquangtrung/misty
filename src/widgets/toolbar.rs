@@ -32,8 +32,8 @@ use super::super::base::key::{Key, KeyCode, Mods, key_label};
 use super::super::base::strings::Strings;
 use super::super::base::theme::{ControlSize, Theme};
 use super::super::input::event::{Input, PointerButton};
+use super::super::render::any_icon::AnyIcon;
 use super::super::render::icon::{Icon, logical};
-use super::super::render::image::Svg;
 use super::button::{ButtonFace, ButtonVariant, hover_light};
 use super::command::CommandRegistry;
 use super::label::label_space;
@@ -65,6 +65,9 @@ const MORE_NODE: u64 = 1 << 40;
 
 /// The child index, under the "more" button's node, of its menu's node.
 const MENU_NODE: u64 = 0;
+
+/// The icon of the button that opens what does not fit.
+static MORE_ICON: AnyIcon = AnyIcon::own(Icon::More);
 
 // ========================================================================
 // Data Structures
@@ -122,7 +125,7 @@ pub struct ToolButton<I> {
     /// Whether it takes input.
     enabled: bool,
     /// The icon it shows, if any.
-    icon: Option<Svg>,
+    icon: Option<AnyIcon>,
     /// What [`ToolbarResponse::Activated`] hands back.
     id: I,
     /// The first key sequence that runs its command, from the registry;
@@ -866,7 +869,7 @@ impl<I: Copy + PartialEq> Widget for Toolbar<I> {
                     enabled: true,
                     focus_ring: ring(Stop::More),
                     hover: hover_light(lit(Stop::More)),
-                    icon: Some(Icon::More.svg()),
+                    icon: Some(&MORE_ICON),
                     label: "",
                     neutral_icon: false,
                     pressed: false,
@@ -930,11 +933,11 @@ impl<I> ToolButton<I> {
         }
     }
 
-    /// This button showing `icon`, a one-color SVG, left of its label (or
+    /// This button showing `icon` left of its label (or
     /// alone without one).
-    pub fn with_icon(self, icon: Svg) -> Self {
+    pub fn with_icon(self, icon: impl Into<AnyIcon>) -> Self {
         Self {
-            icon: Some(icon),
+            icon: Some(icon.into()),
             ..self
         }
     }

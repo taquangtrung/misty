@@ -48,10 +48,10 @@ const SPINNER_RADIUS: f32 = 1.6;
 macro_rules! icons {
     ($($(#[$doc:meta])* $icon:ident => $name:literal,)*) => {
         /// A generic icon that comes with misty, one color and drawn to match
-        /// the others, for what most apps need: draw it with
-        /// [`Frame::draw_icon`](crate::Frame::draw_icon), or give
-        /// [`Icon::svg`] to any widget that takes an icon. A picture of the
-        /// app's own is an [`Svg`] it parses itself.
+        /// the others, for what most apps need: give it to any widget that
+        /// takes an icon, or draw it with
+        /// [`Frame::draw_icon`](crate::Frame::draw_icon). A picture of the
+        /// app's own is an [`Svg`] it parses itself; [`AnyIcon`](crate::AnyIcon) is either.
         ///
         /// ```
         /// use misty::Icon;
@@ -61,7 +61,7 @@ macro_rules! icons {
         ///     saved: bool,
         /// }
         ///
-        /// let save: Button<'_, Editor> = icon_button(Icon::Save.svg(), "Save")
+        /// let save: Button<'_, Editor> = icon_button(Icon::Save, "Save")
         ///     .on_click(|editor: &mut Editor| editor.saved = true);
         /// # let _ = save;
         /// ```
@@ -75,16 +75,18 @@ macro_rules! icons {
             /// Every icon, by name.
             pub const ALL: &'static [Self] = &[$(Self::$icon,)*];
 
-            /// Its name (`arrow-down`), to keep it in an
-            /// [`IconSet`](crate::IconSet) by.
+            /// Its name (`arrow-down`), which
+            /// [`IconSet::with_misty_icons`](crate::IconSet::with_misty_icons)
+            /// keeps it by.
             pub fn name(self) -> &'static str {
                 match self {
                     $(Self::$icon => $name,)*
                 }
             }
 
-            /// Its SVG document.
-            fn document(self) -> &'static [u8] {
+            /// Its SVG document as bytes, for an app that draws it with a
+            /// renderer of its own.
+            pub fn document(self) -> &'static [u8] {
                 match self {
                     $(Self::$icon => include_bytes!(concat!("icons/", $name, ".svg")),)*
                 }
@@ -130,6 +132,8 @@ icons! {
     CheckboxChecked => "checkbox-checked",
     /// An empty box, for a task to do.
     CheckboxEmpty => "checkbox-empty",
+    /// Lines behind check marks, for a list of tasks.
+    Checklist => "checklist",
     /// A downward-pointing angle, for an open fold and a list to open.
     ChevronDown => "chevron-down",
     /// A left-pointing angle, for stepping back.
@@ -138,6 +142,10 @@ icons! {
     ChevronRight => "chevron-right",
     /// An upward-pointing angle, for an ascending sort.
     ChevronUp => "chevron-up",
+    /// A filled circle, for a state that is on.
+    CircleFilled => "circle-filled",
+    /// An empty circle, for a state that is off.
+    CircleOutline => "circle-outline",
     /// A clock face, for a time.
     Clock => "clock",
     /// A diagonal cross, for closing.
@@ -146,6 +154,8 @@ icons! {
     Cloud => "cloud",
     /// Angles pointing in, for collapsing every branch.
     CollapseAll => "collapse-all",
+    /// A circle half filled, for switching between dark and light.
+    ColorMode => "color-mode",
     /// A prompt in a window, for finding a command.
     CommandPalette => "command-palette",
     /// An empty bubble, for a remark.
@@ -270,10 +280,14 @@ icons! {
     Pin => "pin",
     /// A triangle, for playing or running.
     Play => "play",
+    /// A play mark in a circle, for running.
+    PlayCircle => "play-circle",
     /// An upright cross, for adding.
     Plus => "plus",
     /// A printer.
     Printer => "printer",
+    /// A beating line, for activity.
+    Pulse => "pulse",
     /// A question mark in a circle, for help.
     Question => "question",
     /// An arrow turning on, for doing again.
@@ -310,6 +324,8 @@ icons! {
     StarFilled => "star-filled",
     /// A small square, for stopping.
     Stop => "stop",
+    /// A square in a circle, for stopping what runs.
+    StopCircle => "stop-circle",
     /// A sun, for a light theme.
     Sun => "sun",
     /// A table.
@@ -402,6 +418,13 @@ pub(crate) fn spinner_frame(glyph: char) -> Option<&'static Svg> {
             .collect()
     });
     FRAMES.get(&glyph)
+}
+
+/// Whether `svg` is a frame of a spinner.
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn is_spinner(svg: &Svg) -> bool {
+    let mut frames = spinner::FRAMES.iter();
+    frames.any(|&glyph| spinner_frame(glyph) == Some(svg))
 }
 
 /// The document of the braille character `glyph`: a disc for each of its

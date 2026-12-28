@@ -28,7 +28,7 @@ use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::theme::Theme;
 use super::super::input::event::{Input, PointerButton, WheelDelta, WheelInput};
-use super::super::render::image::Svg;
+use super::super::render::any_icon::AnyIcon;
 use super::controls::Callback;
 use super::element::{Element, Kind};
 use super::node::{Call, Drawn, Spec};
@@ -56,8 +56,8 @@ const SUMMARY_SEPARATOR: &str = ", ";
 pub struct Plot<'a, A> {
     /// How many points the series run over.
     pub(crate) count: usize,
-    /// The one-color icon before a point's label on the point card.
-    pub(crate) label_icon: Option<&'a Svg>,
+    /// The icon before a point's label on the point card.
+    pub(crate) label_icon: Option<AnyIcon>,
     /// What the bottom labels a point with, or `None` for its index.
     pub(crate) labels: Option<Box<dyn Fn(usize) -> String + 'a>>,
     /// What happened at points of it, in any order.
@@ -154,10 +154,10 @@ impl<'a, A> Plot<'a, A> {
         self
     }
 
-    /// This plot with `icon`, a one-color SVG, before the point's label on
+    /// This plot with `icon` before the point's label on
     /// the point card.
-    pub fn label_icon(mut self, icon: &'a Svg) -> Self {
-        self.label_icon = Some(icon);
+    pub fn label_icon(mut self, icon: impl Into<AnyIcon>) -> Self {
+        self.label_icon = Some(icon.into());
         self
     }
 
@@ -526,6 +526,7 @@ mod tests {
 
     use super::model::{Ohlc, Series};
     use super::*;
+    use crate::render::image::Svg;
 
     /// The window's width in the tests, in physical pixels.
     const WIDTH: u32 = 800;

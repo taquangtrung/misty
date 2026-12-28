@@ -31,8 +31,8 @@ use super::super::base::strings::{self, Strings};
 use super::super::base::styled::{Span, StyledText};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
+use super::super::render::any_icon::AnyIcon;
 use super::super::render::icon::{Icon, logical};
-use super::super::render::image::Svg;
 use super::label::{draw_label, draw_styled_label, label_space, label_width, styled_label_width};
 use super::popup::Popup;
 use super::progress::ProgressBar;
@@ -113,9 +113,8 @@ pub struct Toasts {
     drawn: Vec<DrawnCard>,
     /// The card under the pointer, if any.
     hovered: Option<Card>,
-    /// Optional SVG icons per severity, drawn tinted when [`SeverityMark::Icon`]
-    /// is active.
-    icons: HashMap<Severity, Svg>,
+    /// The app's icons by severity, for [`SeverityMark::Icon`].
+    icons: HashMap<Severity, AnyIcon>,
     /// How a card shows its severity.
     mark: SeverityMark,
 }
@@ -208,10 +207,10 @@ impl Toasts {
         }
     }
 
-    /// Uses `svg` for `severity` when [`SeverityMark::Icon`] is set, tinted
+    /// Uses `icon` for `severity` when [`SeverityMark::Icon`] is set, drawn
     /// in the severity's color.
-    pub fn with_icon(mut self, severity: Severity, svg: Svg) -> Self {
-        self.icons.insert(severity, svg);
+    pub fn with_icon(mut self, severity: Severity, icon: impl Into<AnyIcon>) -> Self {
+        self.icons.insert(severity, icon.into());
         self
     }
 
@@ -448,12 +447,12 @@ impl Toasts {
                         );
                     }
                     (SeverityMark::Icon, Some(severity)) => {
-                        let own = || Icon::of_severity(severity).svg();
-                        let svg = icons.get(&severity).unwrap_or_else(own);
+                        let own = || AnyIcon::from(Icon::of_severity(severity));
+                        let icon = icons.get(&severity).cloned().unwrap_or_else(own);
                         let icon_y = (content.y + (content.height - icon_size) / 2.0).round();
                         let icon_rect =
                             Rect::new(content.x + padding_x, icon_y, icon_size, icon_size);
-                        frame.draw_icon(svg, icon_rect, color);
+                        frame.draw_icon(icon, icon_rect, theme, color);
                     }
                     (SeverityMark::Icon, None) => {}
                 }
@@ -729,7 +728,7 @@ mod tests {
     use crate::app::offscreen;
     use crate::base::notice::{Notice, Progress, Severity};
     use crate::input::event::ButtonInput;
-    use crate::testing::{TestWindow, drawn_icons, drawn_text};
+    use crate::testing::{TestWindow, drawn_text, own_icons};
 
     /// A left press at `point`.
     fn press(point: Point) -> Input {
@@ -792,7 +791,7 @@ mod tests {
             toasts
                 .lend(&mut notifier)
                 .draw(&mut frame, bounds, &Theme::dark());
-            drawn_icons(&frame)
+            own_icons(&frame)
         };
         assert_eq!(drawn(SeverityMark::Icon), [Icon::Error]);
         assert_eq!(drawn(SeverityMark::Bar), []);
@@ -888,7 +887,7 @@ mod tests {
 
     #[test]
     fn test_an_svg_icon_replaces_mistys_own_at_full_icon_size() {
-        let svg = Svg::parse(
+        let svg = crate::Svg::parse(
             br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>"#,
         )
         .expect("a valid svg");
@@ -905,7 +904,7 @@ mod tests {
             .lend(&mut notifier)
             .draw(&mut frame, bounds, &Theme::dark());
         let text = drawn_text(&frame);
-        assert_eq!(drawn_icons(&frame), [], "the app's icon replaces misty's");
+        assert_eq!(own_icons(&frame), [], "the app's icon replaces misty's");
         assert!(
             text.iter()
                 .any(|segment| segment.contains(r#"window: "none" is not a chord"#)),

@@ -5,6 +5,8 @@
 //! [`Application::render`]: crate::Application::render
 
 use std::cell::RefCell;
+#[cfg(any(test, feature = "testing"))]
+use std::collections::BTreeSet;
 use std::mem;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
@@ -25,6 +27,7 @@ use super::super::base::text::width;
 use super::super::base::theme::{LabelFont, Theme};
 use super::super::base::transform::Transform;
 use super::super::render::Fonts;
+use super::super::render::any_icon::{AnyIcon, IconPaint, IconSet, IconSource};
 use super::super::render::draw::{
     DrawList, DrawMarks, DrawPhases, Face, Mirror, PathDraw, PictureDraw, PictureSource, Quad,
     RunStyle,
@@ -32,7 +35,7 @@ use super::super::render::draw::{
 use super::super::render::font::{CellMetrics, FaceWeights, Font};
 use super::super::render::grid::lay_out_cells;
 use super::super::render::icon::{self, ICON_SIZE, Icon};
-use super::super::render::image::{Blend, IconSet, Image, ImageDraw, Svg};
+use super::super::render::image::{Blend, Image, ImageDraw, Svg};
 use super::super::render::measurer::ParagraphMeasurer;
 use super::super::render::paragraph::{self, Paragraph, ParagraphFont, ParagraphLayout};
 use super::super::render::tessellate;
@@ -112,6 +115,8 @@ pub struct Frame {
     font_size: f32,
     /// The fonts every window shares, for measuring paragraphs.
     fonts: Arc<Mutex<Fonts>>,
+    /// The app's icons by name ([`Frame::set_icons`]).
+    pub(crate) icons: IconSet,
     /// Where what is drawn now ends up across the window.
     lands: Lands,
     /// The height of proportional text's lines as a multiple of its size,
@@ -151,6 +156,10 @@ pub struct Frame {
     /// ([`crate::testing::nested_scrolls`]).
     #[cfg(any(test, feature = "testing"))]
     pub(crate) nested_scrolls: Vec<String>,
+    /// Every name an icon was asked for by that the app's set lacks, for a
+    /// test to assert there are none ([`crate::testing::missing_icons`]).
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) missing_icons: BTreeSet<String>,
     /// How many elements the views drawn on this frame were built of, for
     /// a test to see that a long list builds only the rows that show
     /// ([`crate::testing::laid_out`]).
@@ -166,6 +175,15 @@ pub struct Frame {
     scale_factor: f64,
     /// What moves everything drawn now, set by [`Frame::with_transform`].
     transform: Transform,
+}
+
+/// An icon's artwork, found, and the colors it is drawn in.
+#[derive(Clone, Debug)]
+pub(crate) struct FoundIcon {
+    /// The colors.
+    pub(crate) paint: IconPaint,
+    /// The document.
+    svg: Svg,
 }
 
 /// A paragraph a layout measures at the widths it tries, in a window's
@@ -224,6 +242,7 @@ impl Frame {
             ui_ratio: 1.0,
             ui_weights: font_weights,
             fonts,
+            icons: IconSet::new(),
             lands: Lands::AS_DRAWN,
             frameless: false,
             in_overlay: false,
@@ -237,6 +256,8 @@ impl Frame {
             pressables: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
             nested_scrolls: Vec::new(),
+            #[cfg(any(test, feature = "testing"))]
+            missing_icons: BTreeSet::new(),
             #[cfg(any(test, feature = "testing"))]
             laid_out: 0,
             reduced_motion: false,
@@ -436,7 +457,7 @@ impl Frame {
         let CellMetrics { height, width, .. } = self.metrics;
         let x = (square.x + (square.width - width) / 2.0).round();
         if let Some(svg) = icon::spinner_frame(glyph) {
-            self.draw_icon(svg, Rect::new(x, top, width, height), color);
+            self.draw_tinted_svg(svg, Rect::new(x, top, width, height), color);
         }
     }
 
@@ -947,22 +968,85 @@ impl Frame {
         self.picture(PictureSource::Svg(svg.clone()), rect, None);
     }
 
-    /// Draws `icon`, a one-color SVG, as [`Frame::draw_svg`] does but every
-    /// pixel in `color` (a theme color), keeping only the icon's shape and
-    /// its edges' softness.
-    pub fn draw_icon(&mut self, icon: &Svg, rect: Rect, color: Rgb) {
-        self.picture(PictureSource::Svg(icon.clone()), rect, Some(color));
+    /// Draws `icon` over `rect`, placed as [`Frame::draw_svg`] places a
+    /// document: in `ink`, the color of the words beside it, unless the
+    /// icon says otherwise. Whether there was an icon to draw: a name may
+    /// be missing from the app's set ([`Frame::set_icons`]).
+    pub fn draw_icon(
+        &mut self,
+        icon: impl Into<AnyIcon>,
+        rect: Rect,
+        theme: &Theme,
+        ink: Rgb,
+    ) -> bool {
+        let found = self.find_icon(&icon.into(), theme);
+        if let Some(found) = &found {
+            self.draw_found_icon(found, rect, theme, ink);
+        }
+        found.is_some()
+    }
+
+    /// Takes the app's named icons for what is drawn from here on. An
+    /// [`Application`](crate::Application) calls it before it draws; a view
+    /// app gives them from [`App::icons`](crate::App::icons) instead.
+    pub fn set_icons(&mut self, icons: &IconSet) {
+        self.icons = icons.clone();
+    }
+
+    /// The artwork of `icon` as it is drawn in this window with `theme`;
+    /// `None` for a name the app's set lacks, noted for a test to find.
+    pub(crate) fn find_icon(&mut self, icon: &AnyIcon, theme: &Theme) -> Option<FoundIcon> {
+        let (svg, own_colors) = match &icon.source {
+            IconSource::Named(name) => {
+                let Some(svg) = self.icons.get_in(name, theme.is_light()) else {
+                    #[cfg(any(test, feature = "testing"))]
+                    self.missing_icons.insert(name.to_string());
+                    return None;
+                };
+                (svg.clone(), self.icons.is_colored(name))
+            }
+            IconSource::Own(icon) if self.is_mirrored() => (icon.mirrored().svg().clone(), false),
+            IconSource::Own(icon) => (icon.svg().clone(), false),
+            IconSource::Svg(svg) => (svg.clone(), false),
+        };
+        let paint = match icon.paint {
+            IconPaint::Beside if own_colors => IconPaint::Colored,
+            paint => paint,
+        };
+        Some(FoundIcon { paint, svg })
+    }
+
+    /// Draws `icon` over `rect` as [`Frame::draw_icon`] does.
+    pub(crate) fn draw_found_icon(
+        &mut self,
+        icon: &FoundIcon,
+        rect: Rect,
+        theme: &Theme,
+        ink: Rgb,
+    ) {
+        match icon.paint {
+            IconPaint::Beside => self.draw_tinted_svg(&icon.svg, rect, ink),
+            IconPaint::Colored => self.draw_svg(&icon.svg, rect),
+            IconPaint::Tinted(tint) => self.draw_tinted_svg(&icon.svg, rect, theme.color(tint)),
+        }
+    }
+
+    /// Draws `svg`, a one-color document, as [`Frame::draw_svg`] does but
+    /// every pixel in `color`, keeping only its shape and its edges'
+    /// softness.
+    pub(crate) fn draw_tinted_svg(&mut self, svg: &Svg, rect: Rect, color: Rgb) {
+        self.picture(PictureSource::Svg(svg.clone()), rect, Some(color));
     }
 
     /// Draws misty's own `icon` in `color` over `rect` as
-    /// [`Frame::draw_icon`] does, one that points along the line turned
-    /// around with its window.
+    /// [`Frame::draw_tinted_svg`] does, one that points along the line
+    /// turned around with its window.
     pub(crate) fn draw_own_icon(&mut self, icon: Icon, rect: Rect, color: Rgb) {
         let icon = match self.is_mirrored() {
             true => icon.mirrored(),
             false => icon,
         };
-        self.draw_icon(icon.svg(), rect, color);
+        self.draw_tinted_svg(icon.svg(), rect, color);
     }
 
     /// Draws misty's own `icon` in the middle of `button`, a small button or
@@ -981,20 +1065,6 @@ impl Frame {
     /// The side of the square of an icon on a line of the window's text.
     pub(crate) fn line_icon_side(&self) -> f32 {
         icon::line_side(self.metrics.height)
-    }
-
-    /// Draws the icon named `name` in `icons` over `rect`: tinted in `tint`,
-    /// or in its own colors where the set says so. Whether the set holds
-    /// it.
-    pub fn draw_named_icon(&mut self, icons: &IconSet, name: &str, rect: Rect, tint: Rgb) -> bool {
-        let Some(svg) = icons.get(name) else {
-            return false;
-        };
-        match icons.is_colored(name) {
-            true => self.draw_svg(svg, rect),
-            false => self.draw_icon(svg, rect, tint),
-        }
-        true
     }
 
     /// Runs `draw` with what it draws in the current layer kept inside
@@ -1425,7 +1495,7 @@ mod tests {
     use crate::base::styled::{Span, TextColor};
     use crate::base::theme::ThemeToken;
     use crate::render::paragraph::Paragraph;
-    use crate::testing::drawn_icons;
+    use crate::testing::own_icons;
 
     #[test]
     fn test_a_drawn_look_lands_on_the_color_its_over_says() {
@@ -1865,7 +1935,7 @@ mod tests {
             frame.draw_button_icon(Icon::ChevronRight, button, white);
             frame.draw_button_icon(Icon::Check, button, white);
         });
-        assert_eq!(drawn_icons(&frame), [Icon::ChevronLeft, Icon::Check]);
+        assert_eq!(own_icons(&frame), [Icon::ChevronLeft, Icon::Check]);
         assert!(frame.draw.pictures()[0].rect.x > 160.0, "at the right");
     }
 

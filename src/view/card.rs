@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 
 use super::super::base::theme::ThemeToken;
-use super::super::render::image::Svg;
+use super::super::render::any_icon::AnyIcon;
 use super::super::render::layout::Align;
 use super::custom::canvas;
 use super::element::{Element, column, row, text};
@@ -39,8 +39,8 @@ const BODY_PADDING: (f32, f32) = (0.5, 0.25);
 pub struct Card<'a, A> {
     /// What shows under the heading.
     body: Option<Element<'a, A>>,
-    /// The one-color icon left of the title, if any.
-    icon: Option<&'a Svg>,
+    /// The icon left of the title, if any.
+    icon: Option<AnyIcon>,
     /// What the heading says, before it is capitalized.
     title: Cow<'a, str>,
     /// The controls at the heading's right, left to right.
@@ -61,11 +61,11 @@ impl<'a, A: 'static> Card<'a, A> {
         }
     }
 
-    /// This card with `icon`, a one-color SVG, left of its title, drawn in
+    /// This card with `icon` left of its title, drawn in
     /// the accent.
-    pub fn icon(self, icon: &'a Svg) -> Self {
+    pub fn icon(self, icon: impl Into<AnyIcon>) -> Self {
         Self {
-            icon: Some(icon),
+            icon: Some(icon.into()),
             ..self
         }
     }
@@ -90,7 +90,7 @@ impl<'a, A: 'static> From<Card<'a, A>> for Element<'a, A> {
         if let Some(icon) = icon {
             heading.push(
                 Element::from(canvas(move |frame, area, theme| {
-                    frame.draw_icon(icon, area, theme.color(ThemeToken::Accent));
+                    frame.draw_icon(&icon, area, theme, theme.color(ThemeToken::Accent));
                 }))
                 .width(Extent::Px(ICON_PX))
                 .height(Extent::Px(ICON_PX)),

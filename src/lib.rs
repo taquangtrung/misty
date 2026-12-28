@@ -24,7 +24,7 @@
 //! [`Table`](widgets::Table) shows them in sortable, resizable columns and a [`TreeView`](widgets::TreeView)
 //! as a tree whose children the app loads lazily; an [`IconGrid`](widgets::IconGrid) shows
 //! items as thumbnails a [`Thumbnails`](widgets::Thumbnails) pool loads in the background. Their
-//! rows show plain text, or a [`RowContent`](widgets::RowContent) with a [`RowIcon`](widgets::RowIcon), styled
+//! rows show plain text, or a [`RowContent`](widgets::RowContent) with an icon, styled
 //! text, and [`Badge`](widgets::Badge)s; Shift+click, Shift with the arrows, and a rubber
 //! band select ranges, and `row_rect`, `cell_rect`, and `item_rect` tell
 //! where a row was drawn, to place an inline rename field. A [`FlowList`](widgets::FlowList)
@@ -47,8 +47,8 @@
 //! Text is drawn in styled runs measured in cells with
 //! [`Frame::draw_text`], prose in the proportional font as wrapped rich
 //! [`Paragraph`]s with [`Frame::draw_paragraph`], and pictures with [`Frame::draw_image`] and
-//! [`Frame::draw_icon`]: a generic [`Icon`] that comes with misty, or the app's own [`Svg`],
-//! kept by name in an [`IconSet`]. A paragraph's spans take sizes, families
+//! [`Frame::draw_icon`]. Whatever shows an icon takes an [`AnyIcon`]: a generic [`Icon`] that
+//! comes with misty, the app's own [`Svg`], or a name in the app's [`IconSet`]. A paragraph's spans take sizes, families
 //! (including fonts the app ships, loaded with [`load_font`], and those [`font_families`]
 //! lists for a font picker), exact colors, backgrounds, and strikethroughs; its lines
 //! are aligned or justified ([`TextAlign`]), it may hold [`InlineBox`]es the app paints
@@ -264,6 +264,7 @@ pub use platform::print::{PrintError, Printed};
 pub use platform::resize::ResizeEdge;
 pub use platform::waker::{SendError, Waker};
 pub use platform::window_id::WindowId;
+pub use render::any_icon::{AnyIcon, IconSet};
 pub use render::app_fonts::{FontError, font_families, load_font};
 pub use render::draw::SolidFill;
 pub use render::font::{CellMetrics, Font, UiFont};
@@ -271,9 +272,7 @@ pub use render::gpu::Gpu;
 pub use render::icon::Icon;
 #[cfg(feature = "icon-theme")]
 pub use render::icon_theme::{IconTheme, ThemeIcon};
-pub use render::image::{
-    AnimatedImage, AnimationFrame, Blend, IconSet, Image, ImageDraw, ImageError, Svg,
-};
+pub use render::image::{AnimatedImage, AnimationFrame, Blend, Image, ImageDraw, ImageError, Svg};
 pub use render::layout;
 pub use render::measurer::ParagraphMeasurer;
 pub use render::paragraph::{InlineBox, Paragraph, ParagraphLayout, ParagraphLine, TextAlign};

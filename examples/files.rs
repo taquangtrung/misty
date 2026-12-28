@@ -31,11 +31,11 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use misty::widgets::{
-    Badge, Hints, HintsResponse, List, ListResponse, ListSource, RowContent, RowIcon, TextField,
+    Badge, Hints, HintsResponse, List, ListResponse, ListSource, RowContent, TextField,
     TextFieldResponse,
 };
 use misty::{
-    AppContext, Application, Control, FileOperation, Frame, IconSet, Input, Key, KeyCode,
+    AnyIcon, AppContext, Application, Control, FileOperation, Frame, IconSet, Input, Key, KeyCode,
     MeasureCx, Mods, Point, Rect, Response, Span, StyledText, Svg, TextColor, Theme, ThemeToken,
     Widget, WindowId, WindowOptions, fuzzy_highlight, fuzzy_score,
 };
@@ -185,8 +185,8 @@ impl ListSource for Files {
             ThemeToken::Accent.into(),
         );
         let icon = match entry.is_folder {
-            true => RowIcon::tinted(self.folder_icon.clone(), ThemeToken::Accent),
-            false => RowIcon::colored(self.file_icon.clone()),
+            true => AnyIcon::from(&self.folder_icon).tinted(ThemeToken::Accent),
+            false => AnyIcon::from(&self.file_icon).colored(),
         };
         let mut content = RowContent::styled(name).with_icon(icon);
         if entry.is_modified {

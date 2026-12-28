@@ -57,12 +57,13 @@ use super::super::base::list::{ListState, scroll_to_show};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::click::is_double_click;
 use super::super::input::event::{Input, PointerButton, WheelDelta};
+use super::super::render::any_icon::AnyIcon;
 use super::super::render::icon::{logical, outline};
 use super::super::render::paragraph::TextAlign;
 use super::band::{RubberBand, band_rect, draw_band};
 use super::glide::{RowGlide, rows_in_sight};
 use super::list_keys::{CountedKey, ListKey, ListKeys, Motion, Read};
-use super::row_content::{RowContent, RowFont, RowIcon, draw_content_in, draw_row_icon};
+use super::row_content::{RowContent, RowFont, draw_content_in};
 use super::thumbnails::{Thumbnail, Thumbnails};
 
 // ========================================================================
@@ -228,7 +229,7 @@ pub trait GridSource {
     /// for an item with no picture of its own (a folder, a document); the
     /// thumbnail pool is never asked for it. Asked only for items in
     /// sight. By default none: every item is a thumbnail.
-    fn item_icon(&self, _index: usize) -> Option<RowIcon> {
+    fn item_icon(&self, _index: usize) -> Option<AnyIcon> {
         None
     }
 
@@ -659,7 +660,7 @@ impl IconGrid {
                 let left = (cell.x + (cell.width - side) / 2.0).round();
                 let square = Rect::new(left, cell.y + padding, side, side);
                 if let Some(icon) = source.item_icon(index) {
-                    draw_row_icon(frame, &icon, square, theme);
+                    frame.draw_icon(icon, square, theme, theme.foreground);
                 } else {
                     match thumbnails.get(&source.item_key(index)) {
                         Thumbnail::Ready(image) => frame.draw_image(image, image.fit(square)),
@@ -1330,12 +1331,12 @@ mod tests {
             Cow::Owned(format!("folder {index}"))
         }
 
-        fn item_icon(&self, _index: usize) -> Option<RowIcon> {
+        fn item_icon(&self, _index: usize) -> Option<AnyIcon> {
             let svg = crate::render::image::Svg::parse(
                 b"<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>",
             )
             .expect("an svg");
-            Some(RowIcon::tinted(svg, crate::base::theme::ThemeToken::Muted))
+            Some(AnyIcon::from(svg).tinted(ThemeToken::Muted))
         }
     }
 

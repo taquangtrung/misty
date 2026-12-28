@@ -35,8 +35,8 @@ use super::super::base::look::{Interaction, Look, Role};
 use super::super::base::motion::{DEFAULT_HOVER_FADE, HoverFade};
 use super::super::base::theme::{ControlSize, Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
+use super::super::render::any_icon::AnyIcon;
 use super::super::render::icon::logical;
-use super::super::render::image::Svg;
 use super::FOCUS_STROKE;
 use super::label::{draw_label, label_space, label_width};
 
@@ -79,7 +79,7 @@ pub struct Button {
     /// Whether the pointer is over it.
     hovered: bool,
     /// The icon shown left of the label, if any.
-    icon: Option<Svg>,
+    icon: Option<AnyIcon>,
     /// What it says; empty for an icon-only button.
     label: String,
     /// Where it was drawn last, for the pointer.
@@ -163,7 +163,7 @@ pub(crate) struct ButtonFace<'a> {
     /// part way while a hover fades in or out.
     pub(crate) hover: f32,
     /// The icon left of the label, if any.
-    pub(crate) icon: Option<&'a Svg>,
+    pub(crate) icon: Option<&'a AnyIcon>,
     /// What it says; may be empty.
     pub(crate) label: &'a str,
     /// Whether the icon is drawn in the theme's text color (muted while
@@ -207,20 +207,20 @@ impl Button {
         }
     }
 
-    /// An enabled push button showing only `icon`, a one-color SVG drawn
-    /// in the label's color, as square as it is tall. Give it a tooltip
+    /// An enabled push button showing only `icon`, drawn in the label's
+    /// color, as square as it is tall. Give it a tooltip
     /// with [`Button::with_tooltip`]: screen readers name it by that.
-    pub fn icon(icon: Svg) -> Self {
+    pub fn icon(icon: impl Into<AnyIcon>) -> Self {
         Self {
-            icon: Some(icon),
+            icon: Some(icon.into()),
             ..Self::new(String::new())
         }
     }
 
-    /// This button showing `icon`, a one-color SVG, left of its label.
-    pub fn with_icon(self, icon: Svg) -> Self {
+    /// This button showing `icon` left of its label.
+    pub fn with_icon(self, icon: impl Into<AnyIcon>) -> Self {
         Self {
-            icon: Some(icon),
+            icon: Some(icon.into()),
             ..self
         }
     }
@@ -323,7 +323,7 @@ impl Button {
     /// theme's text color whatever its state, with `name` as its tooltip,
     /// which names a button without a label to screen readers: as a tree's
     /// button shows them, copied in at each frame.
-    pub(crate) fn show_icon(&mut self, icon: Option<&Svg>, name: Option<&str>) {
+    pub(crate) fn show_icon(&mut self, icon: Option<&AnyIcon>, name: Option<&str>) {
         if self.icon.as_ref() != icon {
             self.icon = icon.cloned();
         }
@@ -679,7 +679,7 @@ impl ButtonFace<'_> {
                     true => theme.foreground,
                     false => ink,
                 };
-                frame.draw_icon(icon, Rect::new(x, y, side, side), ink);
+                frame.draw_icon(icon, Rect::new(x, y, side, side), theme, ink);
                 x += side + self.icon_gap(label_space(frame, theme));
             }
             if !self.label.is_empty() {
@@ -827,7 +827,7 @@ pub(crate) fn natural_width(
     frame: &Frame,
     theme: &Theme,
     label: &str,
-    icon: Option<&Svg>,
+    icon: Option<&AnyIcon>,
     compact: bool,
 ) -> f32 {
     let face = ButtonFace {
@@ -867,6 +867,7 @@ mod tests {
     use crate::base::theme::LabelFont;
     use crate::input::event::ButtonInput;
     use crate::render::font::FaceWeights;
+    use crate::render::image::Svg;
     use crate::testing::{TestWindow, ui_text};
     use crate::widgets::toolbar::{ToolButton, Toolbar, ToolbarItem};
 
@@ -1128,7 +1129,7 @@ mod tests {
         };
         let mut own = accent(Button::icon(svg.clone()));
         let mut tree = accent(Button::new(""));
-        tree.show_icon(Some(&svg), Some("Grid"));
+        tree.show_icon(Some(&AnyIcon::from(&svg)), Some("Grid"));
         let row = |index: f32| Rect::new(10.0, 10.0 + 40.0 * index, 300.0, 40.0);
         let Some(snapshot) = offscreen::render(400, 100, |frame| {
             frame.clear(Rgba::from(theme.background));

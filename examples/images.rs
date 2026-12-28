@@ -181,7 +181,7 @@ impl Application for Images {
             for ((name, _), token) in ICONS.iter().zip(ICON_COLORS) {
                 if let Some(icon) = self.icons.get(name) {
                     let rect = Rect::new(x, top, side, side);
-                    frame.draw_icon(icon, rect, self.theme.color(token));
+                    frame.draw_icon(icon, rect, &self.theme, self.theme.color(token));
                 }
                 x += side + gap / 2.0;
             }

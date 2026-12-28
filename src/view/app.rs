@@ -15,6 +15,7 @@ use super::super::base::theme::Theme;
 use super::super::platform::error::Error;
 use super::super::platform::waker::Waker;
 use super::super::platform::window_id::WindowId;
+use super::super::render::any_icon::IconSet;
 use super::super::widgets::drag::FileDropped;
 use super::element::Element;
 
@@ -124,6 +125,13 @@ pub trait App: Sized + 'static {
     /// describe many windows. Called on every input and every frame, so it
     /// only reads the state; the controls' callbacks change it.
     fn view(&self, window: WindowId) -> Element<'_, Self>;
+
+    /// The app's icons by name, for every window: what an element given a
+    /// name as its icon draws. Asked for at every frame, so an icon put in
+    /// shows at the next. The default has none.
+    fn icons(&self) -> Option<&IconSet> {
+        None
+    }
 
     /// A key no element took: the app's keymap runs here. Returns whether
     /// the app used it. The default uses none. While a modal layer shows,
