@@ -29,7 +29,11 @@ pub(crate) mod mirror;
 pub(crate) mod notify;
 #[cfg(any(test, feature = "testing"))]
 pub(crate) mod offscreen;
+#[cfg(feature = "pdf")]
+pub(crate) mod pdf;
 pub(crate) mod popup_places;
+#[cfg(feature = "print")]
+pub(crate) mod print;
 #[cfg(feature = "single-instance")]
 pub(crate) mod single_instance;
 #[cfg(feature = "tray")]

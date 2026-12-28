@@ -17,7 +17,7 @@ use super::super::platform::waker::Waker;
 use super::super::platform::window_id::WindowId;
 use super::super::render::gpu::Gpu;
 use super::super::window::ActiveLoop;
-#[cfg(feature = "dialogs")]
+#[cfg(any(feature = "dialogs", feature = "print"))]
 use super::super::window::Window;
 use super::access::AccessAction;
 use super::context::{EventCx, NewWindow, Requests, WindowState};
@@ -70,7 +70,7 @@ pub(crate) struct OpenView {
     pub(crate) state: WindowState,
     /// The window itself, which a file dialog sits over; `None` for a
     /// headless test's window.
-    #[cfg(feature = "dialogs")]
+    #[cfg(any(feature = "dialogs", feature = "print"))]
     pub(crate) window: Option<Arc<Window>>,
 }
 
@@ -376,7 +376,7 @@ impl<'a, M: 'static> AppContext<'a, M> {
     }
 
     /// The open window `window`, for a file dialog to sit over.
-    #[cfg(feature = "dialogs")]
+    #[cfg(any(feature = "dialogs", feature = "print"))]
     pub(crate) fn window_handle(&self, window: WindowId) -> Option<Arc<Window>> {
         self.windows
             .iter()

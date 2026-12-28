@@ -408,7 +408,7 @@ impl<A: Application> Runtime<A> {
                     key_scheme: self.key_scheme,
                     ..open.state()
                 },
-                #[cfg(feature = "dialogs")]
+                #[cfg(any(feature = "dialogs", feature = "print"))]
                 window: Some(Arc::clone(&open.window)),
             })
             .collect();

@@ -280,7 +280,7 @@ impl<A: Application> TestApp<A> {
             geometry: self.window.geometry(),
             id: self.window.id(),
             state: self.window.state(),
-            #[cfg(feature = "dialogs")]
+            #[cfg(any(feature = "dialogs", feature = "print"))]
             window: None,
         };
         let mut cx = AppContext::new(

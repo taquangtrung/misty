@@ -71,7 +71,7 @@ TOOLCHAIN ?=
 
 # Apple targets check every feature but `notify`: its macOS backend builds
 # Objective-C in a build script, which needs Apple's own compiler.
-APPLE_FEATURES := dialogs,global-hotkey,kdl,locale,single-instance,testing,tray
+APPLE_FEATURES := dialogs,global-hotkey,kdl,locale,pdf,print,single-instance,testing,tray
 
 check-cross:
 	for target in $(CROSS_TARGETS); do \

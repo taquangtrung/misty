@@ -29,6 +29,8 @@ mod inline_font;
 pub mod layout;
 pub(crate) mod measurer;
 pub(crate) mod paragraph;
+#[cfg(feature = "pdf")]
+pub(crate) mod pdf;
 mod picture;
 mod quad;
 mod shape_cache;

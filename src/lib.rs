@@ -193,6 +193,10 @@ pub use app::ime::{ImeFocus, Preedit, PreeditChange};
 pub use app::menu_bar::{BarEntry, BarItem, BarMenu};
 #[cfg(feature = "notify")]
 pub use app::notify::{Notification, NotificationEvent, NotifyError, Urgency};
+#[cfg(feature = "pdf")]
+pub use app::pdf::{Paper, Pdf, PdfError};
+#[cfg(feature = "print")]
+pub use app::print::PrintDialog;
 #[cfg(feature = "single-instance")]
 pub use app::single_instance::{Claim, SingleInstance, SingleInstanceError};
 #[cfg(feature = "tray")]
@@ -254,6 +258,8 @@ pub use platform::error::Error;
 pub use platform::jobs::{JobHandle, Jobs};
 #[cfg(feature = "locale")]
 pub use platform::locale::system_language;
+#[cfg(feature = "print")]
+pub use platform::print::{PrintError, Printed};
 pub use platform::resize::ResizeEdge;
 pub use platform::waker::{SendError, Waker};
 pub use platform::window_id::WindowId;

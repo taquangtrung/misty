@@ -35,7 +35,9 @@ kdl = ["dep:kdl"]
 locale = ["dep:pure-rust-locales"]
 markdown = ["dep:pulldown-cmark"]
 notify = ["dep:notify-rust"]
+pdf = ["dep:krilla"]
 plot = []
+print = ["pdf", "dep:objc2-pdf-kit", "objc2-app-kit/NSPrintInfo", "objc2-app-kit/NSPrintOperation", "windows/Data_Pdf", "windows/Storage_Streams", "windows/Win32_Storage_Xps", "windows/Win32_UI_Controls_Dialogs"]
 serde = ["dep:serde"]
 single-instance = ["dep:interprocess"]
 testing = []
@@ -56,6 +58,7 @@ image = { version = "0.25", default-features = false, features = ["bmp", "gif", 
 syntactic = { version = "0.2.0", features = ["grammars"], optional = true }
 mime_guess = { version = "2", default-features = false, optional = true }
 kdl = { version = "6", default-features = false, optional = true }
+krilla = { version = "0.8", default-features = false, features = ["raster-images"], optional = true }
 log = "0.4"
 lyon_tessellation = "1"
 # Held below 4.19, which moves to zbus 6 and would build a second zbus.
@@ -116,6 +119,7 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAccessibility", "NSAppearance", "NSApplication", "NSButton", "NSColor", "NSControl", "NSCursor", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSMenu", "NSMenuItem", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSScreen", "NSTextInputClient", "NSTextInputContext", "NSTrackingArea", "NSView", "NSWindow", "NSWindowRestoration", "NSWorkspace", "block2", "objc2-core-foundation", "std"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFDate", "CFRunLoop", "std"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSAttributedString", "NSBundle", "NSData", "NSDictionary", "NSGeometry", "NSLocale", "NSNotification", "NSObjCRuntime", "NSObject", "NSProcessInfo", "NSRange", "NSString", "NSURL", "NSUserDefaults", "NSValue", "std"] }
+objc2-pdf-kit = { version = "0.3", default-features = false, features = ["PDFDocument", "objc2-app-kit", "std"], optional = true }
 
 [dev-dependencies]
 # The version the platform adapters read a tree with.
