@@ -212,6 +212,8 @@ impl IconSet {
 
     /// Names `svg` `name`, replacing any icon of that name, its light
     /// version too, drawn in its own colors: a file type's colored badge.
+    /// A color chosen where the icon is used ([`AnyIcon::colored`],
+    /// [`AnyIcon::tinted`]) wins over what the set says.
     pub fn insert_colored(&mut self, name: impl Into<String>, svg: Svg) {
         self.put(name.into(), svg, true);
     }
