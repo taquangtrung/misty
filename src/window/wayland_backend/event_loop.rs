@@ -305,6 +305,7 @@ impl ActiveLoop<'_> {
                 maximized: attributes.maximized,
                 raise: false,
                 redraw: false,
+                replaced: None,
                 restored: attributes.size,
                 scale_factor: 1.0,
                 size: attributes.size,

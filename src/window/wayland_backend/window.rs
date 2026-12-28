@@ -93,6 +93,9 @@ pub(super) struct Status {
     pub(super) raise: bool,
     /// Whether a redraw was asked for and not yet told.
     pub(super) redraw: bool,
+    /// The size it had before the app chose the one it has, if the app did
+    /// since the compositor last gave it another.
+    pub(super) replaced: Option<LogicalSize<u32>>,
     /// Its size when last neither maximized nor filling the screen.
     pub(super) restored: LogicalSize<u32>,
     /// Its physical pixels per logical pixel.
@@ -458,6 +461,7 @@ impl Status {
         if self.fullscreen || self.maximized || self.tiled || size == self.size {
             return false;
         }
+        self.replaced.get_or_insert(self.size);
         self.restored = size;
         self.size = size;
         self.redraw = true;
@@ -468,6 +472,11 @@ impl Status {
     /// `height` where it says one, and says whether the size changed. A
     /// window left to choose goes back to the size it had before it was
     /// maximized, as far as that fits in `bounds`.
+    ///
+    /// A compositor repeats the last size it gave with every change of state,
+    /// the focus say, so one sent before it saw the size the app chose has
+    /// the size that one replaced. Taking it would have the two sizes follow
+    /// each other for good, each crossing the other on its way.
     pub(super) fn configure(
         &mut self,
         (width, height): (Option<u32>, Option<u32>),
@@ -481,7 +490,15 @@ impl Status {
                 self.restored.height.min(bounds.height),
             )
         });
-        let size = LogicalSize::new(width.unwrap_or(own.width), height.unwrap_or(own.height));
+        let told = LogicalSize::new(width.unwrap_or(own.width), height.unwrap_or(own.height));
+        let chooses = !(maximized || fullscreen || self.tiled);
+        let size = match chooses && self.replaced == Some(told) {
+            true => self.size,
+            false => told,
+        };
+        if size != self.size {
+            self.replaced = None;
+        }
         let changed = size != self.size || !self.configured;
         self.configured = true;
         self.fullscreen = fullscreen;
@@ -533,6 +550,7 @@ mod tests {
             maximized: false,
             raise: false,
             redraw: false,
+            replaced: None,
             restored: size,
             scale_factor: 1.5,
             size,
@@ -586,6 +604,31 @@ mod tests {
         status.wanted = Some(LogicalSize::new(400, 400));
         assert!(!status.take_wanted(), "maximized");
         assert_eq!(status.restored, size);
+    }
+
+    #[test]
+    fn test_a_size_the_app_replaced_is_not_taken_back_when_repeated() {
+        let mut status = status();
+        let (old, chosen) = (LogicalSize::new(700, 100), LogicalSize::new(420, 260));
+        let told_old = (Some(old.width), Some(old.height));
+        status.configure(told_old, None, false, false);
+        status.wanted = Some(chosen);
+        assert!(status.take_wanted());
+        assert!(!status.configure(told_old, None, false, false), "late");
+        assert!(!status.configure(told_old, None, false, false), "again");
+        assert_eq!((status.size, status.restored), (chosen, chosen));
+        assert!(status.configure((Some(500), Some(300)), None, false, false));
+        assert!(
+            status.configure(told_old, None, false, false),
+            "sized back by the user"
+        );
+        status.wanted = Some(chosen);
+        assert!(status.take_wanted());
+        status.tiled = true;
+        assert!(
+            status.configure(told_old, None, false, false),
+            "beside others, it does not choose"
+        );
     }
 
     #[test]
