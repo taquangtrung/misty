@@ -95,15 +95,12 @@ use layout::{TabOptions, TabSlot, TabStripLayout, strip_height};
 // Constants
 // ========================================================================
 
-/// The side of the close and new-tab icons, in logical pixels.
-const ICON_SIZE: f32 = 8.0;
-
 /// How many cells of a tab shown in part fade into the strip at its cut
 /// edge, and in how many bands.
 const FADE_CELLS: f32 = 1.5;
 const FADE_STEPS: usize = 8;
 
-/// The thickness of icon strokes and of the strip's bottom border, in
+/// The thickness of the strip's bottom border, in
 /// logical pixels.
 const STROKE: f32 = 1.0;
 
@@ -161,8 +158,8 @@ const ROW_COUNT_SHARE: f32 = 0.5;
 
 /// Where a spinner's lowest dots end, as a share of its line's height down
 /// from the line's top: the counts after it stand there, level with it. Its
-/// glyph spreads a braille cell's four rows of dots over the line, and its
-/// frames light only the top three.
+/// frames spread a braille cell's four rows of dots over the line, and
+/// light only the top three.
 const SPINNER_BOTTOM_SHARE: f32 = 2.0 / 3.0;
 
 /// How far below a spinner's lowest dots its counts' bottom sits, as a
@@ -1232,9 +1229,7 @@ impl TabStrip {
             ..Interaction::default()
         };
         frame.draw_look(slot.close, &theme.look(Role::Quiet, state, scale_factor));
-        for stroke in Icon::Close.strokes(slot.close, ICON_SIZE, STROKE, scale_factor) {
-            frame.fill_rect_over_text(stroke, text_color);
-        }
+        frame.draw_button_icon(Icon::Close, slot.close, text_color);
     }
 
     /// Draws the active tab in `slot` with its top corners rounded by
@@ -1316,7 +1311,7 @@ impl TabStrip {
         }
     }
 
-    /// Draws the spinner's glyph centered across `square`, on the title's
+    /// Draws the spinner centered across `square`, on the title's
     /// line, which starts at `top`, in the theme's busy color, so work under
     /// way stands out from the tabs at rest.
     fn draw_spinner(&self, frame: &mut Frame, theme: &Theme, square: Rect, top: f32) {
@@ -1397,10 +1392,7 @@ impl TabStrip {
             true => theme.foreground,
             false => theme.muted,
         };
-        let strokes = icon.strokes(rect, ICON_SIZE, STROKE, scale_factor);
-        for stroke in strokes {
-            frame.fill_rect_over_text(stroke, color);
-        }
+        frame.draw_button_icon(icon, rect, color);
     }
 
     /// Draws, while a tab is dragged, the marker of the gap it would land
@@ -2405,7 +2397,9 @@ mod tests {
     }
     use crate::app::access::find_node;
     use crate::app::offscreen;
+    use crate::base::spinner;
     use crate::base::theme::{LabelFont, Theme};
+    use crate::render::icon::spinner_frame;
     use crate::widgets::label::label_width;
 
     /// A strip with tabs titled `a`, `b`, `c`; `c` is active.
@@ -3127,7 +3121,11 @@ mod tests {
             let font = Font::new(line.height * ROW_COUNT_SHARE / frame.scale_factor() as f32);
             let small = frame.cell_metrics_of(&font);
             // Every dot a spinner's frames light, so its lowest show.
-            frame.draw_plain_text("\u{283f}", Point::new(10.0, top), white);
+            for glyph in spinner::FRAMES {
+                let svg = spinner_frame(glyph).expect("a frame");
+                let cell = Rect::new(10.0, top, line.width, line.height);
+                frame.draw_icon(svg, cell, white);
+            }
             frame.with_font(&font, |frame| {
                 let y = count_top(line, small, top);
                 frame.draw_plain_text("8", Point::new(60.0, y), white);
@@ -3764,18 +3762,17 @@ mod tests {
                 })
             })
         };
-        // Where the spinner's glyph is set, not its pixels: the font it falls
-        // back to may draw dots too fine to reach its color.
+        // Where the spinner is set, not its pixels: its dots may be too fine
+        // to reach its color.
         let mut frame = offscreen::plain_frame(480, 80);
         strip.draw(&mut frame, area, &theme);
-        let cell = frame.cell_metrics().width;
         let spinner = frame
             .draw
-            .text()
+            .pictures()
             .iter()
-            .find(|segment| segment.runs.iter().any(|run| run.color == busy_color))
+            .find(|picture| picture.tint == Some(busy_color))
             .expect("the spinner is drawn");
-        let middle = spinner.origin.x + cell / 2.0;
+        let middle = spinner.rect.x + spinner.rect.width / 2.0;
         assert!(
             middle >= shifted.x && middle < slot.close.x,
             "the spinner at {middle} is left of the close button at {:?}",

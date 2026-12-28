@@ -24,10 +24,6 @@ use super::super::render::icon::Icon;
 // Constants
 // ========================================================================
 
-/// The cross's size and the thickness of its strokes, in logical pixels.
-const ICON_SIZE: f32 = 8.0;
-const STROKE: f32 = 1.0;
-
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -174,9 +170,7 @@ impl Widget for CloseButton {
             ..Interaction::default()
         };
         frame.draw_look(square, &theme.look(LookRole::Quiet, state, scale_factor));
-        for stroke in Icon::Close.strokes(square, ICON_SIZE, STROKE, scale_factor) {
-            frame.fill_rect_over_text(stroke, theme.foreground);
-        }
+        frame.draw_button_icon(Icon::Close, square, theme.foreground);
         if self.label != theme.strings.close {
             self.label = theme.strings.close.to_string();
         }

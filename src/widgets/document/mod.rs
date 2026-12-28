@@ -281,11 +281,21 @@ pub struct BlockImage {
 /// A list: its items, each blocks, numbered or bulleted.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ListBlock {
-    /// Each item's blocks, in order; an item may hold several blocks.
-    pub items: Vec<Vec<Block>>,
+    /// The items, in order.
+    pub items: Vec<ListItem>,
     /// The number of the first item, for a numbered list; `None` for
     /// bullets.
     pub start: Option<u64>,
+}
+
+/// An item of a [`ListBlock`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ListItem {
+    /// What it holds, which may be several blocks.
+    pub blocks: Vec<Block>,
+    /// For a task, whether it is done, shown by a check box in place of the
+    /// bullet or number; `None` for any other item.
+    pub done: Option<bool>,
 }
 
 /// A table: rows of cells, each blocks.
@@ -345,6 +355,8 @@ pub(crate) enum Decor {
     Frame(DecorFill),
     /// An image.
     Image(DecorImage),
+    /// The check box of a task in a list.
+    Task(DecorTask),
     /// A paragraph that is not part of the text: a list item's marker.
     Text(DecorText),
 }
@@ -363,6 +375,15 @@ pub(crate) struct DecorFill {
 pub(crate) struct DecorImage {
     /// The image.
     pub(crate) image: Image,
+    /// Where.
+    pub(crate) rect: Rect,
+}
+
+/// A task's check box at the start of a rect.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DecorTask {
+    /// Whether the task is done.
+    pub(crate) done: bool,
     /// Where.
     pub(crate) rect: Rect,
 }
@@ -387,8 +408,8 @@ pub(crate) enum BlockRole {
     Heading(u8),
     /// An image, with its text for screen readers.
     Image(String),
-    /// A list item's text.
-    ListItem,
+    /// An item of a list; for a task, whether it is done.
+    ListItem(Option<bool>),
     /// Any other text.
     #[default]
     Paragraph,
@@ -432,8 +453,8 @@ struct Context {
     /// How much larger their headings set their spans, when a style
     /// around them set it; else the level's.
     heading_scale: Option<f32>,
-    /// Whether they are a list item's.
-    item: bool,
+    /// For blocks of a list item, whether it is a task, and one done.
+    item: Option<Option<bool>>,
     /// How tall their lines are as a multiple of the font size, when a
     /// style around them set it; else the view's.
     line_height: Option<f32>,
@@ -543,6 +564,7 @@ impl Decor {
         match self {
             Self::Fill(fill) | Self::Frame(fill) => fill.rect,
             Self::Image(image) => image.rect,
+            Self::Task(task) => task.rect,
             Self::Text(text) => text.rect,
         }
     }
@@ -552,6 +574,7 @@ impl Decor {
         let rect = match &mut self {
             Self::Fill(fill) | Self::Frame(fill) => &mut fill.rect,
             Self::Image(image) => &mut image.rect,
+            Self::Task(task) => &mut task.rect,
             Self::Text(text) => &mut text.rect,
         };
         rect.y += dy;
@@ -933,16 +956,16 @@ impl<'a> Placer<'a> {
     fn list(&mut self, list: &ListBlock, x: f32, width: f32, top: f32, cx: Context) -> f32 {
         let indent = self.lines(INDENT_LINES);
         let gap = self.lines(BLOCK_GAP_LINES);
-        let item_cx = Context {
-            depth: cx.depth + 1,
-            item: true,
-            ..cx
-        };
         let mut bottom = top;
         for (index, item) in list.items.iter().enumerate() {
             let start = match index {
                 0 => top,
                 _ => bottom + gap,
+            };
+            let item_cx = Context {
+                depth: cx.depth + 1,
+                item: Some(item.done),
+                ..cx
             };
             let marker = match list.start {
                 Some(first) => format!("{}.", first + index as u64),
@@ -960,11 +983,12 @@ impl<'a> Placer<'a> {
                     frame.measure_paragraph(&paragraph, indent)
                 })
                 .max(self.line);
-            self.decor(Decor::Text(DecorText {
-                paragraph,
-                rect: Rect::new(x, start, indent, height),
-            }));
-            bottom = self.blocks(item, x + indent, width - indent, start, item_cx);
+            let rect = Rect::new(x, start, indent, height);
+            self.decor(match item.done {
+                Some(done) => Decor::Task(DecorTask { done, rect }),
+                None => Decor::Text(DecorText { paragraph, rect }),
+            });
+            bottom = self.blocks(&item.blocks, x + indent, width - indent, start, item_cx);
             bottom = bottom.max(start + self.line);
         }
         bottom
@@ -1079,8 +1103,8 @@ impl<'a> Placer<'a> {
     fn role(&self, cx: Context) -> BlockRole {
         match (cx.cell, cx.item) {
             (Some(cell), _) => BlockRole::Cell(cell),
-            (None, true) => BlockRole::ListItem,
-            (None, false) => BlockRole::Paragraph,
+            (None, Some(done)) => BlockRole::ListItem(done),
+            (None, None) => BlockRole::Paragraph,
         }
     }
 

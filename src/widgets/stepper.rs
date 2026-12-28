@@ -29,7 +29,7 @@ use super::super::base::strings::Strings;
 use super::super::base::theme::Theme;
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::font::CellMetrics;
-use super::super::render::icon::logical;
+use super::super::render::icon::{Icon, logical};
 use super::FOCUS_STROKE;
 use super::label::{draw_label, label_space, label_width};
 use super::number_range::{NumberRange, PAGE_STEPS};
@@ -44,12 +44,6 @@ const DECREMENT_NODE: u64 = 0;
 
 /// The child index of the plus button's accessibility node.
 const INCREMENT_NODE: u64 = 1;
-
-/// What the minus button shows.
-const DECREMENT_GLYPH: &str = "-";
-
-/// What the plus button shows.
-const INCREMENT_GLYPH: &str = "+";
 
 /// How wide each button is, in [`label_space`] units.
 const BUTTON_SPACES: f32 = 3.0;
@@ -355,7 +349,7 @@ impl Stepper {
         StepperResponse::Changed(value)
     }
 
-    /// Draws `button` in `rect`: its glyph centered, lit as a quiet part
+    /// Draws `button` in `rect`: its icon centered, lit as a quiet part
     /// while the pointer is over it, muted when it cannot step.
     fn draw_button(&self, frame: &mut Frame, button: StepButton, rect: Rect, theme: &Theme) {
         let usable = self.enabled && self.can_step(button);
@@ -372,11 +366,11 @@ impl Stepper {
             true => theme.foreground,
             false => theme.muted,
         };
-        let glyph = match button {
-            StepButton::Decrement => DECREMENT_GLYPH,
-            StepButton::Increment => INCREMENT_GLYPH,
+        let icon = match button {
+            StepButton::Decrement => Icon::Minus,
+            StepButton::Increment => Icon::Plus,
         };
-        draw_centered(frame, theme, glyph, rect, color);
+        frame.draw_button_icon(icon, rect, color);
     }
 }
 
@@ -545,7 +539,7 @@ mod tests {
     use crate::app::offscreen;
     use crate::base::key::parse_key;
     use crate::input::event::ButtonInput;
-    use crate::testing::{TestWindow, drawn_text, ui_text};
+    use crate::testing::{TestWindow, drawn_icons, drawn_text, ui_text};
 
     const TAB_WIDTH: NumberRange = NumberRange::new(1.0, 16.0, 1.0);
 
@@ -603,11 +597,8 @@ mod tests {
         let mut frame = window.frame();
         let bounds = frame.bounds();
         stepper.draw(&mut frame, bounds, &Theme::dark());
-        assert_eq!(
-            drawn_text(&frame),
-            ["-", "+", "4"],
-            "the label is the app's to draw"
-        );
+        assert_eq!(drawn_text(&frame), ["4"], "the label is the app's to draw");
+        assert_eq!(drawn_icons(&frame), [Icon::Minus, Icon::Plus]);
         let layout = stepper.layout.expect("drawn");
         assert_eq!(
             click(&mut window, &mut stepper, layout.increment),

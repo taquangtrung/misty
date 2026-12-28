@@ -278,7 +278,7 @@ impl Reader<'_, '_> {
                 Closes::Heading
             }
             "li" => {
-                self.builder.open(OpenKind::Item);
+                self.builder.open(OpenKind::Item(None));
                 Closes::Item
             }
             "ol" => {
@@ -363,7 +363,7 @@ impl Reader<'_, '_> {
                 .builder
                 .close(|kind| matches!(kind, OpenKind::Container(_))),
             Closes::Heading => self.builder.end_heading(),
-            Closes::Item => self.builder.close(|kind| *kind == OpenKind::Item),
+            Closes::Item => self.builder.close(|kind| matches!(kind, OpenKind::Item(_))),
             Closes::List => self.builder.close(|kind| matches!(kind, OpenKind::List(_))),
             Closes::Nothing | Closes::Skip => {
                 if element.name == "thead" {

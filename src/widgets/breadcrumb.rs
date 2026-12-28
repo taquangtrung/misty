@@ -39,9 +39,10 @@ use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::strings::Strings;
 use super::super::base::theme::{ControlSize, Theme};
 use super::super::input::event::{Input, PointerButton};
+use super::super::render::icon::Icon;
 use super::super::render::image::Svg;
 use super::button::{ButtonFace, ButtonVariant, hover_light};
-use super::label::{draw_label, label_space, label_width};
+use super::label::label_space;
 use super::menu::{Menu, MenuEntry, MenuItem, MenuResponse};
 use super::popup::PopupSide;
 use super::text_field::{TextField, TextFieldResponse};
@@ -49,12 +50,6 @@ use super::text_field::{TextField, TextFieldResponse};
 // ========================================================================
 // Constants
 // ========================================================================
-
-/// What stands between two crumbs.
-const SEPARATOR_GLYPH: &str = "\u{203a}";
-
-/// What the ellipsis hiding the middle crumbs shows.
-const ELLIPSIS_GLYPH: &str = "\u{2026}";
 
 /// The space on each side of a separator, in [`label_space`](super::label::label_space) units.
 const SEPARATOR_PADDING_SPACES: f32 = 0.5;
@@ -626,7 +621,6 @@ impl Widget for Breadcrumb {
         if self.strings != theme.strings {
             self.strings = theme.strings.clone();
         }
-        let metrics = frame.cell_metrics();
         let height = self.height(&MeasureCx::new(frame, theme)).min(area.height);
         let row = Rect::new(area.x, area.y, area.width, height);
         if self.editing {
@@ -646,7 +640,7 @@ impl Widget for Breadcrumb {
             .map(|crumb| crumb.face(false, false, false).width(frame, theme))
             .collect();
         let padding = SEPARATOR_PADDING_SPACES * label_space(frame, theme);
-        let separator = (label_width(frame, theme, SEPARATOR_GLYPH) + 2.0 * padding).ceil();
+        let separator = (frame.line_icon_side() + 2.0 * padding).ceil();
         let ellipsis = ellipsis_face(false, false).width(frame, theme);
         let layout = self.lay_out(row, &widths, separator, ellipsis);
         let stops = {
@@ -662,18 +656,9 @@ impl Widget for Breadcrumb {
         let Some(layout) = &self.layout else {
             return None;
         };
-        let text_y = (row.y + (row.height - metrics.height) / 2.0).round();
         frame.clipped(row, |frame| {
             for rect in &layout.separators {
-                let glyph = label_width(frame, theme, SEPARATOR_GLYPH);
-                let x = (rect.x + (rect.width - glyph) / 2.0).round();
-                draw_label(
-                    frame,
-                    theme,
-                    SEPARATOR_GLYPH,
-                    Point::new(x, text_y),
-                    theme.muted,
-                );
+                frame.draw_line_icon(Icon::ChevronRight, *rect, theme.muted);
             }
             for (index, rect) in &layout.crumbs {
                 let stop = Stop::Crumb(*index);
@@ -808,8 +793,8 @@ fn ellipsis_face(ring: bool, hovered: bool) -> ButtonFace<'static> {
         enabled: true,
         focus_ring: ring,
         hover: hover_light(hovered),
-        icon: None,
-        label: ELLIPSIS_GLYPH,
+        icon: Icon::More.svg(),
+        label: "",
         neutral_icon: false,
         pressed: false,
         shortcut: None,

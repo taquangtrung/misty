@@ -3,13 +3,14 @@
 //! `winit` backend talks to `winit`, the window layer imports no other, and the base
 //! layer imports no GPU, window, or other GUI crate. Tests inside a module
 //! may use anything. `unsafe` code stays in the few places that need it,
-//! each use with its reason.
+//! each use with its reason. No icon is written as a character.
 //!
 //! The layers, lowest first, are the top-level folders of `src`: `base`,
 //! `window`, `platform`, `render`, `input`, `app`, `widgets`, `view`, `runtime`; the
 //! modules at the top (`lib.rs`, `testing`, `bench.rs`) sit above them all.
 
 use std::fs;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 // ========================================================================
@@ -60,6 +61,23 @@ const UNSAFE_PLACES: [&str; 12] = [
     "window/windows_backend/",
     "window/x11_backend/window.rs",
 ];
+
+/// The characters that stand for an icon in some font: single angle quotes,
+/// the multiplication sign, arrows, technical signs, shapes, symbols, and
+/// dingbats. Misty draws its icons from SVG documents instead.
+const ICON_CHARACTERS: [RangeInclusive<char>; 7] = [
+    '\u{d7}'..='\u{d7}',
+    '\u{2039}'..='\u{203a}',
+    '\u{2190}'..='\u{21ff}',
+    '\u{2300}'..='\u{23ff}',
+    '\u{25a0}'..='\u{27bf}',
+    '\u{2900}'..='\u{297f}',
+    '\u{2b00}'..='\u{2bff}',
+];
+
+/// The files that write one of [`ICON_CHARACTERS`] as text: a list's
+/// bullets, and a size's `width × height`.
+const ICON_CHARACTER_PLACES: [&str; 2] = ["view/inspect.rs", "widgets/document/mod.rs"];
 
 /// How many lines above an `unsafe` its `// SAFETY:` comment may start.
 const SAFETY_REACH: usize = 8;
@@ -203,6 +221,18 @@ fn sources() -> Vec<Source> {
         .collect()
 }
 
+/// Whether `line` of code writes one of [`ICON_CHARACTERS`], as itself or
+/// as a `\u{..}` escape.
+fn writes_icon_character(line: &str) -> bool {
+    let escaped = line.split("\\u{").skip(1).filter_map(|rest| {
+        let (digits, _) = rest.split_once('}')?;
+        char::from_u32(u32::from_str_radix(digits, 16).ok()?)
+    });
+    line.chars()
+        .chain(escaped)
+        .any(|c| ICON_CHARACTERS.iter().any(|range| range.contains(&c)))
+}
+
 /// Whether `source` names one of `crates` in its code.
 fn names_any(source: &Source, crates: &[&str]) -> bool {
     crates.iter().any(|name| {
@@ -259,6 +289,24 @@ fn test_unsafe_code_stays_in_its_places_with_its_reason() {
                     number + 1
                 ));
             }
+        }
+    }
+    assert!(violations.is_empty(), "{violations:#?}");
+}
+
+#[test]
+fn test_no_module_writes_an_icon_as_a_character() {
+    let mut violations = Vec::new();
+    for source in sources() {
+        if ICON_CHARACTER_PLACES.contains(&source.relative.as_str()) {
+            continue;
+        }
+        for line in source
+            .code
+            .lines()
+            .filter(|line| writes_icon_character(line))
+        {
+            violations.push(format!("{}: {}", source.relative, line.trim()));
         }
     }
     assert!(violations.is_empty(), "{violations:#?}");

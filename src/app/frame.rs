@@ -31,6 +31,7 @@ use super::super::render::draw::{
 };
 use super::super::render::font::{CellMetrics, FaceWeights, Font};
 use super::super::render::grid::lay_out_cells;
+use super::super::render::icon::{self, ICON_SIZE, Icon};
 use super::super::render::image::{Blend, IconSet, Image, ImageDraw, Svg};
 use super::super::render::measurer::ParagraphMeasurer;
 use super::super::render::paragraph::{self, Paragraph, ParagraphFont, ParagraphLayout};
@@ -403,8 +404,8 @@ impl Frame {
         Rect::new(origin.x, origin.y, cells as f32 * width, height)
     }
 
-    /// Draws the spinner started at `epoch` in `color`, its glyph from the
-    /// window's font centered across `square` on the line starting at `top`,
+    /// Draws the spinner started at `epoch` in `color`, a text cell large
+    /// and centered across `square` on the line starting at `top`,
     /// as busy work wears it wherever it shows: held on its first frame where
     /// motion is reduced.
     pub fn draw_spinner(&mut self, epoch: Instant, square: Rect, top: f32, color: Rgb) {
@@ -429,11 +430,14 @@ impl Frame {
         }
     }
 
-    /// Draws `glyph` in `color` centered across `square` on the line at
-    /// `top`.
+    /// Draws the spinner frame `glyph` in `color` centered across `square` on
+    /// the line at `top`.
     fn draw_spinner_glyph(&mut self, glyph: char, square: Rect, top: f32, color: Rgb) {
-        let x = (square.x + (square.width - self.metrics.width) / 2.0).round();
-        self.draw_plain_text(&glyph.to_string(), Point::new(x, top), color);
+        let CellMetrics { height, width, .. } = self.metrics;
+        let x = (square.x + (square.width - width) / 2.0).round();
+        if let Some(svg) = icon::spinner_frame(glyph) {
+            self.draw_icon(svg, Rect::new(x, top, width, height), color);
+        }
     }
 
     /// The whole window, at 0, 0 and as large as the window, in physical
@@ -950,6 +954,37 @@ impl Frame {
         self.picture(PictureSource::Svg(icon.clone()), rect, Some(color));
     }
 
+    /// Draws misty's own `icon` in `color` over `rect` as
+    /// [`Frame::draw_icon`] does, one that points along the line turned
+    /// around with its window.
+    pub(crate) fn draw_own_icon(&mut self, icon: Icon, rect: Rect, color: Rgb) {
+        let icon = match self.is_mirrored() {
+            true => icon.mirrored(),
+            false => icon,
+        };
+        if let Some(svg) = icon.svg() {
+            self.draw_icon(svg, rect, color);
+        }
+    }
+
+    /// Draws misty's own `icon` in the middle of `button`, a small button or
+    /// one on a bar, at [`ICON_SIZE`].
+    pub(crate) fn draw_button_icon(&mut self, icon: Icon, button: Rect, color: Rgb) {
+        let side = icon::logical(ICON_SIZE, self.scale_factor());
+        self.draw_own_icon(icon, icon::centered(button, side), color);
+    }
+
+    /// Draws misty's own `icon` in the middle of `area`, sized to stand on a
+    /// line of the window's text ([`Frame::line_icon_side`]).
+    pub(crate) fn draw_line_icon(&mut self, icon: Icon, area: Rect, color: Rgb) {
+        self.draw_own_icon(icon, icon::centered(area, self.line_icon_side()), color);
+    }
+
+    /// The side of the square of an icon on a line of the window's text.
+    pub(crate) fn line_icon_side(&self) -> f32 {
+        icon::line_side(self.metrics.height)
+    }
+
     /// Draws the icon named `name` in `icons` over `rect`: tinted in `tint`,
     /// or in its own colors where the set says so. Whether the set holds
     /// it.
@@ -1392,6 +1427,7 @@ mod tests {
     use crate::base::styled::{Span, TextColor};
     use crate::base::theme::ThemeToken;
     use crate::render::paragraph::Paragraph;
+    use crate::testing::drawn_icons;
 
     #[test]
     fn test_a_drawn_look_lands_on_the_color_its_over_says() {
@@ -1819,6 +1855,20 @@ mod tests {
                 "nothing in {outside:?}"
             );
         }
+    }
+
+    #[test]
+    fn test_only_icons_that_point_along_the_line_turn_around_with_their_window() {
+        let mut frame = offscreen::plain_frame(200, 40);
+        let area = frame.bounds();
+        let white = Rgb::new(0xff, 0xff, 0xff);
+        let button = Rect::new(0.0, 0.0, 40.0, 40.0);
+        frame.mirrored(area, |frame| {
+            frame.draw_button_icon(Icon::ChevronRight, button, white);
+            frame.draw_button_icon(Icon::Check, button, white);
+        });
+        assert_eq!(drawn_icons(&frame), [Icon::ChevronLeft, Icon::Check]);
+        assert!(frame.draw.pictures()[0].rect.x > 160.0, "at the right");
     }
 
     #[test]

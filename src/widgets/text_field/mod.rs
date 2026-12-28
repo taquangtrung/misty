@@ -51,7 +51,6 @@ pub(super) mod line;
 
 use std::iter;
 use std::ops::Range;
-use std::sync::OnceLock;
 use std::time::Instant;
 
 use accesskit::{Action, Node, Role};
@@ -82,7 +81,6 @@ use super::super::input::event::{ImeInput, Input, PointerButton};
 use super::super::platform::clipboard::{ClipboardKind, HAS_PRIMARY_SELECTION, SystemClipboard};
 use super::super::render::font::CellMetrics;
 use super::super::render::icon::{Icon, logical};
-use super::super::render::image::Svg;
 use super::super::render::paragraph::{Paragraph, ParagraphLayout};
 use super::label::{draw_label, fit_proportional, label_space, label_width, styled_paragraph};
 use super::text_drag::{HeldText, TextDrag};
@@ -126,17 +124,8 @@ pub(super) const PLACEHOLDER_COLOR: TextColor = TextColor::Token(ThemeToken::Mut
 /// a window shows, so it never wraps.
 pub(super) const UNWRAPPED_WIDTH: f32 = 1.0e6;
 
-/// The magnifying glass a search field shows at its left, drawn in the
-/// theme's muted color.
-const SEARCH_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="4.5" fill="none" stroke="black" stroke-width="1.5"/><path d="M10 10l4 4" stroke="black" stroke-width="1.5" stroke-linecap="round"/></svg>"#;
-
 /// The search icon's and the clear button's share of a row's height.
 const ICON_SHARE: f32 = 0.8;
-
-/// The clear button's cross and the thickness of its strokes, in logical
-/// pixels.
-const CLEAR_CROSS: f32 = 8.0;
-const CLEAR_STROKE: f32 = 1.0;
 
 /// The space between the search icon, the clear button, or the hint and
 /// the text, in [`label_space`](super::label::label_space) units.
@@ -943,9 +932,8 @@ impl TextField {
         let top = (room.y + (room.height - side) / 2.0).round();
         let mut room = room;
         if self.search {
-            if let Some(icon) = search_icon() {
-                frame.draw_icon(icon, Rect::new(room.x, top, side, side), theme.muted);
-            }
+            let square = Rect::new(room.x, top, side, side);
+            frame.draw_own_icon(Icon::Search, square, theme.muted);
             room.x += side + gap;
             room.width = (room.width - side - gap).max(0.0);
         }
@@ -964,9 +952,7 @@ impl TextField {
                 true => theme.foreground,
                 false => theme.muted,
             };
-            for stroke in Icon::Close.strokes(square, CLEAR_CROSS, CLEAR_STROKE, scale_factor) {
-                frame.fill_rect_over_text(stroke, color);
-            }
+            frame.draw_button_icon(Icon::Close, square, color);
             room.width = (room.width - side - gap).max(0.0);
             clear = Some(square);
         }
@@ -1765,13 +1751,6 @@ pub(super) fn scroll_x_to_caret(
         (false, false) => scroll,
     };
     scroll.max(0.0)
-}
-
-/// The search field's magnifying glass, parsed once.
-pub(crate) fn search_icon() -> Option<&'static Svg> {
-    static ICON: OnceLock<Option<Svg>> = OnceLock::new();
-    ICON.get_or_init(|| Svg::parse(SEARCH_ICON.as_bytes()).ok())
-        .as_ref()
 }
 
 // ========================================================================

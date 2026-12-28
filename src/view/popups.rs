@@ -388,7 +388,7 @@ impl<'a, A> Dialog<'a, A> {
         self
     }
 
-    /// This dialog marked as `severity`: its glyph, in its color, before
+    /// This dialog marked as `severity`: its icon, in its color, before
     /// the title, as an error, a warning, or a note reads at a glance.
     pub fn severity(self, severity: Severity) -> Self {
         Self {

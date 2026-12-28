@@ -76,7 +76,8 @@ use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
 use super::super::platform::clipboard::{ClipboardKind, SystemClipboard};
 use super::super::render::font::CellMetrics;
-use super::super::render::icon::logical;
+use super::super::render::icon::{centered, line_side, logical};
+use super::super::render::image::Svg;
 use super::find::{Find, find_all};
 use super::flow_list::ScrollAlign;
 use super::scroll_view::ScrollView;
@@ -96,7 +97,7 @@ pub(crate) const TAB_WIDTH: usize = 4;
 const GUTTER_GAP_CELLS: usize = 1;
 
 /// The cells a gutter mark takes, left of the line numbers.
-const MARK_CELLS: usize = 1;
+const MARK_CELLS: usize = 2;
 
 /// The alpha of the warning color behind a match that is not the current
 /// one.
@@ -197,12 +198,12 @@ pub struct Highlight {
 
 /// A mark in a line's gutter, left of its number: a diff sign, a
 /// breakpoint, a warning.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GutterMark {
     /// Its color, by theme role.
     pub color: ThemeToken,
-    /// What it shows: one cell wide, such as `+`, `~`, or `●`.
-    pub glyph: char,
+    /// What it shows: a one-color icon, tinted in the color.
+    pub icon: Svg,
 }
 
 /// What became of an input offered to a [`CodeView`].
@@ -1180,14 +1181,17 @@ impl CodeView {
             false => ThemeToken::Muted,
         };
         let mut shown = StyledText::new();
-        match self.marks.get(&line) {
-            Some(mark) => shown.push(Span::new(
-                mark.glyph.to_string(),
-                TextColor::Token(mark.color),
-            )),
-            None => shown.push(Span::new(" ", TextColor::Token(color))),
+        if let Some(mark) = self.marks.get(&line) {
+            let room = Rect::new(
+                gutter.x,
+                y,
+                MARK_CELLS as f32 * metrics.width,
+                metrics.height,
+            );
+            let square = centered(room, line_side(metrics.height));
+            frame.draw_icon(&mark.icon, square, theme.color(mark.color));
         }
-        let pad = " ".repeat(digits.saturating_sub(number.len()));
+        let pad = " ".repeat(MARK_CELLS + digits.saturating_sub(number.len()));
         shown.push(Span::new(format!("{pad}{number}"), TextColor::Token(color)));
         frame.draw_text(&shown, Point::new(gutter.x, y), gutter, theme);
     }
@@ -1493,7 +1497,8 @@ mod tests {
     use crate::base::color::Rgb;
     use crate::base::key::parse_key;
     use crate::input::event::ButtonInput;
-    use crate::testing::{TestWindow, drawn_text, ui_text};
+    use crate::render::icon::Icon;
+    use crate::testing::{TestWindow, drawn_icons, drawn_text, ui_text};
 
     const SOURCE: &str = "fn main() {\n\tlet x = 1;\n}\n";
 
@@ -1685,19 +1690,20 @@ mod tests {
             1,
             GutterMark {
                 color: ThemeToken::Accent,
-                glyph: '+',
+                icon: Icon::Plus.svg().expect("an icon").clone(),
             },
         )]);
         let text = drawn_text(&draw(&window, &mut view));
-        assert!(text.iter().any(|piece| piece == " 1"), "{text:?}");
-        assert!(text.iter().any(|piece| piece == "+2"), "{text:?}");
+        assert!(text.iter().any(|piece| piece == "  1"), "{text:?}");
+        assert!(text.iter().any(|piece| piece == "  2"), "{text:?}");
+        assert_eq!(drawn_icons(&draw(&window, &mut view)), [Icon::Plus]);
         assert!(
             text.iter().any(|piece| piece == "    let x = 1;"),
             "the tab drawn as spaces"
         );
         view.set_gutter(false);
         let text = drawn_text(&draw(&window, &mut view));
-        assert!(!text.iter().any(|piece| piece == " 1"));
+        assert!(!text.iter().any(|piece| piece == "  1"));
     }
 
     #[test]

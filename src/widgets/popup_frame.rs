@@ -56,11 +56,6 @@ const GRIP: f32 = 16.0;
 /// The thickness of the line under the header, in logical pixels.
 const HEADER_LINE: f32 = 1.0;
 
-/// The size of the close button's cross, and its strokes' thickness, in
-/// logical pixels.
-const CLOSE_ICON_SIZE: f32 = 8.0;
-const CLOSE_STROKE: f32 = 1.0;
-
 // ========================================================================
 // Data Structures
 // ========================================================================
@@ -475,9 +470,7 @@ pub fn draw_frame_header(
             ..Interaction::default()
         };
         frame.draw_look(close, &theme.look(Role::Quiet, state, scale_factor));
-        for stroke in Icon::Close.strokes(close, CLOSE_ICON_SIZE, CLOSE_STROKE, scale_factor) {
-            frame.fill_rect_over_text(stroke, theme.foreground);
-        }
+        frame.draw_button_icon(Icon::Close, close, theme.foreground);
     }
     let inner_height = (strip.height - line).max(0.0);
     let right_edge = match (parts.close, header.right) {

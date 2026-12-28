@@ -4,8 +4,8 @@
 
 use super::super::base::look::Role;
 use super::super::base::theme::ThemeToken;
+use super::super::render::icon::Icon;
 use super::super::render::layout::Align;
-use super::super::widgets::text_field::search_icon;
 use super::custom::canvas;
 use super::element::{Element, row, text};
 use super::props::{Corners, Extent, Space};
@@ -36,9 +36,7 @@ pub fn search_launcher<'a, A: 'static>(
     open: impl Fn(&mut A) + 'static,
 ) -> Element<'a, A> {
     let glass = Element::from(canvas(|frame, area, theme| {
-        if let Some(icon) = search_icon() {
-            frame.draw_icon(icon, area, theme.color(ThemeToken::Muted));
-        }
+        frame.draw_own_icon(Icon::Search, area, theme.color(ThemeToken::Muted));
     }))
     .width(Extent::Px(ICON_PX))
     .height(Extent::Px(ICON_PX));

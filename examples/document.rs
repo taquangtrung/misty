@@ -16,8 +16,8 @@
 use std::time::Instant;
 
 use misty::widgets::{
-    Block, BlockImage, Container, DataLink, Document, Heading, Inline, Link, ListBlock, RichText,
-    RichTextResponse, TableBlock, TableRow,
+    Block, BlockImage, Container, DataLink, Document, Heading, Inline, Link, ListBlock, ListItem,
+    RichText, RichTextResponse, TableBlock, TableRow,
 };
 use misty::{
     AppContext, Application, Error, Frame, Image, Input, Key, KeyCode, Mods, Paragraph, Rect, Rgba,
@@ -144,6 +144,10 @@ impl Application for Demo {
 /// A dictionary-like entry built in code.
 fn entry() -> Document {
     let text = |text: &str| Block::Paragraph(vec![Inline::plain(text)]);
+    let item = |words: &str| ListItem {
+        blocks: vec![text(words)],
+        done: None,
+    };
     let accent = |text: &str| Span::new(text, TextColor::Token(ThemeToken::Accent));
     Document::new(vec![
         Block::Heading(Heading {
@@ -174,10 +178,8 @@ fn entry() -> Document {
         }),
         Block::List(ListBlock {
             items: vec![
-                vec![text("The animal itself.")],
-                vec![text(
-                    "Any member of the cat family, such as a lion or a tiger.",
-                )],
+                item("The animal itself."),
+                item("Any member of the cat family, such as a lion or a tiger."),
             ],
             start: Some(1),
         }),

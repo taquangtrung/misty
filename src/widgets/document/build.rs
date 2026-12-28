@@ -5,7 +5,9 @@
 
 use super::super::super::base::styled::{FontFamily, Span, TextColor, TextSize};
 use super::super::super::base::theme::ThemeToken;
-use super::{Block, Container, Document, Heading, Inline, Link, ListBlock, TableBlock, TableRow};
+use super::{
+    Block, Container, Document, Heading, Inline, Link, ListBlock, ListItem, TableBlock, TableRow,
+};
 
 // ========================================================================
 // Constants
@@ -40,7 +42,7 @@ struct Open {
     /// The cells of a table row.
     cells: Vec<Vec<Block>>,
     /// The items of a list.
-    items: Vec<Vec<Block>>,
+    items: Vec<ListItem>,
     /// What it is.
     kind: OpenKind,
     /// The rows of a table.
@@ -54,8 +56,8 @@ pub(crate) enum OpenKind {
     Cell,
     /// A box of blocks, its blocks to come.
     Container(Container),
-    /// A list item.
-    Item,
+    /// A list item; for a task, whether it is done.
+    Item(Option<bool>),
     /// A list, numbered from this or bulleted.
     List(Option<u64>),
     /// A block quote.
@@ -134,6 +136,17 @@ impl Builder {
         }
         while self.open.len() > index {
             self.close_top();
+        }
+    }
+
+    /// Makes the innermost open list item a task, `done` or not.
+    #[cfg(feature = "markdown")]
+    pub(crate) fn mark_task(&mut self, done: bool) {
+        for open in self.open.iter_mut().rev() {
+            if let OpenKind::Item(task) = &mut open.kind {
+                *task = Some(done);
+                return;
+            }
         }
     }
 
@@ -257,8 +270,11 @@ impl Builder {
                 blocks: open.blocks,
                 ..container
             })),
-            OpenKind::Item => match matches!(parent.kind, OpenKind::List(_)) {
-                true => parent.items.push(open.blocks),
+            OpenKind::Item(done) => match matches!(parent.kind, OpenKind::List(_)) {
+                true => parent.items.push(ListItem {
+                    blocks: open.blocks,
+                    done,
+                }),
                 false => parent.blocks.extend(open.blocks),
             },
             OpenKind::List(start) => parent.blocks.push(Block::List(ListBlock {

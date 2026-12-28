@@ -55,7 +55,7 @@ use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::styled::{Span, StyledText, TextColor};
 use super::super::base::theme::{Shape, Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton, WheelDelta, WheelInput, wheel_lines};
-use super::super::render::icon::logical;
+use super::super::render::icon::{Icon, line_side, logical};
 use super::label::{draw_label, draw_styled_label, label_width};
 use super::popup::{Popup, PopupSide};
 
@@ -82,15 +82,6 @@ const SEPARATOR_STROKE: f32 = 1.0;
 /// The space kept left of the labels for check marks and radio dots, when
 /// any item has one, in [`label_space`] units.
 const MARK_SPACES: f32 = 2.0;
-
-/// What a checked item shows left of its label.
-const CHECK_GLYPH: &str = "\u{2713}";
-
-/// What a selected radio item shows left of its label.
-const RADIO_GLYPH: &str = "\u{2022}";
-
-/// What an item holding a submenu shows at its right.
-const SUBMENU_GLYPH: &str = "\u{203a}";
 
 /// How long the pointer rests on an item before its submenu opens, or
 /// before an open submenu closes for another item, unless
@@ -993,6 +984,7 @@ impl<I: Copy> Widget for Menu<I> {
         let stroke = logical(SEPARATOR_STROKE, scale_factor);
         let text_top = |row: Rect| row.y + ((row.height - line) / 2.0).round();
         let muted = TextColor::Token(ThemeToken::Muted);
+        let icon_side = frame.line_icon_side();
         let draw_rows = |frame: &mut Frame| {
             for (index, (entry, &row)) in self.entries.iter().zip(&layout.rows).enumerate() {
                 let item = match entry {
@@ -1027,25 +1019,25 @@ impl<I: Copy> Widget for Menu<I> {
                     false => theme.muted,
                 };
                 let mark = match item.mark {
-                    Mark::Check(true) => Some(CHECK_GLYPH),
-                    Mark::Radio(true) => Some(RADIO_GLYPH),
+                    Mark::Check(true) => Some(Icon::Check),
+                    Mark::Radio(true) => Some(Icon::Dot),
                     Mark::Check(false) | Mark::Plain | Mark::Radio(false) => None,
                 };
                 if let Some(mark) = mark {
-                    let origin = Point::new(row.x + padding, text_top(row));
-                    draw_label(frame, theme, mark, origin, color);
+                    let at = Rect::new(row.x + padding, row.y, icon_side, row.height);
+                    frame.draw_line_icon(mark, at, color);
                 }
                 let origin = Point::new(row.x + padding + layout.gutter, text_top(row));
                 draw_label(frame, theme, &item.label, origin, color);
                 // The submenu's arrow is muted like an accelerator: both say
                 // what an item leads to, not what it is.
-                let hint = match item.submenu {
-                    Some(_) => Some(SUBMENU_GLYPH),
-                    None => item.accelerator.as_deref(),
-                };
-                if let Some(hint) = hint {
+                let right = row.x + row.width - padding;
+                if item.submenu.is_some() {
+                    let at = Rect::new(right - icon_side, row.y, icon_side, row.height);
+                    frame.draw_line_icon(Icon::ChevronRight, at, theme.muted);
+                } else if let Some(hint) = item.accelerator.as_deref() {
                     let width = label_width(frame, theme, hint);
-                    let x = row.x + row.width - padding - width;
+                    let x = right - width;
                     let origin = Point::new(x, text_top(row));
                     draw_label(frame, theme, hint, origin, theme.muted);
                 }
@@ -1191,15 +1183,14 @@ impl MenuLayout {
             .chain(headings.map(&measure))
             .fold(0.0, f32::max);
         let gutter = match items.clone().any(|item| item.mark != Mark::Plain) {
-            true => (MARK_SPACES * space).round(),
+            true => (MARK_SPACES * space).round().max(line_side(line)),
             false => 0.0,
         };
         let accelerator_width = items
             .filter_map(|item| match item.submenu {
-                Some(_) => Some(SUBMENU_GLYPH),
-                None => item.accelerator.as_deref(),
+                Some(_) => Some(line_side(line)),
+                None => item.accelerator.as_deref().map(&measure),
             })
-            .map(&measure)
             .reduce(f32::max)
             .map_or(0.0, |width| width + ACCELERATOR_GAP_SPACES * space);
         let text_width = (gutter + label_width + accelerator_width).max(MIN_TEXT_SPACES * space);

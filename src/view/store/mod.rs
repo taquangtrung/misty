@@ -1372,10 +1372,11 @@ mod tests {
     use crate::base::notice::{Notice, Notifier, Severity};
     use crate::base::theme::ThemeToken;
     use crate::input::event::{ButtonInput, ImageInput, Input, PointerButton, TextInput};
+    use crate::render::icon::Icon;
     use crate::render::image::Image;
     use crate::render::layout::Justify;
     use crate::render::paragraph::Paragraph;
-    use crate::testing::{TreeWindow, access_tree};
+    use crate::testing::{TreeWindow, access_tree, drawn_icons};
     use crate::view::app::AppCx;
     use crate::view::bars::{split, tab, tab_strip, title_bar};
     use crate::view::controls::{
@@ -2699,15 +2700,7 @@ mod tests {
             column([value_slider(probe)]).overlay_if(probe.extra, asking)
         });
         window.update(|probe| probe.extra = true);
-        assert!(
-            window
-                .drawn_text()
-                .iter()
-                .any(|text| text.starts_with(Severity::Warning.glyph())
-                    && text.ends_with("Unsaved changes")),
-            "the warning sign leading the title: {:?}",
-            window.drawn_text()
-        );
+        assert_eq!(drawn_icons(window.frame()), [Icon::Warning]);
         window.press("k");
         assert_eq!(window.app().chosen, Some(0), "k chose Keep");
         window.press("d");
@@ -2746,13 +2739,8 @@ mod tests {
             column([value_slider(probe)]).overlay_if(probe.extra, asking)
         });
         window.update(|probe| probe.extra = true);
-        assert!(
-            window
-                .drawn_text()
-                .iter()
-                .any(|text| text.starts_with(Severity::Warning.glyph())),
-            "a destructive one warns"
-        );
+        let icons = drawn_icons(window.frame());
+        assert_eq!(icons, [Icon::Warning], "a destructive one warns");
         for (key, chosen) in [
             ("d", 1),
             ("c", 0),

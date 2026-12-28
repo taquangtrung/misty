@@ -58,7 +58,9 @@ use std::rc::Rc;
 use super::super::base::look::Role;
 use super::super::base::theme::{ControlSize, ThemeToken};
 use super::super::render::layout::{Align, Justify};
+use super::super::widgets::tree_view::draw_chevron;
 use super::controls::Callback;
+use super::custom::canvas;
 use super::element::{Element, Text, column, row, text};
 use super::props::{Corners, Extent, Press, Space};
 
@@ -105,10 +107,6 @@ const SECTION_HEADER_GAP_PX: f32 = 6.0;
 const SECTION_HEADER_PADDING_PX: (f32, f32) = (8.0, 5.0);
 const SECTION_HEADER_SCALE: f32 = 0.95;
 const SECTION_HEADER_SPACE_ABOVE_PX: f32 = 10.0;
-
-/// Disclosure chevrons for a collapsible [`SectionHeader`].
-const OPEN_CHEVRON: &str = "\u{25be}";
-const CLOSED_CHEVRON: &str = "\u{25b8}";
 
 // ========================================================================
 // Data Structures
@@ -677,17 +675,11 @@ impl<'a, A: 'static> From<SectionHeader<'a, A>> for Element<'a, A> {
     fn from(header: SectionHeader<'a, A>) -> Self {
         let mut parts: Vec<Element<'a, A>> = Vec::new();
         if let Some(open) = header.open {
-            let glyph = match open {
-                true => OPEN_CHEVRON,
-                false => CLOSED_CHEVRON,
-            };
-            parts.push(
-                // No narrower than its glyph, which some systems' fonts draw
-                // wider: a line cut short of its one glyph shows nothing.
-                Element::from(ui(glyph).muted().scale(header.scale))
-                    .min_width(Extent::Px(SECTION_HEADER_CHEVRON_PX))
-                    .shrink(0.0),
-            );
+            let side = Extent::Px(SECTION_HEADER_CHEVRON_PX * header.scale);
+            let chevron = canvas(move |frame, area, theme| {
+                draw_chevron(frame, area, open, theme.muted);
+            });
+            parts.push(Element::from(chevron).width(side).height(side).shrink(0.0));
         }
         if let Some(leading) = header.leading {
             parts.push(leading);
@@ -1067,7 +1059,8 @@ mod tests {
     use super::super::super::platform::window_id::WindowId;
     use super::super::super::render::Fonts;
     use super::super::super::render::font::{CellMetrics, FaceWeights};
-    use super::super::super::testing::{TreeWindow, drawn_text};
+    use super::super::super::render::icon::Icon;
+    use super::super::super::testing::{TreeWindow, drawn_icons, drawn_text};
     use super::super::app::App;
     use super::super::controls::{button, checkbox, text_field};
     use super::super::segmented::segmented;
@@ -1621,31 +1614,6 @@ mod tests {
         }
     }
 
-    /// An app showing a header whose chevron is wider than the room it is
-    /// lined up in, as some systems' fonts draw it at any size.
-    struct WideChevron {
-        theme: Theme,
-    }
-
-    impl App for WideChevron {
-        fn view(&self, _window: WindowId) -> Element<'_, Self> {
-            column([section_header("Staged").open(true).scale(4.0).into()])
-        }
-
-        fn theme(&self) -> &Theme {
-            &self.theme
-        }
-    }
-
-    #[test]
-    fn test_a_section_header_s_chevron_wider_than_its_room_still_shows() {
-        let app = WideChevron {
-            theme: Theme::dark(),
-        };
-        let drawn = TreeWindow::new(app, "header", 600, 200).drawn_text();
-        assert!(drawn.iter().any(|text| text == OPEN_CHEVRON), "{drawn:?}");
-    }
-
     #[test]
     fn test_section_header_draws_uppercase_title_count_and_toggles_independently_of_trailing() {
         let mut window = TreeWindow::new(
@@ -1661,7 +1629,7 @@ mod tests {
         let drawn = window.drawn_text().join(" ");
         assert!(drawn.contains("STAGED"), "uppercase title in {drawn:?}");
         assert!(drawn.contains("3"), "count pill in {drawn:?}");
-        assert!(drawn.contains(OPEN_CHEVRON), "open chevron in {drawn:?}");
+        assert_eq!(drawn_icons(window.frame()), [Icon::ChevronDown], "open");
 
         window.click(Role::Button, "Add");
         assert_eq!(window.app().added, 1);
@@ -1670,13 +1638,9 @@ mod tests {
             "trailing button click must not toggle header"
         );
 
-        window.click(Role::Button, &format!("{OPEN_CHEVRON} STAGED 3"));
+        window.click(Role::Button, "STAGED 3");
         assert!(!window.app().open, "clicking header toggles open state");
-        let drawn = window.drawn_text().join(" ");
-        assert!(
-            drawn.contains(CLOSED_CHEVRON),
-            "closed chevron after toggle in {drawn:?}"
-        );
+        assert_eq!(drawn_icons(window.frame()), [Icon::ChevronRight], "closed");
     }
 
     struct StyledHeaderDemo {

@@ -84,12 +84,6 @@ pub(crate) const PADDING_SPACES: f32 = 1.0;
 /// [`label_space`](super::label::label_space) units.
 pub(crate) const ARROW_SPACES: f32 = 2.0;
 
-/// The side of the chevron a node shows, in logical pixels.
-const CHEVRON_SIZE: f32 = 8.0;
-
-/// The thickness of the chevron's strokes, in logical pixels.
-const CHEVRON_STROKE: f32 = 1.0;
-
 /// How much more room a row has above and below its label than the
 /// theme's [`Shape::row_padding`](crate::Shape::row_padding) gives a menu's,
 /// so a tree such as a sidebar reads at an easy pace.
@@ -1081,10 +1075,7 @@ pub(crate) fn draw_chevron(frame: &mut Frame, area: Rect, open: bool, color: Rgb
         true => Icon::ChevronDown,
         false => Icon::ChevronRight,
     };
-    let strokes = chevron.strokes(area, CHEVRON_SIZE, CHEVRON_STROKE, frame.scale_factor());
-    for stroke in strokes {
-        frame.fill_rect_over_text(stroke, color);
-    }
+    frame.draw_button_icon(chevron, area, color);
 }
 
 /// A version no [`TreeItems`] had yet.

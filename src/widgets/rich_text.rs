@@ -72,7 +72,7 @@ use std::cmp::Ordering;
 use std::ops::Range;
 use std::time::Instant;
 
-use accesskit::{Node, Role, TextPosition, TextSelection};
+use accesskit::{Node, Role, TextPosition, TextSelection, Toggled};
 
 use super::super::app::access::{AccessAction, AccessPosition};
 use super::super::app::context::EventCx;
@@ -92,7 +92,7 @@ use super::super::base::syntax::SyntaxColors;
 use super::super::base::theme::Theme;
 use super::super::input::event::{Input, PointerButton};
 use super::super::platform::clipboard::{ClipboardKind, HAS_PRIMARY_SELECTION, SystemClipboard};
-use super::super::render::icon::logical;
+use super::super::render::icon::{Icon, logical};
 use super::super::render::paragraph::{Paragraph, ParagraphLayout};
 use super::document::{
     BlockRole, DataLink, Decor, Document, Flow, FlowStyle, HighlightedCode, Link,
@@ -1290,7 +1290,7 @@ impl RichText {
                 BlockRole::Custom(..)
                 | BlockRole::Heading(_)
                 | BlockRole::Image(_)
-                | BlockRole::ListItem
+                | BlockRole::ListItem(_)
                 | BlockRole::Paragraph => None,
             };
             if row.is_some()
@@ -1343,7 +1343,13 @@ impl RichText {
                     frame.access(id.child(block as u64), rect, node);
                     continue;
                 }
-                BlockRole::ListItem => Node::new(Role::ListItem),
+                BlockRole::ListItem(done) => {
+                    let mut node = Node::new(Role::ListItem);
+                    if let Some(done) = done {
+                        node.set_toggled(Toggled::from(*done));
+                    }
+                    node
+                }
                 BlockRole::Paragraph => Node::new(Role::Paragraph),
             };
             let paragraph_id = id.child(block as u64);
@@ -2695,7 +2701,7 @@ fn cut_pages(
             Some(BlockRole::Custom(..) | BlockRole::Image(_)) => {
                 atoms.push((rect.y, rect.y + rect.height));
             }
-            Some(BlockRole::Cell(_) | BlockRole::Heading(_) | BlockRole::ListItem)
+            Some(BlockRole::Cell(_) | BlockRole::Heading(_) | BlockRole::ListItem(_))
             | Some(BlockRole::Paragraph)
             | None => {
                 atoms.extend(
@@ -2774,7 +2780,16 @@ fn draw_decor(
         Decor::Text(text) if in_sight(&text.rect) => {
             frame.draw_paragraph(&text.paragraph, moved(text.rect, shift), theme);
         }
-        Decor::Fill(_) | Decor::Frame(_) | Decor::Image(_) | Decor::Text(_) => {}
+        Decor::Task(task) if in_sight(&task.rect) => {
+            let icon = match task.done {
+                true => Icon::TaskDone,
+                false => Icon::TaskOpen,
+            };
+            let (side, rect) = (frame.line_icon_side(), moved(task.rect, shift));
+            let square = Rect::new(rect.x, rect.y, side, rect.height);
+            frame.draw_line_icon(icon, square, theme.muted);
+        }
+        Decor::Fill(_) | Decor::Frame(_) | Decor::Image(_) | Decor::Task(_) | Decor::Text(_) => {}
     }
 }
 
@@ -3112,7 +3127,8 @@ mod tests {
     // bulleted list, a table, a code block, and a boxed section.
     fn entry() -> Document {
         use crate::widgets::document::{
-            Block, Container, DataLink, Heading, Inline, Link, ListBlock, TableBlock, TableRow,
+            Block, Container, DataLink, Heading, Inline, Link, ListBlock, ListItem, TableBlock,
+            TableRow,
         };
         let cell = |text: &str| vec![Block::Paragraph(vec![Inline::plain(text)])];
         Document::new(vec![
@@ -3130,7 +3146,12 @@ mod tests {
                 Inline::plain("."),
             ]),
             Block::List(ListBlock {
-                items: vec![cell("purrs"), cell("hunts mice")],
+                items: ["purrs", "hunts mice"]
+                    .map(|text| ListItem {
+                        blocks: cell(text),
+                        done: None,
+                    })
+                    .into(),
                 start: None,
             }),
             Block::Table(TableBlock {
@@ -3181,7 +3202,7 @@ mod tests {
             .iter()
             .filter_map(|decor| match decor {
                 Decor::Text(text) => Some(text.paragraph.text()),
-                Decor::Fill(_) | Decor::Frame(_) | Decor::Image(_) => None,
+                Decor::Fill(_) | Decor::Frame(_) | Decor::Image(_) | Decor::Task(_) => None,
             })
             .collect();
         assert_eq!(markers, ["•", "•"]);
@@ -3697,11 +3718,11 @@ mod tests {
         let item = document
             .roles
             .iter()
-            .position(|role| *role == BlockRole::ListItem);
+            .position(|role| matches!(role, BlockRole::ListItem(_)));
         let item = laid.rects[item.expect("a list item")];
         let marker = laid.decor.iter().find_map(|decor| match decor {
             Decor::Text(text) => Some(text.rect),
-            Decor::Fill(_) | Decor::Frame(_) | Decor::Image(_) => None,
+            Decor::Fill(_) | Decor::Frame(_) | Decor::Image(_) | Decor::Task(_) => None,
         });
         assert_eq!(item.height, 2.0 * size);
         assert_eq!(

@@ -12,16 +12,6 @@ use super::build::{Builder, InlineStyle, OpenKind};
 use super::{Block, BlockImage, Document, Link};
 
 // ========================================================================
-// Constants
-// ========================================================================
-
-/// What a done task list item shows before its text.
-const TASK_DONE: &str = "☑ ";
-
-/// What an open task list item shows before its text.
-const TASK_OPEN: &str = "☐ ";
-
-// ========================================================================
 // Document Implementations
 // ========================================================================
 
@@ -53,7 +43,7 @@ impl Document {
                     Tag::Image { dest_url, .. } => {
                         reading_image = Some((dest_url.to_string(), String::new()))
                     }
-                    Tag::Item => builder.open(OpenKind::Item),
+                    Tag::Item => builder.open(OpenKind::Item(None)),
                     Tag::Link { dest_url, .. } => builder.push_style(InlineStyle {
                         color: Some(TextColor::Token(ThemeToken::Accent)),
                         link: Some(Link::Href(dest_url.to_string())),
@@ -103,7 +93,7 @@ impl Document {
                             }
                         }
                     }
-                    TagEnd::Item => builder.close(|kind| *kind == OpenKind::Item),
+                    TagEnd::Item => builder.close(|kind| matches!(kind, OpenKind::Item(_))),
                     TagEnd::List(_) => builder.close(|kind| matches!(kind, OpenKind::List(_))),
                     TagEnd::Paragraph => builder.flush(),
                     TagEnd::Table => builder.close(|kind| *kind == OpenKind::Table),
@@ -132,9 +122,7 @@ impl Document {
                 Event::HardBreak => builder.text("\n"),
                 Event::Rule => builder.push(Block::Rule),
                 Event::SoftBreak => builder.text(" "),
-                Event::TaskListMarker(done) => {
-                    builder.text(if done { TASK_DONE } else { TASK_OPEN })
-                }
+                Event::TaskListMarker(done) => builder.mark_task(done),
                 Event::Text(text) => match (&mut code, &mut reading_image) {
                     (Some(code), _) => code.push_str(&text),
                     (None, Some((_, alt))) => alt.push_str(&text),
@@ -191,7 +179,7 @@ mod tests {
         assert_eq!(list.start, Some(1));
         assert_eq!(list.items.len(), 2);
         assert!(matches!(
-            list.items[1].last(),
+            list.items[1].blocks.last(),
             Some(Block::List(ListBlock { start: None, .. }))
         ));
         assert_eq!(code, "let x;\n");
@@ -229,10 +217,13 @@ mod tests {
         let Block::List(list) = &doc.blocks[2] else {
             panic!("{doc:#?}");
         };
-        let [Block::Paragraph(task)] = list.items[0].as_slice() else {
+        let [Block::Paragraph(task)] = list.items[0].blocks.as_slice() else {
             panic!("{list:#?}");
         };
-        assert_eq!(texts(task), "☑ done");
+        assert_eq!(
+            (texts(task).as_str(), list.items[0].done),
+            ("done", Some(true))
+        );
         let missing = Document::from_markdown("![gone](x.png)\n", |_| None);
         assert!(matches!(&missing.blocks[0], Block::Paragraph(alt) if texts(alt) == "gone"));
     }

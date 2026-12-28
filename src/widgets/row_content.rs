@@ -12,7 +12,7 @@ use super::super::app::frame::Frame;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::styled::{Span, StyledText, TextColor};
 use super::super::base::theme::{LabelFont, Theme, ThemeToken};
-use super::super::render::icon::logical;
+use super::super::render::icon::{Icon, centered, logical};
 use super::super::render::image::Svg;
 use super::super::render::paragraph::TextAlign;
 use super::label::{fit_proportional, styled_paragraph};
@@ -20,9 +20,6 @@ use super::label::{fit_proportional, styled_paragraph};
 // ========================================================================
 // Constants
 // ========================================================================
-
-/// What a [`Badge::Dot`] draws: one cell wide.
-const DOT_MARK: &str = "\u{25cf}";
 
 /// The space between the icon and the text, in [`label_space`](super::label::label_space) units.
 const ICON_GAP_SPACES: f32 = 0.5;
@@ -168,11 +165,10 @@ impl RowIcon {
 // ========================================================================
 
 impl Badge {
-    /// The badge as text to draw, or `None` for an icon.
+    /// The badge as text to draw, or `None` for a dot or an icon.
     fn styled(&self) -> Option<StyledText> {
         match self {
-            Self::Dot(token) => Some(StyledText::plain(DOT_MARK, TextColor::Token(*token))),
-            Self::Icon(_) => None,
+            Self::Dot(_) | Self::Icon(_) => None,
             Self::Text(span) => Some(StyledText::from(span.clone())),
         }
     }
@@ -260,15 +256,21 @@ pub(crate) fn draw_content_in(
     let mut right = rect.x + rect.width;
     for badge in content.badges.iter().rev() {
         let text = badge.styled();
-        let width = match &text {
-            Some(text) => font.width(frame, text),
-            None => metrics.height,
+        let width = match (badge, &text) {
+            (Badge::Dot(_), _) => metrics.width,
+            (_, Some(text)) => font.width(frame, text),
+            (_, None) => metrics.height,
         };
         let x = (right - width).round();
         if x < rect.x {
             break;
         }
         match (badge, &text) {
+            (Badge::Dot(token), _) => {
+                let at = Rect::new(x, rect.y, width, rect.height);
+                let square = centered(at, metrics.height);
+                frame.draw_own_icon(Icon::Dot, square, theme.color(*token));
+            }
             (Badge::Icon(icon), _) => {
                 draw_row_icon(frame, icon, icon_square(frame, x, rect), theme)
             }

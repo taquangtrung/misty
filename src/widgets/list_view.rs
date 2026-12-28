@@ -1200,8 +1200,9 @@ mod tests {
     use crate::base::styled::TextColor;
     use crate::base::theme::ThemeToken;
     use crate::input::event::WheelInput;
+    use crate::render::icon::Icon;
     use crate::render::paragraph::Paragraph;
-    use crate::testing::{TestWindow, drawn_text};
+    use crate::testing::{TestWindow, drawn_icons, drawn_text};
 
     /// Rows 20 pixels high from y 100, scrolled to row 50.
     const LAYOUT: ListLayout = ListLayout {
@@ -1869,12 +1870,9 @@ mod tests {
         list.lend(&Badged)
             .draw(&mut frame, area, &Theme::dark().with_grid_look());
         let drawn = crate::testing::drawn_text(&frame);
-        assert_eq!(
-            drawn[0], "\u{25cf}",
-            "the last badge drawn first, at the end"
-        );
-        assert_eq!(drawn[1], "M");
-        let name = drawn[2..].concat();
+        assert_eq!(drawn_icons(&frame), [Icon::Dot]);
+        assert_eq!(drawn[0], "M", "a badge drawn before the name");
+        let name = drawn[1..].concat();
         assert_eq!(
             name,
             format!("a_rather_long{}", crate::base::text::ELLIPSIS),

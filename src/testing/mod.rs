@@ -50,7 +50,11 @@ use super::base::theme::Theme;
 use super::input::event::{Input, InputReader};
 use super::platform::clipboard::SystemClipboard;
 use super::platform::window_id::WindowId;
+#[cfg(test)]
+use super::render::draw::PictureSource;
 use super::render::gpu::Gpu;
+#[cfg(test)]
+use super::render::icon::Icon;
 use super::window;
 
 pub use super::app::offscreen::{FrameTimes, Snapshot, time_frames};
@@ -409,6 +413,22 @@ pub fn drawn_text(frame: &Frame) -> Vec<String> {
         .into_iter()
         .flat_map(|layer| layer.text())
         .map(|segment| segment.runs.iter().map(|run| run.text.as_str()).collect())
+        .collect()
+}
+
+/// Misty's own icons on `frame`, in the order drawn: the base layer, then
+/// the overlay. An app's own SVGs and spinners are left out.
+#[cfg(test)]
+pub(crate) fn drawn_icons(frame: &Frame) -> Vec<Icon> {
+    let named = |source: &PictureSource| {
+        Icon::ALL
+            .into_iter()
+            .find(|icon| matches!(source, PictureSource::Svg(svg) if icon.svg() == Some(svg)))
+    };
+    [&frame.draw, &frame.overlay]
+        .into_iter()
+        .flat_map(|layer| layer.pictures())
+        .filter_map(|picture| named(&picture.source))
         .collect()
 }
 

@@ -74,7 +74,7 @@ use super::super::base::list::ListState;
 use super::super::base::styled::{StyledText, TextColor};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton, WheelDelta};
-use super::super::render::icon::{logical, outline};
+use super::super::render::icon::{Icon, logical, outline};
 use super::super::render::paragraph::TextAlign;
 use super::drag::Drag;
 use super::label::{draw_styled_label, fit_label, styled_label_width};
@@ -115,12 +115,6 @@ const MIN_ZOOM: f32 = 0.25;
 /// The most a table zooms its cells.
 const MAX_ZOOM: f32 = 4.0;
 
-/// What marks a column sorted ascending.
-const ASCENDING_MARK: &str = "▲";
-
-/// What marks a column sorted descending.
-const DESCENDING_MARK: &str = "▼";
-
 /// The node id under a table's id of its header row, apart from the
 /// rows' ids (their indices).
 const HEADER_ROW: u64 = u64::MAX;
@@ -129,7 +123,7 @@ const HEADER_ROW: u64 = u64::MAX;
 const TITLE_COLOR: TextColor = TextColor::Token(ThemeToken::Muted);
 
 /// The color of the sort arrow.
-const MARK_COLOR: TextColor = TextColor::Token(ThemeToken::Accent);
+const MARK_COLOR: ThemeToken = ThemeToken::Accent;
 
 /// The parts of a table with frozen rows and columns, the part that
 /// scrolls both ways first.
@@ -1545,17 +1539,15 @@ impl Table {
                 self.sort
                     .filter(|sort| sort.column == index)
                     .map(|sort| match sort.direction {
-                        SortDirection::Ascending => ASCENDING_MARK,
-                        SortDirection::Descending => DESCENDING_MARK,
+                        SortDirection::Ascending => Icon::ChevronUp,
+                        SortDirection::Descending => Icon::ChevronDown,
                     });
             let mut title_right = right - padding;
             if let Some(mark) = mark {
-                let text = StyledText::plain(mark, MARK_COLOR);
-                let mark_width = styled_label_width(frame, theme, &text).ceil();
-                let mark_x = title_right - mark_width;
-                let clip = Rect::new(mark_x, title_y, mark_width, metrics.height);
-                draw_styled_label(frame, theme, &text, Point::new(mark_x, title_y), clip);
-                title_right = mark_x;
+                let side = frame.line_icon_side();
+                title_right -= side;
+                let at = Rect::new(title_right, title_y, side, metrics.height);
+                frame.draw_line_icon(mark, at, theme.color(MARK_COLOR));
             }
             let cell = Rect::new(
                 left + padding,
@@ -2119,7 +2111,7 @@ mod tests {
     use crate::app::offscreen;
     use crate::base::color::{Rgb, Rgba};
     use crate::base::key::parse_key;
-    use crate::testing::drawn_text;
+    use crate::testing::{drawn_icons, drawn_text};
 
     /// Files as rows: a name and a size.
     struct Files;
@@ -2419,6 +2411,14 @@ mod tests {
             direction: SortDirection::Descending,
         }));
         let area = Rect::new(0.0, 0.0, 300.0, 200.0);
+        let mut frame = offscreen::plain_frame(300, 200);
+        table.lend(&Files).draw(&mut frame, area, &theme);
+        assert_eq!(drawn_icons(&frame), [Icon::ChevronDown], "the arrow");
+        let arrow = frame.draw.pictures()[0].rect;
+        assert!(
+            arrow.x > 150.0 && arrow.x + arrow.width <= 200.0,
+            "{arrow:?}"
+        );
         let Some(snapshot) = offscreen::render(300, 200, |frame| {
             frame.clear(Rgba::from(theme.background));
             table.lend(&Files).draw(frame, area, &theme);
@@ -2426,10 +2426,7 @@ mod tests {
             return;
         };
         let height = snapshot.metrics().height;
-        let cell = snapshot.metrics().width;
         snapshot.assert_pixel(100.0, 1.0, theme.surface, "the header");
-        let arrow = Rect::new(200.0 - 2.0 * cell, 0.0, cell * 1.5, height);
-        assert!(snapshot.contains_color(arrow, theme.accent), "the arrow");
         // Row 3 reads "30 KB": in the size column's right half only.
         let row = height + 1.0 + 3.0 * height;
         let right = Rect::new(250.0, row, 50.0, height);

@@ -51,10 +51,11 @@ use super::super::base::notice::Severity;
 use super::super::base::styled::{Span, TextColor, TextSize};
 use super::super::base::theme::{ControlSize, POPUP_TITLE_SCALE, Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton, WheelDelta, wheel_lines};
+use super::super::render::icon::Icon;
 use super::super::render::layout::{
     Align, Edges, Element, Extent, Justify, Length, Style, TextUnit,
 };
-use super::super::render::paragraph::{Paragraph, ParagraphLayout};
+use super::super::render::paragraph::{InlineBox, Paragraph, ParagraphLayout};
 use super::button::{ButtonFace, ButtonVariant};
 use super::close_button::{CloseButton, CloseButtonResponse};
 use super::label::{label_space, label_width};
@@ -97,8 +98,13 @@ const TEXT_GAP_ROWS: f32 = 0.6;
 /// The space above the buttons, setting them apart from the text, in rows.
 const BUTTONS_GAP_ROWS: f32 = 1.5;
 
-/// The space between a severity glyph and the title.
-const SEVERITY_GAP: &str = "  ";
+/// The space between a severity's icon and the title.
+const SEVERITY_GAP: &str = " ";
+
+/// The side of a severity's icon, as a share of the title's line, and how
+/// much of the icon stands above the baseline, centering it on the capitals.
+const SEVERITY_SHARE: f32 = 0.95;
+const SEVERITY_ASCENT: f32 = 0.8;
 
 /// The space on each side of a button's label, in [`label_space`] units.
 const BUTTON_PADDING_SPACES: f32 = 2.0;
@@ -296,7 +302,7 @@ impl<T: Clone> Dialog<T> {
         Self { width, ..self }
     }
 
-    /// This dialog marked as `severity`: its glyph, in its color, leading
+    /// This dialog marked as `severity`: its icon, in its color, leading
     /// the title, as an error, a warning, or a note reads at a glance.
     pub fn with_severity(self, severity: Severity) -> Self {
         Self {
@@ -602,14 +608,17 @@ impl<T: Clone> Dialog<T> {
     }
 
     /// The heading as drawn: the title in bold at [`POPUP_TITLE_SCALE`], led by
-    /// the severity's glyph in its color, wrapping when it is long.
-    fn heading(&self, theme: &Theme) -> Paragraph {
+    /// room for the severity's icon, wrapping when it is long, on a line of
+    /// text `line` logical pixels tall.
+    fn heading(&self, line: f32, theme: &Theme) -> Paragraph {
         let size = TextSize::Scale(POPUP_TITLE_SCALE);
         let mut heading = Paragraph::new();
-        if let Some(severity) = self.severity {
-            let color = TextColor::Rgba(severity.color(theme).with_alpha(u8::MAX));
-            let glyph = format!("{}{SEVERITY_GAP}", severity.glyph());
-            heading = heading.with(Span::new(glyph, color).size(size));
+        if self.severity.is_some() {
+            let side = line * POPUP_TITLE_SCALE * SEVERITY_SHARE;
+            let room = InlineBox::new(side, side).with_baseline(side * SEVERITY_ASCENT);
+            heading = heading
+                .with_box(room)
+                .with(Span::new(SEVERITY_GAP, TITLE_COLOR).size(size));
         }
         let title = Span::new(self.title.as_str(), TITLE_COLOR)
             .emphasized(theme.emphasis)
@@ -855,7 +864,8 @@ impl<T: Clone> Widget for Dialog<T> {
                 Room::Rows(rows) => line(rows as f32),
             })
             .map(|style| Element::leaf(style).with_key(Part::Content));
-        let heading = self.heading(theme);
+        let line = measure.label_line / scale_factor as f32;
+        let heading = self.heading(line, theme);
         // The close button is as tall as a button, and the title wraps
         // short of it and a space beside it.
         let close_side = self.close.as_ref().map(|_| button_height);
@@ -961,7 +971,11 @@ impl<T: Clone> Widget for Dialog<T> {
         let open = Popup::with_rect(page).open(frame, theme);
         let mut drawn = Vec::with_capacity(self.body.len());
         frame.overlay(|frame| {
-            frame.draw_paragraph(&heading, title, theme);
+            let placed = frame.draw_paragraph(&heading, title, theme);
+            if let (Some(severity), [room, ..]) = (self.severity, placed.inline_boxes()) {
+                let icon = Icon::of_severity(severity);
+                frame.draw_own_icon(icon, *room, severity.color(theme));
+            }
             let body = self.body.iter().zip(&paragraphs);
             match viewport {
                 Some(viewport) => frame.clipped(viewport, |frame| {

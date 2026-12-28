@@ -570,6 +570,7 @@ mod tests {
     use crate::base::syntax::SyntaxColors;
     use crate::base::theme::{Theme, ThemeToken};
     use crate::input::event::{ButtonInput, Composition, TextInput};
+    use crate::render::icon::Icon;
     use crate::testing::TestWindow;
     use crate::widgets::code_view::{Highlight, TAB_WIDTH};
 
@@ -748,36 +749,47 @@ mod tests {
     #[test]
     fn test_highlights_and_marks_stay_on_their_text() {
         let (mut view, _window) = editor("let a = 1;\nlet b = 2;\nlet c = 3;\n");
-        let mark = |glyph| GutterMark {
+        let mark = |icon: Icon| GutterMark {
             color: ThemeToken::Accent,
-            glyph,
+            icon: icon.svg().expect("an icon").clone(),
         };
         view.set_highlights(vec![
             Highlight::new(0..3, "keyword"),
             Highlight::new(11..14, "keyword"),
             Highlight::new(22..25, "keyword"),
         ]);
-        view.set_marks([(0, mark('a')), (1, mark('b')), (2, mark('c'))]);
-        let shown = |view: &CodeView| -> (Vec<String>, Vec<(usize, char)>) {
+        view.set_marks([
+            (0, mark(Icon::Plus)),
+            (1, mark(Icon::Minus)),
+            (2, mark(Icon::Dot)),
+        ]);
+        let shown = |view: &CodeView| -> (Vec<String>, Vec<(usize, GutterMark)>) {
             let highlights = view.highlights.iter();
             let marks = view.marks.iter();
             (
                 highlights
                     .map(|highlight| view.text()[highlight.range.clone()].to_owned())
                     .collect(),
-                marks.map(|(line, mark)| (*line, mark.glyph)).collect(),
+                marks.map(|(line, mark)| (*line, mark.clone())).collect(),
             )
         };
         view.replace(11..11, "\n");
         let (texts, marks) = shown(&view);
         assert_eq!(texts, ["let", "let", "let"]);
-        assert_eq!(marks, [(0, 'a'), (2, 'b'), (3, 'c')]);
+        assert_eq!(
+            marks,
+            [
+                (0, mark(Icon::Plus)),
+                (2, mark(Icon::Minus)),
+                (3, mark(Icon::Dot))
+            ]
+        );
         view.replace(13..13, "XX");
         assert_eq!(shown(&view).0, ["let", "lXXet", "let"], "made inside one");
         view.replace(12..25, "");
         let (texts, marks) = shown(&view);
         assert_eq!(texts, ["let", "let"], "a whole line gone");
-        assert_eq!(marks, [(0, 'a'), (2, 'c')]);
+        assert_eq!(marks, [(0, mark(Icon::Plus)), (2, mark(Icon::Dot))]);
     }
 
     #[test]

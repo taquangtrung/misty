@@ -67,11 +67,6 @@ const MAX_TITLE_SPACES: f32 = 32.0;
 /// The most columns a page has, however short its entries.
 const MAX_COLUMNS: usize = 6;
 
-/// The size of a page button's chevron and the thickness of its strokes,
-/// in logical pixels.
-const CHEVRON: f32 = 8.0;
-const CHEVRON_STROKE: f32 = 1.0;
-
 /// The thickness of the line over the footer, in logical pixels.
 const FOOTER_LINE: f32 = 1.0;
 
@@ -559,9 +554,7 @@ impl PagedPopup {
                     true => theme.foreground,
                     false => theme.muted,
                 };
-                for stroke in icon.strokes(rect, CHEVRON, CHEVRON_STROKE, scale_factor) {
-                    frame.fill_rect_over_text(stroke, color);
-                }
+                frame.draw_button_icon(icon, rect, color);
             }
             right = previous.x;
             buttons = (Some(previous), Some(next));

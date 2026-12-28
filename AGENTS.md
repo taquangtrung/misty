@@ -47,6 +47,7 @@ When a request or text uses a term loosely, work from what is meant and write th
 ## Theme and text
 
 - Colors, shapes, and emphasis come from the theme only (`Shape`, `Emphasis`, `Span::emphasized`); no color literals, no `Span::bold` in widget code.
+- Icons are SVG documents only (`src/render/icons/`, the `Icon` enum), never characters of a font or shapes built from rectangles. Take new ones from the Frost pack's core symbols.
 - Words misty shows or names for screen readers come from `theme.strings`.
 - Measure and draw the labels of controls and bars through `widgets/label.rs`, so they follow `LabelFont`.
 - Text that lines up in columns (list rows, code, hex, grids, typed text) stays on the cell grid. In the proportional font (the default; `with_monospace_font` puts a widget on the grid), place carets and selections through `ParagraphLayout`, never cell math.

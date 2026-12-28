@@ -56,7 +56,7 @@ const BRAILLE_ROWS: f32 = 4.0;
 
 /// Each braille dot's column and row in the matrix, by bit: dots 1, 2, 3
 /// down the left, 4, 5, 6 down the right, then 7 and 8 under them.
-const BRAILLE_DOTS: [(u8, u8); 8] = [
+pub(super) const BRAILLE_DOTS: [(u8, u8); 8] = [
     (0, 0),
     (0, 1),
     (0, 2),

@@ -122,7 +122,8 @@ pub use dialog::{Dialog, DialogButton, DialogResponse};
 pub use document::html::{ClassStyle, HtmlOptions, ImageSource};
 pub use document::{
     Block, BlockImage, BlockStyle, Container, CustomBlock, CustomHeight, DataLink, Document,
-    Heading, HeightForWidth, HighlightedCode, Inline, Link, ListBlock, TableBlock, TableRow,
+    Heading, HeightForWidth, HighlightedCode, Inline, Link, ListBlock, ListItem, TableBlock,
+    TableRow,
 };
 pub use drag::{
     Drag, DragResponse, Dropped, FileDrop, FileDropEvent, FileDropped, FileHover, draw_drop_target,

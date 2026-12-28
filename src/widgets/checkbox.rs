@@ -22,7 +22,7 @@ use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::theme::Theme;
 use super::super::input::event::{Input, PointerButton};
-use super::super::render::icon::logical;
+use super::super::render::icon::{Icon, logical};
 use super::label::{draw_label, label_space, label_width};
 
 // ========================================================================
@@ -49,17 +49,6 @@ const KNOB_INSET: f32 = 2.0;
 
 /// How much of the text color a switch's track takes under the pointer.
 const SWITCH_HOVER_SHARE: f32 = 0.25;
-
-/// The thickness of the check mark's strokes, in logical pixels.
-const CHECK_STROKE: f32 = 2.0;
-
-/// The check mark's corners, as shares of the box's width and height: the
-/// start of the short stroke, the bend, and the end of the long stroke.
-const CHECK_POINTS: [(f32, f32); 3] = [(0.22, 0.5), (0.42, 0.7), (0.78, 0.3)];
-
-/// How many squares draw each stroke-wide stretch of a check mark's line,
-/// so the steps overlap into a smooth line.
-const CHECK_STEPS_PER_STROKE: f32 = 2.0;
 
 // ========================================================================
 // Data Structures
@@ -494,13 +483,7 @@ pub(crate) fn draw_check_box(
     match checked {
         true => {
             frame.draw_box(mark, &theme.shape.highlight(on, scale_factor));
-            let stroke = logical(CHECK_STROKE, scale_factor);
-            // A check mark is not turned around with its window.
-            frame.left_to_right(mark, |frame| {
-                for step in check_mark(mark, stroke) {
-                    frame.fill_rect(step, theme.background);
-                }
-            });
+            frame.draw_own_icon(Icon::Tick, mark, theme.background);
         }
         false => frame.draw_box(mark, &empty_mark(empty, theme.border, scale_factor, theme)),
     }
@@ -527,27 +510,6 @@ pub(crate) fn pill(fill: Rgb, height: f32) -> BoxStyle {
         fill: Rgba::from(fill),
         shadow: None,
     }
-}
-
-/// The squares that draw a check mark in `square` with strokes `stroke`
-/// pixels thick, overlapping along its two lines.
-fn check_mark(square: Rect, stroke: f32) -> Vec<Rect> {
-    let corner =
-        |(x, y): (f32, f32)| Point::new(square.x + x * square.width, square.y + y * square.height);
-    let [start, bend, end] = CHECK_POINTS.map(corner);
-    [(start, bend), (bend, end)]
-        .into_iter()
-        .flat_map(|(from, to)| {
-            let length = (to.x - from.x).hypot(to.y - from.y);
-            let steps = (length / stroke * CHECK_STEPS_PER_STROKE).ceil().max(1.0) as usize;
-            (0..=steps).map(move |step| {
-                let t = step as f32 / steps as f32;
-                let x = from.x + (to.x - from.x) * t - stroke / 2.0;
-                let y = from.y + (to.y - from.y) * t - stroke / 2.0;
-                Rect::new(x.round(), y.round(), stroke, stroke)
-            })
-        })
-        .collect()
 }
 
 // ========================================================================
@@ -708,9 +670,16 @@ mod tests {
         };
         let mark = checked.layout.expect("drawn").mark;
         snapshot.assert_pixel(mark.x + 1.0, mark.y + 1.0, theme.accent, "a filled box");
-        let [_, bend, _] = CHECK_POINTS;
-        let (x, y) = (mark.x + bend.0 * mark.width, mark.y + bend.1 * mark.height);
-        snapshot.assert_pixel(x, y, theme.background, "the check mark's bend");
+        let tick = Rect::new(
+            mark.x + 2.0,
+            mark.y + mark.height / 2.0,
+            mark.width - 4.0,
+            mark.height / 2.0 - 2.0,
+        );
+        assert!(
+            snapshot.contains_color(tick, theme.background),
+            "the check mark's bend"
+        );
         let track = off.layout.expect("drawn").mark;
         let middle = track.y + track.height / 2.0;
         snapshot.assert_pixel(

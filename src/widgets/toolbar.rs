@@ -32,7 +32,7 @@ use super::super::base::key::{Key, KeyCode, Mods, key_label};
 use super::super::base::strings::Strings;
 use super::super::base::theme::{ControlSize, Theme};
 use super::super::input::event::{Input, PointerButton};
-use super::super::render::icon::logical;
+use super::super::render::icon::{Icon, logical};
 use super::super::render::image::Svg;
 use super::button::{ButtonFace, ButtonVariant, hover_light};
 use super::command::CommandRegistry;
@@ -43,9 +43,6 @@ use super::popup::PopupSide;
 // ========================================================================
 // Constants
 // ========================================================================
-
-/// What the "more" button shows.
-const MORE_GLYPH: &str = "\u{2026}";
 
 /// The blank between two items, in logical pixels.
 const ITEM_GAP: f32 = 2.0;
@@ -869,16 +866,14 @@ impl<I: Copy + PartialEq> Widget for Toolbar<I> {
                     enabled: true,
                     focus_ring: ring(Stop::More),
                     hover: hover_light(lit(Stop::More)),
-                    icon: None,
-                    label: MORE_GLYPH,
+                    icon: Icon::More.svg(),
+                    label: "",
                     neutral_icon: false,
                     pressed: false,
                     shortcut: None,
                     tone: None,
                     variant: ButtonVariant::Ghost,
                 };
-                // The square button is narrower than the glyph with padding:
-                // the face centers it.
                 face.draw(frame, rect, theme);
             }
         });

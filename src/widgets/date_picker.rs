@@ -26,6 +26,7 @@ use super::super::base::region::{DateOrder, Region};
 use super::super::base::styled::{Span, StyledText};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
+use super::super::render::icon::Icon;
 use super::label::{draw_styled_label, label_width, styled_label_width};
 use super::popup::{Popup, PopupSide};
 
@@ -47,10 +48,6 @@ const HEADER_ROWS: usize = 3;
 /// The space inside the popup's left and right borders, in
 /// [`label_space`](super::label::label_space) units.
 const EDGE_SPACES: f32 = 1.0;
-
-/// The arrows stepping the month back and on.
-const PREVIOUS_MONTH: &str = "\u{2039}";
-const NEXT_MONTH: &str = "\u{203a}";
 
 /// The days of a week.
 const WEEK_DAYS: i64 = 7;
@@ -405,8 +402,8 @@ impl Widget for DatePicker {
             draw_styled_label(frame, theme, &title, Point::new(header.x, header.y), header);
             let whole = cell(0.0, 1, 7.0 * day_spaces);
             write(frame, text(&month, ThemeToken::Foreground), whole);
-            write(frame, text(PREVIOUS_MONTH, ThemeToken::Accent), previous);
-            write(frame, text(NEXT_MONTH, ThemeToken::Accent), next);
+            frame.draw_line_icon(Icon::ChevronLeft, previous, theme.accent);
+            frame.draw_line_icon(Icon::ChevronRight, next, theme.accent);
             for (column, weekday) in theme.region.weekdays().enumerate() {
                 let name = &words.weekdays[weekday];
                 let at = cell(column as f32 * day_spaces, 2, day_spaces);

@@ -15,7 +15,7 @@ pub const FRAME: Duration = Duration::from_millis(80);
 pub const CALM_FRAME: Duration = Duration::from_millis(160);
 
 /// The spinner's frames, three braille dots circling their cell.
-const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+pub(crate) const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
 // ========================================================================
 // Functions

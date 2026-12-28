@@ -35,7 +35,7 @@
 //! how many run; a click on it
 //! answers [`StatusBarResponse::Progress`], for the app to show the tasks
 //! as cards ([`Notifier::show_task_cards`]). While the oldest task may be
-//! stopped, a stop button (`×`) follows the item, and a click on it
+//! stopped, a stop button (a cross) follows the item, and a click on it
 //! answers [`StatusBarResponse::CancelTask`] with the task, for the app to
 //! stop its work as a card's Cancel button does. The spinner turns on the event
 //! loop's deadlines: the lent bar's [`Widget::about_to_wait`] returns when
@@ -61,7 +61,7 @@ use super::super::base::text;
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::font::CellMetrics;
-use super::super::render::icon::logical;
+use super::super::render::icon::{Icon, logical, spinner_frame};
 use super::super::render::image::{IconSet, Svg};
 use super::super::widgets::label::{draw_styled_label, label_space, styled_label_width};
 use crate::base::notice::{Notifier, ProgressId, Severity, Task};
@@ -102,9 +102,6 @@ const ICON_SHARE: f32 = 0.75;
 /// The id of the progress item's segment, which no app segment takes.
 const PROGRESS_SEGMENT: &str = StatusSegment::PROGRESS_ID;
 const CANCEL_TASK_SEGMENT: &str = StatusSegment::CANCEL_TASK_ID;
-
-/// What the stop button after a task that may be stopped shows.
-const CANCEL_TASK_GLYPH: &str = "\u{00d7}";
 
 /// What stands between a task's title and its step on the progress item.
 const STEP_SEPARATOR: &str = " \u{00b7} ";
@@ -243,6 +240,10 @@ enum SegmentIcon {
     /// The icon of this name in the bar's [`IconSet`], tinted unless the
     /// set says it keeps its own colors.
     Named(String),
+    /// One of misty's own, tinted.
+    Own(&'static Svg),
+    /// A frame of the spinner, as tall as the line, as text beside it is.
+    Spinner(&'static Svg),
     /// This SVG document's data, drawn in its own colors.
     Svg(Arc<[u8]>),
 }
@@ -483,7 +484,7 @@ impl StatusBar {
                 let y = (interior_y + (interior_h - size) / 2.0).round();
                 let rect = Rect::new(origin.x, y, size, size);
                 let svg = match icon {
-                    SegmentIcon::Named(_) => None,
+                    SegmentIcon::Named(_) | SegmentIcon::Own(_) | SegmentIcon::Spinner(_) => None,
                     SegmentIcon::Svg(data) => {
                         shown_svgs.insert(Arc::clone(data));
                         self.parsed_svg(data)
@@ -491,6 +492,7 @@ impl StatusBar {
                 };
                 let own_colors = match icon {
                     SegmentIcon::Named(name) => self.icons.is_colored(name),
+                    SegmentIcon::Own(_) | SegmentIcon::Spinner(_) => false,
                     SegmentIcon::Svg(_) => true,
                 };
                 let opacity = match segment.stale && own_colors {
@@ -502,6 +504,11 @@ impl StatusBar {
                 frame.with_opacity(opacity, |frame| match (icon, &svg) {
                     (SegmentIcon::Named(name), _) => {
                         frame.draw_named_icon(icons, name, rect, tint);
+                    }
+                    (SegmentIcon::Own(svg), _) => frame.draw_icon(svg, rect, tint),
+                    (SegmentIcon::Spinner(svg), _) => {
+                        let line = Rect::new(rect.x, text_origin.y, size, metrics.height);
+                        frame.draw_icon(svg, line, tint);
                     }
                     (SegmentIcon::Svg(_), Some(svg)) => frame.draw_svg(svg, rect),
                     (SegmentIcon::Svg(_), None) => {}
@@ -937,7 +944,9 @@ impl StatusSegment {
     pub fn icon(&self) -> Option<&str> {
         match &self.icon {
             Some(SegmentIcon::Named(name)) => Some(name),
-            Some(SegmentIcon::Svg(_)) | None => None,
+            Some(SegmentIcon::Own(_) | SegmentIcon::Spinner(_) | SegmentIcon::Svg(_)) | None => {
+                None
+            }
         }
     }
 
@@ -946,7 +955,9 @@ impl StatusSegment {
     pub fn svg_icon(&self) -> Option<&Arc<[u8]>> {
         match &self.icon {
             Some(SegmentIcon::Svg(data)) => Some(data),
-            Some(SegmentIcon::Named(_)) | None => None,
+            Some(SegmentIcon::Named(_) | SegmentIcon::Own(_) | SegmentIcon::Spinner(_)) | None => {
+                None
+            }
         }
     }
 
@@ -1239,18 +1250,22 @@ fn with_progress(
 /// may be stopped, or `None`.
 fn cancel_task_segment(tasks: &[Task]) -> Option<StatusSegment> {
     tasks.first().filter(|task| task.cancellable)?;
-    let text = StyledText::plain(CANCEL_TASK_GLYPH, ThemeToken::Foreground.into());
-    Some(StatusSegment::new(text).with_id(CANCEL_TASK_SEGMENT))
+    let icon = Icon::Close.svg().map(SegmentIcon::Own);
+    Some(StatusSegment {
+        icon,
+        ..StatusSegment::new(StyledText::new()).with_id(CANCEL_TASK_SEGMENT)
+    })
 }
 
 /// The progress item for `tasks` at `now`, or `None` while none runs: a
-/// spinner turning from the oldest's start (standing at its first glyph
+/// spinner turning from the oldest's start (standing at its first frame
 /// for no `now`, while motion is reduced), its title, how far it has come,
 /// and how many more run, then with `details` its step.
 fn progress_segment(tasks: &[Task], now: Option<Instant>, details: bool) -> Option<StatusSegment> {
     let task = tasks.first()?;
     let now = now.unwrap_or(task.started);
-    let mut text = format!("{} {}", spinner::glyph_at(task.started, now), task.title);
+    let spinner = spinner_frame(spinner::glyph_at(task.started, now));
+    let mut text = task.title.clone();
     if let Some(fraction) = task.fraction {
         text.push_str(&format!(" {:.0}%", fraction * PERCENT));
     }
@@ -1262,7 +1277,10 @@ fn progress_segment(tasks: &[Task], now: Option<Instant>, details: bool) -> Opti
         text.push_str(step);
     }
     let text = StyledText::plain(text, ThemeToken::Foreground.into());
-    Some(StatusSegment::new(text).with_id(PROGRESS_SEGMENT))
+    Some(StatusSegment {
+        icon: spinner.map(SegmentIcon::Spinner),
+        ..StatusSegment::new(text).with_id(PROGRESS_SEGMENT)
+    })
 }
 
 // ========================================================================
@@ -1539,11 +1557,15 @@ mod tests {
         let mut frame = window.frame();
         bar.lend(&line, &notifier)
             .draw(&mut frame, area, &Theme::dark().with_grid_look());
-        let first = spinner::glyph_at(started, started).to_string();
-        let turned = spinner::glyph_at(started, started + spinner::FRAME * 3).to_string();
-        let pieces = crate::testing::drawn_text(&frame);
-        assert!(pieces.contains(&first), "the first glyph: {pieces:?}");
-        assert!(!pieces.contains(&turned), "not turned on: {pieces:?}");
+        let first = spinner_frame(spinner::glyph_at(started, started)).expect("a frame");
+        let [picture] = frame.draw.pictures() else {
+            panic!("the spinner: {:?}", frame.draw.pictures());
+        };
+        assert_eq!(
+            picture.source,
+            PictureSource::Svg(first.clone()),
+            "its first frame"
+        );
     }
 
     #[test]

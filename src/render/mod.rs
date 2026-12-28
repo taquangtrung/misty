@@ -3,7 +3,7 @@
 //! [`grid`]s and [`text_layout`], proportional [`paragraph`]s (and their
 //! off-thread [`measurer`], with the [`inline_font`] their boxes are set
 //! in), pictures
-//! ([`image`]), app-rendered [`texture`]s, and [`icon`] strokes, the flexbox [`layout`] engine, and
+//! ([`image`]), app-rendered [`texture`]s, and misty's own [`icon`]s, the flexbox [`layout`] engine, and
 //! the renderer that draws [`DrawList`]s into a window's swapchain
 //! texture, in one render pass over a cleared target: layer after layer,
 //! and in each layer everything in the order it was drawn, so a later

@@ -280,19 +280,6 @@ impl Severity {
         }
     }
 
-    /// The glyph that marks this severity before a message: an information
-    /// sign, a crossed circle, a warning sign, a cross.
-    pub(crate) fn glyph(self) -> &'static str {
-        match self {
-            // U+2715 (not U+2716) has no emoji presentation, so color-emoji
-            // fallback never overrides the theme's danger color.
-            Severity::Error => "\u{2715}",
-            Severity::Info => "\u{2139}",
-            Severity::Refusal => "\u{2298}",
-            Severity::Warning => "\u{26a0}",
-        }
-    }
-
     /// The color that marks this severity, from `theme`.
     pub(crate) fn color(self, theme: &Theme) -> Rgb {
         match self {

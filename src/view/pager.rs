@@ -107,7 +107,7 @@ impl<'a, A: 'static> From<Pager<'a, A>> for Element<'a, A> {
 
 /// `shown` between a button saying `previous` and one saying `next`, both
 /// disabled until given what they run; the labels are the app's, as
-/// `"‹ Earlier"` and `"Later ›"`.
+/// `"Earlier"` and `"Later"`.
 pub fn pager<'a, A>(
     previous: impl Into<Cow<'a, str>>,
     shown: impl Into<Cow<'a, str>>,
@@ -144,7 +144,7 @@ mod tests {
 
     impl App for Days {
         fn view(&self, _window: WindowId) -> Element<'_, Self> {
-            let mut shown = pager("‹ Earlier", format!("Day {}", self.shown), "Later ›");
+            let mut shown = pager("Earlier", format!("Day {}", self.shown), "Later");
             if self.shown > 0 {
                 shown = shown.on_previous(|days: &mut Self| days.shown -= 1);
             }
@@ -166,15 +166,15 @@ mod tests {
             theme: Theme::dark(),
         };
         let mut window = TreeWindow::new(days, "pager", 400, 100);
-        window.click(Role::Button, "Later ›");
+        window.click(Role::Button, "Later");
         assert_eq!(window.app().shown, 2);
-        window.click(Role::Button, "Later ›");
+        window.click(Role::Button, "Later");
         assert_eq!(window.app().shown, 2, "no step past the last day");
         assert!(window.drawn_text().iter().any(|drawn| drawn == "Day 2"));
-        window.click(Role::Button, "‹ Earlier");
-        window.click(Role::Button, "‹ Earlier");
+        window.click(Role::Button, "Earlier");
+        window.click(Role::Button, "Earlier");
         assert_eq!(window.app().shown, 0);
-        window.click(Role::Button, "‹ Earlier");
+        window.click(Role::Button, "Earlier");
         assert_eq!(window.app().shown, 0, "no step before the first day");
     }
 }

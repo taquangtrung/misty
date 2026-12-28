@@ -21,7 +21,7 @@ use misty::widgets::Highlighter;
 use misty::widgets::{CodeView, CodeViewResponse, GutterMark, HexView};
 use misty::{
     AppContext, Application, Error, EventCx, Frame, ImeFocus, Input, Key, KeyCode, Mods, Rect,
-    Rgba, Theme, ThemeToken, Widget, WindowId, WindowOptions,
+    Rgba, Svg, Theme, ThemeToken, Widget, WindowId, WindowOptions,
 };
 
 // ========================================================================
@@ -44,11 +44,8 @@ const QUERY: &str = "fn";
 /// The share of the window's height the code view takes.
 const CODE_SHARE: f32 = 0.65;
 
-/// The gutter mark the example puts on its first line.
-const FIRST_LINE_MARK: GutterMark = GutterMark {
-    color: ThemeToken::Accent,
-    glyph: '*',
-};
+/// The gutter mark the example puts on its first line: a disc.
+const MARK_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/></svg>"#;
 
 // ========================================================================
 // Data Structures
@@ -89,7 +86,12 @@ impl Demo {
         let highlighter = Highlighter::new();
         #[cfg(feature = "highlight")]
         code.set_highlights(highlighter.highlight(SOURCE, LANGUAGE));
-        code.set_marks([(0, FIRST_LINE_MARK)]);
+        let icon = Svg::parse(MARK_ICON.as_bytes()).expect("the mark is a valid SVG");
+        let mark = GutterMark {
+            color: ThemeToken::Accent,
+            icon,
+        };
+        code.set_marks([(0, mark)]);
         code.set_focused(true);
         Self {
             code,

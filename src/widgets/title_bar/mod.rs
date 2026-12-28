@@ -70,10 +70,7 @@ use layout::{TitleBarLayout, bar_height};
 // Constants
 // ========================================================================
 
-/// The side of a button's icon, in logical pixels.
-const ICON_SIZE: f32 = 10.0;
-
-/// The thickness of an icon's strokes and of the bar's bottom border, in
+/// The thickness of the bar's bottom border, in
 /// logical pixels.
 const STROKE: f32 = 1.0;
 
@@ -485,11 +482,9 @@ impl TitleBar {
             WindowButton::Close => Icon::Close,
             WindowButton::Maximize if self.maximized => Icon::Restore,
             WindowButton::Maximize => Icon::Maximize,
-            WindowButton::Minimize => Icon::Minimize,
+            WindowButton::Minimize => Icon::Minus,
         };
-        for stroke in icon.strokes(rect, ICON_SIZE, STROKE, scale_factor) {
-            frame.fill_rect_over_text(stroke, icon_color);
-        }
+        frame.draw_button_icon(icon, rect, icon_color);
     }
 
     /// Moves the hover to `hit`, redrawing when a button's hover changed.
@@ -945,9 +940,7 @@ impl Widget for TitleBar {
         if let Some(menu) = layout.menu {
             let lit = self.hovered == Some(TitleBarHit::MenuButton);
             frame.draw_look(menu, &quiet(theme, lit, false, scale_factor));
-            for stroke in Icon::Menu.strokes(menu, ICON_SIZE, STROKE, scale_factor) {
-                frame.fill_rect_over_text(stroke, text_color);
-            }
+            frame.draw_button_icon(Icon::Menu, menu, text_color);
         }
         for (index, (rect, button)) in layout.app_buttons.iter().zip(&self.app_buttons).enumerate()
         {

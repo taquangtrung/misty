@@ -37,7 +37,7 @@ use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::theme::{Shape, Theme};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::font::CellMetrics;
-use super::super::render::icon::logical;
+use super::super::render::icon::{Icon, logical};
 use super::FOCUS_STROKE;
 use super::label::{draw_label, label_space, label_width};
 use super::popup::{Popup, PopupSide};
@@ -59,9 +59,6 @@ const PADDING_SPACES: f32 = 1.0;
 
 /// The width of the chevron, in logical pixels.
 const CHEVRON_WIDTH: f32 = 8.0;
-
-/// The thickness of the chevron's strokes, in logical pixels.
-const CHEVRON_STROKE: f32 = 2.0;
 
 /// An option's row height as a multiple of the cell height.
 const ROW_HEIGHT_RATIO: f32 = 1.5;
@@ -664,9 +661,7 @@ impl<T: Clone> Select<T> {
             chevron_width,
             area.height,
         );
-        for stroke in chevron_strokes(chevron, scale_factor) {
-            frame.fill_rect(stroke, color);
-        }
+        frame.draw_button_icon(Icon::ChevronDown, chevron, color);
         let Some(index) = self.selected else {
             return;
         };
@@ -962,28 +957,6 @@ impl ListLayout {
 /// Whether `row` reaches into `room` vertically.
 fn rows_overlap(row: Rect, room: Rect) -> bool {
     row.y < room.y + room.height && row.y + row.height > room.y
-}
-
-/// The squares that draw a downward chevron [`CHEVRON_WIDTH`] logical
-/// pixels wide, as two diagonals of stair steps, centered in `area` on a
-/// display scaled by `scale_factor`.
-fn chevron_strokes(area: Rect, scale_factor: f64) -> Vec<Rect> {
-    let stroke = logical(CHEVRON_STROKE, scale_factor);
-    let width = logical(CHEVRON_WIDTH, scale_factor);
-    let steps = (width / stroke / 2.0).round() as usize;
-    let height = steps as f32 * stroke;
-    let left = (area.x + (area.width - width) / 2.0).round();
-    let top = (area.y + (area.height - height) / 2.0).round();
-    (0..steps)
-        .flat_map(|step| {
-            let offset = step as f32 * stroke;
-            let y = top + offset;
-            [
-                Rect::new(left + offset, y, stroke, stroke),
-                Rect::new(left + width - offset - stroke, y, stroke, stroke),
-            ]
-        })
-        .collect()
 }
 
 // ========================================================================

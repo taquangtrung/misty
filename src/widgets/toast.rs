@@ -28,12 +28,11 @@ use super::super::base::color::{Rgb, Rgba};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::look::{Interaction, Role};
 use super::super::base::strings::{self, Strings};
-use super::super::base::styled::{Span, StyledText, TextColor, TextSize};
+use super::super::base::styled::{Span, StyledText};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
-use super::super::render::icon::logical;
+use super::super::render::icon::{Icon, logical};
 use super::super::render::image::Svg;
-use super::super::render::paragraph::Paragraph;
 use super::label::{draw_label, draw_styled_label, label_space, label_width, styled_label_width};
 use super::popup::Popup;
 use super::progress::ProgressBar;
@@ -64,9 +63,6 @@ const SEVERITY_ICON_SIZE: f32 = 20.0;
 /// The space between a severity icon and the card's text, in logical pixels.
 const SEVERITY_ICON_GAP: f32 = 10.0;
 
-/// The font scale for a fallback severity glyph when no SVG icon is set.
-const SEVERITY_GLYPH_SCALE: f32 = 1.45;
-
 /// The narrowest a card's text is, in [`label_space`] units.
 const MIN_TEXT_SPACES: f32 = 28.0;
 
@@ -74,11 +70,7 @@ const MIN_TEXT_SPACES: f32 = 28.0;
 /// message ends in an ellipsis.
 const MAX_TEXT_SPACES: f32 = 64.0;
 
-/// What a toast's close button shows.
-const CLOSE_GLYPH: &str = "\u{00d7}";
-
-/// The cells a toast's close button takes at its right end: its glyph is
-/// drawn on the cell grid.
+/// The cells a toast's close button takes at its right end.
 const CLOSE_CELLS: usize = 2;
 
 /// The space at each side of a task's Cancel button's label, and after
@@ -456,30 +448,12 @@ impl Toasts {
                         );
                     }
                     (SeverityMark::Icon, Some(severity)) => {
-                        if let Some(svg) = icons.get(&severity) {
+                        let own = || Icon::of_severity(severity).svg();
+                        if let Some(svg) = icons.get(&severity).or_else(own) {
                             let icon_y = (content.y + (content.height - icon_size) / 2.0).round();
                             let icon_rect =
                                 Rect::new(content.x + padding_x, icon_y, icon_size, icon_size);
                             frame.draw_icon(svg, icon_rect, color);
-                        } else {
-                            let glyph = Paragraph::new().with(
-                                Span::new(
-                                    severity.glyph(),
-                                    TextColor::Rgba(color.with_alpha(u8::MAX)),
-                                )
-                                .size(TextSize::Scale(SEVERITY_GLYPH_SCALE)),
-                            );
-                            let glyph_w = frame.paragraph_width(&glyph).ceil() + 1.0;
-                            let glyph_h = frame.measure_paragraph(&glyph, glyph_w);
-                            let glyph_x =
-                                (content.x + padding_x + (icon_size - glyph_w).max(0.0) / 2.0)
-                                    .round();
-                            let glyph_y = (content.y + (content.height - glyph_h) / 2.0).round();
-                            frame.draw_paragraph(
-                                &glyph,
-                                Rect::new(glyph_x, glyph_y, glyph_w, glyph_h),
-                                theme,
-                            );
                         }
                     }
                     (SeverityMark::Icon, None) => {}
@@ -490,11 +464,8 @@ impl Toasts {
                 match shown {
                     Shown::Toast(_) => {
                         if let (true, Some(close)) = (hovered, button) {
-                            frame.draw_plain_text(
-                                CLOSE_GLYPH,
-                                Point::new(close.x, at.y),
-                                theme.muted,
-                            );
+                            let at = Rect::new(close.x, at.y, close.width, metrics.height);
+                            frame.draw_button_icon(Icon::Close, at, theme.muted);
                         }
                     }
                     Shown::Task(task) => {
@@ -759,7 +730,7 @@ mod tests {
     use crate::app::offscreen;
     use crate::base::notice::{Notice, Progress, Severity};
     use crate::input::event::ButtonInput;
-    use crate::testing::{TestWindow, drawn_text};
+    use crate::testing::{TestWindow, drawn_icons, drawn_text};
 
     /// A left press at `point`.
     fn press(point: Point) -> Input {
@@ -822,20 +793,10 @@ mod tests {
             toasts
                 .lend(&mut notifier)
                 .draw(&mut frame, bounds, &Theme::dark());
-            drawn_text(&frame)
+            drawn_icons(&frame)
         };
-        let icons = drawn(SeverityMark::Icon);
-        assert_eq!(
-            icons.first().map(String::as_str),
-            Some(Severity::Error.glyph()),
-            "{icons:?}"
-        );
-        assert!(icons.iter().any(|text| text.contains("push failed")));
-        let bars = drawn(SeverityMark::Bar);
-        assert!(
-            !bars.iter().any(|text| text == Severity::Error.glyph()),
-            "{bars:?}"
-        );
+        assert_eq!(drawn(SeverityMark::Icon), [Icon::Error]);
+        assert_eq!(drawn(SeverityMark::Bar), []);
     }
 
     #[test]
@@ -927,7 +888,7 @@ mod tests {
     }
 
     #[test]
-    fn test_an_svg_icon_replaces_the_fallback_glyph_at_full_icon_size() {
+    fn test_an_svg_icon_replaces_mistys_own_at_full_icon_size() {
         let svg = Svg::parse(
             br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>"#,
         )
@@ -945,12 +906,7 @@ mod tests {
             .lend(&mut notifier)
             .draw(&mut frame, bounds, &Theme::dark());
         let text = drawn_text(&frame);
-        assert!(
-            !text
-                .iter()
-                .any(|segment| segment == Severity::Warning.glyph()),
-            "svg replaces the text glyph: {text:?}"
-        );
+        assert_eq!(drawn_icons(&frame), [], "the app's icon replaces misty's");
         assert!(
             text.iter()
                 .any(|segment| segment.contains(r#"window: "none" is not a chord"#)),
