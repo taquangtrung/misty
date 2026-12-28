@@ -9,8 +9,8 @@
 //! pointer ([`Drag::draw`]) and drop targets ask where it is
 //! ([`Drag::position`]) and what it carries ([`Drag::payload`]). Releasing
 //! the button drops it ([`DragResponse::Dropped`]); Escape or losing focus
-//! cancels it. Dragging out of the window into another app is not
-//! supported.
+//! cancels it. To let it go on to other apps past the window's edge, hand
+//! them what it stands for ([`EventCx::drag_files`]) and cancel it.
 
 use std::path::PathBuf;
 

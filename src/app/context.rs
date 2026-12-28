@@ -417,9 +417,11 @@ impl<'a> EventCx<'a> {
         self.act(WindowAction::Drag);
     }
 
-    /// Whether a drag at `point` is past the window's edge, where files can
-    /// go on to other apps.
-    pub(crate) fn can_drag_out(&self, point: Point) -> bool {
+    /// Whether a drag at `point` is past the window's edge, where it can go
+    /// on to other apps ([`EventCx::drag_files`]). Never on Windows and
+    /// macOS, unless misty opens its windows there itself
+    /// (`MISTY_WINDOW=own`).
+    pub fn can_drag_out(&self, point: Point) -> bool {
         let point = self.lands.point(point);
         self.state.drag_limits.is_some_and(|(width, height)| {
             let window = Rect::new(0.0, 0.0, width as f32, height as f32);
@@ -457,7 +459,52 @@ impl<'a> EventCx<'a> {
         self.state.text_over
     }
 
-    /// Has the drag under way go on outside the window, as `drag`.
+    /// Has the left press under way drag `files`, which the app they are
+    /// dropped on copies, with `label` beside the pointer in `theme`'s look.
+    /// Back over this window they are files dragged in
+    /// ([`Input::FileDropped`](crate::Input::FileDropped)). Whether it does,
+    /// never with no files, and what the window hears, is as for
+    /// [`EventCx::drag_text`].
+    ///
+    /// A row dragged past the window's edge goes on as the file it shows:
+    ///
+    /// ```
+    /// use std::path::PathBuf;
+    ///
+    /// use misty::widgets::{List, ListResponse, ListSource};
+    /// use misty::{EventCx, Input, Theme, Widget};
+    ///
+    /// fn handle(
+    ///     list: &mut List,
+    ///     rows: &impl ListSource,
+    ///     files: &[PathBuf],
+    ///     input: &Input,
+    ///     cx: &mut EventCx<'_>,
+    ///     theme: &Theme,
+    /// ) -> ListResponse {
+    ///     let response = list.lend(rows).handle(input, cx);
+    ///     let drag = list.drag_mut();
+    ///     if let (Some(&row), Some(point)) = (drag.payload(), drag.position())
+    ///         && cx.can_drag_out(point)
+    ///         && cx.drag_files(&files[row..=row], "1 file", theme)
+    ///     {
+    ///         drag.cancel();
+    ///     }
+    ///     response
+    /// }
+    /// ```
+    pub fn drag_files(&mut self, files: &[PathBuf], label: &str, theme: &Theme) -> bool {
+        let can_drag = self.can_drag_text() && !files.is_empty();
+        if can_drag {
+            self.drag_out(DragOut {
+                data: DragContents::Files(files.to_vec()),
+                label: label.to_owned(),
+                theme: theme.clone(),
+            });
+        }
+        can_drag
+    }
+
     /// Has the left press under way drag `image`, which any app that takes
     /// pictures can take, this one included
     /// ([`Input::ImageDropped`](crate::Input::ImageDropped)), with `label`
@@ -481,6 +528,7 @@ impl<'a> EventCx<'a> {
         self.state.image_over
     }
 
+    /// Has the drag under way go on outside the window, as `drag`.
     pub(crate) fn drag_out(&mut self, drag: DragOut) {
         self.act(WindowAction::DragOut(Box::new(drag)));
     }

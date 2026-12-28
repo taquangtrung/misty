@@ -951,6 +951,12 @@ impl Table {
         self.list.drag()
     }
 
+    /// The drag of a row, to [`Drag::cancel`] it once it goes on to other
+    /// apps ([`EventCx::drag_files`]).
+    pub fn drag_mut(&mut self) -> &mut Drag<usize> {
+        self.list.drag_mut()
+    }
+
     // --------------------------------------------------------------------
     // Input
     // --------------------------------------------------------------------

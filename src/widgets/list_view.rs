@@ -318,6 +318,12 @@ impl List {
         &self.drag
     }
 
+    /// The drag of a row, to [`Drag::cancel`] it once it goes on to other
+    /// apps ([`EventCx::drag_files`]).
+    pub fn drag_mut(&mut self) -> &mut Drag<usize> {
+        &mut self.drag
+    }
+
     /// The count and prefix typed toward a motion, to show in a status bar
     /// or a [`KeyHint`](crate::widgets::KeyHint) popup.
     pub fn keys(&self) -> &ListKeys {
@@ -1180,6 +1186,8 @@ fn whole_rows(height: f32, row_height: f32) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     /// The cursor row's color on the window's background: lit as the
@@ -1194,6 +1202,7 @@ mod tests {
             .over(theme.background)
     }
     use crate::app::access::{Focusable, find_node, node_id};
+    use crate::app::context::{DragContents, WindowAction};
     use crate::app::offscreen;
     use crate::base::color::Rgba;
     use crate::base::key::parse_key;
@@ -1650,6 +1659,49 @@ mod tests {
         window.send(&Input::PointerMoved(Point::new(x, y)), |input, cx| {
             list.handle_event(input, cx)
         })
+    }
+
+    #[test]
+    fn test_a_row_past_the_windows_edge_goes_on_as_its_file_and_drops_nowhere() {
+        let mut window = TestWindow::keyboard_first(400, 300);
+        let mut list = List::new();
+        list.state_mut().set_count(3);
+        list.layout = Some(TOP);
+        let files = [PathBuf::from("/tmp/a.txt")];
+        // Offers the list a move as an app does; the files that go out.
+        let follow = |window: &mut TestWindow, list: &mut List, x: f32| {
+            window.send(&Input::PointerMoved(Point::new(x, 125.0)), |input, cx| {
+                list.handle_event(input, cx);
+                let drag = list.drag_mut();
+                if let Some(point) = drag.position()
+                    && cx.can_drag_out(point)
+                {
+                    assert!(!cx.drag_files(&[], "none", &Theme::dark()));
+                    assert!(cx.drag_files(&files, "a.txt", &Theme::dark()));
+                    drag.cancel();
+                }
+            });
+            let actions = window.take_actions().into_iter();
+            let out = actions.filter_map(|action| match action {
+                WindowAction::DragOut(drag) => Some((drag.data, drag.label)),
+                _ => None,
+            });
+            out.collect::<Vec<_>>()
+        };
+        let press = ButtonInput::press(PointerButton::Left, Point::new(10.0, 125.0));
+        window.send(&Input::PointerButton(press), |input, cx| {
+            list.handle_event(input, cx)
+        });
+        assert_eq!(follow(&mut window, &mut list, 390.0), [], "still inside");
+        assert_eq!(list.drag().payload(), Some(&1));
+        let out = (DragContents::Files(files.to_vec()), "a.txt".to_owned());
+        assert_eq!(follow(&mut window, &mut list, 410.0), [out]);
+        assert_eq!(follow(&mut window, &mut list, 420.0), [], "once");
+        let release = ButtonInput::release(PointerButton::Left, Point::new(420.0, 125.0));
+        let released = window.send(&Input::PointerButton(release), |input, cx| {
+            list.handle_event(input, cx)
+        });
+        assert_eq!(released, ListResponse::Ignored, "no row is dropped");
     }
 
     #[test]
