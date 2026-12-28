@@ -128,7 +128,7 @@ final class Run {
 
     func end() {
         press("q", .maskCommand)
-        expect("closed")
+        expect("asked to close")
         expect("ended")
         rest(1)
         if process.isRunning {

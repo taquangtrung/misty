@@ -159,7 +159,7 @@ function Invoke-Drag([int]$X, [int]$Y) {
 
 function Stop-Probe {
     [Desk]::Press($F4, @($Alt))
-    Wait-Line "closed"
+    Wait-Line "asked to close"
     Wait-Line "ended"
     if (-not $script:Probe.WaitForExit(3000)) {
         Test-That "ended" $false
@@ -215,7 +215,8 @@ $after = Get-Frame
 Test-That "moved from $($before.X),$($before.Y) to $($after.X),$($after.Y)" `
     ([Math]::Abs($after.X - $before.X - 80) -lt 12 -and [Math]::Abs($after.Y - $before.Y - 50) -lt 12)
 $small = Get-Frame
-[Desk]::Move($small.Right - 9, $small.Bottom - 9)
+# Its edges reach past what shows of it.
+[Desk]::Move($small.Right - 4, $small.Bottom - 4)
 Invoke-Drag 90 60
 Save-Picture "5-resized"
 $large = Get-Frame

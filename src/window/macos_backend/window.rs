@@ -300,7 +300,9 @@ impl Window {
             window.orderOut(None);
             return;
         }
-        match std::mem::take(&mut self.0.status().stays_behind) {
+        // Taken out first: showing it calls back into its status.
+        let stays_behind = std::mem::take(&mut self.0.status().stays_behind);
+        match stays_behind {
             true => window.orderFront(None),
             false => window.makeKeyAndOrderFront(None),
         }

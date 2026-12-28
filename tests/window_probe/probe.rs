@@ -132,7 +132,7 @@ impl Application for Probe {
         say(&format!("input {input:?}"));
         cx.event_cx(window).request_redraw();
         if *input == Input::CloseRequested {
-            say("closed");
+            say("asked to close");
             cx.exit();
             return;
         }
