@@ -377,7 +377,7 @@ impl FocusTree {
     }
 
     /// Takes the keyboard from whatever has it, so no widget does until a
-    /// press on one, Tab (which starts at the first stop), or
+    /// press on one (not on the blank space of a container), Tab (which starts at the first stop), or
     /// [`FocusTree::focus`] gives it to one. An open trap keeps it, and a
     /// trap opened later takes it while open.
     pub fn blur(&mut self) {
@@ -791,7 +791,8 @@ impl FocusTree {
     }
 
     /// Focuses the innermost widget under `point` inside the innermost
-    /// trap. Whether the focus changed.
+    /// trap; in a blurred tree, not a container that would pass the focus
+    /// to a widget the press missed. Whether the focus changed.
     fn press(&mut self, point: Point) -> bool {
         let root = self.trap_root();
         let hit = self
@@ -804,7 +805,8 @@ impl FocusTree {
                 self.visible_rect(node)
                     .is_some_and(|rect| rect.contains(point))
             })
-            .map(|node| node.id);
+            .map(|node| node.id)
+            .filter(|id| !self.is_blurred() || !self.passes_focus_on(*id));
         self.ring_visible = false;
         match hit {
             Some(id) if self.focused != Some(id) => {
@@ -913,6 +915,18 @@ impl FocusTree {
         children.into_iter().map(|(_, id)| id).collect()
     }
 
+    /// Whether the app took the keyboard and no widget has it since.
+    fn is_blurred(&self) -> bool {
+        self.blurred && self.focused.is_none()
+    }
+
+    /// Whether `id` is a container that passes the focus to a stop in it.
+    fn passes_focus_on(&self, id: FocusId) -> bool {
+        let mut stops = Vec::new();
+        self.collect_stops(id, &mut stops);
+        stops.first().is_some_and(|stop| *stop != id)
+    }
+
     /// Adds the stops of `id` to `stops`: `id` itself when nothing was
     /// registered inside it, else the stops of what was, in tab order.
     fn collect_stops(&self, id: FocusId, stops: &mut Vec<FocusId>) {
@@ -941,7 +955,7 @@ impl FocusTree {
         }
         let root = self.trap_root();
         if root.is_none() {
-            self.blurred &= self.focused.is_none();
+            self.blurred = self.is_blurred();
             if self.blurred {
                 return;
             }

@@ -173,7 +173,8 @@ impl<S: HostedView> ViewHost<S> {
     }
 
     /// Takes the keyboard from every element, for the app's own keys
-    /// leaving a field, until a press on a control, Tab, or
+    /// leaving a field, until a press on a control (not on the blank
+    /// space around one), Tab, or
     /// [`ViewHost::focus`] gives it to one. A menu or a modal layer still
     /// has it while open.
     pub fn blur(&mut self) {
@@ -367,6 +368,51 @@ mod tests {
         draw(&mut host, &pair);
         host.handle(&mut pair, &space, &mut events.cx());
         assert!(pair.first && !pair.second, "Tab starts at the first");
+    }
+
+    /// A checkbox at the top of a scrolling body, blank below.
+    #[derive(Default)]
+    struct Short(bool);
+
+    impl HostedView for Short {
+        fn view(&self) -> Element<'_, Self> {
+            column([checkbox("Wrap", self.0)
+                .on_change(|short: &mut Self, on| short.0 = on)
+                .into()])
+            .id("body")
+            .scroll()
+        }
+    }
+
+    #[test]
+    fn test_a_press_on_a_blurred_scrolling_body_s_blank_space_gives_no_control_the_keyboard() {
+        let mut window = TestWindow::new(400, 300);
+        let mut host = ViewHost::new(FocusId::new("test.short"));
+        let mut short = Short::default();
+        let space = Input::Key(Key::new(KeyCode::Char(' '), Mods::NONE));
+        for (at, toggled) in [
+            (Point::new(200.0, 280.0), false),
+            (Point::new(5.0, 5.0), true),
+        ] {
+            let press = ButtonInput::press(PointerButton::Left, at);
+            let release = ButtonInput {
+                pressed: false,
+                ..press
+            };
+            host.blur();
+            for button in [press, release] {
+                let mut frame = window.frame();
+                let bounds = frame.bounds();
+                host.draw(&short, &mut frame, bounds, &Theme::dark());
+                host.handle(&mut short, &Input::PointerButton(button), &mut window.cx());
+            }
+            let mut frame = window.frame();
+            let bounds = frame.bounds();
+            host.draw(&short, &mut frame, bounds, &Theme::dark());
+            let before = short.0;
+            host.handle(&mut short, &space, &mut window.cx());
+            assert_eq!(short.0 != before, toggled, "Space after a press at {at:?}");
+        }
     }
 
     /// A page of 100 rows in a scrolling body, the 50th named.
