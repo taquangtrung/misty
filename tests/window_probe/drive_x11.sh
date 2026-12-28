@@ -4,7 +4,7 @@
 #
 # Usage: xvfb-run -a -s "-screen 0 1024x768x24" drive_x11.sh PROBE FOLDER
 #
-# Needs openbox, xdotool, xwininfo, ImageMagick, xclip, dbus-daemon, and fcitx5 with its pinyin. It moves the pointer and
+# Needs openbox, xdotool, xwininfo, ImageMagick, xclip, dbus-daemon, dbus-send, and fcitx5 with its pinyin. It moves the pointer and
 # starts a window manager, so give it a display of its own.
 set -euo pipefail
 
@@ -203,6 +203,7 @@ try_family() {
   expect "no longer above" lacks_property "${WINDOW}" _NET_WM_STATE _NET_WM_STATE_ABOVE
 
   expect_awake is_unblanked
+  expect_session_end
 
   xdotool key F7 F3
   expect "asks for the user" has_property "${WINDOW}" WM_HINTS "urgency hint bit is set"

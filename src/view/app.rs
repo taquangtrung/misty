@@ -184,6 +184,21 @@ pub trait App: Sized + 'static {
     /// `TreeWindow::choose_menu`. The default does nothing.
     fn menu_command(&mut self, _id: &'static str, _cx: &mut AppCx<'_>) {}
 
+    /// The user's session ends: they log out, or turn the computer off or
+    /// have it start again. The place to save what is open, before this
+    /// returns: the system waits for it, for a few seconds at most, and then
+    /// ends the app without asking its windows to close. It comes again when
+    /// the user called the end off and ends the session later, so do not
+    /// quit here. `cx` is the window that had
+    /// the last input. Tests call it through `TreeWindow::end_session`.
+    ///
+    /// On Linux it comes from GNOME and the desktops made from it at every
+    /// end, and from the others as the computer turns off; KDE has each
+    /// window asked to close as the user logs out. On macOS it comes where
+    /// misty opens its windows itself (`MISTY_WINDOW=own`). The default does
+    /// nothing.
+    fn session_ending(&mut self, _cx: &mut AppCx<'_>) {}
+
     /// Called each time the event loop is about to sleep, after the inputs
     /// and updates that woke it, with the time `now`: the place an app's
     /// timers run (a search debounced until typing settles, an autosave),

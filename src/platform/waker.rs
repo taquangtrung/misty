@@ -11,6 +11,7 @@ use thiserror::Error;
 
 use super::super::base::appearance::Appearance;
 use super::super::window::Proxy;
+use super::session::SessionEnd;
 
 // ========================================================================
 // Data Structures
@@ -51,6 +52,12 @@ pub(crate) enum UserEvent<M> {
     Appearance(Appearance),
     /// A message for the app.
     Message(M),
+    /// The user's session ends, which waits until this is dropped.
+    #[cfg_attr(
+        target_os = "macos",
+        expect(dead_code, reason = "the window layer tells it")
+    )]
+    SessionEnding(SessionEnd),
     /// Nothing but a wake-up.
     Wake,
 }
@@ -102,7 +109,7 @@ impl<M: 'static> Waker<M> {
             .map_err(|event| match event {
                 UserEvent::Message(message) => SendError(message),
                 // Sent as a message just above, so it comes back as one.
-                UserEvent::Appearance(_) | UserEvent::Wake => {
+                UserEvent::Appearance(_) | UserEvent::SessionEnding(_) | UserEvent::Wake => {
                     unreachable!("a message came back as another event")
                 }
             })

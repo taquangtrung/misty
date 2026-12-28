@@ -37,6 +37,8 @@ use super::super::platform::compositor;
 use super::super::platform::error::Error;
 use super::super::platform::focus;
 use super::super::platform::schedule::{RedrawSchedule, earliest};
+#[cfg(not(target_os = "macos"))]
+use super::super::platform::session;
 use super::super::platform::waker::{UserEvent, Waker};
 use super::super::platform::window_group;
 use super::super::platform::window_id::WindowId;
@@ -1011,6 +1013,11 @@ impl<A: Application> LoopHandler<UserEvent<A::Message>> for Runtime<A> {
             UserEvent::Message(message) => {
                 self.call_app(event_loop, |app, cx| app.message(cx, message));
             }
+            UserEvent::SessionEnding(end) => {
+                self.call_app(event_loop, |app, cx| app.session_ending(cx));
+                // The session goes on ending from here.
+                drop(end);
+            }
             // Waking was the point; `about_to_wait` follows.
             UserEvent::Wake => {}
         }
@@ -1024,6 +1031,12 @@ impl<A: Application> LoopHandler<UserEvent<A::Message>> for Runtime<A> {
     ) {
         let _busy = Busy::begin(self.beat.as_ref(), HangPhase::Message);
         self.follow_access(event_loop, WindowId(window), request);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn session_ending(&mut self, event_loop: ActiveLoop<'_>) {
+        let _busy = Busy::begin(self.beat.as_ref(), HangPhase::Message);
+        self.call_app(event_loop, |app, cx| app.session_ending(cx));
     }
 
     #[cfg(target_os = "macos")]
@@ -1186,6 +1199,14 @@ pub fn run<A: Application>(app: A, options: WindowOptions) -> Result<(), Error> 
         // A loop that has closed has no app left to tell.
         let _ = proxy.send(UserEvent::Appearance(appearance));
     });
+    #[cfg(not(target_os = "macos"))]
+    {
+        let proxy = event_loop.proxy();
+        session::watch(move |end| {
+            // A loop that has closed has nothing left to save.
+            let _ = proxy.send(UserEvent::SessionEnding(end));
+        });
+    }
     let beat = watchdog::start(app.hang_watch());
     follow_desktop_double_click();
     let key_scheme = app.key_scheme();

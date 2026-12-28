@@ -5,7 +5,7 @@
 #
 # Usage: xvfb-run -a -s "-screen 0 1024x768x24" drive_wayland.sh PROBE FOLDER
 #
-# Needs sway, xdotool, xwininfo, ImageMagick, jq, wl-clipboard, dbus-daemon, and fcitx5 with its pinyin. The X11 display gives sway a
+# Needs sway, xdotool, xwininfo, ImageMagick, jq, wl-clipboard, dbus-daemon, dbus-send, and fcitx5 with its pinyin. The X11 display gives sway a
 # keyboard and a pointer, which a headless one lacks. Sway has no maximized windows, so filling
 # the desktop is left to the drivers of the other systems.
 set -euo pipefail
@@ -211,6 +211,7 @@ try_family() {
   expect_family
 
   expect_awake is_inhibiting
+  expect_session_end
 
   xdotool key F7 F3
   expect "asks for the user" is_told "misty probe" .urgent true

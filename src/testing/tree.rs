@@ -187,7 +187,7 @@ impl<A: App> TreeWindow<A> {
                     delivered += 1;
                 }
                 // A channel waker posts only messages and wake-ups.
-                UserEvent::Appearance(_) | UserEvent::Wake => {}
+                UserEvent::Appearance(_) | UserEvent::SessionEnding(_) | UserEvent::Wake => {}
             }
         }
         delivered
@@ -397,8 +397,21 @@ impl<A: App> TreeWindow<A> {
             self.send(&Input::Key(key));
             return;
         }
+        let id = item.id;
+        self.tell_app(|app, cx| app.menu_command(id, cx));
+    }
+
+    /// Ends the user's session, as logging out does: runs
+    /// [`App::session_ending`], then redraws.
+    pub fn end_session(&mut self) {
+        self.tell_app(App::session_ending);
+    }
+
+    /// Has the app hear something through `tell`, does what it asks, and
+    /// redraws.
+    fn tell_app(&mut self, tell: impl FnOnce(&mut A, &mut AppCx<'_>)) {
         let mut app_cx = AppCx::new(self.window.cx());
-        self.app.menu_command(item.id, &mut app_cx);
+        tell(&mut self.app, &mut app_cx);
         let mut asks = app_cx.asks();
         asks.exit |= self.app.should_exit();
         self.follow_asks(asks);

@@ -64,9 +64,18 @@ define_class!(
         // SAFETY: as above.
         #[unsafe(method(applicationShouldTerminate:))]
         fn should_terminate(&self, _: &NSApplication) -> NSApplicationTerminateReply {
-            // The user logging out is not to be kept waiting.
-            let asked = !is_system_quitting()
-                && Client::of_thread().is_some_and(|client| client.ask_all_to_close());
+            let Some(client) = Client::of_thread() else {
+                return NSApplicationTerminateReply::TerminateNow;
+            };
+            // The user logging out is not asked anything, but the app may
+            // save.
+            let asked = match is_system_quitting() {
+                true => {
+                    client.end_session();
+                    false
+                }
+                false => client.ask_all_to_close(),
+            };
             match asked {
                 true => NSApplicationTerminateReply::TerminateCancel,
                 false => NSApplicationTerminateReply::TerminateNow,

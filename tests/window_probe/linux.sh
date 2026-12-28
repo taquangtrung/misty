@@ -22,8 +22,8 @@ METHOD_PID=""
 PROBE_LOG=""
 PROBE_NAME=""
 PROBE_PID=""
-SAVER_LOG=""
-SAVER_PID=""
+DESKTOP_LOG=""
+DESKTOP_PID=""
 # Stands in for other apps; built beside the probe.
 PEER="${1:-}_peer"
 
@@ -205,31 +205,33 @@ expect_family() {
   expect_line "pressed: true" "${told}"
 }
 
-# Starts a session bus with a screen saver service on it, which the stand-in
-# for other apps serves.
+# Starts a session bus with what a desktop has on it, which the stand-in for
+# other apps serves; the login service is looked for on the system bus, which
+# is the same one here.
 start_desktop() {
   local about
   about="$(dbus-daemon --session --fork --print-address=1 --print-pid=1)"
   DBUS_SESSION_BUS_ADDRESS="$(head -n 1 <<<"${about}")"
-  export DBUS_SESSION_BUS_ADDRESS
+  DBUS_SYSTEM_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS}"
+  export DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS
   BUS_PID="$(tail -n 1 <<<"${about}")"
-  SAVER_LOG="${FOLDER}/saver.log"
-  "${PEER}" saver >"${SAVER_LOG}" 2>&1 &
-  SAVER_PID=$!
-  holds_within "${LINE_SECONDS}" saver_said "serves"
+  DESKTOP_LOG="${FOLDER}/desktop.log"
+  "${PEER}" desktop >"${DESKTOP_LOG}" 2>&1 &
+  DESKTOP_PID=$!
+  holds_within "${LINE_SECONDS}" desktop_said "serves"
 }
 
 stop_desktop() {
   local pid
-  for pid in ${SAVER_PID} ${BUS_PID}; do
+  for pid in ${DESKTOP_PID} ${BUS_PID}; do
     kill "${pid}" 2>/dev/null || true
   done
-  SAVER_PID="" BUS_PID=""
-  unset DBUS_SESSION_BUS_ADDRESS
+  DESKTOP_PID="" BUS_PID=""
+  unset DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS
 }
 
-saver_said() {
-  grep -F -- "$1" "${SAVER_LOG}" >/dev/null
+desktop_said() {
+  grep -F -- "$1" "${DESKTOP_LOG}" >/dev/null
 }
 
 # Checks that the probe has the screen kept awake, and lets it sleep, by the
@@ -237,11 +239,35 @@ saver_said() {
 # it is to be awake and false after.
 expect_awake() {
   xdotool key F8
-  expect "asks the desktop to keep the screen awake" saver_said "waits for window_probe:"
+  expect "asks the desktop to keep the screen awake" desktop_said "waits for window_probe:"
   expect "keeps the screen awake" "$1" true
   xdotool key F8
-  expect "tells the desktop it may sleep" saver_said "waits no longer for 41"
+  expect "tells the desktop it may sleep" desktop_said "waits no longer for 41"
   expect "lets the screen sleep" "$1" false
+}
+
+# Tells a service of the desktop something, with its arguments.
+tell_desktop() {
+  dbus-send --print-reply --dest="$1" "$2" "$3" "${@:4}" >/dev/null
+}
+
+# Whether the probe has heard so many times that the session ends.
+has_heard_ends() {
+  [[ "$(grep -c -F "the session ends" "${PROBE_LOG}")" == "$1" ]]
+}
+
+# Checks that the probe hears of the end of the session in time to save, as
+# the user logs out and as the computer turns off.
+expect_session_end() {
+  local manager=org.gnome.SessionManager login=org.freedesktop.login1
+  expect "is known to the session manager" desktop_said "knows window_probe"
+  expect "has turning off wait" desktop_said "delays shutdown for window_probe"
+  tell_desktop "${manager}" /org/gnome/SessionManager "${manager}.Logout" uint32:0
+  expect "saves as the user logs out" has_heard_ends 1
+  expect "lets the user log out" desktop_said "has saved: true"
+  tell_desktop "${login}" /org/freedesktop/login1 "${login}.Manager.PowerOff" boolean:false
+  expect "saves as the computer turns off" has_heard_ends 2
+  expect "lets the computer turn off" desktop_said "turns off"
 }
 
 # Checks that images and cut files go to other apps and come from them, by

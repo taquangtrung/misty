@@ -302,6 +302,10 @@ impl Application for Probe {
         None
     }
 
+    fn session_ending(&mut self, _: &mut AppContext<'_, ()>) {
+        say("the session ends");
+    }
+
     fn render(&mut self, window: WindowId, frame: &mut Frame) {
         let area = frame.bounds();
         self.frames += 1;

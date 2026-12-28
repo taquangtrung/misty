@@ -63,6 +63,8 @@ pub(super) struct Client {
     events: RefCell<VecDeque<(WindowId, WindowEvent)>>,
     /// Whether the handler asked for the loop to end.
     exiting: Cell<bool>,
+    /// Whether the user's session ends, and the handler was not told yet.
+    is_session_ending: Cell<bool>,
     /// Whether the app has launched, before which no window can be opened.
     is_started: Cell<bool>,
     /// Hears of the menu bar, once menus were given for it.
@@ -99,6 +101,7 @@ impl<T: 'static> EventLoop<T> {
             drag_label: RefCell::default(),
             events: RefCell::default(),
             exiting: Cell::default(),
+            is_session_ending: Cell::default(),
             is_started: Cell::default(),
             menus: OnceCell::new(),
             modifiers: Cell::default(),
@@ -160,6 +163,9 @@ impl<T: 'static> EventLoop<T> {
                 }
                 Posted::Proxy(posted) => handler.posted(client.lent(), posted),
             }
+        }
+        if client.is_session_ending.take() {
+            handler.session_ending(client.lent());
         }
         // Read anew each time: a handler that opens a window adds to them.
         loop {
@@ -252,6 +258,12 @@ impl Client {
             self.add(surface.handle, WindowEvent::CloseRequested);
         }
         !open.is_empty()
+    }
+
+    /// Tells the handler that the user's session ends, before returning.
+    pub(super) fn end_session(&self) {
+        self.is_session_ending.set(true);
+        self.turn_inside();
     }
 
     /// Takes a turn from inside AppKit's loop, and has that loop come back

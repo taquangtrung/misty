@@ -1,11 +1,12 @@
 //! The screen saver service of the desktop over D-Bus, which GNOME, KDE, and
 //! most others have, and which is what locks and dims the screen there.
 
-use std::env;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
 use zbus::blocking::Connection;
+
+use super::super::program::program_name;
 
 // ========================================================================
 // Constants
@@ -22,9 +23,6 @@ const UNINHIBIT: &str = "UnInhibit";
 
 /// What the desktop may say the screen is awake for.
 const REASON: &str = "Showing something to watch";
-
-/// What an app is called whose program has no name.
-const FALLBACK_NAME: &str = "misty";
 
 // ========================================================================
 // Data Structures
@@ -72,14 +70,4 @@ fn inhibit(dropped: &Receiver<()>) -> zbus::Result<()> {
     let _ = dropped.recv();
     connection.call_method(Some(SERVICE), PATH, Some(SERVICE), UNINHIBIT, &(cookie,))?;
     Ok(())
-}
-
-/// The name of the program running.
-fn program_name() -> String {
-    let program = env::current_exe().ok();
-    let name = program.as_ref().and_then(|program| program.file_name());
-    name.map_or_else(
-        || FALLBACK_NAME.to_owned(),
-        |name| name.to_string_lossy().into_owned(),
-    )
 }

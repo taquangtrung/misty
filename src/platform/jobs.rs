@@ -232,7 +232,8 @@ mod tests {
     fn next(receiver: &Receiver<UserEvent<u32>>, wait: Duration) -> Option<u32> {
         match receiver.recv_timeout(wait) {
             Ok(UserEvent::Message(message)) => Some(message),
-            Ok(UserEvent::Appearance(_) | UserEvent::Wake) | Err(_) => None,
+            Ok(UserEvent::Appearance(_) | UserEvent::SessionEnding(_) | UserEvent::Wake)
+            | Err(_) => None,
         }
     }
 

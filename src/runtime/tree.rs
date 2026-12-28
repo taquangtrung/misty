@@ -55,6 +55,29 @@ impl<A: App> TreeRunner<A> {
             .or_else(|| cx.window_ids().next())
     }
 
+    /// Has the app hear, through `tell`, of something no window has, on the
+    /// window that had the last input.
+    fn tell_app(
+        &mut self,
+        cx: &mut AppContext<'_, Update<A>>,
+        tell: impl FnOnce(&mut A, &mut AppCx<'_>),
+    ) {
+        let Some(window) = self.active_window(cx) else {
+            return;
+        };
+        let mut app_cx = AppCx::new(cx.event_cx(window));
+        tell(&mut self.app, &mut app_cx);
+        let asks = app_cx.asks();
+        self.carry_out(cx, window, asks);
+        for window in self.stores.keys() {
+            cx.event_cx(*window).request_redraw();
+        }
+        cx.set_reduced_motion(self.app.reduced_motion());
+        if self.app.should_exit() {
+            cx.exit();
+        }
+    }
+
     /// Does what the app asked of `window` in a call no input made.
     fn carry_out(&mut self, cx: &mut AppContext<'_, Update<A>>, window: WindowId, asks: Asks) {
         if let Some(store) = self.stores.get_mut(&window) {
@@ -135,20 +158,11 @@ impl<A: App> Application for TreeRunner<A> {
     }
 
     fn menu_command(&mut self, cx: &mut AppContext<'_, Update<A>>, id: &'static str) {
-        let Some(window) = self.active_window(cx) else {
-            return;
-        };
-        let mut app_cx = AppCx::new(cx.event_cx(window));
-        self.app.menu_command(id, &mut app_cx);
-        let asks = app_cx.asks();
-        self.carry_out(cx, window, asks);
-        for window in self.stores.keys() {
-            cx.event_cx(*window).request_redraw();
-        }
-        cx.set_reduced_motion(self.app.reduced_motion());
-        if self.app.should_exit() {
-            cx.exit();
-        }
+        self.tell_app(cx, |app, cx| app.menu_command(id, cx));
+    }
+
+    fn session_ending(&mut self, cx: &mut AppContext<'_, Update<A>>) {
+        self.tell_app(cx, App::session_ending);
     }
 
     fn on_panic(&mut self, cx: &mut AppContext<'_, Update<A>>, why: &str) {

@@ -205,6 +205,20 @@ pub trait Application: 'static {
     /// [`BarItem::local_only`]: crate::BarItem::local_only
     fn menu_command(&mut self, _cx: &mut AppContext<'_, Self::Message>, _id: &'static str) {}
 
+    /// The user's session ends: they log out, or turn the computer off or
+    /// have it start again. The place to save what is open, before this
+    /// returns: the system waits for it, for a few seconds at most, and then
+    /// ends the app without asking its windows to close. It comes again when
+    /// the user called the end off and ends the session later, so do not
+    /// quit here.
+    ///
+    /// On Linux it comes from GNOME and the desktops made from it at every
+    /// end, and from the others as the computer turns off; KDE has each
+    /// window asked to close as the user logs out. On macOS it comes where
+    /// misty opens its windows itself (`MISTY_WINDOW=own`). The default does
+    /// nothing.
+    fn session_ending(&mut self, _cx: &mut AppContext<'_, Self::Message>) {}
+
     /// Called after a callback panicked with the message `why` and the app
     /// carried on. Its state may be half updated by the callback that did
     /// not finish. The default logs `why` as an error (the `log` crate);

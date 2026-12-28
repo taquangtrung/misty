@@ -213,7 +213,7 @@ impl<A: Application> TestApp<A> {
                 }
                 // A channel waker posts only messages and wake-ups; screen
                 // readers and the system's settings reach a real window.
-                UserEvent::Appearance(_) | UserEvent::Wake => {}
+                UserEvent::Appearance(_) | UserEvent::SessionEnding(_) | UserEvent::Wake => {}
             }
         }
         delivered

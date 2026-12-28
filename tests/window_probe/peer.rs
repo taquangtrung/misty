@@ -2,8 +2,10 @@
 //! this file tries the probe on Linux. It says on standard output what it
 //! does, or was asked.
 //!
-//! - `saver` is the desktop's screen saver service on the session bus, and
-//!   says who has it wait.
+//! - `desktop` is what the desktop has on the session bus: its screen saver,
+//!   which says who has it wait, its session manager, which logs the user out
+//!   when told `Logout`, and the login service, which turns the computer off
+//!   when told `PowerOff` (the real one is on the system bus).
 //! - `blank` has the X server's own screen saver come on after a second
 //!   without input, and says whether it did.
 //! - `drag WINDOW X Y` drags an image from an X11 app onto the window with
@@ -11,14 +13,15 @@
 //!   is large.
 //!
 //! ```sh
-//! cargo run -p misty --example window_probe_peer -- saver
+//! cargo run -p misty --example window_probe_peer -- desktop
 //! ```
 
 #[cfg(target_os = "linux")]
 mod linux {
     use std::env;
     use std::error::Error;
-    use std::io::Cursor;
+    use std::io::{self, Cursor, Read};
+    use std::os::unix::net::UnixStream;
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -34,6 +37,8 @@ mod linux {
     use x11rb::rust_connection::RustConnection;
     use x11rb::wrapper::ConnectionExt as _;
     use zbus::blocking::connection::Builder;
+    use zbus::object_server::SignalEmitter;
+    use zbus::zvariant::{ObjectPath, OwnedFd, OwnedObjectPath};
 
     // ====================================================================
     // Constants
@@ -45,6 +50,15 @@ mod linux {
 
     /// The number that names the one who has it wait.
     const COOKIE: u32 = 41;
+
+    /// The session manager, its object, and the one for each app.
+    const MANAGER: &str = "org.gnome.SessionManager";
+    const MANAGER_PATH: &str = "/org/gnome/SessionManager";
+    const CLIENT_PATH: &str = "/org/gnome/SessionManager/Client1";
+
+    /// The login service and its object.
+    const LOGIN: &str = "org.freedesktop.login1";
+    const LOGIN_PATH: &str = "/org/freedesktop/login1";
 
     /// After how many seconds without input the X server's screen saver
     /// comes on, and how long to watch for it.
@@ -71,6 +85,24 @@ mod linux {
     // ====================================================================
 
     type Outcome<T> = Result<T, Box<dyn Error>>;
+
+    /// What the session manager has for the app.
+    #[derive(Default)]
+    struct Client {
+        /// Whether it said that it may end, so what it says next is that it
+        /// has saved.
+        may_end: bool,
+    }
+
+    /// The login service.
+    #[derive(Default)]
+    struct Login {
+        /// Says as it ends that the app no longer holds up turning off.
+        held: Option<UnixStream>,
+    }
+
+    /// The session manager.
+    struct Manager;
 
     /// The desktop's screen saver.
     struct Saver;
@@ -100,6 +132,98 @@ mod linux {
             XdndPosition,
             XdndSelection,
             XdndStatus,
+        }
+    }
+
+    // ====================================================================
+    // Client Implementations
+    // ====================================================================
+
+    #[zbus::interface(name = "org.gnome.SessionManager.ClientPrivate")]
+    impl Client {
+        async fn end_session_response(
+            &mut self,
+            is_ok: bool,
+            _reason: &str,
+            #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+        ) -> zbus::fdo::Result<()> {
+            if std::mem::replace(&mut self.may_end, true) {
+                println!("has saved: {is_ok}");
+            } else {
+                Self::end_session(&emitter, 0).await?;
+            }
+            Ok(())
+        }
+
+        #[zbus(signal)]
+        async fn query_end_session(emitter: &SignalEmitter<'_>, flags: u32) -> zbus::Result<()>;
+
+        #[zbus(signal)]
+        async fn end_session(emitter: &SignalEmitter<'_>, flags: u32) -> zbus::Result<()>;
+    }
+
+    // ====================================================================
+    // Login Implementations
+    // ====================================================================
+
+    #[zbus::interface(name = "org.freedesktop.login1.Manager")]
+    impl Login {
+        fn inhibit(
+            &mut self,
+            what: &str,
+            who: &str,
+            _why: &str,
+            mode: &str,
+        ) -> zbus::fdo::Result<OwnedFd> {
+            let failed = |error: io::Error| zbus::fdo::Error::Failed(error.to_string());
+            let (held, given) = UnixStream::pair().map_err(failed)?;
+            println!("{mode}s {what} for {who}");
+            self.held = Some(held);
+            Ok(std::os::fd::OwnedFd::from(given).into())
+        }
+
+        async fn power_off(
+            &mut self,
+            _interactive: bool,
+            #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+        ) -> zbus::fdo::Result<()> {
+            Self::prepare_for_shutdown(&emitter, true).await?;
+            if let Some(mut held) = self.held.take() {
+                thread::spawn(move || {
+                    // Nothing is written, so this ends as the app lets go.
+                    let _ = held.read(&mut [0]);
+                    println!("turns off");
+                });
+            }
+            Ok(())
+        }
+
+        #[zbus(signal)]
+        async fn prepare_for_shutdown(
+            emitter: &SignalEmitter<'_>,
+            starts: bool,
+        ) -> zbus::Result<()>;
+    }
+
+    // ====================================================================
+    // Manager Implementations
+    // ====================================================================
+
+    #[zbus::interface(name = "org.gnome.SessionManager")]
+    impl Manager {
+        fn register_client(&self, app: &str, _startup_id: &str) -> OwnedObjectPath {
+            println!("knows {app}");
+            ObjectPath::from_static_str_unchecked(CLIENT_PATH).into()
+        }
+
+        async fn logout(
+            &self,
+            _mode: u32,
+            #[zbus(connection)] connection: &zbus::Connection,
+        ) -> zbus::fdo::Result<()> {
+            let emitter = SignalEmitter::new(connection, CLIENT_PATH)?;
+            Client::query_end_session(&emitter, 0).await?;
+            Ok(())
         }
     }
 
@@ -267,11 +391,16 @@ mod linux {
         Ok(file.into_inner())
     }
 
-    /// Serves the desktop's screen saver until stopped.
-    fn serve_saver() -> Outcome<()> {
+    /// Serves what the desktop has on the bus until stopped.
+    fn serve_desktop() -> Outcome<()> {
         let _connection = Builder::session()?
             .name(SERVICE)?
+            .name(MANAGER)?
+            .name(LOGIN)?
             .serve_at(PATH, Saver)?
+            .serve_at(MANAGER_PATH, Manager)?
+            .serve_at(CLIENT_PATH, Client::default())?
+            .serve_at(LOGIN_PATH, Login::default())?
             .build()?;
         println!("serves");
         loop {
@@ -307,8 +436,8 @@ mod linux {
         match arguments[..] {
             ["blank"] => watch_blanking(),
             ["drag", window, x, y] => Source::open(window.parse()?)?.drag(x.parse()?, y.parse()?),
-            ["saver"] => serve_saver(),
-            _ => Err("usage: window_probe_peer blank | drag WINDOW X Y | saver".into()),
+            ["desktop"] => serve_desktop(),
+            _ => Err("usage: window_probe_peer blank | desktop | drag WINDOW X Y".into()),
         }
     }
 }

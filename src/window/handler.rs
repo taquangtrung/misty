@@ -30,6 +30,11 @@ pub(crate) trait LoopHandler<T> {
     #[cfg(target_os = "macos")]
     fn menu_chosen(&mut self, event_loop: ActiveLoop<'_>, index: usize);
 
+    /// The user logs out or turns the computer off, which waits for this to
+    /// return. The other systems tell it apart from their windows.
+    #[cfg(target_os = "macos")]
+    fn session_ending(&mut self, event_loop: ActiveLoop<'_>);
+
     /// `event` happened to `window`; `raw` is the same event for the
     /// window's accessibility adapter.
     fn window_event(
