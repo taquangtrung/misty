@@ -96,7 +96,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           git cat-file -e "${BASE}^{commit}" 2>/dev/null || BASE="HEAD^"
-          tools/dev/compare_benches.sh "${BASE}"
+          xvfb-run -a tools/dev/compare_benches.sh "${BASE}"
 
   desktop:
     name: ${{ matrix.os }} (build and test)
