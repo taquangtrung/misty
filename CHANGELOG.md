@@ -20,10 +20,13 @@ The first release whose changes are recorded here; the [README](README.md) says 
 - Add `Element::drag_text`, to drag text out the same way.
 - Drag selected text out of text fields, text areas, code views, and rich text, and drop text into fields and areas, on Linux.
 - Add `Input::TextDropped`, `EventCx::drag_text`, and `EventCx::is_text_dragged_over`, for a widget of your own to do the same.
+- Edit code of any length in a `CodeView` with `CodeView::set_editable`, and change its text with `CodeView::replace`.
+- Select a word or a line of a `CodeView` with a double or a triple press.
 - Add `Widget::drags_at`, for a widget to say where a finger drags rather than scrolls.
 
 ### Changed
 
+- Undo up to 1,000 changes in text fields and areas instead of 100.
 - Open windows on Linux through misty's own Wayland and X11 code instead of winit; `MISTY_WINDOW=winit` goes back for this release.
 - Try misty's own windows on Windows and macOS, in place of winit's, with `MISTY_WINDOW=own`; menus then open past the window's edge, and files and text drag out to other apps.
 - Set the scale of an app's windows on X11 with `MISTY_X11_SCALE_FACTOR`: a number, or `randr` for each display's own.

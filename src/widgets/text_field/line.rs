@@ -3,7 +3,8 @@
 //! makes, with undo and a kill ring every field of the thread shares, as
 //! Emacs's is one for all its buffers. One line for a
 //! [`TextField`](super::TextField), or several, split by line feeds, for a
-//! [`TextArea`](super::super::text_area::TextArea). No keys, clipboard, or
+//! [`TextArea`](super::super::text_area::TextArea) and, tabs and all, a
+//! [`CodeView`](super::super::code_view::CodeView). No keys, clipboard, or
 //! drawing: the widget around it brings those.
 
 use std::cell::RefCell;
@@ -18,10 +19,13 @@ use super::super::super::base::bidi::{self, VisualRow};
 // ========================================================================
 
 /// The most changes undo remembers; older ones are forgotten.
-const MAX_UNDO: usize = 100;
+const MAX_UNDO: usize = 1000;
 
 /// What ends a line of a multiline text.
 const LINE_FEED: &str = "\n";
+
+/// What ends a line of a text from Windows, which the caret never splits.
+const CARRIAGE_RETURN_LINE_FEED: &str = "\r\n";
 
 /// The radix of a count's digits.
 const DECIMAL: usize = 10;
@@ -55,8 +59,12 @@ pub(crate) struct LineEdit {
     anchor: Option<usize>,
     /// The caret, as a byte offset into `text` on a char boundary.
     caret: usize,
+    /// What changed since [`LineEdit::take_changed`] was last asked.
+    changed: Option<Changed>,
     /// How many times the next command runs, as `M-` and digits gave it.
     count: Option<usize>,
+    /// Which characters the text may hold.
+    keeps: Keeps,
     /// What the last change was, so typed characters undo together, kills
     /// in a row join into one, and a yank pop follows only a yank. Any
     /// motion clears it.
@@ -64,20 +72,41 @@ pub(crate) struct LineEdit {
     /// Whether the region is active: the mark set (`C-SPC`), the motions
     /// grow the selection from it until an edit or `C-g`.
     marking: bool,
-    /// Whether the text keeps line feeds; one line leaves them out.
-    multiline: bool,
     /// Whether `C-x` was pressed with the region active, for the key after
     /// it.
     prefix: bool,
-    /// Lines to go back to with redo, the newest last.
-    redo: Vec<Snapshot>,
+    /// The changes undone, to make again with redo, the newest last.
+    redo: Vec<Step>,
     /// The text.
     text: String,
-    /// Lines to go back to with undo, the newest last.
-    undo: Vec<Snapshot>,
+    /// The changes made, to take back with undo, the newest last.
+    undo: VecDeque<Step>,
     /// The bytes the last yank or yank pop put in; read only while `last`
     /// is a yank.
     yanked: Range<usize>,
+}
+
+/// Which characters a [`LineEdit`] keeps of the text it is given.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum Keeps {
+    /// Every one, control characters included.
+    All,
+    /// All but control characters.
+    #[default]
+    Line,
+    /// All but control characters other than line feeds.
+    Lines,
+}
+
+/// The part of a text one or more changes in a row touched.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Changed {
+    /// Where it ends in the text as it is now.
+    pub(crate) new_end: usize,
+    /// Where it ended in the text before.
+    pub(crate) old_end: usize,
+    /// Where it starts in both.
+    pub(crate) start: usize,
 }
 
 /// The part of a text one row of a widget shows.
@@ -115,13 +144,17 @@ enum ChangeKind {
     Yank,
 }
 
-/// The text and caret undo goes back to.
+/// One change of the text, to take back and to make again.
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct Snapshot {
-    /// The caret.
+struct Step {
+    /// The caret before it.
     caret: usize,
-    /// The text.
-    text: String,
+    /// The text it put in.
+    inserted: String,
+    /// The text it took out.
+    removed: String,
+    /// Where it was made.
+    start: usize,
 }
 
 /// How [`LineEdit::change_case`] changes a word.
@@ -160,22 +193,31 @@ impl LineEdit {
     /// A line holding `text` (line breaks and control characters left out)
     /// with the caret at its end.
     pub(crate) fn with_text(text: &str) -> Self {
-        Self::from_text(text, false)
+        Self::from_text(text, Keeps::Line)
     }
 
     /// Lines holding `text` (control characters but line feeds left out)
     /// with the caret at its end.
     pub(crate) fn multiline(text: &str) -> Self {
-        Self::from_text(text, true)
+        Self::from_text(text, Keeps::Lines)
     }
 
-    /// Text holding `text`, keeping line feeds when `multiline`, the caret
-    /// at its end.
-    fn from_text(text: &str, multiline: bool) -> Self {
-        let text = clean(text, multiline);
+    /// Lines holding `text` as it is, control characters and all, with the
+    /// caret at its start.
+    pub(crate) fn verbatim(text: String) -> Self {
+        Self {
+            keeps: Keeps::All,
+            text,
+            ..Self::default()
+        }
+    }
+
+    /// Text holding what `keeps` keeps of `text`, the caret at its end.
+    fn from_text(text: &str, keeps: Keeps) -> Self {
+        let text = clean(text, keeps);
         Self {
             caret: text.len(),
-            multiline,
+            keeps,
             text,
             ..Self::default()
         }
@@ -368,7 +410,7 @@ impl LineEdit {
     /// Replaces the whole text with `text` (control characters left out,
     /// line feeds too on one line), the caret at its end; forgets undo.
     pub(crate) fn set_text(&mut self, text: &str) {
-        *self = Self::from_text(text, self.multiline);
+        *self = Self::from_text(text, self.keeps);
     }
 
     /// Types `c` at the caret, over the selection.
@@ -382,21 +424,42 @@ impl LineEdit {
     /// Starts a new line at the caret, over the selection, as its own undo
     /// step; nothing on one line.
     pub(crate) fn insert_newline(&mut self) -> Edit {
-        match self.multiline {
-            true => self.replace_selection(LINE_FEED, ChangeKind::Other),
-            false => Edit::Moved,
+        match self.keeps {
+            Keeps::All | Keeps::Lines => {
+                self.replace_selection(self.line_ending(), ChangeKind::Other)
+            }
+            Keeps::Line => Edit::Moved,
         }
     }
 
     /// Inserts `text` at the caret over the selection, leaving out control
     /// characters (and line feeds, which one line cannot hold), and moves
-    /// the caret past it.
+    /// the caret past it. A text keeping every character takes it whole,
+    /// its lines ended as the others are.
     pub(crate) fn insert(&mut self, text: &str) -> Edit {
-        let typed = clean(text, self.multiline);
+        let typed = match self.keeps {
+            Keeps::All => text
+                .replace(CARRIAGE_RETURN_LINE_FEED, LINE_FEED)
+                .replace(LINE_FEED, self.line_ending()),
+            Keeps::Line | Keeps::Lines => clean(text, self.keeps),
+        };
         if typed.is_empty() {
             return Edit::Moved;
         }
         self.replace_selection(&typed, ChangeKind::Other)
+    }
+
+    /// Puts `text` in place of the bytes `range`, the caret after it.
+    pub(crate) fn put(&mut self, range: Range<usize>, text: &str) -> Edit {
+        match range.is_empty() && text.is_empty() {
+            true => Edit::Moved,
+            false => self.splice(range, text, ChangeKind::Other),
+        }
+    }
+
+    /// What changed since this was last asked, or `None` when nothing did.
+    pub(crate) fn take_changed(&mut self) -> Option<Changed> {
+        self.changed.take()
     }
 
     /// Deletes the selection, or the character before the caret.
@@ -491,7 +554,6 @@ impl LineEdit {
             return Edit::Moved;
         };
         let range = self.yanked.clone();
-        self.remember();
         let edit = self.splice(range.clone(), &killed, ChangeKind::Yank);
         self.yanked = range.start..range.start + killed.len();
         edit
@@ -516,7 +578,6 @@ impl LineEdit {
             return Edit::Moved;
         }
         let swapped = [&self.text[middle..end], &self.text[start..middle]].concat();
-        self.remember();
         self.splice(start..end, &swapped, ChangeKind::Other)
     }
 
@@ -551,7 +612,6 @@ impl LineEdit {
             &self.text[first.clone()],
         ]
         .concat();
-        self.remember();
         self.splice(first.start..second.end, &swapped, ChangeKind::Other)
     }
 
@@ -588,7 +648,6 @@ impl LineEdit {
         if changed == before {
             return self.move_to(end, false);
         }
-        self.remember();
         self.splice(range, &changed, ChangeKind::Other)
     }
 
@@ -625,7 +684,6 @@ impl LineEdit {
             " " => "",
             _ => " ",
         };
-        self.remember();
         self.splice(start..end, spaced, ChangeKind::Other)
     }
 
@@ -703,83 +761,87 @@ impl LineEdit {
 
     /// Takes the text and caret back to before the last change.
     pub(crate) fn undo(&mut self) -> Edit {
-        let Some(snapshot) = self.undo.pop() else {
+        let Some(step) = self.undo.pop_back() else {
             return Edit::Moved;
         };
-        let current = self.snapshot();
-        self.redo.push(current);
-        self.restore(snapshot)
+        let range = step.start..step.start + step.inserted.len();
+        self.replace(range, &step.removed, None);
+        self.caret = step.caret;
+        self.redo.push(step);
+        Edit::Changed
     }
 
     /// Makes again the last change undone.
     pub(crate) fn redo(&mut self) -> Edit {
-        let Some(snapshot) = self.redo.pop() else {
+        let Some(step) = self.redo.pop() else {
             return Edit::Moved;
         };
-        let current = self.snapshot();
-        self.undo.push(current);
-        self.restore(snapshot)
+        let range = step.start..step.start + step.removed.len();
+        self.replace(range, &step.inserted, None);
+        self.undo.push_back(step);
+        Edit::Changed
     }
 
     /// Puts `text` in place of the selection, or at the caret, as a change
     /// of `kind`.
     fn replace_selection(&mut self, text: &str, kind: ChangeKind) -> Edit {
-        let range = self.selection().unwrap_or(self.caret..self.caret);
-        let merges = kind == ChangeKind::Typing && self.last == Some(kind) && range.is_empty();
-        if !merges {
-            self.remember();
-        }
-        self.splice(range, text, kind)
+        self.splice(
+            self.selection().unwrap_or(self.caret..self.caret),
+            text,
+            kind,
+        )
     }
 
     /// Deletes the bytes `range` as a change of `kind`, leaving the caret
     /// at its start.
     fn delete(&mut self, range: Range<usize>, kind: ChangeKind) -> Edit {
-        if range.is_empty() {
-            return Edit::Moved;
+        match range.is_empty() {
+            true => Edit::Moved,
+            false => self.splice(range, "", kind),
         }
-        self.remember();
-        self.splice(range, "", kind)
     }
 
     /// Puts `text` in place of the bytes `range` as a change of `kind`, the
-    /// caret after it and nothing selected; the caller remembers the text
-    /// for undo first.
+    /// caret after it and nothing selected. Undo takes it back on its own,
+    /// or with the characters typed right before it.
     fn splice(&mut self, range: Range<usize>, text: &str, kind: ChangeKind) -> Edit {
+        let merges = kind == ChangeKind::Typing && self.last == Some(kind) && range.is_empty();
+        match self.undo.back_mut().filter(|_| merges) {
+            Some(step) => step.inserted.push_str(text),
+            None => {
+                self.undo.push_back(Step {
+                    caret: self.caret,
+                    inserted: text.to_owned(),
+                    removed: self.text[range.clone()].to_owned(),
+                    start: range.start,
+                });
+                if self.undo.len() > MAX_UNDO {
+                    self.undo.pop_front();
+                }
+            }
+        }
+        self.redo.clear();
+        self.replace(range, text, Some(kind));
+        Edit::Changed
+    }
+
+    /// Puts `text` in place of the bytes `range`, the caret after it and
+    /// nothing selected, `last` the kind of change it was.
+    fn replace(&mut self, range: Range<usize>, text: &str, last: Option<ChangeKind>) {
+        let change = Changed {
+            new_end: range.start + text.len(),
+            old_end: range.end,
+            start: range.start,
+        };
+        self.changed = Some(match self.changed {
+            Some(before) => before.then(change),
+            None => change,
+        });
         self.text.replace_range(range.clone(), text);
         self.caret = range.start + text.len();
         self.anchor = None;
         self.marking = false;
-        self.last = Some(kind);
-        Edit::Changed
-    }
-
-    /// Keeps the line as it is now for undo, forgetting what redo held.
-    fn remember(&mut self) {
-        let snapshot = self.snapshot();
-        self.undo.push(snapshot);
-        if self.undo.len() > MAX_UNDO {
-            self.undo.remove(0);
-        }
-        self.redo.clear();
-    }
-
-    /// The text and caret now.
-    fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            caret: self.caret,
-            text: self.text.clone(),
-        }
-    }
-
-    /// Goes back to `snapshot`, nothing selected.
-    fn restore(&mut self, snapshot: Snapshot) -> Edit {
-        self.text = snapshot.text;
-        self.caret = snapshot.caret;
-        self.anchor = None;
-        self.marking = false;
-        self.last = None;
-        Edit::Changed
+        self.last = last;
     }
 
     // --------------------------------------------------------------------
@@ -794,16 +856,32 @@ impl LineEdit {
     }
 
     /// Where the line holding byte offset `offset` ends, before its line
-    /// feed.
+    /// feed and a carriage return before that.
     pub(crate) fn line_end(&self, offset: usize) -> usize {
-        self.text[offset..]
-            .find(LINE_FEED)
-            .map_or(self.text.len(), |index| offset + index)
+        let Some(index) = self.text[offset..].find(LINE_FEED) else {
+            return self.text.len();
+        };
+        let end = offset + index;
+        let has_return = self.text[offset..=end].ends_with(CARRIAGE_RETURN_LINE_FEED);
+        end - usize::from(has_return)
+    }
+
+    /// What ends the lines of the text: what ends its first.
+    pub(crate) fn line_ending(&self) -> &'static str {
+        let end = self.text.find(LINE_FEED);
+        match end.is_some_and(|end| self.text[..=end].ends_with(CARRIAGE_RETURN_LINE_FEED)) {
+            true => CARRIAGE_RETURN_LINE_FEED,
+            false => LINE_FEED,
+        }
     }
 
     /// The char boundary before `offset`, or the start.
     fn previous_boundary(&self, offset: usize) -> usize {
-        self.text[..offset]
+        let before = &self.text[..offset];
+        if before.ends_with(CARRIAGE_RETURN_LINE_FEED) {
+            return offset - CARRIAGE_RETURN_LINE_FEED.len();
+        }
+        before
             .char_indices()
             .next_back()
             .map_or(0, |(index, _)| index)
@@ -811,7 +889,11 @@ impl LineEdit {
 
     /// The char boundary after `offset`, or the end.
     fn next_boundary(&self, offset: usize) -> usize {
-        self.text[offset..]
+        let after = &self.text[offset..];
+        if after.starts_with(CARRIAGE_RETURN_LINE_FEED) {
+            return offset + CARRIAGE_RETURN_LINE_FEED.len();
+        }
+        after
             .chars()
             .next()
             .map_or(offset, |c| offset + c.len_utf8())
@@ -847,6 +929,28 @@ impl LineEdit {
         chars
             .peek()
             .map_or(self.text.len(), |&(index, _)| offset + index)
+    }
+}
+
+// ========================================================================
+// Changed Implementations
+// ========================================================================
+
+impl Changed {
+    /// Where `offset` of the text before, at or after what changed, is now.
+    pub(crate) fn moved(&self, offset: usize) -> usize {
+        offset - self.old_end + self.new_end
+    }
+
+    /// This change and `next`, made to the text it left, as one.
+    fn then(self, next: Self) -> Self {
+        let past = next.old_end.saturating_sub(self.new_end);
+        let end = self.new_end.max(next.old_end);
+        Self {
+            new_end: end - next.old_end + next.new_end,
+            old_end: self.old_end + past,
+            start: self.start.min(next.start),
+        }
     }
 }
 
@@ -904,12 +1008,14 @@ fn capitalized(text: &str) -> String {
     out
 }
 
-/// `text` without control characters, keeping line feeds when
-/// `multiline`.
-fn clean(text: &str, multiline: bool) -> String {
-    text.chars()
-        .filter(|&c| !c.is_control() || (multiline && c == '\n'))
-        .collect()
+/// What `keeps` keeps of `text`.
+fn clean(text: &str, keeps: Keeps) -> String {
+    let is_kept = |c: char| match keeps {
+        Keeps::All => true,
+        Keeps::Line => !c.is_control(),
+        Keeps::Lines => !c.is_control() || c == '\n',
+    };
+    text.chars().filter(|&c| is_kept(c)).collect()
 }
 
 // ========================================================================
@@ -1126,6 +1232,67 @@ mod tests {
         assert_eq!((line.text(), line.caret()), ("abc", 3));
         line.type_char('d');
         assert_eq!(line.redo(), Edit::Moved, "a new change forgets redo");
+    }
+
+    #[test]
+    fn test_undo_and_redo_go_back_and_forth_over_changes_of_every_kind() {
+        let mut line = LineEdit::with_text("héllo wörld");
+        let mut texts = vec![line.text().to_owned()];
+        line.move_to(3, false);
+        line.move_to(6, true);
+        line.type_char('ü');
+        line.type_char('x');
+        texts.push(line.text().to_owned());
+        line.transpose_words();
+        texts.push(line.text().to_owned());
+        line.kill_word_backward();
+        texts.push(line.text().to_owned());
+        line.yank();
+        texts.push(line.text().to_owned());
+        for text in texts.iter().rev().skip(1) {
+            line.undo();
+            assert_eq!(line.text(), text);
+        }
+        assert_eq!(line.caret(), 6, "where the first change found it");
+        assert_eq!(line.undo(), Edit::Moved);
+        for text in &texts[1..] {
+            line.redo();
+            assert_eq!(line.text(), text);
+        }
+        assert_eq!(line.redo(), Edit::Moved);
+        line.undo();
+        line.type_char('!');
+        assert_eq!(line.redo(), Edit::Moved, "a new change drops the undone");
+    }
+
+    #[test]
+    fn test_changes_in_a_row_are_told_as_the_one_part_they_touched() {
+        let mut line = LineEdit::verbatim("0123456789".to_owned());
+        assert_eq!(line.take_changed(), None);
+        for (range, text) in [(4..6, "abc"), (2..3, ""), (8..9, "xyz"), (5..5, "-")] {
+            line.put(range, text);
+        }
+        let changed = line.take_changed().expect("changed");
+        let before = "0123456789";
+        let now = line.text();
+        assert_eq!(
+            (&before[..changed.start], &before[changed.old_end..]),
+            (&now[..changed.start], &now[changed.new_end..]),
+            "the same on both sides of {changed:?}"
+        );
+        assert_eq!((changed.start, changed.old_end), (2, 9));
+        assert_eq!(line.take_changed(), None);
+    }
+
+    #[test]
+    fn test_the_caret_steps_over_a_windows_line_ending_at_once() {
+        let mut line = LineEdit::verbatim("ab\r\ncd".to_owned());
+        assert_eq!(line.line_end(1), 2, "before the carriage return");
+        line.move_to(2, false);
+        line.move_right(false);
+        assert_eq!(line.caret(), 4);
+        line.delete_backward();
+        assert_eq!(line.text(), "abcd");
     }
 
     #[test]

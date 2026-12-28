@@ -90,6 +90,31 @@ impl<M> Find<M> {
     }
 }
 
+impl Find<Range<usize>> {
+    /// Follows a change of the text searched: whole lines, the bytes `old`,
+    /// now end at `new_end` and hold the matches `found`, and what comes
+    /// after them moved along.
+    pub(crate) fn follow(&mut self, old: Range<usize>, new_end: usize, found: Vec<Range<usize>>) {
+        let first = self
+            .matches
+            .partition_point(|found| found.start < old.start);
+        let last = self.matches.partition_point(|found| found.start < old.end);
+        for after in &mut self.matches[last..] {
+            *after = after.start - old.end + new_end..after.end - old.end + new_end;
+        }
+        let count = found.len();
+        self.matches.splice(first..last, found);
+        self.current = self
+            .current
+            .map(|current| match current {
+                current if current < first => current,
+                current if current >= last => current - last + first + count,
+                _ => first,
+            })
+            .filter(|&current| current < self.matches.len());
+    }
+}
+
 // ========================================================================
 // Functions
 // ========================================================================

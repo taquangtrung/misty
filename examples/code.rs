@@ -1,10 +1,11 @@
-//! Monospace viewers: this example's own source in a `CodeView` (syntax
+//! Code read and edited: this example's own source in a `CodeView` (syntax
 //! colors with the `highlight` feature on), above a `HexView` of the same
 //! bytes.
 //!
 //! Keys: Tab moves the keyboard between the two views, `w` turns soft wrap
 //! on and off, `f` searches the source for `fn` and `n` and `N` step
-//! through the matches, `t` switches between the dark and the light theme,
+//! through the matches, `e` edits the source (nothing is saved) until Esc,
+//! `t` switches between the dark and the light theme,
 //! and Esc or the window's close button quits. In the views: Shift and the
 //! arrows select, Ctrl+C copies (Ctrl+Shift+C copies the hex view's
 //! selection as text), the wheel scrolls, and the pointer selects.
@@ -15,10 +16,12 @@
 
 use std::time::Instant;
 
-use misty::widgets::{CodeView, GutterMark, HexView};
+#[cfg(feature = "highlight")]
+use misty::widgets::Highlighter;
+use misty::widgets::{CodeView, CodeViewResponse, GutterMark, HexView};
 use misty::{
-    AppContext, Application, Error, Frame, Input, Key, KeyCode, Mods, Rect, Rgba, Theme,
-    ThemeToken, Widget, WindowId, WindowOptions,
+    AppContext, Application, Error, EventCx, Frame, ImeFocus, Input, Key, KeyCode, Mods, Rect,
+    Rgba, Theme, ThemeToken, Widget, WindowId, WindowOptions,
 };
 
 // ========================================================================
@@ -57,8 +60,15 @@ struct Demo {
     code: CodeView,
     /// Whether the code view has the keyboard, rather than the hex view.
     code_focused: bool,
+    /// Whether the source is being edited, taking every key.
+    editing: bool,
     /// The bytes of the source.
     hex: HexView,
+    /// Colors the source.
+    #[cfg(feature = "highlight")]
+    highlighter: Highlighter,
+    /// Keeps the input method at the cursor while editing.
+    ime: ImeFocus,
     /// The colors everything is drawn in.
     theme: Theme,
     /// The one window, once open.
@@ -76,13 +86,19 @@ impl Demo {
     fn new() -> Self {
         let mut code = CodeView::new(SOURCE);
         #[cfg(feature = "highlight")]
-        code.set_highlights(misty::widgets::Highlighter::new().highlight(SOURCE, LANGUAGE));
+        let highlighter = Highlighter::new();
+        #[cfg(feature = "highlight")]
+        code.set_highlights(highlighter.highlight(SOURCE, LANGUAGE));
         code.set_marks([(0, FIRST_LINE_MARK)]);
         code.set_focused(true);
         Self {
             code,
             code_focused: true,
+            editing: false,
             hex: HexView::new(),
+            #[cfg(feature = "highlight")]
+            highlighter,
+            ime: ImeFocus::new(),
             theme: Theme::dark(),
             window: None,
             wrap: false,
@@ -94,6 +110,27 @@ impl Demo {
         self.code_focused = code;
         self.code.set_focused(code);
         self.hex.lend(SOURCE.as_bytes()).set_focused(!code);
+    }
+
+    /// Starts editing the source (`true`), or stops.
+    fn edit(&mut self, editing: bool) {
+        self.editing = editing;
+        self.code.set_editable(editing);
+        self.focus_code(true);
+    }
+
+    /// Hands `input` to the source while it is edited: whether it was its.
+    fn edit_with(&mut self, input: &Input, cx: &mut EventCx<'_>) -> bool {
+        match self.code.handle(input, cx) {
+            CodeViewResponse::Edited => {
+                #[cfg(feature = "highlight")]
+                self.code
+                    .set_highlights(self.highlighter.highlight(self.code.text(), LANGUAGE));
+                true
+            }
+            CodeViewResponse::Ignored => false,
+            _ => true,
+        }
     }
 
     /// The areas of the code view and the hex view in `bounds`.
@@ -119,6 +156,12 @@ impl Application for Demo {
         let shifted = |code| Input::Key(Key::new(code, Mods::SHIFT));
         match input {
             Input::CloseRequested => return cx.exit(),
+            Input::Key(_) | Input::Ime(_) if self.editing => {
+                if !self.edit_with(input, &mut cx.event_cx(window)) && *input == key(KeyCode::Esc) {
+                    self.edit(false);
+                }
+            }
+            input if *input == key(KeyCode::Char('e')) => self.edit(true),
             input if *input == key(KeyCode::Esc) => return cx.exit(),
             input if *input == key(KeyCode::Tab) => self.focus_code(!self.code_focused),
             input if *input == key(KeyCode::Char('w')) => {
@@ -155,6 +198,7 @@ impl Application for Demo {
     fn about_to_wait(&mut self, cx: &mut AppContext<'_, ()>) -> Option<Instant> {
         let window = self.window?;
         let mut window_cx = cx.event_cx(window);
+        self.ime.follow(&mut window_cx, self.code.cursor_area());
         let code = self.code.about_to_wait(&mut window_cx);
         let hex = self
             .hex

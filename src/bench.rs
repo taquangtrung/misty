@@ -3,10 +3,10 @@
 //! and scrolling, a dialog of wrapped paragraphs, and a book chapter as
 //! rich text, laid out and scrolled or paged and turned; the cost of
 //! rebuilding an element tree (a form of controls) on every frame and
-//! every input; and the list and a table of 100,000 rows drawn by hand
-//! beside the same views as tree elements lent the rows. Ignored by
-//! `cargo test`; `make bench` runs them in a release build and prints the
-//! average and slowest frame.
+//! every input; the list and a table of 100,000 rows drawn by hand beside
+//! the same views as tree elements lent the rows; and typing into a source
+//! file of 100,000 lines. Ignored by `cargo test`; `make bench` runs them
+//! in a release build and prints the average and slowest frame.
 
 use std::borrow::Cow;
 use std::iter;
@@ -30,6 +30,7 @@ use super::view::controls::{checkbox, slider, text_field};
 use super::view::data::{list, table};
 use super::view::element::{Element, column, field, form};
 use super::view::store::Store;
+use super::widgets::code_view::{CodeView, Highlight};
 use super::widgets::dialog::{Dialog, DialogButton};
 use super::widgets::document::{Block, Document, Heading, Inline};
 use super::widgets::list_view::{List, ListSource};
@@ -52,6 +53,9 @@ const FRAMES: usize = 120;
 
 /// The rows of the scrolled list.
 const LIST_ROWS: usize = 100_000;
+
+/// The line the source typed into repeats.
+const CODE_LINE: &str = "    let total = first + second; // adds the two\n";
 
 /// The paragraphs in the dialog's body.
 const DIALOG_PARAGRAPHS: usize = 4;
@@ -509,6 +513,37 @@ mod tests {
             list.lend(&Rows).draw(frame, area, &theme);
         });
         report("list scroll", times);
+    }
+
+    #[test]
+    #[ignore = "a timing harness: make bench"]
+    fn bench_code_typing_in_a_huge_file() {
+        let theme = Theme::dark();
+        let mut window = TestWindow::new(WIDTH, HEIGHT);
+        let area = Rect::new(0.0, 0.0, WIDTH as f32, HEIGHT as f32);
+        let mut code = CodeView::new(CODE_LINE.repeat(LIST_ROWS));
+        code.set_highlights(
+            (0..LIST_ROWS)
+                .map(|line| line * CODE_LINE.len())
+                .map(|start| Highlight::new(start + 4..start + 7, "keyword"))
+                .collect(),
+        );
+        code.set_editable(true);
+        code.set_focused(true);
+        code.draw(&mut window.frame(), area, &theme);
+        code.set_cursor(CODE_LINE.len() * LIST_ROWS / 2);
+        let x = Input::Key(Key::new(KeyCode::Char('x'), Mods::NONE));
+        let key = mean_of(|| time(|| _ = window.feed(&mut code, &x)));
+        println!(
+            "bench code typing: one key without GPU {:.3} ms",
+            key.as_secs_f64() * 1e3
+        );
+        let times = offscreen::time_frames(WIDTH, HEIGHT, FRAMES, |frame, _| {
+            frame.clear(Rgba::from(theme.background));
+            window.feed(&mut code, &x);
+            code.draw(frame, area, &theme);
+        });
+        report("code typing", times);
     }
 
     #[test]

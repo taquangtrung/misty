@@ -54,7 +54,12 @@ impl VisualRow {
         for (index, c) in line[range.clone()].char_indices() {
             let start = range.start + index;
             let end = start + c.len_utf8();
-            match (text::char_width(c), pieces.last_mut()) {
+            // A tab is wider as drawn, but takes its own place in the order.
+            let width = match c {
+                '\t' => 1,
+                c => text::char_width(c),
+            };
+            match (width, pieces.last_mut()) {
                 (0, Some(last)) => last.end = end,
                 (0, None) => {}
                 (width, _) => pieces.push(Piece {

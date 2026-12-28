@@ -36,8 +36,10 @@
 //! horizontal scrolling follow the glyphs through the paragraph's layout;
 //! rows stay a line tall. Built [`TextArea::with_monospace_font`], it lays
 //! its text out on the cell grid instead, every character a cell or two
-//! wide, as code wants. The choice is the area's, not the theme's
-//! [`LabelFont`](crate::LabelFont).
+//! wide. The choice is the area's, not the theme's
+//! [`LabelFont`](crate::LabelFont). For code, or a text of many thousand
+//! lines, an editable [`CodeView`](crate::widgets::CodeView) lays out only
+//! the rows in sight.
 
 mod wrap;
 
