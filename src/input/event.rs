@@ -100,7 +100,8 @@ pub enum Input {
     /// the window. While it is dragged over the window the pointer's moves
     /// tell where, and
     /// [`EventCx::is_text_dragged_over`](crate::EventCx::is_text_dragged_over)
-    /// says that they do. Linux only for now.
+    /// says that they do. Only where misty opens its windows itself: on
+    /// Linux, and on Windows and macOS with `MISTY_WINDOW=own`.
     TextDropped(TextInput),
     /// The wheel or a touchpad scrolled.
     Wheel(WheelInput),
