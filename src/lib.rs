@@ -272,3 +272,20 @@ pub use view::embed::{HostedView, ScrollStep, ViewHost};
 pub use view::settings::{Setting, SettingValue, SettingsSection};
 pub use wgpu;
 pub use widgets::picker;
+
+// The guides' snippets run as doc tests, so a guide cannot fall behind
+// the API it teaches.
+#[cfg(all(doctest, feature = "kdl", feature = "testing"))]
+mod guides {
+    #[doc = include_str!("../docs/guides/background-work.md")]
+    struct BackgroundWork;
+
+    #[doc = include_str!("../docs/guides/testing.md")]
+    struct Testing;
+
+    #[doc = include_str!("../docs/guides/theming.md")]
+    struct Theming;
+
+    #[doc = include_str!("../docs/guides/writing-a-widget.md")]
+    struct WritingAWidget;
+}

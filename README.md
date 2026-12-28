@@ -45,7 +45,7 @@ fn main() -> Result<(), Error> {
 
 Every item is at the crate root (`misty::Theme`, `misty::Rgba`) except those in a namespace of their own: `misty::view` (the functions that build elements), `misty::widgets`, `misty::grid`, `misty::picker`, `misty::layout`, and `misty::testing`.
 
-To build a real app step by step (a list, buttons, dialogs, keys, and tests that run without a display), follow [Getting started](https://github.com/taquangtrung/misty/blob/main/docs/getting-started.md).
+To build a real app step by step (a list, buttons, dialogs, keys, and tests that run without a display), follow [Getting started](https://github.com/taquangtrung/misty/blob/main/docs/getting-started.md). Short guides then cover one subject each: [writing your own widget](https://github.com/taquangtrung/misty/blob/main/docs/guides/writing-a-widget.md), [theming](https://github.com/taquangtrung/misty/blob/main/docs/guides/theming.md), [work in the background](https://github.com/taquangtrung/misty/blob/main/docs/guides/background-work.md), and [testing an app](https://github.com/taquangtrung/misty/blob/main/docs/guides/testing.md).
 
 More examples are in the repository's [`examples`](https://github.com/taquangtrung/misty/tree/main/examples) folder.
 
