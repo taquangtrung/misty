@@ -3709,7 +3709,7 @@ mod tests {
         // A view rebuilt between frames can put the toasts where another
         // element's widget still sits until the next frame remakes it. The
         // tick handed that widget to the toasts, whose downcast panicked
-        // and left Winter's window black; the pointer, the keys, and a
+        // and left the window black; the pointer, the keys, and a
         // screen reader's actions could too.
         let mut window = window(300, |probe| {
             column([text("under").monospace().into()])

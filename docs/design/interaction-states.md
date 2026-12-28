@@ -20,7 +20,7 @@ A user reads a window by its light: what is under the pointer lights up, so they
 | `CloseButton`, `Stepper` | `theme.hover` through `Shape::highlight`, rounded |
 | A page's rows | `ThemeToken::Hover` in some places, `ThemeToken::CursorLine` in others |
 
-Some fade in over `DEFAULT_HOVER_FADE`; `Button` lights at once (`hover_light`). About forty widget files and six view files each carry their own version, so a theme that changes `hover` changes some of them and not others, and an app that sets its own (Winter mixes `menu_hover_bg` toward the foreground) gets a window that lights three ways.
+Some fade in over `DEFAULT_HOVER_FADE`; `Button` lights at once (`hover_light`). About forty widget files and six view files each carry their own version, so a theme that changes `hover` changes some of them and not others, and an app that sets its own (mixing one of its colors toward the foreground, say) gets a window that lights three ways.
 
 ### Controls inside controls
 
@@ -28,7 +28,7 @@ The element tree decides hover per element: an element is hovered when the point
 
 ### Selected and hovered
 
-A selected row is filled with `selected_row`. A hovered row is filled with `hover`. A row that is both is filled with one or the other, depending on the widget, so either the selection disappears under the pointer or the pointer shows nothing. Winter works around it in its own rule: list rows take `Element::hover_border`, an outline, so the selected fill shows through.
+A selected row is filled with `selected_row`. A hovered row is filled with `hover`. A row that is both is filled with one or the other, depending on the widget, so either the selection disappears under the pointer or the pointer shows nothing. An app can work around it: its list rows take `Element::hover_border`, an outline, so the selected fill shows through.
 
 ## 2. Constraints
 
@@ -224,7 +224,7 @@ A region widget (a `TabStrip` inside an element) reports which of its parts the 
 
 The focus ring stays what it is: an accent outline, drawn by the control that has the keyboard, apart from the look. A state layer never replaces it, and keyboard users never depend on hover.
 
-Selection is a fill under the layer, so a selected row under the pointer shows both: the selection's color, lit one step. Winter's rule that list rows outline their hover becomes the `Item` role's `HoverShow::Outline` where an app wants it, not a call at each row.
+Selection is a fill under the layer, so a selected row under the pointer shows both: the selection's color, lit one step. An app's rule that list rows outline their hover becomes the `Item` role's `HoverShow::Outline` where an app wants it, not a call at each row.
 
 ## 5. Testing
 
@@ -241,14 +241,14 @@ One pass, in this order, each step leaving the tests green:
 2. **Element tree:** the hover target walk, `holds_hover`, the fades in the store, `Element::role`, and `draw_surface` drawing looks. `hover_background` and `hover_border` go; `page.rs`'s rows take roles.
 3. **Widgets:** each of the forty files draws its parts through `look`: `Button`, `Stepper`, `Select`, `DropList`, `Checkbox`, and `Radio` as `Control`; `ListView`, `Menu`, `ActionMenu`, `CompletionList`, the picker's rows, `TileGrid`, `FlowList`, `DatePicker`'s days, and `TabStrip`'s tabs as `Item`; close buttons, title bar and status bar segments, `Toolbar`, `Breadcrumb`, `KeyHint`, and scroll bar tracks as `Quiet`; the window's close button as `Danger`. Their constants (`HOVER_TINT`, `HOVER_FILL_SHARE`, `CLOSE_HOVER_SHARE`) and `hover_light` go.
 4. **Theme cleanup:** `Theme::hover`, `ThemeToken::Hover`, and `tab_hover_box` go once nothing reads them.
-5. **Winter:** `render/theme.rs` stops deriving `misty.hover` from `menu_hover_bg` and sets the state layers instead; its ten files that light by hand (its cell-grid tabs, its own rows) move to `look`; its theme files and guide gain the `states` block. Winter's AGENTS.md hover rule changes from "take `hover_border`" to "give the element its role".
+5. **Apps:** an app that derives `theme.hover` from a color of its own sets the state layers instead; widgets it lights by hand move to `look`; its theme files gain the `states` block. A row that took `hover_border` is given its role.
 
 ## 7. Risks
 
 - **The cell grid is opaque.** Text drawn on the cell grid paints whole cells with solid colors; a translucent layer over a cell must be mixed into the cell's background before it is drawn, not blended on screen. `Look` gives the layer as a color, so a cell-grid widget mixes it itself (`fill.mix(layer)`); the contrast test covers the result.
 - **Tuning.** Two alphas set every hover in every app. They need tuning by eye on both themes before the pass lands, with screenshots of a tab strip, a menu, a list with a selection, and a dialog's buttons.
 - **Widgets with custom parts** (`TabStrip`, `TitleBar`, the picker) hold their own hit tests; each must hand the store a part id for the hover target, which is the biggest change in step 3.
-- **Apps that set `theme.hover` today** lose it. Winter is the only one known; step 5 moves it.
+- **Apps that set `theme.hover` today** lose it; step 5 moves them.
 
 ## 8. Decisions
 
@@ -256,7 +256,7 @@ The owner's choices are needed on:
 
 1. **`hover` in theme files:** drop the key (a theme file naming it gets an unknown-key warning), or read it once as a hint for the hover alpha. Recommended: drop it, as the revamp rule asks.
 2. **Holding the hover:** whether an `Item` stays lit while a control inside it is hovered (recommended, as tabs do today) or goes dark so only the inner control lights.
-3. **Outline or layer for rows:** whether `Item`'s built-in hover is the layer (recommended, since selection now shows through it) or Winter's outline, kept as an option either way.
+3. **Outline or layer for rows:** whether `Item`'s built-in hover is the layer (recommended, since selection now shows through it) or an outline, kept as an option either way.
 4. **The press layer:** shown on every control (recommended), or only on `Control`, as `Button` does today.
 
 ## 9. As Built

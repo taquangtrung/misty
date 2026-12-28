@@ -882,9 +882,9 @@ mod tests {
 
     #[test]
     fn test_an_app_id_is_kept_for_the_desktop_and_none_by_default() {
-        let named = WindowOptions::new("t").with_app_id("frontier");
+        let named = WindowOptions::new("t").with_app_id("notes");
         let attributes = named.window_attributes(&[]);
-        assert_eq!(attributes.app_id.as_deref(), Some("frontier"));
+        assert_eq!(attributes.app_id.as_deref(), Some("notes"));
         assert_eq!(WindowOptions::new("t").app_id, None);
     }
 

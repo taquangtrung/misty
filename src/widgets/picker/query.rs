@@ -552,7 +552,7 @@ mod tests {
 
     #[test]
     fn test_a_column_is_matched_and_lit_in_its_own_place() {
-        let row = Row::new(RowKey(0), "fix-login").with_columns(["winter", "~/W/a/winter"]);
+        let row = Row::new(RowKey(0), "fix-login").with_columns(["notes", "~/W/a/notes"]);
         let on = MatchOn::LABEL | MatchOn::COLUMNS;
         let (_, lit) = Query::parse("~/w").score_row(&row, on).expect("matched");
         assert!(lit.label.is_empty() && lit.columns[0].is_empty());

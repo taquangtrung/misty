@@ -171,9 +171,9 @@ pub struct TileGrid {
 /// use misty::ThemeToken;
 /// use misty::widgets::Tile;
 ///
-/// let tile = Tile::new("winter-term")
+/// let tile = Tile::new("notes")
 ///     .with_line("Fixing the status bar")
-///     .with_line("~/Workspace/apps/winter-term")
+///     .with_line("~/projects/notes")
 ///     .with_badge("waiting", ThemeToken::Warning)
 ///     .with_busy(true);
 /// ```
