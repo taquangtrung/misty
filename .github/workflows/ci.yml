@@ -1,8 +1,9 @@
 # Linux runs the full gate (`make check`, the offscreen render tests on
-# Mesa's software GL, and every example built). Windows and macOS build and
-# test everything; offscreen tests there run on whatever GPU adapter the
-# runner offers and skip, saying why, when it offers none. One more Linux job
-# fails when a view draws much slower than before the change.
+# Mesa's software GL, every example built, and a window driven on X11 and on
+# Wayland). Windows and macOS build and test everything; offscreen tests there
+# run on whatever GPU adapter the runner offers and skip, saying why, when it
+# offers none. One more Linux job fails when a view draws much slower than
+# before the change.
 #
 # The toolchain comes from rust-toolchain.toml: `rustup toolchain install`
 # with no name installs the pinned version and its components (rustup 1.28
@@ -39,13 +40,38 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
             xvfb xauth libegl1 libegl-mesa0 libgl1-mesa-dri mesa-vulkan-drivers \
-            libxkbcommon-x11-0 fonts-dejavu-core
+            libxkbcommon-x11-0 fonts-dejavu-core \
+            imagemagick jq openbox sway x11-utils xdotool
       - name: Format, lint, and layers
         run: make check
       - name: Tests, rendering on Mesa's software GL
         run: make test-render
       - name: Build the examples
         run: cargo build --examples --all-features
+      # A script presses, types, and clicks at a window on an X11 desktop and
+      # on a Wayland one, and checks what it says it heard.
+      - name: Windows on X11
+        if: ${{ !cancelled() }}
+        env:
+          LIBGL_ALWAYS_SOFTWARE: 1
+          RUST_BACKTRACE: 1
+        run: >-
+          xvfb-run -a -s "-screen 0 1024x768x24" tests/window_probe/drive_x11.sh
+          target/debug/examples/window_probe window-probe/x11
+      - name: Windows on Wayland
+        if: ${{ !cancelled() }}
+        env:
+          LIBGL_ALWAYS_SOFTWARE: 1
+          RUST_BACKTRACE: 1
+        run: >-
+          xvfb-run -a -s "-screen 0 1024x768x24" tests/window_probe/drive_wayland.sh
+          target/debug/examples/window_probe window-probe/wayland
+      - name: Keep the pictures and what the windows said
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-probe-Linux
+          path: window-probe
 
   benches:
     name: Linux (no view drawn much slower)

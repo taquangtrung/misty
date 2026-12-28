@@ -1,7 +1,8 @@
 //! A window that says on standard output what it hears, for CI to press,
-//! type, and click at on real Windows and macOS desktops, where the scripts
-//! beside this file check the lines. Passing `frameless` opens it without
-//! the system's frame, see-through and with round corners.
+//! type, and click at on real desktops (Windows, macOS, X11, and Wayland),
+//! where the scripts beside this file check the lines. Passing `frameless`
+//! opens it without the system's frame, see-through, with round corners, and
+//! sized by its edges.
 //!
 //! F1 maximizes it, F2 fills the screen, F3 opens a second window, and a
 //! right press opens a menu taller than the window. Where a press on its
@@ -22,8 +23,8 @@ use misty::widgets::{
 };
 use misty::{
     AppContext, Application, BarMenu, Decorations, Error, FocusId, Frame, ImeFocus, Input, KeyCode,
-    Point, PointerButton, Position, Rect, Rgba, Size, StyledText, Theme, ThemeToken, Widget,
-    WindowId, WindowOptions,
+    Point, PointerButton, Position, Rect, ResizeEdge, Rgba, Size, StyledText, Theme, ThemeToken,
+    Widget, WindowId, WindowOptions,
 };
 
 // ========================================================================
@@ -61,12 +62,15 @@ const FIELD_ID: FocusId = FocusId::new("field");
 
 /// A field, a menu, and a line saying how often the window was drawn.
 struct Probe {
+    /// The window as last drawn, whose edges size it.
+    area: Rect,
     commands: CommandRegistry,
     field: TextField,
     frames: usize,
     ime: ImeFocus,
     is_frameless: bool,
     menu: Menu<usize>,
+    scale_factor: f64,
     theme: Theme,
     window: Option<WindowId>,
 }
@@ -81,12 +85,14 @@ impl Probe {
         let mut field = TextField::new().with_frame();
         field.set_focused(true);
         Self {
+            area: Rect::default(),
             commands: CommandRegistry::new(COMMANDS).expect("valid commands"),
             field,
             frames: 0,
             ime: ImeFocus::new(),
             is_frameless,
             menu: Menu::new((0..MENU_ITEMS).map(item).collect()),
+            scale_factor: 1.0,
             theme: Theme::dark(),
             window: None,
         }
@@ -107,6 +113,12 @@ impl Probe {
             if press.button == PointerButton::Right {
                 self.menu
                     .open(Rect::new(at.x, at.y, 0.0, 0.0), PopupSide::Below);
+                return true;
+            }
+            if self.is_frameless
+                && let Some(edge) = ResizeEdge::at(at, self.area, self.scale_factor)
+            {
+                cx.event_cx(window).drag_resize_window(edge);
                 return true;
             }
             if at.y > SIZE.height as f32 / 2.0 {
@@ -202,6 +214,8 @@ impl Application for Probe {
         if self.window != Some(window) {
             return;
         }
+        self.area = area;
+        self.scale_factor = frame.scale_factor();
         self.field.draw(frame, FIELD, &self.theme);
         self.field.access(frame, FIELD_ID);
         let line = StyledText::plain(
