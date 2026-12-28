@@ -1,5 +1,5 @@
 # Day-to-day targets. CI runs `make check` and `make test-render` on Linux.
-.PHONY: build test test-render bench lint fmt check layers check-cross downstream doc bump release-checks pre-publish publish clean
+.PHONY: build test test-render test-windows bench lint fmt check layers check-cross downstream doc bump release-checks pre-publish publish clean
 
 # Machine-local settings, kept out of git: DOWNSTREAM below.
 -include local.mk
@@ -21,6 +21,14 @@ MESA_EGL_VENDOR ?= /usr/share/glvnd/egl_vendor.d/50_mesa.json
 test-render:
 	__EGL_VENDOR_LIBRARY_FILENAMES=$(MESA_EGL_VENDOR) LIBGL_ALWAYS_SOFTWARE=1 \
 		WGPU_BACKEND=gl MISTY_REQUIRE_GPU=1 xvfb-run -a cargo test --all-features
+
+# Presses, types, and clicks at a real window on each Linux desktop, in
+# containers with a virtual display, and checks what it hears. DESKTOPS picks
+# some of them (`make test-windows DESKTOPS="kde gnome"`). Needs Docker.
+DESKTOPS ?= x11 sway kde gnome
+
+test-windows:
+	tools/dev/test_windows.sh $(DESKTOPS)
 
 # Frame timings of the heaviest views in a release build, on the same
 # software GL as test-render so numbers compare across machines.

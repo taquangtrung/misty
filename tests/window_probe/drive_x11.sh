@@ -204,6 +204,10 @@ focus_probe() {
   xdotool windowactivate "${WINDOW}"
 }
 
+has_keyboard() {
+  [[ "$(xdotool getwindowfocus)" == "${WINDOW}" ]]
+}
+
 has_second() {
   [[ -n "$(windows_named "misty second")" ]]
 }

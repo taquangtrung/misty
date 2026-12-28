@@ -1,0 +1,17 @@
+# The Linux desktops the drivers beside this file try the probe on, for
+# tools/dev/test_windows.sh.
+FROM debian:trixie
+ENV LANG=C.UTF-8
+# KWin's file asks for a right that containers lack, and does not start
+# without it; a copy asks for none.
+RUN apt-get update \
+  && DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+    dbus fcitx5 fcitx5-chinese-addons fonts-dejavu-core gnome-shell imagemagick jq \
+    kwin-style-breeze kwin-wayland libegl1 libgl1-mesa-dri libxkbcommon-x11-0 \
+    mesa-vulkan-drivers openbox procps sway wl-clipboard x11-utils xauth xclip xdotool xvfb \
+  && rm -rf /var/lib/apt/lists/* \
+  && cp /usr/bin/kwin_wayland /usr/bin/kwin_wayland.plain \
+  && mv /usr/bin/kwin_wayland.plain /usr/bin/kwin_wayland \
+  && useradd --create-home tester
+USER tester
+WORKDIR /probe

@@ -1,6 +1,6 @@
 # Linux runs the full gate (`make check`, the offscreen render tests on
 # Mesa's software GL, every example built, and a window driven on X11 and on
-# Wayland). Windows and macOS build and test everything; offscreen tests there
+# Wayland, KDE and GNOME among them). Windows and macOS build and test everything; offscreen tests there
 # run on whatever GPU adapter the runner offers and skip, saying why, when it
 # offers none. One more Linux job fails when a view draws much slower than
 # before the change.
@@ -67,12 +67,17 @@ jobs:
         run: >-
           xvfb-run -a -s "-screen 0 1024x768x24" tests/window_probe/drive_wayland.sh
           target/debug/examples/window_probe window-probe/wayland
+      - name: Windows on KDE and GNOME
+        if: ${{ !cancelled() }}
+        run: tools/dev/test_windows.sh kde gnome
       - name: Keep the pictures and what the windows said
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: window-probe-Linux
-          path: window-probe
+          path: |
+            window-probe
+            target/window-probe
 
   benches:
     name: Linux (no view drawn much slower)

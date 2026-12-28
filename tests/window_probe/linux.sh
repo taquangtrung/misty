@@ -21,6 +21,8 @@ FAILURES=0
 METHOD_HOME=""
 METHOD_PID=""
 PROBE_LOG=""
+# What the environment of the probe has that the driver has not.
+PROBE_ENV=()
 PROBE_NAME=""
 PROBE_PID=""
 DESKTOP_LOG=""
@@ -34,7 +36,9 @@ start_probe() {
   PROBE_NAME="$2"
   shift 2
   PROBE_LOG="${FOLDER}/${PROBE_NAME}.log"
-  "${binary}" "$@" >"${PROBE_LOG}" 2>"${FOLDER}/${PROBE_NAME}.errors.log" &
+  # There to be read before the probe is.
+  : >"${PROBE_LOG}"
+  env "${PROBE_ENV[@]}" "${binary}" "$@" >"${PROBE_LOG}" 2>"${FOLDER}/${PROBE_NAME}.errors.log" &
   PROBE_PID=$!
 }
 
@@ -274,7 +278,8 @@ expect_session_end() {
 # Does things to the probe's windows at random, faster than they can follow,
 # and checks that it lives, hears its keys after, and comes to rest. The
 # driver has the commands that do it: resize_to, focus_probe, and
-# close_others. STORM_SEED repeats one run.
+# close_others, and has_keyboard, whether the window has the keyboard.
+# STORM_SEED repeats one run.
 expect_storm() {
   local seed="${STORM_SEED:-${RANDOM}}" told step
   local keys=(F1 F1 F2 F2 F3 F4 F5 F6 F8 F9 Escape a)
@@ -289,10 +294,12 @@ expect_storm() {
       *) xdotool key "${keys[RANDOM % ${#keys[@]}]}" ;;
     esac
   done
+  # A key it has yet to hear may open another window.
+  expect "catches up" is_at_rest
   # What a full screen window covers is reached only once it is none.
   expect "has its other windows closed" has_closed_others
+  expect "has the keyboard back" has_keyboard_back
   told="$(said)"
-  focus_probe
   xdotool key b
   expect_line "input Key(Key { code: Char('b')" "${told}"
   xdotool key Escape
@@ -303,6 +310,13 @@ has_closed_others() {
   close_others
   sleep 0.2
   ! has_second && ! has_modal
+}
+
+# Whether the probe takes the keyboard, asked to.
+has_keyboard_back() {
+  focus_probe
+  sleep 0.1
+  has_keyboard && [[ "$(grep "^input Focus" "${PROBE_LOG}" | tail -n 1)" == "input FocusGained" ]]
 }
 
 # Whether the probe says nothing for a while.
@@ -330,9 +344,11 @@ expect_exchange() {
   xdotool key Next
   expect_line 'clipboard files ["/tmp/cut me"] Cut'
   copy_as text/uri-list <<<"file:///tmp/cut%20me"
+  expect "another app copies a file" is_pasted text/uri-list "file:///tmp/cut%20me"
   xdotool key Next
   expect_line 'clipboard files ["/tmp/cut me"] Copy'
   convert -size 5x4 xc:red png:- | copy_as image/png
+  expect "another app copies an image" is_picture_pasted 5x4
   xdotool key Next
   expect_line "clipboard image 5x4"
 
