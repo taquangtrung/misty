@@ -83,6 +83,9 @@ const RING_STROKE: f32 = 2.0;
 /// The focusable widgets of one window and which has the keyboard.
 #[derive(Clone, Debug, Default)]
 pub struct FocusTree {
+    /// Whether the app took the keyboard from every widget: none is given
+    /// it, a trap's aside, until the focus moves to one.
+    blurred: bool,
     /// The widgets being registered for the frame being drawn.
     building: Vec<FocusNode>,
     /// The widget that took the pointer press still held, which keeps
@@ -295,7 +298,8 @@ impl FocusTree {
     /// Ends the frame's registrations: they replace the last frame's.
     /// Traps whose widget was not registered close, giving the focus
     /// back; a focus that is gone, outside the innermost trap, or on a
-    /// container with widgets in it moves to the first stop it can.
+    /// container with widgets in it moves to the first stop it can, and
+    /// one never given goes there, unless [`FocusTree::blur`] took it.
     pub fn end_frame(&mut self) {
         self.nodes = std::mem::take(&mut self.building);
         self.stack.clear();
@@ -372,8 +376,12 @@ impl FocusTree {
         true
     }
 
-    /// Takes the keyboard from whatever has it, so no widget does.
+    /// Takes the keyboard from whatever has it, so no widget does until a
+    /// press on one, Tab (which starts at the first stop), or
+    /// [`FocusTree::focus`] gives it to one. An open trap keeps it, and a
+    /// trap opened later takes it while open.
     pub fn blur(&mut self) {
+        self.blurred = true;
         self.focused = None;
         self.ring_visible = false;
     }
@@ -925,12 +933,19 @@ impl FocusTree {
     /// Moves a focus that is gone, outside the innermost trap, or on a
     /// container with widgets in it to the first stop it can: the
     /// container's own first stop, else the first stop of the trap or
-    /// window. Nothing when nothing is registered.
+    /// window. Nothing when nothing is registered, or while the tree is
+    /// blurred with no trap open.
     fn settle_focus(&mut self) {
         if self.nodes.is_empty() {
             return;
         }
         let root = self.trap_root();
+        if root.is_none() {
+            self.blurred &= self.focused.is_none();
+            if self.blurred {
+                return;
+            }
+        }
         let placed = self.focused.filter(|focused| {
             self.node(*focused).is_some() && root.is_none_or(|root| self.is_inside(*focused, root))
         });
@@ -1328,6 +1343,46 @@ mod tests {
         assert_eq!(tree.focused(), Some(EDITOR));
         let (route, _) = offer(&mut tree, &key("RET"), &[EDITOR]);
         assert_eq!(route, Route::Delivered(EDITOR));
+    }
+
+    #[test]
+    fn test_a_blurred_tree_gives_no_widget_a_key_until_the_focus_moves() {
+        let mut tree = FocusTree::new();
+        frame(&mut tree, false);
+        for (input, reached) in [
+            (key("TAB"), TABS),
+            (key("S-TAB"), EDITOR),
+            (left(true, 5.0, 15.0), LIST),
+        ] {
+            tree.blur();
+            frame(&mut tree, false);
+            frame(&mut tree, false);
+            assert_eq!(tree.focused(), None);
+            let (route, offered) = offer(&mut tree, &key("SPC"), &[TABS, LIST, EDITOR]);
+            assert_eq!((route, offered), (Route::Unhandled, Vec::new()));
+            offer(&mut tree, &input, &[]);
+            frame(&mut tree, false);
+            assert_eq!(tree.focused(), Some(reached), "{input:?}");
+        }
+        tree.begin_frame();
+        tree.register(TABS, row(0.0));
+        tree.end_frame();
+        assert_eq!(tree.focused(), Some(TABS), "a widget gone is no blur");
+    }
+
+    #[test]
+    fn test_a_trap_takes_the_keyboard_from_a_blurred_tree_and_leaves_it_blurred() {
+        let mut tree = FocusTree::new();
+        frame(&mut tree, false);
+        tree.blur();
+        tree.open_trap(DIALOG);
+        frame(&mut tree, true);
+        assert_eq!(tree.focused(), Some(CANCEL));
+        tree.blur();
+        frame(&mut tree, true);
+        assert_eq!(tree.focused(), Some(CANCEL), "an open trap keeps it");
+        frame(&mut tree, false);
+        assert_eq!(tree.focused(), None);
     }
 
     #[test]

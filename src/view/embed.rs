@@ -172,8 +172,10 @@ impl<S: HostedView> ViewHost<S> {
         self.store.request_focus(name.into());
     }
 
-    /// Takes the keyboard from every element, as a click on nothing does:
-    /// for the app's own keys leaving a field.
+    /// Takes the keyboard from every element, for the app's own keys
+    /// leaving a field, until a press on a control, Tab, or
+    /// [`ViewHost::focus`] gives it to one. A menu or a modal layer still
+    /// has it while open.
     pub fn blur(&mut self) {
         self.store.blur();
     }
@@ -341,6 +343,30 @@ mod tests {
         let space = Input::Key(Key::new(KeyCode::Char(' '), Mods::NONE));
         assert!(host.handle(&mut pair, &space, &mut window.cx()));
         assert!(pair.second && !pair.first, "the named one took the key");
+    }
+
+    #[test]
+    fn test_a_blurred_view_leaves_keys_to_the_app_until_tab() {
+        let window = TestWindow::new(400, 300);
+        let mut host = ViewHost::new(FocusId::new("test.pair"));
+        let mut pair = Pair::default();
+        let draw = |host: &mut ViewHost<Pair>, pair: &Pair| {
+            let mut frame = window.frame();
+            let bounds = frame.bounds();
+            host.draw(pair, &mut frame, bounds, &Theme::dark());
+        };
+        let mut events = TestWindow::new(400, 300);
+        let press = |code| Input::Key(Key::new(code, Mods::NONE));
+        let space = press(KeyCode::Char(' '));
+        draw(&mut host, &pair);
+        host.blur();
+        draw(&mut host, &pair);
+        host.handle(&mut pair, &space, &mut events.cx());
+        assert!(!pair.first && !pair.second, "no checkbox has the keyboard");
+        host.handle(&mut pair, &press(KeyCode::Tab), &mut events.cx());
+        draw(&mut host, &pair);
+        host.handle(&mut pair, &space, &mut events.cx());
+        assert!(pair.first && !pair.second, "Tab starts at the first");
     }
 
     /// A page of 100 rows in a scrolling body, the 50th named.
