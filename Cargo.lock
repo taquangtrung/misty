@@ -1866,6 +1866,7 @@ name = "misty"
 version = "0.0.4"
 dependencies = [
  "accesskit",
+ "accesskit_consumer",
  "accesskit_macos",
  "accesskit_unix",
  "accesskit_windows",

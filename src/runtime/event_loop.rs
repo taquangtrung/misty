@@ -947,6 +947,7 @@ impl OpenWindow {
             self.ui_font.weights(),
             self.ui_font.line_height(),
         );
+        frame.is_read = self.access_active;
         frame
     }
 

@@ -587,6 +587,12 @@ impl<A: 'static> Spec<A> for Dialog<'_, A> {
         id: FocusId,
         action: AccessAction,
     ) -> Option<DialogResponse<usize>> {
+        if let Some((field, _)) = &mut widget.field {
+            let answer = field.access_action(id.child(FIELD_NODE), action.clone());
+            if answer != TextFieldResponse::Ignored {
+                return Some(DialogResponse::Handled);
+            }
+        }
         Some(widget.dialog.access_action(id, action))
     }
 }

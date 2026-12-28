@@ -354,7 +354,7 @@ impl Store {
                         return None;
                     };
                     let widget = widgets.control(node.id, &**control)?;
-                    let answer = control.act(widget, node.id, action);
+                    let answer = control.act(widget, node.id, action.clone());
                     answer.used.then_some((answer.call, answer.close))
                 })
             })

@@ -178,7 +178,7 @@ pub mod widgets;
 mod window;
 
 pub use accesskit;
-pub use app::access::AccessAction;
+pub use app::access::{AccessAction, AccessPosition, AccessSelection, AccessText};
 pub use app::application::{AppContext, Application};
 pub use app::context::EventCx;
 pub use app::control::{Control, MeasureCx};

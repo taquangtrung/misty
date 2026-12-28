@@ -1002,6 +1002,11 @@ fn with_kills<R>(apply: impl FnOnce(&mut VecDeque<String>) -> R) -> R {
     KILLS.with(|kills| apply(&mut kills.borrow_mut()))
 }
 
+/// Whether `c` is part of a word, as the keys that go by word have it.
+pub(crate) fn is_word(c: char) -> bool {
+    CharClass::of(c).is_word()
+}
+
 /// Whether `c` is a blank: a space or a tab.
 fn is_blank(c: char) -> bool {
     c == ' ' || c == '\t'

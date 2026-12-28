@@ -196,7 +196,9 @@ impl Slider {
             AccessAction::Click(_)
             | AccessAction::Decrement(_)
             | AccessAction::Focus(_)
-            | AccessAction::Increment(_) => SliderResponse::Ignored,
+            | AccessAction::Increment(_)
+            | AccessAction::SelectText(_)
+            | AccessAction::SetText(_) => SliderResponse::Ignored,
         }
     }
 

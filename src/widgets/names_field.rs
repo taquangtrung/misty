@@ -4,6 +4,7 @@
 //! as typed (a trailing space, a half-typed word), and the names the app
 //! holds show again, one space apart, once it loses focus, or on Esc.
 
+use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
 use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
@@ -75,6 +76,31 @@ impl NamesField {
         self.draft.access(frame, id);
     }
 
+    /// Does what a screen reader's `action` asks of the field described as
+    /// `id`: selects some of its text, or replaces it.
+    pub fn access_action(&mut self, id: FocusId, action: AccessAction) -> NamesFieldResponse {
+        let event = self.draft.access_action(id, action);
+        self.take(event)
+    }
+
+    /// Takes what became of the draft.
+    fn take(&mut self, event: DraftEvent) -> NamesFieldResponse {
+        match event {
+            DraftEvent::Edited(text) => {
+                let names: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
+                match names == self.value {
+                    true => NamesFieldResponse::Handled,
+                    false => {
+                        self.value.clone_from(&names);
+                        NamesFieldResponse::Changed(names)
+                    }
+                }
+            }
+            DraftEvent::Handled => NamesFieldResponse::Handled,
+            DraftEvent::Ignored => NamesFieldResponse::Ignored,
+        }
+    }
+
     /// The caret's cell, for an input method's candidates.
     pub fn cursor_area(&self) -> Option<Rect> {
         self.draft.cursor_area()
@@ -89,20 +115,8 @@ impl Widget for NamesField {
     /// them.
     fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> NamesFieldResponse {
         let written = self.value.join(NAME_SEPARATOR);
-        match self.draft.handle(input, cx, &written) {
-            DraftEvent::Edited(text) => {
-                let names: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
-                match names == self.value {
-                    true => NamesFieldResponse::Handled,
-                    false => {
-                        self.value.clone_from(&names);
-                        NamesFieldResponse::Changed(names)
-                    }
-                }
-            }
-            DraftEvent::Handled => NamesFieldResponse::Handled,
-            DraftEvent::Ignored => NamesFieldResponse::Ignored,
-        }
+        let event = self.draft.handle(input, cx, &written);
+        self.take(event)
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {

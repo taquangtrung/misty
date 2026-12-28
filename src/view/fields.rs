@@ -104,11 +104,11 @@ impl<A: 'static> Spec<A> for ColorField<A> {
 
     fn act(
         &self,
-        _widget: &mut color_field::ColorField,
-        _id: FocusId,
-        _action: AccessAction,
+        widget: &mut color_field::ColorField,
+        id: FocusId,
+        action: AccessAction,
     ) -> Option<ColorFieldResponse> {
-        None
+        Some(widget.access_action(id, action))
     }
 
     fn caret(&self, widget: &color_field::ColorField) -> Option<Rect> {
@@ -172,11 +172,11 @@ impl<A: 'static> Spec<A> for NamesField<'_, A> {
 
     fn act(
         &self,
-        _widget: &mut names_field::NamesField,
-        _id: FocusId,
-        _action: AccessAction,
+        widget: &mut names_field::NamesField,
+        id: FocusId,
+        action: AccessAction,
     ) -> Option<NamesFieldResponse> {
-        None
+        Some(widget.access_action(id, action))
     }
 
     fn caret(&self, widget: &names_field::NamesField) -> Option<Rect> {

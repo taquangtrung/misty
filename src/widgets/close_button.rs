@@ -86,7 +86,9 @@ impl CloseButton {
             AccessAction::Click(_)
             | AccessAction::Decrement(_)
             | AccessAction::Focus(_)
-            | AccessAction::Increment(_) => CloseButtonResponse::Ignored,
+            | AccessAction::Increment(_)
+            | AccessAction::SelectText(_)
+            | AccessAction::SetText(_) => CloseButtonResponse::Ignored,
         }
     }
 

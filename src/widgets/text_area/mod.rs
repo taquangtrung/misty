@@ -47,9 +47,9 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::time::Instant;
 
-use accesskit::{Node, Role, TextPosition, TextSelection};
+use accesskit::{Action, Node, Role};
 
-use super::super::app::access::node_id;
+use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
 use super::super::app::control::Control;
 use super::super::app::control::MeasureCx;
@@ -81,6 +81,7 @@ use super::text_field::{
     UNWRAPPED_WIDTH, draw_frame, edit_by_key, frame_inset_x, move_by_sight, publish_primary,
     scroll_to_caret, scroll_x_to_caret,
 };
+use super::text_runs::{TextLine, TextRuns};
 
 use wrap::Row;
 
@@ -90,6 +91,9 @@ use wrap::Row;
 
 /// What ends a line of the text.
 const LINE_FEED: char = '\n';
+
+/// How many rows before the caret, and after it, screen readers are given.
+const READ_ROWS: usize = 1000;
 
 // ========================================================================
 // Data Structures
@@ -1084,19 +1088,15 @@ impl TextArea {
 
     /// Describes the area as last drawn to screen readers as `id`: a
     /// multiline text input named by its label, with its text as value and
-    /// one text run (`id`'s first child), its placeholder, and the
-    /// selection or caret as its text selection. Nothing before the first
-    /// frame.
+    /// a text run for each row (a child of `id`), its placeholder, and the
+    /// selection or caret as its text selection. Of a very long text the
+    /// rows around the caret are described, and none while no screen
+    /// reader listens. Nothing before the first frame.
     pub fn access(&self, frame: &mut Frame, id: FocusId) {
         let Some(layout) = self.layout else {
             return;
         };
         let text = self.edit.text();
-        let run_id = id.child(0);
-        let position = |offset: usize| TextPosition {
-            character_index: text[..offset].chars().count(),
-            node: node_id(run_id),
-        };
         let mut input = Node::new(Role::MultilineTextInput);
         input.set_value(text);
         if let Some(label) = &self.label {
@@ -1105,17 +1105,95 @@ impl TextArea {
         if !self.placeholder.is_empty() {
             input.set_placeholder(self.placeholder.as_str());
         }
+        input.add_action(Action::SetTextSelection);
+        input.add_action(Action::SetValue);
+        if !frame.is_read {
+            frame.access(id, layout.area, input);
+            return;
+        }
+        let lines = self.lines();
+        let runs = self.text_runs(id, &lines);
         let caret = self.edit.caret();
-        input.set_text_selection(TextSelection {
-            anchor: position(self.edit.anchor().unwrap_or(caret)),
-            focus: position(caret),
-        });
+        input.set_text_selection(runs.selection(self.edit.anchor().unwrap_or(caret), caret));
         frame.enter_access(id, layout.area, input);
-        let mut run = Node::new(Role::TextRun);
-        run.set_value(text);
-        run.set_character_lengths(text.chars().map(|c| c.len_utf8() as u8).collect::<Vec<_>>());
-        frame.access(run_id, layout.text, run);
+        let metrics = layout.metrics;
+        let in_sight = self.scroll_row..self.scroll_row + layout.rows;
+        runs.describe(
+            frame,
+            |line| {
+                let row = line.index as f32 - self.scroll_row as f32;
+                let y = layout.text.y + row * metrics.height;
+                Rect::new(layout.text.x, y, layout.text.width, metrics.height)
+            },
+            |line, range| {
+                if !in_sight.contains(&line.index) {
+                    return None;
+                }
+                if let Some(shown) = &lines.layout {
+                    let left = layout.text.x - self.scroll_x;
+                    let (start, end) = shown.extent_on(line.index, range).unwrap_or_default();
+                    return Some((left + start, left + end));
+                }
+                let left = layout.text.x - self.scroll_col as f32 * metrics.width;
+                let row = &lines.rows[line.index];
+                let edge = |offset: usize| {
+                    let cells = row.cells_to(text, offset.min(row.range.end));
+                    left + cells as f32 * metrics.width
+                };
+                Some((edge(range.start), edge(range.end)))
+            },
+        );
         frame.leave_access();
+    }
+
+    /// Does what a screen reader's `action` asks of the area, described as
+    /// `id`: puts the caret or the selection somewhere, or replaces the
+    /// text.
+    pub fn access_action(&mut self, id: FocusId, action: AccessAction) -> TextAreaResponse {
+        match action {
+            AccessAction::SelectText(selection) => {
+                let asked = self.text_runs(id, &self.lines()).offsets(selection);
+                let Some((anchor, focus)) = asked else {
+                    return TextAreaResponse::Ignored;
+                };
+                self.edit.move_to(anchor, false);
+                self.edit.move_to(focus, true);
+                self.goal = None;
+                self.follow_caret = true;
+                self.blink.reset(clock::now());
+                TextAreaResponse::Handled
+            }
+            AccessAction::SetText(value) if value.id == id => {
+                self.edit.select_all();
+                self.goal = None;
+                self.follow_caret = true;
+                response_of(self.edit.insert(&value.text))
+            }
+            AccessAction::Click(_)
+            | AccessAction::Decrement(_)
+            | AccessAction::Focus(_)
+            | AccessAction::Increment(_)
+            | AccessAction::SetText(_) => TextAreaResponse::Ignored,
+        }
+    }
+
+    /// The rows of `lines` a screen reader is given of the area described
+    /// as `id`: those around the caret.
+    fn text_runs<'b>(&self, id: FocusId, lines: &Lines<'b>) -> TextRuns<'b> {
+        let rows = &lines.rows;
+        let caret = wrap::row_of(rows, self.edit.caret());
+        let first = caret.saturating_sub(READ_ROWS);
+        let end = rows.len().min(caret + READ_ROWS + 1);
+        let described = (first..end)
+            .map(|index| TextLine {
+                index,
+                range: rows[index].range.start
+                    ..rows
+                        .get(index + 1)
+                        .map_or(lines.text.len(), |next| next.range.start),
+            })
+            .collect();
+        TextRuns::new(id, lines.text, described)
     }
 
     /// The first row in sight once scrolled from where it was only as far
@@ -1676,7 +1754,8 @@ mod tests {
             ui_text(&frame, "t"),
             "Window \"t\" focused\n\
              \x20 MultilineTextInput \"Notes\" value=\"one\\ntwo\"\n\
-             \x20   TextRun value=\"one\\ntwo\"\n"
+             \x20   TextRun value=\"one\\n\"\n\
+             \x20   TextRun value=\"two\"\n"
         );
     }
 

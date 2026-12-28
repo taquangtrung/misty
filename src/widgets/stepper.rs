@@ -246,7 +246,9 @@ impl Stepper {
             AccessAction::Click(_)
             | AccessAction::Decrement(_)
             | AccessAction::Focus(_)
-            | AccessAction::Increment(_) => StepperResponse::Ignored,
+            | AccessAction::Increment(_)
+            | AccessAction::SelectText(_)
+            | AccessAction::SetText(_) => StepperResponse::Ignored,
         }
     }
 

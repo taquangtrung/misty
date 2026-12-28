@@ -53,9 +53,9 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
 
-use accesskit::{Node, Role, TextPosition, TextSelection};
+use accesskit::{Action, Node, Role};
 
-use super::super::app::access::node_id;
+use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
@@ -82,6 +82,7 @@ use super::scroll_view::ScrollView;
 use super::text_drag::{HeldText, TextDrag};
 use super::text_field::line::{Edit, LineEdit};
 use super::text_field::{CARET_WIDTH, Clicks, TRIPLE_CLICK, publish_primary};
+use super::text_runs::{TextLine, TextRuns};
 
 // ========================================================================
 // Constants
@@ -515,22 +516,22 @@ impl CodeView {
     /// Describes the view as last drawn to screen readers as `id`: a
     /// multiline text, read-only unless it is editable, holding the lines
     /// in sight (all of a huge file would cost every frame what scrolling
-    /// saves), as a text run (child 0), with the selection, or the cursor
-    /// of an editable view, when it lies in sight.
+    /// saves), each row a text run (a child of `id`), with the selection,
+    /// or the cursor of an editable view, when it lies in sight.
     pub fn access(&self, frame: &mut Frame, id: FocusId) {
         let Some(drawn) = self.drawn else {
             return;
         };
-        let lines = self.lines_in_sight(drawn);
-        let start = self.line_starts[lines.start];
-        let end = self.line_end(lines.end.saturating_sub(1).max(lines.start));
-        let shown = &self.text()[start..end];
-        let run_id = id.child(0);
+        let runs = self.text_runs(id, drawn);
+        let start = runs.lines().first().map_or(0, |line| line.range.start);
+        let end = runs.lines().last().map_or(0, |line| line.range.end);
         let mut text = Node::new(Role::MultilineTextInput);
-        if !self.editable {
-            text.set_read_only();
+        match self.editable {
+            true => text.add_action(Action::SetValue),
+            false => text.set_read_only(),
         }
-        text.set_value(shown);
+        text.set_value(&self.text()[start..end]);
+        text.add_action(Action::SetTextSelection);
         let in_sight = |offset: usize| (start..=end).contains(&offset);
         let cursor = self.cursor();
         let caret = self.editable.then_some(cursor);
@@ -540,26 +541,73 @@ impl CodeView {
             .or(caret)
             .filter(|&anchor| in_sight(anchor) && in_sight(cursor))
         {
-            let position = |offset: usize| TextPosition {
-                character_index: self.text()[start..offset].chars().count(),
-                node: node_id(run_id),
-            };
-            text.set_text_selection(TextSelection {
-                anchor: position(anchor),
-                focus: position(cursor),
-            });
+            text.set_text_selection(runs.selection(anchor, cursor));
         }
         frame.enter_access(id, drawn.area, text);
-        let mut run = Node::new(Role::TextRun);
-        run.set_value(shown);
-        run.set_character_lengths(
-            shown
-                .chars()
-                .map(|c| c.len_utf8() as u8)
-                .collect::<Vec<_>>(),
+        let metrics = drawn.metrics;
+        runs.describe(
+            frame,
+            |line| {
+                let y = drawn.text.y - drawn.offset.y + line.index as f32 * metrics.height;
+                Rect::new(drawn.text.x, y, drawn.text.width, metrics.height)
+            },
+            |line, range| {
+                let shown = &self.text()[line.range.clone()];
+                let shown = shown.trim_end_matches(['\r', '\n']);
+                let edge = |offset: usize| {
+                    let cells = cells_to(shown, (offset - line.range.start).min(shown.len()));
+                    drawn.text.x - drawn.offset.x + cells as f32 * metrics.width
+                };
+                Some((edge(range.start), edge(range.end)))
+            },
         );
-        frame.access(run_id, drawn.text, run);
         frame.leave_access();
+    }
+
+    /// Does what a screen reader's `action` asks of the view, described as
+    /// `id`: puts the cursor or the selection somewhere, or replaces the
+    /// text of an editable view.
+    pub fn access_action(&mut self, id: FocusId, action: AccessAction) -> CodeViewResponse {
+        let Some(drawn) = self.drawn else {
+            return CodeViewResponse::Ignored;
+        };
+        match action {
+            AccessAction::SelectText(selection) => {
+                let Some((anchor, focus)) = self.text_runs(id, drawn).offsets(selection) else {
+                    return CodeViewResponse::Ignored;
+                };
+                self.edit.move_to(anchor, false);
+                self.edit.move_to(focus, true);
+                self.reveal_cursor();
+                CodeViewResponse::Moved
+            }
+            AccessAction::SetText(value) if value.id == id && self.editable => {
+                self.replace(0..self.text().len(), &value.text);
+                CodeViewResponse::Edited
+            }
+            AccessAction::Click(_)
+            | AccessAction::Decrement(_)
+            | AccessAction::Focus(_)
+            | AccessAction::Increment(_)
+            | AccessAction::SetText(_) => CodeViewResponse::Ignored,
+        }
+    }
+
+    /// The rows of the lines in sight in `drawn`, as the view described as
+    /// `id` gives them to screen readers.
+    fn text_runs(&self, id: FocusId, drawn: Drawn) -> TextRuns<'_> {
+        let lines = self.lines_in_sight(drawn);
+        let rows = self.first_row(lines.start)..self.first_row(lines.end);
+        let starts: Vec<usize> = rows.clone().map(|row| self.row(row).start).collect();
+        let end = self.line_end(lines.end.saturating_sub(1).max(lines.start));
+        let described = rows
+            .enumerate()
+            .map(|(at, index)| TextLine {
+                index,
+                range: starts[at]..starts.get(at + 1).copied().unwrap_or(end),
+            })
+            .collect();
+        TextRuns::new(id, self.text(), described)
     }
 
     // --------------------------------------------------------------------

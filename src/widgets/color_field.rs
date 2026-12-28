@@ -4,6 +4,7 @@
 //! the color the app holds shows again once the field loses focus, or on
 //! Esc.
 
+use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
 use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
@@ -83,6 +84,28 @@ impl ColorField {
         self.draft.access(frame, id);
     }
 
+    /// Does what a screen reader's `action` asks of the field described as
+    /// `id`: selects some of its text, or replaces it.
+    pub fn access_action(&mut self, id: FocusId, action: AccessAction) -> ColorFieldResponse {
+        let event = self.draft.access_action(id, action);
+        self.take(event)
+    }
+
+    /// Takes what became of the draft.
+    fn take(&mut self, event: DraftEvent) -> ColorFieldResponse {
+        match event {
+            DraftEvent::Edited(text) => match parse_hex(&text) {
+                Some(color) if color != self.value => {
+                    self.value = color;
+                    ColorFieldResponse::Changed(color)
+                }
+                Some(_) | None => ColorFieldResponse::Handled,
+            },
+            DraftEvent::Handled => ColorFieldResponse::Handled,
+            DraftEvent::Ignored => ColorFieldResponse::Ignored,
+        }
+    }
+
     /// The caret's cell, for an input method's candidates.
     pub fn cursor_area(&self) -> Option<Rect> {
         self.draft.cursor_area()
@@ -101,17 +124,8 @@ impl Widget for ColorField {
 
     /// Edits the text; a text that reads as a new color changes it.
     fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> ColorFieldResponse {
-        match self.draft.handle(input, cx, &hex(self.value)) {
-            DraftEvent::Edited(text) => match parse_hex(&text) {
-                Some(color) if color != self.value => {
-                    self.value = color;
-                    ColorFieldResponse::Changed(color)
-                }
-                Some(_) | None => ColorFieldResponse::Handled,
-            },
-            DraftEvent::Handled => ColorFieldResponse::Handled,
-            DraftEvent::Ignored => ColorFieldResponse::Ignored,
-        }
+        let event = self.draft.handle(input, cx, &hex(self.value));
+        self.take(event)
     }
 
     /// Draws the swatch, a cell row square, then the field in the rest of

@@ -5,6 +5,7 @@
 //! value yet (`#12`, a trailing space); the value the app holds shows again
 //! once the field loses focus, or on Esc.
 
+use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
 use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
@@ -91,7 +92,20 @@ impl Draft {
             self.field.set_text(value);
             return DraftEvent::Handled;
         }
-        match self.field.handle(input, cx) {
+        let response = self.field.handle(input, cx);
+        self.event_of(response)
+    }
+
+    /// Does what a screen reader's `action` asks of the field described as
+    /// `id`.
+    pub(crate) fn access_action(&mut self, id: FocusId, action: AccessAction) -> DraftEvent {
+        let response = self.field.access_action(id, action);
+        self.event_of(response)
+    }
+
+    /// What became of the input the field answered with `response`.
+    fn event_of(&mut self, response: TextFieldResponse) -> DraftEvent {
+        match response {
             TextFieldResponse::Changed => {
                 self.edited = true;
                 DraftEvent::Edited(self.field.text().to_owned())

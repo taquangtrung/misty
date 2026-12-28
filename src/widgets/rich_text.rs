@@ -67,13 +67,14 @@
 //! painted by the app in the rectangles [`RichText::custom_blocks`] gives
 //! after each frame.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::ops::Range;
 use std::time::Instant;
 
 use accesskit::{Node, Role, TextPosition, TextSelection};
 
-use super::super::app::access::node_id;
+use super::super::app::access::{AccessAction, AccessPosition};
 use super::super::app::context::EventCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
@@ -99,6 +100,7 @@ use super::find::{Find, find_all};
 use super::scroll_view::{ScrollView, TRACK_WIDTH};
 use super::text_drag::{HeldText, TextDrag};
 use super::text_field::{Clicks, TRIPLE_CLICK};
+use super::text_runs::{TextLine, TextRuns};
 
 // ========================================================================
 // Constants
@@ -1255,8 +1257,8 @@ impl RichText {
 
     /// Describes the view as last drawn to screen readers as `id`: a
     /// document holding a paragraph per block (the `index`th is child
-    /// `index` of `id`), each holding its text as a text run (its child
-    /// 0), and the selection as the document's text selection. Nothing
+    /// `index` of `id`), each holding a text run for each of its
+    /// lines (its children), and the selection as the document's text selection. Nothing
     /// before the first frame.
     pub fn access(&self, frame: &mut Frame, id: FocusId) {
         let (Some(drawn), Some(laid)) = (self.drawn, &self.laid_out) else {
@@ -1341,11 +1343,33 @@ impl RichText {
                 BlockRole::Paragraph => Node::new(Role::Paragraph),
             };
             let paragraph_id = id.child(block as u64);
+            if !frame.is_read {
+                frame.access(paragraph_id, rect, node);
+                continue;
+            }
             frame.enter_access(paragraph_id, rect, node);
-            let mut run = Node::new(Role::TextRun);
-            run.set_value(text.as_str());
-            run.set_character_lengths(text.chars().map(|c| c.len_utf8() as u8).collect::<Vec<_>>());
-            frame.access(paragraph_id.child(0), rect, run);
+            let layout = laid.layouts.get(block);
+            // A paragraph ends as a line of its own does, or a reader would
+            // run it into the next.
+            let text = match block + 1 < self.texts.len() {
+                true => Cow::Owned(format!("{text}\n")),
+                false => Cow::Borrowed(text.as_str()),
+            };
+            let runs = self.text_runs(id, block, &text);
+            runs.describe(
+                frame,
+                |line| {
+                    let shown = layout.and_then(|layout| layout.lines().nth(line.index));
+                    shown.map_or(rect, |shown| {
+                        let y = shown.top + shift.y;
+                        Rect::new(rect.x, y, rect.width, shown.height)
+                    })
+                },
+                |line, range| {
+                    let (start, end) = layout?.extent_on(line.index, range)?;
+                    Some((start + shift.x, end + shift.x))
+                },
+            );
             frame.leave_access();
         }
         if row.is_some() {
@@ -1361,10 +1385,55 @@ impl RichText {
     /// `id`: a character of its paragraph's text run.
     fn text_position(&self, id: FocusId, pos: RichTextPos) -> TextPosition {
         let text = self.texts.get(pos.block).map_or("", String::as_str);
-        TextPosition {
-            character_index: text[..pos.offset.min(text.len())].chars().count(),
-            node: node_id(id.child(pos.block as u64).child(0)),
+        self.text_runs(id, pos.block, text).position(pos.offset)
+    }
+
+    /// Where `position` of a screen reader is in the view described as
+    /// `id`.
+    fn position_read(&self, id: FocusId, position: AccessPosition) -> Option<RichTextPos> {
+        self.texts.iter().enumerate().find_map(|(block, text)| {
+            let offset = self.text_runs(id, block, text).offset(position)?;
+            Some(RichTextPos { block, offset })
+        })
+    }
+
+    /// The lines of `text`, that of block `block`, as the view described as
+    /// `id` gives them to screen readers.
+    fn text_runs<'b>(&self, id: FocusId, block: usize, text: &'b str) -> TextRuns<'b> {
+        let mut starts: Vec<usize> = self
+            .layout(block)
+            .map(|layout| layout.lines().map(|line| line.text.start).collect())
+            .unwrap_or_default();
+        if starts.is_empty() {
+            starts.push(0);
         }
+        let lines = starts
+            .iter()
+            .enumerate()
+            .map(|(index, &start)| TextLine {
+                index,
+                range: start..starts.get(index + 1).copied().unwrap_or(text.len()),
+            })
+            .collect();
+        TextRuns::new(id.child(block as u64), text, lines)
+    }
+
+    /// Does what a screen reader's `action` asks of the view, described as
+    /// `id`: selects some of its text.
+    pub fn access_action(&mut self, id: FocusId, action: AccessAction) -> RichTextResponse {
+        let AccessAction::SelectText(selection) = action else {
+            return RichTextResponse::Ignored;
+        };
+        let asked = self
+            .position_read(id, selection.anchor)
+            .zip(self.position_read(id, selection.focus))
+            .filter(|_| selection.id == id);
+        let Some((anchor, focus)) = asked else {
+            return RichTextResponse::Ignored;
+        };
+        self.goal_x = None;
+        self.selection = Some(Selection { anchor, focus });
+        RichTextResponse::Handled
     }
 
     // --------------------------------------------------------------------
@@ -2740,6 +2809,7 @@ fn word_range(text: &str, offset: usize) -> Range<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::access::node_id;
     use crate::app::context::WindowAction;
     use crate::app::offscreen;
     use crate::base::color::Rgb;
@@ -2983,7 +3053,7 @@ mod tests {
             "Window \"t\" focused\n\
              \x20 Document\n\
              \x20   Paragraph\n\
-             \x20     TextRun value=\"One.\"\n\
+             \x20     TextRun value=\"One.\\n\"\n\
              \x20   Paragraph\n\
              \x20     TextRun value=\"Two.\"\n"
         );
@@ -3175,10 +3245,10 @@ mod tests {
         view.access(&mut frame, FocusId::new("doc"));
         let text = ui_text(&frame, "t");
         for expected in [
-            "  Document\n    Heading\n      TextRun value=\"cat\"\n",
-            "    ListItem\n      TextRun value=\"purrs\"\n",
-            "    Table\n      Row\n        ColumnHeader\n          TextRun value=\"Form\"\n",
-            "      Row\n        Cell\n          TextRun value=\"cat\"\n",
+            "  Document\n    Heading\n      TextRun value=\"cat\\n\"\n",
+            "    ListItem\n      TextRun value=\"purrs\\n\"\n",
+            "    Table\n      Row\n        ColumnHeader\n          TextRun value=\"Form\\n\"\n",
+            "      Row\n        Cell\n          TextRun value=\"cat\\n\"\n",
         ] {
             assert!(text.contains(expected), "{expected:?} in\n{text}");
         }

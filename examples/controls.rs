@@ -283,7 +283,10 @@ Window \"misty controls\"
       Button \"Decrease\"
       Button \"Increase\"
     MultilineTextInput value=\"A text area wraps long lines at its width, keeps the caret in view as it scrolls, and edits with the keys a text field takes.\\n\\nEnter adds a line; Tab moves on.\"
-      TextRun value=\"A text area wraps long lines at its width, keeps the caret in view as it scrolls, and edits with the keys a text field takes.\\n\\nEnter adds a line; Tab moves on.\"
+      TextRun value=\"A text area wraps long lines at its width, keeps the caret in view as it scrolls, and \"
+      TextRun value=\"edits with the keys a text field takes.\\n\"
+      TextRun value=\"\\n\"
+      TextRun value=\"Enter adds a line; Tab moves on.\"
   ProgressIndicator \"Level\" value=40
   ProgressIndicator \"Indexing\"
 ";

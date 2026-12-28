@@ -90,6 +90,9 @@ pub struct OpenBox {
 pub struct Frame {
     /// The accessibility tree described while drawing.
     pub(crate) access: AccessTree,
+    /// Whether a screen reader listens, so that long texts are described
+    /// line by line.
+    pub(crate) is_read: bool,
     /// The window's size in physical pixels.
     bounds: Rect,
     /// The color the whole window is cleared to.
@@ -204,6 +207,7 @@ impl Frame {
     ) -> Self {
         Self {
             access: AccessTree::default(),
+            is_read: true,
             bounds: Rect::new(0.0, 0.0, width as f32, height as f32),
             clear_color: Rgba::BLACK,
             corner_radius: 0.0,

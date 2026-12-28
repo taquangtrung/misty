@@ -436,14 +436,14 @@ impl Application for Demo {
             return;
         }
         let c = &mut self.controls;
-        let event = match c.toolbar.access_action(TOOLBAR, action) {
+        let event = match c.toolbar.access_action(TOOLBAR, action.clone()) {
             ToolbarResponse::Activated(id) => Some(Event::Tool(id)),
             ToolbarResponse::Opened => Some(Event::Opened(TOOLBAR_MENU)),
             ToolbarResponse::Closed | ToolbarResponse::Handled | ToolbarResponse::Ignored => None,
             _ => None,
         }
-        .or_else(|| crumb(c.breadcrumb.access_action(CRUMBS, action)).1)
-        .or_else(|| match c.options.access_action(OPTIONS, action) {
+        .or_else(|| crumb(c.breadcrumb.access_action(CRUMBS, action.clone())).1)
+        .or_else(|| match c.options.access_action(OPTIONS, action.clone()) {
             ButtonResponse::Clicked => Some(Event::Options),
             ButtonResponse::Handled | ButtonResponse::Ignored | ButtonResponse::Toggled(_) => None,
             _ => None,

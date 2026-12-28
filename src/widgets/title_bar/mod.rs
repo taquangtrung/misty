@@ -626,7 +626,7 @@ impl TitleBar {
         cx: &mut EventCx<'_>,
     ) -> TitleBarResponse {
         if let Some(tabs) = &mut self.tabs {
-            let answer = tabs.access_action(id.child(TABS_NODE), action);
+            let answer = tabs.access_action(id.child(TABS_NODE), action.clone());
             if !answer.is_ignored() {
                 return TitleBarResponse::Tabs(answer);
             }

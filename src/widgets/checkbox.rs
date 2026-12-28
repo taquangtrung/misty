@@ -231,7 +231,9 @@ impl Checkbox {
             AccessAction::Click(_)
             | AccessAction::Decrement(_)
             | AccessAction::Focus(_)
-            | AccessAction::Increment(_) => CheckboxResponse::Ignored,
+            | AccessAction::Increment(_)
+            | AccessAction::SelectText(_)
+            | AccessAction::SetText(_) => CheckboxResponse::Ignored,
         }
     }
 

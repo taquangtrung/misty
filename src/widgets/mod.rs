@@ -65,6 +65,7 @@ pub(crate) mod table;
 pub(crate) mod text_area;
 mod text_drag;
 pub(crate) mod text_field;
+mod text_runs;
 pub(crate) mod thumbnails;
 pub(crate) mod tile_grid;
 pub(crate) mod tiles;

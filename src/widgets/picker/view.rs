@@ -38,6 +38,7 @@ use super::super::super::app::control::MeasureCx;
 use super::super::super::app::focus::FocusId;
 use super::super::super::app::frame::Frame;
 use super::super::super::app::widget::{Response, Widget};
+use super::super::super::base::clock;
 use super::super::super::base::color::{Rgb, Rgba};
 use super::super::super::base::geometry::{Point, Rect};
 use super::super::super::base::key::{Key, parse_key};
@@ -168,6 +169,9 @@ const ROWS_NODE: u64 = 0;
 
 /// The child number of the header's close button under the picker's node.
 const CLOSE_NODE: u64 = 1;
+
+/// The child number of the query's field under the picker's node.
+const QUERY_NODE: u64 = 2;
 
 // ========================================================================
 // Data Structures
@@ -546,7 +550,8 @@ impl<O, P> Picker<O, P> {
     }
 
     /// Describes the picker as last drawn to screen readers as `id`: a
-    /// dialog named by its title, holding the rows on screen as a list,
+    /// dialog named by its title, holding the query's field, which has the
+    /// focus while the picker does, and the rows on screen as a list,
     /// each named by its label, the selected one selected, and clickable
     /// (see [`Picker::access_action`]). Nothing before the first frame.
     pub fn access(&self, frame: &mut Frame, id: FocusId) {
@@ -557,6 +562,9 @@ impl<O, P> Picker<O, P> {
         let mut dialog = Node::new(Role::Dialog);
         dialog.set_label(view.title.as_str());
         frame.enter_access(id, layout.popup, dialog);
+        let query = id.child(QUERY_NODE);
+        self.picker.field().access(frame, query);
+        frame.access.set_inner_focus(id, query);
         let list = id.child(ROWS_NODE);
         let band = match (layout.rows.first(), layout.rows.last()) {
             (Some(first), Some(last)) => Rect::new(
@@ -587,11 +595,13 @@ impl<O, P> Picker<O, P> {
 
     /// Does what a screen reader's `action` on the picker described as
     /// `id` asks: a click on a row does what a click on it with the
-    /// pointer does (selects it and accepts it). Ignored for other actions
-    /// and nodes.
+    /// pointer does (selects it and accepts it), and the query's text may be
+    /// selected or replaced. Ignored for other actions and nodes.
     pub fn access_action(&mut self, id: FocusId, action: AccessAction) -> Reply<O> {
         let AccessAction::Click(target) = action else {
-            return Reply::Ignored;
+            return self
+                .picker
+                .access_query(id.child(QUERY_NODE), action, clock::now());
         };
         if target == id.child(CLOSE_NODE) && self.layout.as_ref().is_some_and(|l| l.close.is_some())
         {

@@ -9,7 +9,9 @@
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
+use super::super::super::app::access::AccessAction;
 use super::super::super::app::context::EventCx;
+use super::super::super::app::focus::FocusId;
 use super::super::super::app::widget::Widget;
 use super::super::super::base::key::{Key, KeyCode, Mods};
 use super::super::super::base::list::scroll_to_show;
@@ -498,6 +500,18 @@ impl<O, P> PickerSession<O, P> {
             };
         }
         let response = self.field.handle_ime(ime);
+        self.follow_query(response, now)
+    }
+
+    /// Does what a screen reader's `action` asks of the query's field,
+    /// described as `id`.
+    pub(crate) fn access_query(
+        &mut self,
+        id: FocusId,
+        action: AccessAction,
+        now: Instant,
+    ) -> Reply<O> {
+        let response = self.field.access_action(id, action);
         self.follow_query(response, now)
     }
 

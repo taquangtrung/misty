@@ -117,6 +117,10 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAcce
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFDate", "CFRunLoop", "std"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSAttributedString", "NSBundle", "NSData", "NSDictionary", "NSGeometry", "NSLocale", "NSNotification", "NSObjCRuntime", "NSObject", "NSProcessInfo", "NSRange", "NSString", "NSURL", "NSUserDefaults", "NSValue", "std"] }
 
+[dev-dependencies]
+# The version the platform adapters read a tree with.
+accesskit_consumer = "0.39"
+
 # The examples below run their headless tests with `cargo test` (feature `testing`).
 [[example]]
 name = "window_probe"

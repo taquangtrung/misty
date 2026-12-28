@@ -44,6 +44,8 @@ use super::node::{Call, Drawn, Spec};
 pub struct Custom<'a, A, W: Widget> {
     /// How it is described to screen readers, if not as a group.
     access: Option<Describe<'a, W>>,
+    /// What it does when a screen reader asks something of it.
+    act: Option<Act<'a, W>>,
     /// What makes the widget the first time the element is seen.
     create: Box<dyn Fn() -> W + 'a>,
     /// Whether it takes the keyboard.
@@ -68,6 +70,8 @@ pub struct Custom<'a, A, W: Widget> {
 pub struct Held<'a, A, W: Widget> {
     /// How it is described to screen readers, if not as a group.
     access: Option<Describe<'a, W>>,
+    /// What it does when a screen reader asks something of it.
+    act: Option<Act<'a, W>>,
     /// The name screen readers call it by.
     name: Option<&'a str>,
     /// What the widget's responses run on the app's state.
@@ -146,6 +150,10 @@ type Paint<'a> = Box<dyn Fn(&mut Frame, Rect, &Theme) + 'a>;
 
 /// Which keys a canvas, or a list-like element's row, takes.
 pub(crate) type Accepts<'a> = Box<dyn Fn(Key) -> bool + 'a>;
+
+/// What a custom element's widget does when a screen reader asks something
+/// of it.
+type Act<'a, W> = Box<dyn Fn(&mut W, FocusId, AccessAction) -> <W as Widget>::Response + 'a>;
 
 /// How a custom element's widget describes itself to screen readers.
 type Describe<'a, W> = Box<dyn Fn(&W, &mut Frame, FocusId) + 'a>;
@@ -253,11 +261,34 @@ impl<'a, A, W: Widget + 'static> Custom<'a, A, W> {
         self
     }
 
+    /// What the widget does when a screen reader asks something of it, through
+    /// `act` (a widget that shows text has an `access_action(id, action)` of
+    /// its own): its response is answered as one to an input is.
+    pub fn access_action(
+        mut self,
+        act: impl Fn(&mut W, FocusId, AccessAction) -> W::Response + 'a,
+    ) -> Self {
+        self.act = Some(Box::new(act));
+        self
+    }
+
     /// The name screen readers call this element by when its widget does
     /// not describe itself.
     pub fn name(mut self, name: &'a str) -> Self {
         self.name = Some(name);
         self
+    }
+}
+
+impl<A, W: Widget> Custom<'_, A, W> {
+    /// Keeps the call `response` of the widget makes, and says whether it
+    /// used what it answers.
+    fn answer(&self, widget: &Embedded<A, W>, response: W::Response) -> Used {
+        let used = !response.is_ignored();
+        if let Some(respond) = &self.respond {
+            widget.pending.set(respond(&widget.widget, response));
+        }
+        Used(used)
     }
 }
 
@@ -306,22 +337,14 @@ impl<A: 'static, W: Widget + 'static> Spec<A> for Custom<'_, A, W> {
         }
     }
 
-    fn act(
-        &self,
-        _widget: &mut Embedded<A, W>,
-        _id: FocusId,
-        _action: AccessAction,
-    ) -> Option<Used> {
-        None
+    fn act(&self, widget: &mut Embedded<A, W>, id: FocusId, action: AccessAction) -> Option<Used> {
+        let response = (self.act.as_ref()?)(&mut widget.widget, id, action);
+        Some(self.answer(widget, response))
     }
 
     fn handle(&self, widget: &mut Embedded<A, W>, input: &Input, cx: &mut EventCx<'_>) -> Used {
         let response = widget.widget.handle(input, cx);
-        let used = !response.is_ignored();
-        if let Some(respond) = &self.respond {
-            widget.pending.set(respond(&widget.widget, response));
-        }
-        Used(used)
+        self.answer(widget, response)
     }
 
     fn grows(&self) -> bool {
@@ -448,6 +471,17 @@ impl<'a, A, W: Widget + 'static> Held<'a, A, W> {
         self
     }
 
+    /// What the widget does when a screen reader asks something of it, through
+    /// `act` (a widget that shows text has an `access_action(id, action)` of
+    /// its own): its response is answered as one to an input is.
+    pub fn access_action(
+        mut self,
+        act: impl Fn(&mut W, FocusId, AccessAction) -> W::Response + 'a,
+    ) -> Self {
+        self.act = Some(Box::new(act));
+        self
+    }
+
     /// The name screen readers call it by.
     pub fn name(mut self, name: &'a str) -> Self {
         self.name = Some(name);
@@ -460,6 +494,18 @@ impl<'a, A, W: Widget + 'static> Held<'a, A, W> {
     pub fn stepped_by_app(mut self) -> Self {
         self.steps = false;
         self
+    }
+}
+
+impl<A, W: Widget> Held<'_, A, W> {
+    /// Keeps the call `response` of the widget makes, and says whether it
+    /// used what it answers.
+    fn answer(&self, widget: &HeldBox<A, W>, response: W::Response) -> Used {
+        let used = !response.is_ignored();
+        if let Some(respond) = &self.respond {
+            widget.pending.set(respond(&self.widget.borrow(), response));
+        }
+        Used(used)
     }
 }
 
@@ -506,22 +552,14 @@ impl<A: 'static, W: Widget + 'static> Spec<A> for Held<'_, A, W> {
         }
     }
 
-    fn act(
-        &self,
-        _widget: &mut HeldBox<A, W>,
-        _id: FocusId,
-        _action: AccessAction,
-    ) -> Option<Used> {
-        None
+    fn act(&self, widget: &mut HeldBox<A, W>, id: FocusId, action: AccessAction) -> Option<Used> {
+        let response = (self.act.as_ref()?)(&mut self.widget.borrow_mut(), id, action);
+        Some(self.answer(widget, response))
     }
 
     fn handle(&self, widget: &mut HeldBox<A, W>, input: &Input, cx: &mut EventCx<'_>) -> Used {
         let response = self.widget.borrow_mut().handle(input, cx);
-        let used = !response.is_ignored();
-        if let Some(respond) = &self.respond {
-            widget.pending.set(respond(&self.widget.borrow(), response));
-        }
-        Used(used)
+        self.answer(widget, response)
     }
 
     /// The room its column leaves, as its documentation says.
@@ -814,6 +852,7 @@ impl Response for Used {
 pub fn held<'a, A, W: Widget + 'static>(widget: &'a Rc<RefCell<W>>) -> Held<'a, A, W> {
     Held {
         access: None,
+        act: None,
         name: None,
         respond: None,
         steps: true,
@@ -832,6 +871,7 @@ pub fn held<'a, A, W: Widget + 'static>(widget: &'a Rc<RefCell<W>>) -> Held<'a, 
 pub fn custom<'a, A, W: Widget + 'static>(create: impl Fn() -> W + 'a) -> Custom<'a, A, W> {
     Custom {
         access: None,
+        act: None,
         create: Box::new(create),
         focusable: true,
         ime_caret: None,

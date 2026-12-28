@@ -747,6 +747,28 @@ impl ParagraphLayout {
         }
     }
 
+    /// Where the characters `range` of the `line`th line start and end
+    /// across the window, the end left of the start when they read right to
+    /// left; `None` without such a line. Looks at that line only.
+    pub(crate) fn extent_on(&self, line: usize, range: Range<usize>) -> Option<(f32, f32)> {
+        let glyphs = &self.lines.get(line)?.glyphs;
+        let holds = |glyph: &&GlyphGeometry, offset| glyph.start <= offset && offset < glyph.end;
+        let start = glyphs.iter().find(|glyph| holds(glyph, range.start));
+        let end = glyphs
+            .iter()
+            .find(|glyph| glyph.start < range.end && range.end <= glyph.end);
+        let (start, end) = match (start, end) {
+            (Some(start), Some(end)) => (start.edge_at(range.start), end.edge_at(range.end)),
+            // A line ending is no wide after the glyph before it.
+            (_, _) => {
+                let last = glyphs.iter().max_by_key(|glyph| glyph.end);
+                let edge = last.map_or(0.0, |glyph| glyph.trailing_edge());
+                (edge, edge)
+            }
+        };
+        Some((self.origin.x + start, self.origin.x + end))
+    }
+
     /// The rectangles that cover the characters in `range`, one per line
     /// (more where right-to-left text splits it), each as tall as its
     /// line: where to fill a selection or a search match behind the text.

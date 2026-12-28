@@ -226,9 +226,11 @@ impl<T: Clone> RadioGroup<T> {
                     None => RadioGroupResponse::Ignored,
                 }
             }
-            AccessAction::Decrement(_) | AccessAction::Focus(_) | AccessAction::Increment(_) => {
-                RadioGroupResponse::Ignored
-            }
+            AccessAction::Decrement(_)
+            | AccessAction::Focus(_)
+            | AccessAction::Increment(_)
+            | AccessAction::SelectText(_)
+            | AccessAction::SetText(_) => RadioGroupResponse::Ignored,
         }
     }
 

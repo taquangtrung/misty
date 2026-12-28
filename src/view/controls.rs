@@ -1045,11 +1045,11 @@ impl<A: 'static> Spec<A> for TextField<'_, A> {
 
     fn act(
         &self,
-        _widget: &mut text_field::TextField,
-        _id: FocusId,
-        _action: AccessAction,
+        widget: &mut text_field::TextField,
+        id: FocusId,
+        action: AccessAction,
     ) -> Option<TextFieldResponse> {
-        None
+        Some(widget.access_action(id, action))
     }
 
     fn caret(&self, widget: &text_field::TextField) -> Option<Rect> {
@@ -1184,11 +1184,11 @@ impl<A: 'static> Spec<A> for TextArea<'_, A> {
 
     fn act(
         &self,
-        _widget: &mut text_area::TextArea,
-        _id: FocusId,
-        _action: AccessAction,
+        widget: &mut text_area::TextArea,
+        id: FocusId,
+        action: AccessAction,
     ) -> Option<TextAreaResponse> {
-        None
+        Some(widget.access_action(id, action))
     }
 
     fn fixed_height(&self, cx: &MeasureCx) -> Option<f32> {

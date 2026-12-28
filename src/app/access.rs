@@ -2,10 +2,11 @@
 //! and other assistive technologies read, through AccessKit (see
 //! [`AccessAction`] for how it is built).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use accesskit::{
-    Action, ActionRequest, Node, NodeId, Rect as AccessRect, Role, TreeId, TreeInfo, TreeUpdate,
+    Action, ActionData, ActionRequest, Node, NodeId, Rect as AccessRect, Role, TextPosition,
+    TreeId, TreeInfo, TreeUpdate,
 };
 
 use super::super::base::geometry::Rect;
@@ -51,9 +52,10 @@ const TOOLKIT_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// What a screen reader asks of the window comes back to the app as an
 /// [`AccessAction`] through
 /// [`Application::access_action`](crate::Application::access_action):
-/// focus a widget, or click (do the default action of) one. Widgets with
+/// focus a widget, click (do the default action of) one, or select or
+/// replace the text of one. Widgets with
 /// parts answer clicks on them with their own `access_action` methods.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
 pub enum AccessAction {
     /// Do the default action of the node with this id: press a button,
@@ -67,6 +69,39 @@ pub enum AccessAction {
     Focus(FocusId),
     /// Raise the value of the node with this id by one step.
     Increment(FocusId),
+    /// Put the caret or the selection of a text somewhere.
+    SelectText(AccessSelection),
+    /// Replace the whole text of an input, as dictation does.
+    SetText(AccessText),
+}
+
+/// The selection an assistive technology asks a text to have.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct AccessSelection {
+    /// Where the selection starts; the same as its focus for a caret.
+    pub anchor: AccessPosition,
+    /// Where the selection ends, and the caret goes.
+    pub focus: AccessPosition,
+    /// The widget whose text it is.
+    pub id: FocusId,
+}
+
+/// A place in a text, as an assistive technology names it.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct AccessPosition {
+    /// How many characters of the run are before it.
+    pub character: usize,
+    /// The text run it is in: a node the widget described its text with.
+    pub run: FocusId,
+}
+
+/// The text an assistive technology asks an input to hold.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct AccessText {
+    /// The input.
+    pub id: FocusId,
+    /// The text.
+    pub text: String,
 }
 
 /// The accessibility tree of one frame, as widgets and the app describe
@@ -242,20 +277,20 @@ impl AccessTree {
             }
         }
         let focusable: HashSet<FocusId> = self.focusables.iter().map(|item| item.id).collect();
-        let parent_of = |parent: Option<FocusId>| parent.filter(|parent| seen.contains(parent));
-        let children_of = |id: Option<FocusId>| -> Vec<NodeId> {
-            flat.iter()
-                .filter(|(child, parent, _, _)| parent_of(*parent) == id && Some(*child) != id)
-                .map(|(child, _, _, _)| node_id(*child))
-                .collect()
-        };
+        // Each node's children, and the window's under none.
+        let mut children: HashMap<Option<FocusId>, Vec<NodeId>> = HashMap::new();
+        for (child, parent, _, _) in &flat {
+            let parent = parent.filter(|parent| seen.contains(parent));
+            if parent != Some(*child) {
+                children.entry(parent).or_default().push(node_id(*child));
+            }
+        }
         let mut nodes: Vec<(NodeId, Node)> = flat
             .iter()
             .map(|(id, _, node, rect)| {
                 let mut node = node.clone();
                 node.set_bounds(access_rect(*rect));
-                let children = children_of(Some(*id));
-                if !children.is_empty() {
+                if let Some(children) = children.remove(&Some(*id)) {
                     node.set_children(children);
                 }
                 if focusable.contains(id) {
@@ -266,7 +301,7 @@ impl AccessTree {
             .collect();
         let mut window = Node::new(Role::Window);
         window.set_label(title);
-        window.set_children(children_of(None));
+        window.set_children(children.remove(&None).unwrap_or_default());
         nodes.push((node_id(WINDOW_NODE), window));
         let inner = |focused: FocusId| {
             self.inner_focus
@@ -296,7 +331,8 @@ impl AccessTree {
 // ========================================================================
 
 /// What `request` asks of the app, for the actions misty passes on
-/// (click, focus, increment, and decrement); `None` for the rest. A focus request goes to the
+/// (click, focus, increment, decrement, and what is done to a text);
+/// `None` for the rest. A focus request goes to the
 /// focusable widget nearest the node in `tree`.
 pub(crate) fn access_action(request: &ActionRequest, tree: &AccessTree) -> Option<AccessAction> {
     let id = FocusId::from_raw(request.target_node.0);
@@ -305,7 +341,32 @@ pub(crate) fn access_action(request: &ActionRequest, tree: &AccessTree) -> Optio
         Action::Decrement => Some(AccessAction::Decrement(id)),
         Action::Focus => tree.focus_target(id).map(AccessAction::Focus),
         Action::Increment => Some(AccessAction::Increment(id)),
+        Action::SetTextSelection => match &request.data {
+            Some(ActionData::SetTextSelection(selection)) => {
+                Some(AccessAction::SelectText(AccessSelection {
+                    anchor: position_of(selection.anchor),
+                    focus: position_of(selection.focus),
+                    id,
+                }))
+            }
+            Some(_) | None => None,
+        },
+        Action::SetValue => match &request.data {
+            Some(ActionData::Value(text)) => Some(AccessAction::SetText(AccessText {
+                id,
+                text: text.to_string(),
+            })),
+            Some(_) | None => None,
+        },
         _ => None,
+    }
+}
+
+/// `position` as misty names it.
+fn position_of(position: TextPosition) -> AccessPosition {
+    AccessPosition {
+        character: position.character_index,
+        run: FocusId::from_raw(position.node.0),
     }
 }
 

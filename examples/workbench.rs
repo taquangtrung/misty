@@ -289,7 +289,8 @@ impl Workbench {
                 },
                 |demo: &mut Self, cursor| demo.notes_cursor = cursor,
             )
-            .access(|view: &CodeView, frame, id| view.access(frame, id));
+            .access(|view: &CodeView, frame, id| view.access(frame, id))
+            .access_action(|view: &mut CodeView, id, action| view.access_action(id, action));
         let sketch = canvas(|frame: &mut Frame, area: Rect, theme: &Theme| {
             for point in self.strokes.iter().flatten() {
                 let dot = Rect::new(area.x + point.x, area.y + point.y, DOT, DOT);

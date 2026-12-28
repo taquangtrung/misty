@@ -583,7 +583,8 @@ impl<T: Clone> Dialog<T> {
     /// closes the dialog. Ignored for other actions and nodes.
     pub fn access_action(&mut self, id: FocusId, action: AccessAction) -> DialogResponse<T> {
         if let Some(close) = &mut self.close
-            && close.access_action(id.child(CLOSE_NODE), action) == CloseButtonResponse::Pressed
+            && close.access_action(id.child(CLOSE_NODE), action.clone())
+                == CloseButtonResponse::Pressed
         {
             return DialogResponse::Closed;
         }

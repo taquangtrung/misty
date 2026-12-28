@@ -54,9 +54,9 @@ use std::ops::Range;
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use accesskit::{Node, Role, TextPosition, TextSelection};
+use accesskit::{Action, Node, Role};
 
-use super::super::app::access::node_id;
+use super::super::app::access::AccessAction;
 use super::super::app::context::EventCx;
 use super::super::app::control::Control;
 use super::super::app::control::MeasureCx;
@@ -85,6 +85,7 @@ use super::super::render::image::Svg;
 use super::super::render::paragraph::{Paragraph, ParagraphLayout};
 use super::label::{draw_label, fit_proportional, label_space, label_width, styled_paragraph};
 use super::text_drag::{HeldText, TextDrag};
+use super::text_runs::{TextLine, TextRuns};
 use crate::base::cursor::CursorIcon;
 
 use line::{Case, Edit, LineEdit, TextRow};
@@ -1081,11 +1082,7 @@ impl TextField {
             true => masked_offset(self.line.text(), offset),
             false => offset,
         };
-        let run_id = id.child(0);
-        let position = |offset: usize| TextPosition {
-            character_index: text[..offset].chars().count(),
-            node: node_id(run_id),
-        };
+        let runs = self.text_runs(id, text);
         let mut input = Node::new(match self.masked {
             true => Role::PasswordInput,
             false => Role::TextInput,
@@ -1101,21 +1098,69 @@ impl TextField {
             input.set_description(self.status.as_str());
         }
         let caret = self.line.caret();
-        input.set_text_selection(TextSelection {
-            anchor: position(shown(self.line.anchor().unwrap_or(caret))),
-            focus: position(shown(caret)),
-        });
+        let anchor = shown(self.line.anchor().unwrap_or(caret));
+        input.set_text_selection(runs.selection(anchor, shown(caret)));
+        input.add_action(Action::SetTextSelection);
+        input.add_action(Action::SetValue);
         frame.enter_access(id, layout.area, input);
-        let mut run = Node::new(Role::TextRun);
-        run.set_value(text);
-        run.set_character_lengths(text.chars().map(|c| c.len_utf8() as u8).collect::<Vec<_>>());
-        if let Some(shown) = &layout.glyphs {
-            let (positions, widths) = shown.character_extents(text, layout.text.x);
-            run.set_character_positions(positions);
-            run.set_character_widths(widths);
-        }
-        frame.access(run_id, layout.text, run);
+        runs.describe(
+            frame,
+            |_| layout.text,
+            |_, range| match &layout.glyphs {
+                Some(glyphs) => Some(glyphs.extent(range)),
+                None => {
+                    let left = layout.text.x - self.scroll as f32 * layout.metrics.width;
+                    let edge = |offset| {
+                        let cells = bidi::cells_to(text, offset) as f32;
+                        left + cells * layout.metrics.width
+                    };
+                    Some((edge(range.start), edge(range.end)))
+                }
+            },
+        );
         frame.leave_access();
+    }
+
+    /// Does what a screen reader's `action` asks of the field, described as
+    /// `id`: puts the caret or the selection somewhere, or replaces the
+    /// text.
+    pub fn access_action(&mut self, id: FocusId, action: AccessAction) -> TextFieldResponse {
+        match action {
+            AccessAction::SelectText(selection) => {
+                let masked = self.masked.then(|| mask_of(self.line.text()));
+                let text = masked.as_deref().unwrap_or(self.line.text());
+                let Some((anchor, focus)) = self.text_runs(id, text).offsets(selection) else {
+                    return TextFieldResponse::Ignored;
+                };
+                let own = |offset| match self.masked {
+                    true => unmasked_offset(self.line.text(), offset),
+                    false => offset,
+                };
+                let (anchor, focus) = (own(anchor), own(focus));
+                self.line.move_to(anchor, false);
+                self.line.move_to(focus, true);
+                self.blink.reset(clock::now());
+                TextFieldResponse::Handled
+            }
+            AccessAction::SetText(value) if value.id == id => {
+                self.line.select_all();
+                response_of(self.line.insert(&value.text))
+            }
+            AccessAction::Click(_)
+            | AccessAction::Decrement(_)
+            | AccessAction::Focus(_)
+            | AccessAction::Increment(_)
+            | AccessAction::SetText(_) => TextFieldResponse::Ignored,
+        }
+    }
+
+    /// `text`, what the field described as `id` shows, for screen readers.
+    fn text_runs<'b>(&self, id: FocusId, text: &'b str) -> TextRuns<'b> {
+        let line = TextLine {
+            index: 0,
+            range: 0..text.len(),
+        };
+        TextRuns::new(id, text, vec![line])
     }
 }
 
@@ -1349,20 +1394,14 @@ impl ShownLine {
         }
     }
 
-    /// Where each character of `text`, the field's text, shows, as screen
-    /// readers take it: its left edge from `left`, the text run's left, and
-    /// its width, in pixels.
-    fn character_extents(&self, text: &str, left: f32) -> (Vec<f32>, Vec<f32>) {
-        text.char_indices()
-            .map(|(offset, c)| {
-                // Placed by its end, so a character just after the
-                // composition is placed after it too.
-                let end = self.shown_offset(offset + c.len_utf8());
-                let edge = |offset| self.glyphs.caret_rect(offset).x;
-                let (from, to) = (edge(end - c.len_utf8()), edge(end));
-                (from.min(to) - left, (to - from).abs())
-            })
-            .unzip()
+    /// Where the character `range` of the field's text starts and ends
+    /// across the window.
+    fn extent(&self, range: Range<usize>) -> (f32, f32) {
+        // Placed by its end, so a character just after the composition is
+        // placed after it too.
+        let end = self.shown_offset(range.end);
+        let shown = end - range.len()..end;
+        self.glyphs.extent_on(0, shown).unwrap_or_default()
     }
 }
 
