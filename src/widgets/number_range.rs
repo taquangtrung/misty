@@ -1,6 +1,8 @@
 //! [`NumberRange`]: the smallest and largest value a number control (a
 //! slider, a stepper, a number setting) takes, and how far a step moves it.
 
+use super::super::base::region::Region;
+
 // ========================================================================
 // Constants
 // ========================================================================
@@ -64,10 +66,10 @@ impl NumberRange {
         self.snap(number + steps * self.step)
     }
 
-    /// `number` written with as many decimals as the step has: `12` for a
-    /// whole step, `12.5` for a step of `0.5`.
-    pub(crate) fn format(self, number: f64) -> String {
-        format!("{number:.*}", self.decimals())
+    /// `number` written as `region` does, with as many decimals as the step
+    /// has: `12` for a whole step, `12.5` for a step of `0.5`.
+    pub(crate) fn format(self, number: f64, region: &Region) -> String {
+        region.number(number, self.decimals())
     }
 
     /// How many decimals the step is written with.
@@ -96,8 +98,11 @@ mod tests {
         assert_eq!(tenths.snap(0.74), 0.7);
         assert_eq!(tenths.snap(7.0), 1.0, "held to the range");
         assert_eq!(SIZES.snap(9.3), 9.5, "steps count from the smallest value");
-        assert_eq!(SIZES.format(12.0), "12.0");
-        assert_eq!(NumberRange::new(0.0, 100.0, 1.0).format(12.0), "12");
-        assert_eq!(tenths.format(0.3), "0.3");
+        assert_eq!(SIZES.format(12.0, &Region::ISO), "12.0");
+        assert_eq!(
+            NumberRange::new(0.0, 100.0, 1.0).format(12.0, &Region::ISO),
+            "12"
+        );
+        assert_eq!(tenths.format(0.3, &Region::ISO), "0.3");
     }
 }

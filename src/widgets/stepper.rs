@@ -24,6 +24,7 @@ use super::super::base::color::{Rgb, Rgba};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::look::{Interaction, Role as LookRole};
+use super::super::base::region::Region;
 use super::super::base::strings::Strings;
 use super::super::base::theme::Theme;
 use super::super::input::event::{Input, PointerButton};
@@ -82,6 +83,8 @@ pub struct Stepper {
     range: NumberRange,
     /// The words of the theme last drawn in, for the buttons' names.
     strings: Strings,
+    /// How it was last drawn that numbers are written, for screen readers.
+    region: Region,
     /// The value now, inside the range.
     value: f64,
 }
@@ -133,6 +136,7 @@ impl Stepper {
             label: None,
             layout: None,
             range,
+            region: Region::ISO,
             strings: Strings::english(),
             value: range.snap(value),
         }
@@ -201,7 +205,7 @@ impl Stepper {
         node.set_min_numeric_value(self.range.min);
         node.set_max_numeric_value(self.range.max);
         node.set_numeric_value_step(self.range.step);
-        node.set_value(self.range.format(self.value));
+        node.set_value(self.range.format(self.value, &self.region));
         match self.enabled {
             true => {
                 node.add_action(Action::Increment);
@@ -418,6 +422,7 @@ impl Widget for Stepper {
         if self.strings != theme.strings {
             self.strings = theme.strings.clone();
         }
+        self.region = theme.region;
         let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
         let height = Self::box_height(metrics, scale_factor).min(area.height);
@@ -428,7 +433,7 @@ impl Widget for Stepper {
         };
         let left = area.x;
         let widest = [self.range.min, self.range.max]
-            .map(|number| label_width(frame, theme, &self.range.format(number)))
+            .map(|number| label_width(frame, theme, &self.range.format(number, &theme.region)))
             .into_iter()
             .fold(0.0, f32::max);
         let space = label_space(frame, theme);
@@ -452,7 +457,13 @@ impl Widget for Stepper {
         self.draw_button(frame, StepButton::Decrement, decrement, theme);
         self.draw_button(frame, StepButton::Increment, increment, theme);
         let value = inner(boxed.x + button, number);
-        draw_centered(frame, theme, &self.range.format(self.value), value, text);
+        draw_centered(
+            frame,
+            theme,
+            &self.range.format(self.value, &theme.region),
+            value,
+            text,
+        );
         self.layout = Some(StepperLayout {
             area: Rect::new(area.x, top, boxed.x + boxed.width - area.x, height),
             decrement,

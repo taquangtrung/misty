@@ -22,36 +22,18 @@ use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::look::{Interaction, Role};
+use super::super::base::region::{DateOrder, Region};
 use super::super::base::styled::{Span, StyledText};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
-use super::label::{draw_styled_label, styled_label_width};
+use super::label::{draw_styled_label, label_width, styled_label_width};
 use super::popup::{Popup, PopupSide};
 
 // ========================================================================
 // Constants
 // ========================================================================
 
-/// The months' names, January first.
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-
-/// The days of the week as the header names them, Monday first.
-pub(crate) const WEEKDAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
-
-/// The room a day takes across, its number and the gap after it, in
+/// The least room a day takes across, its number and the gap after it, in
 /// [`label_space`](super::label::label_space) units.
 const DAY_SPACES: f32 = 4.0;
 
@@ -173,6 +155,11 @@ impl CalendarDate {
         (self.days() + 3).rem_euclid(WEEK_DAYS) as u8
     }
 
+    /// The day its week starts on, as `region` starts them.
+    pub(crate) fn first_of_week(self, region: &Region) -> Self {
+        self.add_days(-(region.week_column(self.weekday()) as i64))
+    }
+
     /// The first of its month.
     pub(crate) fn first_of_month(self) -> Self {
         Self { day: 1, ..self }
@@ -209,6 +196,21 @@ impl CalendarDate {
             day,
             month,
             year: year as i32,
+        }
+    }
+}
+
+impl CalendarDate {
+    /// The day as `region` writes it: `08.12.2026`. [`fmt::Display`] and
+    /// [`CalendarDate::parse`] take it as `2026-12-08` everywhere, to keep in
+    /// a file.
+    pub fn written(self, region: &Region) -> String {
+        let mark = region.date_separator;
+        let (year, month, day) = (self.year, self.month, self.day);
+        match region.date_order {
+            DateOrder::DayFirst => format!("{day:02}{mark}{month:02}{mark}{year:04}"),
+            DateOrder::MonthFirst => format!("{month:02}{mark}{day:02}{mark}{year:04}"),
+            DateOrder::YearFirst => format!("{year:04}{mark}{month:02}{mark}{day:02}"),
         }
     }
 }
@@ -292,11 +294,10 @@ impl DatePicker {
         DatePickerResponse::Handled
     }
 
-    /// The days the grid shows: whole weeks from the Monday on or before
-    /// the cursor's month's first, [`WEEKS`] of them.
-    fn grid(&self) -> Vec<CalendarDate> {
-        let first = self.cursor.first_of_month();
-        let start = first.add_days(-i64::from(first.weekday()));
+    /// The days the grid shows: whole weeks as `region` starts them, from
+    /// the one the cursor's month starts in, [`WEEKS`] of them.
+    fn grid(&self, region: &Region) -> Vec<CalendarDate> {
+        let start = self.cursor.first_of_month().first_of_week(region);
         (0..WEEKS as i64 * WEEK_DAYS)
             .map(|offset| start.add_days(offset))
             .collect()
@@ -346,7 +347,12 @@ impl Widget for DatePicker {
         let (space, line) = (cx.label_space, cx.label_line.round());
         let scale_factor = frame.scale_factor();
         let inset = Popup::inset(&theme.shape, scale_factor);
-        let spaces = 7.0 * DAY_SPACES + 2.0 * EDGE_SPACES;
+        // Wider where the days have longer names.
+        let widest = (theme.strings.weekdays.iter())
+            .map(|name| label_width(frame, theme, name))
+            .fold(0.0, f32::max);
+        let day_spaces = (widest / space + 1.0).max(DAY_SPACES);
+        let spaces = 7.0 * day_spaces + 2.0 * EDGE_SPACES;
         let rows = HEADER_ROWS + WEEKS;
         let width = (spaces * space + 2.0 * inset).ceil();
         let height = (rows as f32 * line + 2.0 * inset).ceil();
@@ -377,14 +383,12 @@ impl Widget for DatePicker {
                 line,
             )
         };
-        let month = format!(
-            "{} {}",
-            MONTHS[usize::from(self.cursor.month) - 1],
-            self.cursor.year
-        );
+        let words = &theme.strings;
+        let name = &words.months[usize::from(self.cursor.month) - 1];
+        let month = words.fill(&words.month_of_year, &[name, &self.cursor.year.to_string()]);
         let previous = cell(0.0, 1, 2.0);
-        let next = cell(7.0 * DAY_SPACES - 2.0, 1, 2.0);
-        let grid = self.grid();
+        let next = cell(7.0 * day_spaces - 2.0, 1, 2.0);
+        let grid = self.grid(&theme.region);
         let mut days = Vec::with_capacity(grid.len());
         frame.overlay(|frame| {
             let text = |text: &str, token: ThemeToken| {
@@ -397,19 +401,20 @@ impl Widget for DatePicker {
                 draw_styled_label(frame, theme, &styled, Point::new(x, at.y), at);
             };
             let title = text(&self.title, ThemeToken::Muted);
-            let header = cell(0.0, 0, 7.0 * DAY_SPACES);
+            let header = cell(0.0, 0, 7.0 * day_spaces);
             draw_styled_label(frame, theme, &title, Point::new(header.x, header.y), header);
-            let whole = cell(0.0, 1, 7.0 * DAY_SPACES);
+            let whole = cell(0.0, 1, 7.0 * day_spaces);
             write(frame, text(&month, ThemeToken::Foreground), whole);
             write(frame, text(PREVIOUS_MONTH, ThemeToken::Accent), previous);
             write(frame, text(NEXT_MONTH, ThemeToken::Accent), next);
-            for (column, name) in WEEKDAYS.iter().enumerate() {
-                let at = cell(column as f32 * DAY_SPACES, 2, DAY_SPACES);
+            for (column, weekday) in theme.region.weekdays().enumerate() {
+                let name = &words.weekdays[weekday];
+                let at = cell(column as f32 * day_spaces, 2, day_spaces);
                 write(frame, text(name, ThemeToken::Muted), at);
             }
             for (index, day) in grid.iter().enumerate() {
                 let (column, week) = (index % 7, index / 7);
-                let band = cell(column as f32 * DAY_SPACES, HEADER_ROWS + week, DAY_SPACES);
+                let band = cell(column as f32 * day_spaces, HEADER_ROWS + week, day_spaces);
                 let state = Interaction {
                     hover: f32::from(u8::from(Some(*day) == self.hovered)),
                     selected: *day == self.cursor,
@@ -499,6 +504,34 @@ mod tests {
         assert_eq!(CalendarDate::parse("2026-12-08"), Some(date(2026, 12, 8)));
         assert_eq!(CalendarDate::parse("2026-02-30"), None, "no such day");
         assert_eq!(date(2026, 3, 7).to_string(), "2026-03-07");
+    }
+
+    #[test]
+    fn test_the_calendar_and_its_days_are_written_as_the_region_does() {
+        let mut theme = Theme::dark();
+        theme.region = Region {
+            date_order: DateOrder::DayFirst,
+            date_separator: '.',
+            first_weekday: 6,
+            ..Region::ISO
+        };
+        theme.strings.months[11] = "Dezember".into();
+        theme.strings.weekdays[6] = "Sonntag".into();
+        let today = date(2026, 12, 4);
+        assert_eq!(today.written(&theme.region), "04.12.2026");
+        let mut picker = DatePicker::new("Due", today, None);
+        let mut frame = crate::app::offscreen::plain_frame(600, 400);
+        let area = frame.bounds();
+        picker.draw(&mut frame, area, &theme);
+        let drawn = picker.drawn.clone().expect("drawn");
+        assert_eq!(drawn.days[0].1, date(2026, 11, 29), "a Sunday");
+        let text = crate::testing::drawn_text(&frame);
+        let place = |word: &str| text.iter().position(|drawn| drawn.contains(word));
+        assert!(place("Dezember 2026").is_some(), "{text:?}");
+        assert!(place("Sonntag") < place("Mo"), "{text:?}");
+        let (first, second) = (drawn.days[0].0, drawn.days[1].0);
+        let widest = label_width(&frame, &theme, "Sonntag");
+        assert!(second.x - first.x > widest, "room for the longest name");
     }
 
     #[test]

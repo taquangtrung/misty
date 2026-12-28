@@ -20,6 +20,7 @@ use super::super::app::widget::{Response, Widget};
 use super::super::base::box_style::BoxStyle;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
+use super::super::base::region::Region;
 use super::super::base::theme::Theme;
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::icon::logical;
@@ -56,6 +57,8 @@ pub struct Slider {
     layout: Option<SliderLayout>,
     /// The values it takes.
     range: NumberRange,
+    /// How it was last drawn that numbers are written, for screen readers.
+    region: Region,
     /// The value now, inside the range.
     value: f64,
 }
@@ -110,6 +113,7 @@ impl Slider {
             label: None,
             layout: None,
             range,
+            region: Region::ISO,
             value: range.snap(value),
         }
     }
@@ -168,7 +172,7 @@ impl Slider {
         node.set_min_numeric_value(self.range.min);
         node.set_max_numeric_value(self.range.max);
         node.set_numeric_value_step(self.range.step);
-        node.set_value(self.range.format(self.value));
+        node.set_value(self.range.format(self.value, &self.region));
         match self.enabled {
             true => {
                 node.add_action(Action::Increment);
@@ -349,6 +353,7 @@ impl Widget for Slider {
     /// The knob is round in a theme with rounded controls and square on the
     /// grid.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
+        self.region = theme.region;
         let metrics = frame.cell_metrics();
         let scale_factor = frame.scale_factor();
         let middle = area.y + area.height / 2.0;

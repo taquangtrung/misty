@@ -11,9 +11,10 @@ use super::super::app::widget::{Response, Widget};
 use super::super::base::box_style::{Border, BoxStyle};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{KeyCode, Mods};
+use super::super::base::region::Region;
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::{Input, PointerButton};
-use super::super::widgets::date_picker::{CalendarDate, WEEKDAYS};
+use super::super::widgets::date_picker::CalendarDate;
 use super::super::widgets::label::draw_label;
 use super::controls::Callback;
 use super::custom::custom;
@@ -74,6 +75,8 @@ struct CalendarWidget {
     entries: BTreeMap<CalendarDate, Vec<CalendarEntry<'static>>>,
     /// Whether it has the keyboard.
     focused: bool,
+    /// How it was last drawn that weeks start, for the pointer.
+    region: Region,
     /// The day marked as today.
     today: Option<CalendarDate>,
 }
@@ -168,7 +171,7 @@ impl Response for CalendarResponse {
 impl CalendarWidget {
     /// The day under `point`, if one is.
     fn day_at(&self, point: Point) -> Option<CalendarDate> {
-        let days = month_days(self.cursor?);
+        let days = month_days(self.cursor?, &self.region);
         let weeks = days.len() / WEEK_DAYS;
         let at = (0..days.len()).find(|at| day_rect(self.area, *at, weeks).contains(point))?;
         days.get(at).copied()
@@ -200,7 +203,9 @@ impl Widget for CalendarWidget {
         let inset = metrics.width * TEXT_INSET_CELLS;
         let muted = theme.color(ThemeToken::Muted);
         let column = area.width / WEEK_DAYS as f32;
-        for (at, weekday) in WEEKDAYS.iter().enumerate() {
+        self.region = theme.region;
+        for (at, weekday) in theme.region.weekdays().enumerate() {
+            let weekday = &theme.strings.weekdays[weekday];
             let left = area.x + column * at as f32 + DAY_GAP + inset;
             draw_label(frame, theme, weekday, Point::new(left, area.y), muted);
         }
@@ -210,7 +215,7 @@ impl Widget for CalendarWidget {
             area.width,
             (area.height - metrics.height).max(0.0),
         );
-        let days = month_days(cursor);
+        let days = month_days(cursor, &theme.region);
         let weeks = days.len() / WEEK_DAYS;
         for (at, day) in days.into_iter().enumerate() {
             let rect = day_rect(self.area, at, weeks);
@@ -277,7 +282,8 @@ impl Widget for CalendarWidget {
 // Functions
 // ========================================================================
 
-/// The month of `cursor` as a grid of whole weeks, Monday first, filling
+/// The month of `cursor` as a grid of whole weeks, which start as
+/// [`Theme::region`] has them, filling
 /// its room, each day listing its `entries` in their order and how many
 /// more there are where they do not fit; the days of the months around it
 /// that complete its weeks are dimmed. The cursor's day is outlined.
@@ -302,13 +308,14 @@ fn owned(entry: &CalendarEntry<'_>) -> CalendarEntry<'static> {
     }
 }
 
-/// The days of the weeks that `day`'s month falls in, Monday first.
-fn month_days(day: CalendarDate) -> Vec<CalendarDate> {
+/// The days of the weeks that `day`'s month falls in, as `region` starts
+/// them.
+fn month_days(day: CalendarDate, region: &Region) -> Vec<CalendarDate> {
     let first = day.first_of_month();
     let last = first.add_months(1).add_days(-1);
-    let before = usize::from(first.weekday());
+    let before = region.week_column(first.weekday());
     let count = (before + usize::from(last.day)).next_multiple_of(WEEK_DAYS);
-    let start = first.add_days(-i64::from(first.weekday()));
+    let start = first.first_of_week(region);
     (0..count).map(|at| start.add_days(at as i64)).collect()
 }
 
@@ -401,11 +408,17 @@ mod tests {
     #[test]
     fn test_a_months_grid_is_whole_weeks_from_monday() {
         // December 2026 starts on a Tuesday; February 2027 fits four weeks.
-        let december = month_days(day("2026-12-23"));
+        let december = month_days(day("2026-12-23"), &Region::ISO);
         assert_eq!(december.len(), 35);
         assert_eq!(december[0], day("2026-11-30"));
         assert_eq!(december[34], day("2027-01-03"));
-        assert_eq!(month_days(day("2027-02-10")).len(), 28);
+        assert_eq!(month_days(day("2027-02-10"), &Region::ISO).len(), 28);
+        let from_sunday = Region {
+            first_weekday: 6,
+            ..Region::ISO
+        };
+        let december = month_days(day("2026-12-23"), &from_sunday);
+        assert_eq!(december[0], day("2026-11-29"));
     }
 
     #[test]

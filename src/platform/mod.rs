@@ -1,7 +1,7 @@
 //! The layer above `base`: what talks to the operating system and the event
 //! loop without drawing or knowing about widgets: the user's
 //! [`appearance`] settings, keeping the screen [`awake`], the end
-//! of the user's [`session`], the [`clipboard`], whether the desktop
+//! of the user's [`session`], the language and region the system is set to, the [`clipboard`], whether the desktop
 //! [`compositor`] blends windows,
 //! [`error`]s, window [`resize`] edges, the [`waker`] other threads post
 //! through, the pool of background [`jobs`] that posts through it, keyed
@@ -16,6 +16,8 @@ pub(crate) mod deadlines;
 pub(crate) mod error;
 pub(crate) mod focus;
 pub(crate) mod jobs;
+#[cfg(feature = "locale")]
+pub(crate) mod locale;
 #[cfg(all(
     unix,
     not(any(target_os = "macos", target_os = "ios", target_os = "android"))

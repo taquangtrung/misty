@@ -14,7 +14,7 @@ use super::super::app::frame::Frame;
 use super::super::app::widget::Widget;
 use super::super::base::clock;
 use super::super::base::geometry::{Point, Rect};
-use super::super::base::strings::{Strings, fill};
+use super::super::base::strings::Strings;
 use super::super::base::styled::{StyledText, TextColor};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::Input;
@@ -188,7 +188,7 @@ fn age_words(elapsed: Duration, strings: &Strings) -> String {
         HOUR..DAY => (&strings.age_hours, HOUR),
         DAY.. => (&strings.age_days, DAY),
     };
-    fill(template, &[&(seconds / unit).to_string()])
+    strings.fill(template, &[&(seconds / unit).to_string()])
 }
 
 // ========================================================================

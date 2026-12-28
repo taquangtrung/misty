@@ -29,7 +29,7 @@ use super::super::app::frame::Frame;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods, key_label};
-use super::super::base::strings::{Strings, fill};
+use super::super::base::strings::Strings;
 use super::super::base::theme::{ControlSize, Theme};
 use super::super::input::event::{Input, PointerButton};
 use super::super::render::icon::logical;
@@ -1006,7 +1006,7 @@ impl<I> ToolButton<I> {
     fn tooltip_text(&self, strings: &Strings) -> Option<String> {
         let text = self.tooltip.as_deref().or(self.title.as_deref())?;
         Some(match &self.keys {
-            Some(keys) => fill(&strings.tooltip_keys, &[text, &key_label(keys, strings)]),
+            Some(keys) => strings.fill(&strings.tooltip_keys, &[text, &key_label(keys, strings)]),
             None => text.to_owned(),
         })
     }

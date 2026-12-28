@@ -16,6 +16,7 @@ use super::geometry::{Point, Rect};
 use super::look::{Roles, StateLayers};
 use super::motion::Motion;
 use super::palette::{ANSI_COLORS, Palette};
+use super::region::Region;
 use super::scrollbar::ScrollbarShow;
 use super::strings::Strings;
 use super::syntax::SyntaxColors;
@@ -307,6 +308,9 @@ pub struct Theme {
     /// a page's side margins: [`Spacing::STANDARD`], or the app's own to fit
     /// its pages to the rest of its window.
     pub spacing: Spacing,
+    /// How the user's region writes dates and numbers and starts weeks:
+    /// [`Region::ISO`] in the built-in themes.
+    pub region: Region,
     /// The words misty's widgets show and tell screen readers (a title
     /// bar's button names, a tree's loading row), English in the built-in
     /// themes; set them to translate every widget.
@@ -568,6 +572,7 @@ impl Theme {
             selection: Rgb::new(0x58, 0x5b, 0x70),
             shape: Shape::MODERN,
             spacing: Spacing::STANDARD,
+            region: Region::ISO,
             strings: Strings::english(),
             surface: Rgb::new(0x18, 0x18, 0x25),
             busy: None,
@@ -619,6 +624,7 @@ impl Theme {
             selection: Rgb::new(0xac, 0xb0, 0xbe),
             shape: Shape::MODERN,
             spacing: Spacing::STANDARD,
+            region: Region::ISO,
             strings: Strings::english(),
             surface: Rgb::new(0xe6, 0xe9, 0xef),
             busy: None,

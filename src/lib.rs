@@ -224,6 +224,8 @@ pub use base::notice::{
 };
 pub use base::paint::{GradientStop, LineCap, LineJoin, LinearGradient, Paint, Stroke};
 pub use base::path::{FillRule, VectorPath, VectorPathBuilder};
+pub use base::plural::PluralRule;
+pub use base::region::{DateOrder, Region};
 pub use base::scroll::SmoothScroll;
 pub use base::scrollbar::{ScrollbarFade, ScrollbarShow};
 pub use base::spinner;
@@ -249,6 +251,8 @@ pub use platform::clipboard::{ClipboardError, ClipboardKind, FileOperation, Syst
 pub use platform::deadlines::Deadlines;
 pub use platform::error::Error;
 pub use platform::jobs::{JobHandle, Jobs};
+#[cfg(feature = "locale")]
+pub use platform::locale::system_language;
 pub use platform::resize::ResizeEdge;
 pub use platform::waker::{SendError, Waker};
 pub use platform::window_id::WindowId;

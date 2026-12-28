@@ -10,6 +10,8 @@
 
 use std::borrow::Cow;
 
+use super::plural::PluralRule;
+
 // ========================================================================
 // Constants
 // ========================================================================
@@ -20,6 +22,17 @@ const PLACE_OPEN: char = '{';
 
 /// What closes a place for a value in a template.
 const PLACE_CLOSE: char = '}';
+
+/// What parts the forms of a word beside a count, as in
+/// `"{0} {0|day|days} ago"`.
+const FORM_BREAK: char = '|';
+
+/// What a theme file names a month and a day of the week by, before its
+/// number.
+#[cfg(feature = "kdl")]
+const MONTH: &str = "month-";
+#[cfg(feature = "kdl")]
+const WEEKDAY: &str = "weekday-";
 
 // ========================================================================
 // Data Structures
@@ -45,7 +58,9 @@ const PLACE_CLOSE: char = '}';
 ///
 /// A template takes a value where it says `{}`, or `{0}`, `{1}`, ... by
 /// number when it takes several, so a translation can put each anywhere
-/// in its sentence. The default is [`Strings::english`].
+/// in its sentence. A word that goes with a count gives its forms, in the
+/// order [`Strings::plural`] has them, after the count's number:
+/// `"{0} {0|day|days} ago"`. The default is [`Strings::english`].
 ///
 /// Words are added as misty gains widgets, so build a translation with
 /// struct-update syntax from a built-in, as above (`..Strings::default()`
@@ -140,6 +155,12 @@ pub struct Strings {
     pub menu: Cow<'static, str>,
     /// A title bar's minimize button, for screen readers.
     pub minimize: Cow<'static, str>,
+    /// The months' names, January first, as they stand alone (Polish
+    /// "styczeń", not the "stycznia" beside a day).
+    pub months: [Cow<'static, str>; 12],
+    /// A month over its days: a template, `{0}` taking its name and `{1}`
+    /// the year.
+    pub month_of_year: Cow<'static, str>,
     /// The button opening a menu of what did not fit (a toolbar's overflow
     /// button, a breadcrumb's ellipsis), for screen readers.
     pub more: Cow<'static, str>,
@@ -160,6 +181,9 @@ pub struct Strings {
     pub picker_preview: Cow<'static, str>,
     /// What a picker's hints line calls the key that saves its rows.
     pub picker_save: Cow<'static, str>,
+    /// Which form of a word goes beside a count, where a template gives
+    /// several.
+    pub plural: PluralRule,
     /// A tab strip's previous-tab button, for screen readers.
     pub prev_tab: Cow<'static, str>,
     /// The label of a candle's last price in a plot's legend and card.
@@ -211,6 +235,8 @@ pub struct Strings {
     pub next_page: Cow<'static, str>,
     /// What screen readers call a paged popup's button to the page before.
     pub previous_page: Cow<'static, str>,
+    /// The days of the week as a calendar heads them, short, Monday first.
+    pub weekdays: [Cow<'static, str>; 7],
 }
 
 // ========================================================================
@@ -260,6 +286,21 @@ impl Strings {
             maximize: Cow::Borrowed("Maximize"),
             menu: Cow::Borrowed("Menu"),
             minimize: Cow::Borrowed("Minimize"),
+            months: [
+                Cow::Borrowed("January"),
+                Cow::Borrowed("February"),
+                Cow::Borrowed("March"),
+                Cow::Borrowed("April"),
+                Cow::Borrowed("May"),
+                Cow::Borrowed("June"),
+                Cow::Borrowed("July"),
+                Cow::Borrowed("August"),
+                Cow::Borrowed("September"),
+                Cow::Borrowed("October"),
+                Cow::Borrowed("November"),
+                Cow::Borrowed("December"),
+            ],
+            month_of_year: Cow::Borrowed("{0} {1}"),
             more: Cow::Borrowed("More"),
             new_tab: Cow::Borrowed("New Tab"),
             next_tab: Cow::Borrowed("Next Tab"),
@@ -268,6 +309,7 @@ impl Strings {
             picker_choose: Cow::Borrowed("Choose"),
             picker_preview: Cow::Borrowed("preview"),
             picker_save: Cow::Borrowed("save"),
+            plural: PluralRule::One,
             prev_tab: Cow::Borrowed("Previous Tab"),
             price_close: Cow::Borrowed("Close"),
             price_high: Cow::Borrowed("High"),
@@ -293,6 +335,15 @@ impl Strings {
             page_of: Cow::Borrowed("Page {0} of {1}"),
             next_page: Cow::Borrowed("Next Page"),
             previous_page: Cow::Borrowed("Previous Page"),
+            weekdays: [
+                Cow::Borrowed("Mo"),
+                Cow::Borrowed("Tu"),
+                Cow::Borrowed("We"),
+                Cow::Borrowed("Th"),
+                Cow::Borrowed("Fr"),
+                Cow::Borrowed("Sa"),
+                Cow::Borrowed("Su"),
+            ],
         }
     }
 
@@ -340,6 +391,7 @@ impl Strings {
             "maximize" => Some(&mut self.maximize),
             "menu" => Some(&mut self.menu),
             "minimize" => Some(&mut self.minimize),
+            "month-of-year" => Some(&mut self.month_of_year),
             "more" => Some(&mut self.more),
             "new-tab" => Some(&mut self.new_tab),
             "next-tab" => Some(&mut self.next_tab),
@@ -369,8 +421,68 @@ impl Strings {
             "page-of" => Some(&mut self.page_of),
             "next-page" => Some(&mut self.next_page),
             "previous-page" => Some(&mut self.previous_page),
-            _ => None,
+            _ => {
+                // `month-1` is January, `weekday-1` Monday.
+                let (names, number) = match name.strip_prefix(MONTH) {
+                    Some(number) => (&mut self.months[..], number),
+                    None => (&mut self.weekdays[..], name.strip_prefix(WEEKDAY)?),
+                };
+                names.get_mut(number.parse::<usize>().ok()?.checked_sub(1)?)
+            }
         }
+    }
+
+    /// `template` with `values` set in: `{}` takes the next value in turn,
+    /// and `{0}`, `{1}`, ... the value at that index, so a translation may
+    /// order them as its language does. A place with forms of a word,
+    /// `{0|day|days}`, takes the one that goes beside that value by
+    /// [`Strings::plural`], the last when it gives fewer. A place naming no
+    /// value is left as written, and a value no place names is not shown.
+    ///
+    /// ```
+    /// use misty::Strings;
+    ///
+    /// let words = Strings::english();
+    /// assert_eq!(words.fill("{0} {0|file|files}", &["1"]), "1 file");
+    /// assert_eq!(words.fill("{0} {0|file|files}", &["12"]), "12 files");
+    /// ```
+    pub fn fill(&self, template: &str, values: &[&str]) -> String {
+        let mut text = String::new();
+        let mut next = 0;
+        let mut rest = template;
+        while let Some(open) = rest.find(PLACE_OPEN) {
+            text.push_str(&rest[..open]);
+            let after = &rest[open + PLACE_OPEN.len_utf8()..];
+            let Some(close) = after.find(PLACE_CLOSE) else {
+                rest = &rest[open..];
+                break;
+            };
+            let mut forms = after[..close].split(FORM_BREAK);
+            let index = match forms.next().unwrap_or_default() {
+                "" => {
+                    next += 1;
+                    Some(next - 1)
+                }
+                number => number.parse::<usize>().ok(),
+            };
+            let forms: Vec<&str> = forms.collect();
+            match index.and_then(|index| values.get(index)) {
+                Some(value) => text.push_str(self.form_beside(value, &forms).unwrap_or(value)),
+                None => text.push_str(&rest[open..open + PLACE_OPEN.len_utf8() + close + 1]),
+            }
+            rest = &after[close + PLACE_CLOSE.len_utf8()..];
+        }
+        text.push_str(rest);
+        text
+    }
+
+    /// Which of `forms` goes beside `count`, or `None` without any.
+    fn form_beside<'a>(&self, count: &str, forms: &[&'a str]) -> Option<&'a str> {
+        // What is no whole number takes the form of the most.
+        let form = count
+            .parse()
+            .map_or(usize::MAX, |count| self.plural.form(count));
+        forms.get(form.min(forms.len().checked_sub(1)?)).copied()
     }
 }
 
@@ -384,45 +496,12 @@ impl Default for Strings {
 // Functions
 // ========================================================================
 
-/// `template` with `values` set in: `{}` takes the next value in turn,
-/// and `{0}`, `{1}`, ... the value at that index, so a translation may
-/// order them as its language does. A place naming no value is left as
-/// written, and a value no place names is not shown.
-pub(crate) fn fill(template: &str, values: &[&str]) -> String {
-    let mut text = String::new();
-    let mut next = 0;
-    let mut rest = template;
-    while let Some(open) = rest.find(PLACE_OPEN) {
-        text.push_str(&rest[..open]);
-        let after = &rest[open + PLACE_OPEN.len_utf8()..];
-        let Some(close) = after.find(PLACE_CLOSE) else {
-            rest = &rest[open..];
-            break;
-        };
-        let inside = &after[..close];
-        let index = match inside.is_empty() {
-            true => {
-                next += 1;
-                Some(next - 1)
-            }
-            false => inside.parse::<usize>().ok(),
-        };
-        match index.and_then(|index| values.get(index)) {
-            Some(value) => text.push_str(value),
-            None => text.push_str(&rest[open..open + PLACE_OPEN.len_utf8() + close + 1]),
-        }
-        rest = &after[close + PLACE_CLOSE.len_utf8()..];
-    }
-    text.push_str(rest);
-    text
-}
-
 /// `text`, a message that came `repeats` times, as `strings` write it:
 /// unchanged when it came once, else through [`Strings::repeated`].
 pub(crate) fn repeated(strings: &Strings, text: &str, repeats: usize) -> String {
     match repeats {
         1 => text.to_owned(),
-        repeats => fill(&strings.repeated, &[text, &repeats.to_string()]),
+        repeats => strings.fill(&strings.repeated, &[text, &repeats.to_string()]),
     }
 }
 
@@ -438,28 +517,44 @@ mod tests {
     fn test_a_template_takes_its_value_wherever_it_says_so() {
         let english = Strings::english();
         assert_eq!(
-            fill(&english.load_failed, &["permission denied"]),
+            english.fill(&english.load_failed, &["permission denied"]),
             "Could not load: permission denied"
         );
         assert_eq!(
-            fill("{} konnte nicht laden", &["x"]),
+            english.fill("{} konnte nicht laden", &["x"]),
             "x konnte nicht laden"
         );
         assert_eq!(
-            fill(&english.key_conflict, &["Ctrl+S", "Save"]),
+            english.fill(&english.key_conflict, &["Ctrl+S", "Save"]),
             "Ctrl+S is also bound to Save"
         );
         assert_eq!(
-            fill("{1} nutzt schon {0}", &["Ctrl+S", "Save"]),
+            english.fill("{1} nutzt schon {0}", &["Ctrl+S", "Save"]),
             "Save nutzt schon Ctrl+S",
             "numbered places in another order"
         );
-        assert_eq!(fill("{} and {}", &["a", "b"]), "a and b", "in turn");
+        assert_eq!(english.fill("{} and {}", &["a", "b"]), "a and b", "in turn");
         assert_eq!(
-            fill("{} {2} {x} {", &["a"]),
+            english.fill("{} {2} {x} {", &["a"]),
             "a {2} {x} {",
             "places naming no value stay as written"
         );
+    }
+
+    #[test]
+    fn test_a_word_takes_the_form_of_its_count() {
+        let polish = Strings {
+            plural: PluralRule::Polish,
+            ..Strings::english()
+        };
+        let age = "{0} {0|dzień|dni|dni} temu";
+        assert_eq!(polish.fill(age, &["1"]), "1 dzień temu");
+        let files = "{0|plik|pliki|plików}";
+        assert_eq!(polish.fill(files, &["22"]), "pliki");
+        assert_eq!(polish.fill(files, &["5"]), "plików");
+        assert_eq!(polish.fill("{0|a|b}", &["5"]), "b", "fewer than there are");
+        assert_eq!(polish.fill("{0|a|b}", &["1.5"]), "b", "not whole");
+        assert_eq!(polish.fill("{3|a|b}", &["1"]), "{3|a|b}", "no such value");
     }
 
     #[test]
@@ -542,12 +637,25 @@ mod tests {
             "page-of",
             "next-page",
             "previous-page",
+            "month-of-year",
+            "month-12",
+            "weekday-1",
         ];
         for name in names {
             *strings.named_mut(name).expect(name) = Cow::Borrowed("x");
         }
-        assert!(strings.named_mut("nope").is_none());
+        for name in ["nope", "month-0", "month-13", "weekday-8", "weekday-x"] {
+            assert!(strings.named_mut(name).is_none(), "{name}");
+        }
+        let mut months = Strings::english().months;
+        months[11] = "x".into();
+        let mut weekdays = Strings::english().weekdays;
+        weekdays[0] = "x".into();
         let all_set = Strings {
+            month_of_year: "x".into(),
+            months,
+            plural: PluralRule::One,
+            weekdays,
             age_days: "x".into(),
             age_hours: "x".into(),
             age_minutes: "x".into(),

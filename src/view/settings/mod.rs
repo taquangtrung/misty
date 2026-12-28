@@ -25,7 +25,7 @@ use std::rc::Rc;
 
 use super::super::base::fuzzy;
 use super::super::base::key::key_label;
-use super::super::base::strings::{self, Strings};
+use super::super::base::strings::Strings;
 use super::super::render::layout::Align;
 use super::super::widgets::command::{CommandKeys, CommandRegistry, KeyConflict, KeyScope};
 use super::super::widgets::key_capture::KeyEdit;
@@ -271,10 +271,10 @@ impl<'a, A: 'static> SettingRow<'a, A> {
         }
         let offered = self.setting.names_offered();
         (!offered.is_empty()).then(|| {
-            Cow::Owned(strings::fill(
-                &self.strings.settings_names_hint,
-                &[&offered.join(" ")],
-            ))
+            Cow::Owned(
+                self.strings
+                    .fill(&self.strings.settings_names_hint, &[&offered.join(" ")]),
+            )
         })
     }
 }
@@ -799,10 +799,7 @@ fn conflict_note(
         .map(|id| registry.command(id).map_or(*id, |other| other.title))
         .collect();
     let keys = key_label(&conflict.keys, words);
-    Some(strings::fill(
-        &words.key_conflict,
-        &[&keys, &others.join(", ")],
-    ))
+    Some(words.fill(&words.key_conflict, &[&keys, &others.join(", ")]))
 }
 
 /// A control's callback running `apply` with the edit `wrap` makes of the

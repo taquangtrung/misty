@@ -58,7 +58,7 @@ use super::super::base::key::Key;
 #[cfg(test)]
 use super::super::base::key::KeyScheme;
 use super::super::base::list::ListState;
-use super::super::base::strings::{self, Strings};
+use super::super::base::strings::Strings;
 use super::super::base::styled::{Span, StyledText, TextColor, TextSize};
 use super::super::base::theme::{Theme, ThemeToken};
 use super::super::input::event::Input;
@@ -757,7 +757,7 @@ impl<K: Clone + Eq + Hash> TreeView<K> {
             node.set_selected(state.is_selected(index));
             match &row.kind {
                 RowKind::Failed(reason) => {
-                    node.set_label(strings::fill(&self.strings.load_failed, &[reason]));
+                    node.set_label(self.strings.fill(&self.strings.load_failed, &[reason]));
                 }
                 RowKind::Item(item) => {
                     node.set_label(item.label.as_str());
@@ -1012,7 +1012,7 @@ impl<K: Clone + Eq + Hash> Widget for TreeView<K> {
             );
             let text = match &row.kind {
                 RowKind::Failed(reason) => {
-                    StyledText::plain(strings::fill(&words.load_failed, &[reason]), FAILED_COLOR)
+                    StyledText::plain(words.fill(&words.load_failed, &[reason]), FAILED_COLOR)
                 }
                 RowKind::Item(item) if item.is_section => {
                     let drop = match font {

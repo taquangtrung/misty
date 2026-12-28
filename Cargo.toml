@@ -32,6 +32,7 @@ highlight = ["dep:syntactic"]
 html = ["dep:html5gum"]
 icon-theme = ["dep:mime_guess"]
 kdl = ["dep:kdl"]
+locale = ["dep:pure-rust-locales"]
 markdown = ["dep:pulldown-cmark"]
 notify = ["dep:notify-rust"]
 plot = []
@@ -60,6 +61,7 @@ lyon_tessellation = "1"
 # Held below 4.19, which moves to zbus 6 and would build a second zbus.
 notify-rust = { version = "~4.18", default-features = false, features = ["z"], optional = true }
 pollster = "0.4"
+pure-rust-locales = { version = "0.8", optional = true }
 pulldown-cmark = { version = "0.13", default-features = false, optional = true }
 raw-window-handle = "0.6"
 regex = "1"
@@ -103,7 +105,7 @@ clipboard-win = "5"
 interprocess = { version = "2", default-features = false, optional = true }
 windows = { version = "0.62", features = ["Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Com_StructuredStorage", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_Ime", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Touch", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 windows-core = "0.62"
-windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_System_Power", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The version accesskit_winit 0.34 uses, so only one of it is built.
@@ -113,7 +115,7 @@ dispatch2 = "0.3"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAccessibility", "NSAppearance", "NSApplication", "NSButton", "NSColor", "NSControl", "NSCursor", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSMenu", "NSMenuItem", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSScreen", "NSTextInputClient", "NSTextInputContext", "NSTrackingArea", "NSView", "NSWindow", "NSWindowRestoration", "NSWorkspace", "block2", "objc2-core-foundation", "std"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFDate", "CFRunLoop", "std"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSAttributedString", "NSBundle", "NSData", "NSDictionary", "NSGeometry", "NSNotification", "NSObjCRuntime", "NSObject", "NSProcessInfo", "NSRange", "NSString", "NSURL", "NSUserDefaults", "NSValue", "std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSAttributedString", "NSBundle", "NSData", "NSDictionary", "NSGeometry", "NSLocale", "NSNotification", "NSObjCRuntime", "NSObject", "NSProcessInfo", "NSRange", "NSString", "NSURL", "NSUserDefaults", "NSValue", "std"] }
 
 # The examples below run their headless tests with `cargo test` (feature `testing`).
 [[example]]
