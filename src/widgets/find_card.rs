@@ -121,6 +121,8 @@ pub struct FindCard {
     label: String,
     /// The recalled query shown, or `None` while the user's own is.
     recalled: Option<Recalled>,
+    /// Whether it has the case button, the app's search following the case.
+    shows_case: bool,
     /// How far the search is.
     stage: Stage,
     /// How wide it is, as the app asked; `None` for [`WIDTH_SPACES`] text
@@ -211,6 +213,7 @@ impl FindCard {
             history: Vec::new(),
             label: String::new(),
             recalled: None,
+            shows_case: true,
             stage: Stage::Closed,
             width: None,
         };
@@ -353,10 +356,25 @@ impl FindCard {
 
     /// Goes to the next case, as the card's button does, for an app's
     /// command: smart, sensitive, insensitive, and round again. It lasts
-    /// while the card is closed. Returns the new one, to search again with.
+    /// while the card is closed. Returns the new one, to search again with;
+    /// the same one while the card has no case button.
     pub fn cycle_case(&mut self) -> FindCase {
-        self.case = self.case.next();
+        if self.shows_case {
+            self.case = self.case.next();
+        }
         self.case
+    }
+
+    /// Has the card show its case button (`true`, as a new card does), or
+    /// not, for a search the case is no choice in: of bytes or numbers, or
+    /// by an engine with a rule of its own. The query then takes the
+    /// button's room, and the user cannot change the case.
+    pub fn set_case_button(&mut self, shows: bool) {
+        self.shows_case = shows;
+        if !shows && self.stage == Stage::Typing(Part::Case) {
+            self.stage = Stage::Typing(Part::Query);
+            self.pass_focus();
+        }
     }
 
     /// The queries submitted, the latest first, for the app to save.
@@ -403,12 +421,15 @@ impl FindCard {
     /// Where the case button was drawn and what it says, while the pointer
     /// is over it, as [`Button::tooltip_hover`] says.
     pub fn tooltip_hover(&self) -> Option<(Rect, &str)> {
-        self.drawn.and_then(|_| self.case_button.tooltip_hover())
+        self.drawn
+            .filter(|_| self.shows_case)
+            .and_then(|_| self.case_button.tooltip_hover())
     }
 
-    /// Where the case button was drawn and what it says, pointed at or not.
+    /// Where the case button was drawn and what it says, pointed at or not;
+    /// `None` without one.
     pub(crate) fn case_tip(&self) -> Option<(Rect, String)> {
-        self.drawn?;
+        self.drawn.filter(|_| self.shows_case)?;
         Some((
             self.case_button.drawn()?,
             self.case_button.tooltip()?.to_owned(),
@@ -417,7 +438,7 @@ impl FindCard {
 
     /// Describes the card as last drawn to screen readers: as `id` a search
     /// box named by its label, holding the query and described by the
-    /// count, and as a child of `id` the case button. Nothing while it is
+    /// count, and as a child of `id` the case button, if any. Nothing while it is
     /// closed.
     pub fn access(&self, frame: &mut Frame, id: FocusId) {
         if self.drawn.is_none() {
@@ -439,9 +460,12 @@ impl FindCard {
         if !self.is_open() {
             return FindCardResponse::Ignored;
         }
-        let pressed = self
-            .case_button
-            .access_action(id.child(CASE_NODE), action.clone());
+        let pressed = match self.shows_case {
+            true => self
+                .case_button
+                .access_action(id.child(CASE_NODE), action.clone()),
+            false => ButtonResponse::Ignored,
+        };
         match self.pressed_case(pressed) {
             FindCardResponse::Ignored => {
                 let edited = self.field.access_action(id, action);
@@ -474,7 +498,7 @@ impl FindCard {
                 let pressed = self.case_button.handle(&Input::Key(key), cx);
                 self.pressed_case(pressed)
             }
-            Part::Query if key == Key::new(KeyCode::Tab, Mods::NONE) => {
+            Part::Query if self.shows_case && key == Key::new(KeyCode::Tab, Mods::NONE) => {
                 self.type_on(Part::Case);
                 FindCardResponse::Handled
             }
@@ -502,7 +526,10 @@ impl FindCard {
         if press.is_some_and(|point| !self.contains(point)) {
             return FindCardResponse::Ignored;
         }
-        let pressed = self.case_button.handle(input, cx);
+        let pressed = match self.shows_case {
+            true => self.case_button.handle(input, cx),
+            false => ButtonResponse::Ignored,
+        };
         match self.pressed_case(pressed) {
             FindCardResponse::Ignored => {}
             response => return response,
@@ -711,7 +738,10 @@ impl Widget for FindCard {
             return None;
         }
         let blink = self.field.about_to_wait(cx);
-        let fade = self.case_button.about_to_wait(cx);
+        let fade = match self.shows_case {
+            true => self.case_button.about_to_wait(cx),
+            false => None,
+        };
         blink.into_iter().chain(fade).min()
     }
 
@@ -744,6 +774,7 @@ impl Widget for FindCard {
         let button_width = self.case_button.width(frame, theme).ceil();
         let button_height = self.case_button.measure(button_width, &cx);
         let field_height = self.field.measure(width, &cx);
+        // As tall without the button, so the card holds still when it goes.
         let row = field_height.max(button_height);
         let height = (row + 2.0 * (pad + inset)).ceil();
         let anchor = Rect::new(area.x + area.width - gap - width, area.y + gap, width, 0.0);
@@ -762,13 +793,19 @@ impl Widget for FindCard {
         };
         let button_x = content.x + content.width - pad - button_width;
         let button = Rect::new(button_x, middle(button_height), button_width, button_height);
-        let field_width = (button_x - part_gap - field_x).max(space);
+        let field_end = match self.shows_case {
+            true => button_x - part_gap,
+            false => button_x + button_width,
+        };
+        let field_width = (field_end - field_x).max(space);
         let field = Rect::new(field_x, middle(field_height), field_width, field_height);
         frame.overlay(|frame| {
             let at = Point::new(label_x, middle(line));
             draw_styled_label(frame, theme, &label, at, content);
             self.field.draw(frame, field, theme);
-            self.case_button.draw(frame, button, theme);
+            if self.shows_case {
+                self.case_button.draw(frame, button, theme);
+            }
         });
         frame.close_box(open);
     }
@@ -1056,6 +1093,29 @@ mod tests {
         assert_eq!(press_key(&mut card, "S-TAB"), FindCardResponse::Handled);
         type_text(&mut card, "b");
         assert_eq!(card.query(), "ab");
+    }
+
+    #[test]
+    fn test_without_its_case_button_nothing_reaches_it_and_the_query_has_its_room() {
+        let mut card = typed("a");
+        let at = middle(card.case_button.drawn().expect("drawn"));
+        press_key(&mut card, "TAB");
+        card.set_case_button(false);
+        type_text(&mut card, "b");
+        assert_eq!(card.query(), "ab", "the keyboard went to the query");
+        let frame = draw(&mut card);
+        assert!(own_icons(&frame).is_empty());
+        assert!(!ui_text(&frame, "t").contains("Smart case"));
+        assert_eq!(press_key(&mut card, "TAB"), FindCardResponse::Ignored);
+        let click = AccessAction::Click(FIND.child(CASE_NODE));
+        card.access_action(FIND, click);
+        window().feed(&mut card, &left(true, at));
+        window().feed(&mut card, &left(false, at));
+        assert_eq!(card.cursor_at(at), Some(CursorIcon::Text));
+        assert_eq!((card.cycle_case(), card.case()), Default::default());
+        card.set_case_button(true);
+        assert_eq!(own_icons(&draw(&mut card)).len(), 1);
+        assert_eq!(card.cycle_case(), FindCase::Sensitive);
     }
 
     #[test]

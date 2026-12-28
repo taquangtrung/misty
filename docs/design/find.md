@@ -115,3 +115,4 @@ The owner decided:
 - **Tab goes to the case button** and Shift+Tab back, so the card works from the keyboard without a command of the app's. Tab from the button is left to the app.
 - **`FindCardResponse::Resumed`** says a press on a resting card's query has it typed on again, so an app that hands out the keys itself gives them to the card.
 - **`view::find_card`** keeps whether it rests, its case, and its history in misty unless the app gives them (`resting`, `case`, `history`). `on_rest` reports the first.
+- **The case button can be hidden**, with `set_case_button(false)` or `view::FindCard::case_button(false)`, for a search the case is no choice in. The query takes its room, and `cycle_case` then changes nothing.

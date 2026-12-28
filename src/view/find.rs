@@ -38,6 +38,8 @@ const DEFAULT_LABEL: &str = "/";
 pub struct FindCard<'a, A> {
     /// How the case of letters counts, or `None` where misty keeps it.
     case: Option<FindCase>,
+    /// Whether it has the case button.
+    case_button: bool,
     /// How many matches the search found, in the app's words.
     count: Cow<'a, str>,
     /// The queries to recall, the latest first, or `None` where misty keeps
@@ -71,6 +73,7 @@ pub(crate) struct FindBox {
 /// What the app's state says a [`find_card`] shows.
 pub(crate) struct FindProps<'a> {
     case: Option<FindCase>,
+    case_button: bool,
     count: &'a str,
     history: Option<&'a [String]>,
     label: &'a str,
@@ -129,6 +132,7 @@ impl Control for FindBox {
         self.card.set_label(props.label);
         self.card
             .set_count(Some(props.count).filter(|count| !count.is_empty()));
+        self.card.set_case_button(props.case_button);
         if let Some(case) = props.case {
             self.card.set_case(case);
         }
@@ -191,6 +195,17 @@ impl<'a, A> FindCard<'a, A> {
     pub fn case(self, case: FindCase) -> Self {
         Self {
             case: Some(case),
+            ..self
+        }
+    }
+
+    /// Whether the card has its case button, as it does without this:
+    /// `false` for a search the case is no choice in, as
+    /// [`widgets::FindCard::set_case_button`](crate::widgets::FindCard::set_case_button)
+    /// says.
+    pub fn case_button(self, shows: bool) -> Self {
+        Self {
+            case_button: shows,
             ..self
         }
     }
@@ -279,6 +294,7 @@ impl<A: 'static> Spec<A> for FindCard<'_, A> {
     fn props<'b>(&'b self, _name: Option<&'b str>) -> FindProps<'b> {
         FindProps {
             case: self.case,
+            case_button: self.case_button,
             count: &self.count,
             history: self.history,
             label: self.label,
@@ -398,6 +414,7 @@ impl<'a, A: 'static> From<FindCard<'a, A>> for Overlay<'a, A> {
 pub fn find_card<'a, A>(query: &'a str) -> FindCard<'a, A> {
     FindCard {
         case: None,
+        case_button: true,
         count: Cow::Borrowed(""),
         history: None,
         id: None,
@@ -520,11 +537,13 @@ mod tests {
 
     #[test]
     fn test_with_no_callbacks_the_card_keeps_its_case_and_history() {
-        struct Bare(Theme);
+        struct Bare(Theme, bool);
 
         impl App for Bare {
             fn view(&self, _window: WindowId) -> Element<'_, Self> {
-                column([]).grow(1.0).overlay(find_card("needle"))
+                column([])
+                    .grow(1.0)
+                    .overlay(find_card("needle").case_button(self.1))
             }
 
             fn theme(&self) -> &Theme {
@@ -532,7 +551,7 @@ mod tests {
             }
         }
 
-        let mut window = TreeWindow::new(Bare(Theme::dark()), "bare", 600, 400);
+        let mut window = TreeWindow::new(Bare(Theme::dark(), true), "bare", 600, 400);
         window.click(Role::Button, "Smart case");
         assert!(window.ui_text().contains("Match case"));
         window.click(Role::SearchInput, "/");
@@ -540,5 +559,11 @@ mod tests {
             window.press(keys);
             assert!(window.ui_text().contains("needle"), "{keys}");
         }
+        let window = TreeWindow::new(Bare(Theme::dark(), false), "plain", 600, 400);
+        let heard = window.ui_text();
+        assert!(
+            heard.contains("needle") && !heard.contains("Smart case"),
+            "{heard}"
+        );
     }
 }
