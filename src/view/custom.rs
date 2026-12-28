@@ -205,7 +205,9 @@ impl<'a, A, W: Widget + 'static> Custom<'a, A, W> {
     /// `read` looks at the widget, as it is after the input, and its
     /// response, and returns the value to store (or `None` for nothing);
     /// `apply` stores it once the tree is dropped. A response the widget
-    /// did not ignore counts as used either way.
+    /// did not ignore counts as used either way, and so does an input
+    /// `read` returns a value for: return `None` for a response the widget
+    /// ignored, or the input reaches nothing else, the app included.
     pub fn on_response<V: 'static>(
         mut self,
         read: impl Fn(&W, W::Response) -> Option<V> + 'a,
@@ -482,7 +484,8 @@ impl<A, W: Widget> Control for Embedded<A, W> {
 
 impl<'a, A, W: Widget + 'static> Held<'a, A, W> {
     /// What runs on the app's state when the widget answers an input, as
-    /// [`Custom::on_response`] says.
+    /// [`Custom::on_response`] says: `read` returns `None` for a response
+    /// the widget ignored, or the input reaches nothing else.
     pub fn on_response<V: 'static>(
         mut self,
         read: impl Fn(&W, W::Response) -> Option<V> + 'a,
