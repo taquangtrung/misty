@@ -178,6 +178,14 @@ impl AccessTree {
         self.entries.len()
     }
 
+    /// Moves the nodes described from the `from`th on to where `placed`
+    /// says each was drawn after all.
+    pub(crate) fn move_since(&mut self, from: usize, placed: impl Fn(Rect) -> Rect) {
+        for entry in self.entries.iter_mut().skip(from) {
+            entry.rect = placed(entry.rect);
+        }
+    }
+
     /// The nodes described from the `from`th on that a screen reader can
     /// click, or that take typed text, with where they were drawn and
     /// whether they click: what hint labels go over.

@@ -78,6 +78,7 @@ use super::super::app::access::{AccessAction, AccessPosition};
 use super::super::app::context::EventCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
+use super::super::app::mirror::Flip;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::box_style::{Border, BoxStyle};
 use super::super::base::cell::CursorShape;
@@ -186,6 +187,9 @@ pub struct RichText {
     find: Option<Find<Match>>,
     /// Whether the app gave the view the keyboard.
     focused: bool,
+    /// What gives the arrow keys back the way they point in a window laid
+    /// out from right to left.
+    flip: Flip,
     /// The left edge a run of Shift+Up and Shift+Down keeps to.
     goal_x: Option<f32>,
     /// The paragraphs laid out at the width last drawn.
@@ -1446,7 +1450,8 @@ impl RichText {
         if !self.focused || self.drawn.is_none() {
             return RichTextResponse::Ignored;
         }
-        let response = match (self.select_by_key(key, cx.clipboard()), self.paged) {
+        let typed = self.flip.key(key);
+        let response = match (self.select_by_key(typed, cx.clipboard()), self.paged) {
             (Some(response), _) => response,
             (None, Some(_)) => self.turn_by_key(key),
             (None, None) => match self.scroll.handle(&Input::Key(key), cx).is_ignored() {
@@ -2465,6 +2470,7 @@ impl Widget for RichText {
     /// and the selection filled behind their text.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
         self.text_drag.note_drawn(self.selection().is_some(), theme);
+        self.flip = Flip::unturned(frame, area);
         if self.style.emphasis != theme.emphasis && self.document.is_some() {
             self.set_style(FlowStyle {
                 emphasis: theme.emphasis,

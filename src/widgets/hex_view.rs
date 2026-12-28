@@ -27,6 +27,7 @@ use accesskit::{Node, Role};
 use super::super::app::context::EventCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
+use super::super::app::mirror::Flip;
 use super::super::app::widget::{Lent, Response, Widget};
 use super::super::base::box_style::{Border, BoxStyle};
 use super::super::base::clock;
@@ -90,6 +91,9 @@ pub struct HexView {
     dragging: bool,
     /// Where it was drawn last, or `None` before the first frame.
     drawn: Option<Drawn>,
+    /// What turns the window around for the view in one laid out from right
+    /// to left: bytes read from the left there too.
+    flip: Flip,
     /// Whether the app gave the view the keyboard.
     focused: bool,
     /// After how many bytes a wider gap falls.
@@ -160,6 +164,7 @@ impl HexView {
             cursor: 0,
             dragging: false,
             drawn: None,
+            flip: Flip::default(),
             focused: false,
             group: DEFAULT_GROUP,
             len: 0,
@@ -254,7 +259,7 @@ impl HexView {
         let mut node = Node::new(Role::MultilineTextInput);
         node.set_read_only();
         node.set_value(rows.join("\n"));
-        frame.access(id, drawn.area, node);
+        frame.access(id, self.flip.rect(drawn.area), node);
     }
 
     /// The bytes of the selection (or the cursor's byte) read from `bytes`.
@@ -626,6 +631,7 @@ impl<S: ByteSource + ?Sized> Widget for Lent<'_, HexView, &S> {
     /// focused, the pointer placing the cursor and selecting, and the rest
     /// scrolling. Asks for a redraw whenever it used the input.
     fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> HexViewResponse {
+        let input = &*self.widget.flip.input(input);
         let response = match input {
             Input::Key(key) => match self.widget.handle_key(*key, self.model, cx) {
                 HexViewResponse::Ignored => self.widget.scroll_input(input, cx),
@@ -657,7 +663,10 @@ impl<S: ByteSource + ?Sized> Widget for Lent<'_, HexView, &S> {
     /// offsets muted, the selection filled and the cursor framed in the
     /// accent in both columns.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
-        self.widget.draw_at(frame, area, self.model, theme);
+        self.widget.flip = Flip::unturned(frame, area);
+        self.widget.flip.drawn(frame, |frame| {
+            self.widget.draw_at(frame, area, self.model, theme);
+        });
     }
 
     /// Tells the view whether it has the keyboard; it takes keys only

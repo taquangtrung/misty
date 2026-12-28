@@ -25,6 +25,7 @@ use super::super::app::context::EventCx;
 use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
+use super::super::app::mirror::Flip;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
@@ -59,6 +60,8 @@ pub struct Custom<'a, A, W: Widget> {
     name: Option<&'a str>,
     /// What the widget's responses run on the app's state.
     respond: Option<Respond<'a, A, W>>,
+    /// Whether it is the same in a window laid out from right to left.
+    left_to_right: bool,
     /// Whether the focus ring leaves it unmarked.
     ringless: bool,
     /// What copies the app's state into the widget at each rebuild.
@@ -72,6 +75,8 @@ pub struct Held<'a, A, W: Widget> {
     access: Option<Describe<'a, W>>,
     /// What it does when a screen reader asks something of it.
     act: Option<Act<'a, W>>,
+    /// Whether it is the same in a window laid out from right to left.
+    left_to_right: bool,
     /// The name screen readers call it by.
     name: Option<&'a str>,
     /// What the widget's responses run on the app's state.
@@ -91,6 +96,8 @@ pub struct Canvas<'a, A> {
     /// The keys it takes while it has the keyboard, and what they run;
     /// `None` for a canvas that does not take the keyboard.
     keys: Option<(Accepts<'a>, Callback<A, Key>)>,
+    /// Whether it is the same in a window laid out from right to left.
+    left_to_right: bool,
     /// How tall it is for a width, or `None` to take the room left.
     measure: Option<Box<dyn Fn(f32) -> f32 + 'a>>,
     /// The name screen readers call it by.
@@ -102,6 +109,9 @@ pub struct Canvas<'a, A> {
 /// What the store keeps for a [`custom`] element: the widget, where it
 /// was drawn last, and the call its last response makes.
 pub(crate) struct Embedded<A, W> {
+    /// What turns the window's inputs around for a widget that is the same
+    /// in a window laid out from right to left.
+    flip: Flip,
     /// The call the widget's last response makes, until the store takes
     /// it.
     pending: Cell<Option<Call<A>>>,
@@ -114,6 +124,9 @@ pub(crate) struct Embedded<A, W> {
 /// What the store keeps for a [`held`] element: the app's widget, where it
 /// was drawn last, and the call its last response makes.
 pub(crate) struct HeldBox<A, W> {
+    /// What turns the window's inputs around for a widget that is the same
+    /// in a window laid out from right to left.
+    flip: Flip,
     /// The call the widget's last response makes, until the store takes
     /// it.
     pending: Cell<Option<Call<A>>>,
@@ -272,6 +285,16 @@ impl<'a, A, W: Widget + 'static> Custom<'a, A, W> {
         self
     }
 
+    /// This element the same in a window laid out from right to left
+    /// ([`LayoutDirection`](crate::LayoutDirection)): the widget draws from
+    /// the left, and is handed the pointer and the keys as they came, as a
+    /// terminal wants. Without it the widget is turned around with the rest
+    /// of the window, but for its text and its pictures.
+    pub fn left_to_right(mut self) -> Self {
+        self.left_to_right = true;
+        self
+    }
+
     /// The name screen readers call this element by when its widget does
     /// not describe itself.
     pub fn name(mut self, name: &'a str) -> Self {
@@ -299,6 +322,7 @@ impl<A: 'static, W: Widget + 'static> Spec<A> for Custom<'_, A, W> {
 
     fn create(&self) -> Embedded<A, W> {
         Embedded {
+            flip: Flip::default(),
             pending: Cell::new(None),
             rect: Rect::default(),
             widget: (self.create)(),
@@ -332,7 +356,10 @@ impl<A: 'static, W: Widget + 'static> Spec<A> for Custom<'_, A, W> {
 
     fn describe(&self, widget: &Embedded<A, W>, frame: &mut Frame, id: FocusId) {
         match &self.access {
-            Some(describe) => describe(&widget.widget, frame, id),
+            Some(describe) => {
+                let flip = widget.flip;
+                flip.drawn(frame, |frame| describe(&widget.widget, frame, id));
+            }
             None => describe_as(frame, id, widget.rect, Role::Group, self.name),
         }
     }
@@ -343,7 +370,10 @@ impl<A: 'static, W: Widget + 'static> Spec<A> for Custom<'_, A, W> {
     }
 
     fn handle(&self, widget: &mut Embedded<A, W>, input: &Input, cx: &mut EventCx<'_>) -> Used {
-        let response = widget.widget.handle(input, cx);
+        let flip = widget.flip;
+        let response = widget
+            .widget
+            .handle(&flip.input(input), &mut cx.flipped(flip));
         self.answer(widget, response)
     }
 
@@ -363,8 +393,13 @@ impl<A: 'static, W: Widget + 'static> Spec<A> for Custom<'_, A, W> {
         true
     }
 
+    fn is_left_to_right(&self) -> bool {
+        self.left_to_right
+    }
+
     fn caret(&self, widget: &Embedded<A, W>) -> Option<Rect> {
-        self.ime_caret.as_ref()?(&widget.widget)
+        let caret = self.ime_caret.as_ref()?(&widget.widget)?;
+        Some(widget.flip.caret(caret, 0.0))
     }
 
     fn measure_widget(&self, widget: &Embedded<A, W>, width: f32, cx: &MeasureCx) -> Option<f32> {
@@ -388,11 +423,12 @@ impl<A, W: Widget> Widget for Embedded<A, W> {
     type Response = Used;
 
     fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
-        self.widget.cursor_at(point)
+        let icon = self.widget.cursor_at(self.flip.point(point))?;
+        Some(self.flip.icon(icon))
     }
 
     fn drags_at(&self, point: Point) -> bool {
-        self.widget.drags_at(point)
+        self.widget.drags_at(self.flip.point(point))
     }
 
     fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> Used {
@@ -482,6 +518,16 @@ impl<'a, A, W: Widget + 'static> Held<'a, A, W> {
         self
     }
 
+    /// This element the same in a window laid out from right to left
+    /// ([`LayoutDirection`](crate::LayoutDirection)): the widget draws from
+    /// the left, and is handed the pointer and the keys as they came, as a
+    /// terminal wants. Without it the widget is turned around with the rest
+    /// of the window, but for its text and its pictures.
+    pub fn left_to_right(mut self) -> Self {
+        self.left_to_right = true;
+        self
+    }
+
     /// The name screen readers call it by.
     pub fn name(mut self, name: &'a str) -> Self {
         self.name = Some(name);
@@ -516,6 +562,7 @@ impl<A: 'static, W: Widget + 'static> Spec<A> for Held<'_, A, W> {
 
     fn create(&self) -> HeldBox<A, W> {
         HeldBox {
+            flip: Flip::default(),
             pending: Cell::new(None),
             rect: Rect::default(),
             steps: self.steps,
@@ -539,15 +586,21 @@ impl<A: 'static, W: Widget + 'static> Spec<A> for Held<'_, A, W> {
         theme: &Theme,
     ) -> Drawn {
         widget.rect = rect;
-        frame.clipped(rect, |frame| {
-            self.widget.borrow_mut().draw(frame, rect, theme);
+        widget.flip = flip_of(self.left_to_right, frame, rect);
+        widget.flip.drawn(frame, |frame| {
+            frame.clipped(rect, |frame| {
+                self.widget.borrow_mut().draw(frame, rect, theme);
+            });
         });
         rect.into()
     }
 
     fn describe(&self, widget: &HeldBox<A, W>, frame: &mut Frame, id: FocusId) {
         match &self.access {
-            Some(describe) => describe(&self.widget.borrow(), frame, id),
+            Some(describe) => {
+                let flip = widget.flip;
+                flip.drawn(frame, |frame| describe(&self.widget.borrow(), frame, id));
+            }
             None => describe_as(frame, id, widget.rect, Role::Group, self.name),
         }
     }
@@ -558,13 +611,21 @@ impl<A: 'static, W: Widget + 'static> Spec<A> for Held<'_, A, W> {
     }
 
     fn handle(&self, widget: &mut HeldBox<A, W>, input: &Input, cx: &mut EventCx<'_>) -> Used {
-        let response = self.widget.borrow_mut().handle(input, cx);
+        let flip = widget.flip;
+        let response = self
+            .widget
+            .borrow_mut()
+            .handle(&flip.input(input), &mut cx.flipped(flip));
         self.answer(widget, response)
     }
 
     /// The room its column leaves, as its documentation says.
     fn grows(&self) -> bool {
         true
+    }
+
+    fn is_left_to_right(&self) -> bool {
+        self.left_to_right
     }
 
     /// Never: the app's keymap drives it, its keys going on to the app.
@@ -592,13 +653,15 @@ impl<A, W: Widget> Widget for HeldBox<A, W> {
     type Response = Used;
 
     fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
-        self.widget.upgrade()?.borrow().cursor_at(point)
+        let widget = self.widget.upgrade()?;
+        let icon = widget.borrow().cursor_at(self.flip.point(point))?;
+        Some(self.flip.icon(icon))
     }
 
     fn drags_at(&self, point: Point) -> bool {
         self.widget
             .upgrade()
-            .is_some_and(|widget| widget.borrow().drags_at(point))
+            .is_some_and(|widget| widget.borrow().drags_at(self.flip.point(point)))
     }
 
     /// Uses nothing: the held element hands the widget its inputs itself.
@@ -681,6 +744,16 @@ impl<'a, A> Canvas<'a, A> {
         self
     }
 
+    /// This canvas the same in a window laid out from right to left
+    /// ([`LayoutDirection`](crate::LayoutDirection)): a drawing that is
+    /// always read from the left, as a chart, and whose element is told of
+    /// the pointer from its left. Without it what is painted is turned
+    /// around with the rest of the window, but for text and pictures.
+    pub fn left_to_right(mut self) -> Self {
+        self.left_to_right = true;
+        self
+    }
+
     /// This canvas as tall as `measure` says for a width in physical
     /// pixels, rather than taking the room its column leaves; a fixed size
     /// is [`Element::height`].
@@ -723,7 +796,10 @@ impl<A: 'static> Spec<A> for Canvas<'_, A> {
         theme: &Theme,
     ) -> Drawn {
         widget.rect = rect;
-        frame.clipped(rect, |frame| (self.draw)(frame, rect, theme));
+        let flip = flip_of(self.left_to_right, frame, rect);
+        flip.drawn(frame, |frame| {
+            frame.clipped(rect, |frame| (self.draw)(frame, rect, theme));
+        });
         rect.into()
     }
 
@@ -755,6 +831,10 @@ impl<A: 'static> Spec<A> for Canvas<'_, A> {
 
     fn is_focusable(&self) -> bool {
         self.focusable || self.keys.is_some()
+    }
+
+    fn is_left_to_right(&self) -> bool {
+        self.left_to_right
     }
 
     /// A canvas keeps only whether it has the keyboard, and a key it took.
@@ -843,6 +923,15 @@ impl Response for Used {
 // Functions
 // ========================================================================
 
+/// What turns the window's inputs around for an element drawn over `area` of
+/// `frame`, which is `left_to_right` or goes along with the window.
+fn flip_of(left_to_right: bool, frame: &Frame, area: Rect) -> Flip {
+    match left_to_right {
+        true => Flip::unturned(frame, area),
+        false => Flip::default(),
+    }
+}
+
 /// An element drawing and driving `widget`, a hand-driven widget the app
 /// keeps rather than the store: the app reads it and changes it between
 /// frames, and it outlives the element. The store holds it only weakly,
@@ -853,6 +942,7 @@ pub fn held<'a, A, W: Widget + 'static>(widget: &'a Rc<RefCell<W>>) -> Held<'a, 
     Held {
         access: None,
         act: None,
+        left_to_right: false,
         name: None,
         respond: None,
         steps: true,
@@ -875,6 +965,7 @@ pub fn custom<'a, A, W: Widget + 'static>(create: impl Fn() -> W + 'a) -> Custom
         create: Box::new(create),
         focusable: true,
         ime_caret: None,
+        left_to_right: false,
         measure: None,
         name: None,
         respond: None,
@@ -938,6 +1029,7 @@ pub fn canvas<'a, A>(draw: impl Fn(&mut Frame, Rect, &Theme) + 'a) -> Canvas<'a,
         draw: Box::new(draw),
         focusable: false,
         keys: None,
+        left_to_right: false,
         measure: None,
         name: None,
         ringless: false,

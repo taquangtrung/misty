@@ -125,11 +125,12 @@ impl Popup {
         }
         let request = PopupRequest {
             anchor,
+            from_right: false,
             height,
             side,
             width,
         };
-        let outside = frame.popup_places.borrow_mut().place(request, inside.rect);
+        let outside = frame.place_popup(request, inside.rect);
         outside.map_or(inside, Self::with_rect)
     }
 

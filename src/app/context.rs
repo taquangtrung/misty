@@ -22,6 +22,7 @@ use super::super::platform::window_id::WindowId;
 use super::super::render::font::{Font, UiFont};
 use super::super::render::image::Image;
 use super::super::window::{self, ActiveLoop, DragData, Window};
+use super::mirror::{Flip, Lands};
 use super::window::{
     DisplayInfo, OptionAsAlt, Position, Size, WindowGeometry, WindowLevel, WindowOptions, displays,
 };
@@ -56,6 +57,8 @@ pub struct EventCx<'a> {
     /// Where the window is and how big, as the runtime last read it;
     /// `None` for a window that is not open.
     geometry: Option<WindowGeometry>,
+    /// Where the part of the window that is lent this ends up in it.
+    lands: Lands,
     /// What the app and its widgets asked for.
     requests: &'a mut Requests,
     /// The window's pointer, modifiers, and maximized state.
@@ -237,6 +240,7 @@ impl<'a> EventCx<'a> {
             clipboard,
             event_loop: None,
             geometry: None,
+            lands: Lands::AS_DRAWN,
             requests,
             state,
             window,
@@ -250,9 +254,21 @@ impl<'a> EventCx<'a> {
             clipboard: &mut *self.clipboard,
             event_loop: self.event_loop,
             geometry: self.geometry,
+            lands: self.lands,
             requests: &mut *self.requests,
             state: self.state,
             window: self.window,
+        }
+    }
+
+    /// This context lent to a part of the window that `flip` turns around:
+    /// it says where the pointer is, and takes edges and places, as that
+    /// part is laid out.
+    pub(crate) fn flipped(&mut self, flip: Flip) -> EventCx<'_> {
+        let lands = self.lands.flipped(flip);
+        EventCx {
+            lands,
+            ..self.reborrow()
         }
     }
 
@@ -304,7 +320,7 @@ impl<'a> EventCx<'a> {
     /// Where the pointer is in the window, in physical pixels, or `None`
     /// while it is outside.
     pub fn pointer(&self) -> Option<Point> {
-        self.state.pointer
+        self.state.pointer.map(|point| self.lands.point_at(point))
     }
 
     /// The modifier keys held.
@@ -404,6 +420,7 @@ impl<'a> EventCx<'a> {
     /// Whether a drag at `point` is past the window's edge, where files can
     /// go on to other apps.
     pub(crate) fn can_drag_out(&self, point: Point) -> bool {
+        let point = self.lands.point(point);
         self.state.drag_limits.is_some_and(|(width, height)| {
             let window = Rect::new(0.0, 0.0, width as f32, height as f32);
             !window.contains(point)
@@ -472,7 +489,10 @@ impl<'a> EventCx<'a> {
     /// while the left button is pressed; otherwise, or where the window
     /// system does not support it, nothing happens.
     pub fn drag_resize_window(&mut self, edge: ResizeEdge) {
-        self.act(WindowAction::Resize(edge));
+        self.act(WindowAction::Resize(match self.lands.mirrored {
+            true => edge.mirrored(),
+            false => edge,
+        }));
     }
 
     /// Gives the window the inner size `size`, held within its size limits.
@@ -625,7 +645,7 @@ impl<'a> EventCx<'a> {
     /// Anchors the window's input method candidate window beside `area`,
     /// the text cursor, in physical pixels.
     pub(crate) fn set_ime_cursor_area(&mut self, area: Rect) {
-        self.act(WindowAction::SetImeArea(area));
+        self.act(WindowAction::SetImeArea(self.lands.rect(area)));
     }
 
     /// Asks `action` of the window's window system.

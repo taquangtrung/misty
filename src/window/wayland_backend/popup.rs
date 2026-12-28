@@ -280,10 +280,11 @@ pub(super) fn whole_margin(margin: f64, scale_factor: f64) -> i32 {
 /// Says to the compositor of `shell` where a popup of `size` goes: at
 /// `edge` of `anchor`, which is in the coordinates of the window it belongs
 /// to, over the surface at `parent` there; on the opposite edge, moved, or
-/// made shorter where the display ends.
+/// made shorter where the display ends. Left and right are the other way
+/// around when it is placed `from_right`.
 pub(super) fn positioner(
     shell: &XdgShell,
-    edge: PopupEdge,
+    (edge, from_right): (PopupEdge, bool),
     anchor: LogicalRect,
     parent: LogicalRect,
     size: LogicalSize<i32>,
@@ -297,22 +298,17 @@ pub(super) fn positioner(
         anchor.size.height,
     );
     positioner.set_size(size.width.max(1), size.height.max(1));
-    let (corner, gravity, flip) = match edge {
-        PopupEdge::Above => (
-            Anchor::TopLeft,
-            Gravity::TopRight,
-            ConstraintAdjustment::FlipY,
-        ),
-        PopupEdge::Below => (
-            Anchor::BottomLeft,
-            Gravity::BottomRight,
-            ConstraintAdjustment::FlipY,
-        ),
-        PopupEdge::Right => (
-            Anchor::TopRight,
-            Gravity::BottomRight,
-            ConstraintAdjustment::FlipX,
-        ),
+    let (corner, gravity) = match (edge, from_right) {
+        (PopupEdge::Above, false) => (Anchor::TopLeft, Gravity::TopRight),
+        (PopupEdge::Above, true) => (Anchor::TopRight, Gravity::TopLeft),
+        (PopupEdge::Below, false) => (Anchor::BottomLeft, Gravity::BottomRight),
+        (PopupEdge::Below, true) => (Anchor::BottomRight, Gravity::BottomLeft),
+        (PopupEdge::Right, false) => (Anchor::TopRight, Gravity::BottomRight),
+        (PopupEdge::Right, true) => (Anchor::TopLeft, Gravity::BottomLeft),
+    };
+    let flip = match edge {
+        PopupEdge::Above | PopupEdge::Below => ConstraintAdjustment::FlipY,
+        PopupEdge::Right => ConstraintAdjustment::FlipX,
     };
     positioner.set_anchor(corner);
     positioner.set_gravity(gravity);

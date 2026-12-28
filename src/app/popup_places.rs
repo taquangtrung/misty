@@ -9,7 +9,8 @@ use super::super::base::geometry::Rect;
 // Data Structures
 // ========================================================================
 
-/// Which side of its anchor a popup opens on.
+/// Which side of its anchor a popup opens on, in a window laid out from left
+/// to right; from right to left, left and right are the other way around.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum PopupSide {
     /// Above the anchor, left edges aligned, as a card over the word it
@@ -29,6 +30,9 @@ pub enum PopupSide {
 pub(crate) struct PopupRequest {
     /// What it opens beside.
     pub(crate) anchor: Rect,
+    /// Whether the window is laid out from right to left, and the popup
+    /// with it: right edges aligned, a submenu left of its item.
+    pub(crate) from_right: bool,
     pub(crate) height: f32,
     pub(crate) side: PopupSide,
     pub(crate) width: f32,
@@ -150,6 +154,7 @@ impl PopupPlaces {
     fn resized(&self, request: &PopupRequest) -> Option<Rect> {
         let PopupRequest {
             anchor,
+            from_right,
             height,
             side,
             width,
@@ -159,7 +164,11 @@ impl PopupPlaces {
             .find(|place| place.request.anchor == anchor && place.request.side == side)?
             .rect?;
         // It keeps the edge that is at the anchor.
-        let x = match rect.x < anchor.x && side == PopupSide::Right {
+        let keeps_right = match side {
+            PopupSide::Above | PopupSide::Below => from_right,
+            PopupSide::Right => rect.x < anchor.x,
+        };
+        let x = match keeps_right {
             true => rect.x + rect.width - width,
             false => rect.x,
         };
@@ -186,6 +195,7 @@ mod tests {
 
     const MENU: PopupRequest = PopupRequest {
         anchor: Rect::new(10.0, 100.0, 40.0, 20.0),
+        from_right: false,
         height: 300.0,
         side: PopupSide::Below,
         width: 80.0,
@@ -231,6 +241,7 @@ mod tests {
         let cut = Rect::new(10.0, 0.0, 80.0, 200.0);
         let submenu = PopupRequest {
             anchor: Rect::new(10.0, 350.0, 80.0, 20.0),
+            from_right: false,
             height: 60.0,
             side: PopupSide::Right,
             width: 80.0,

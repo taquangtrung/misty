@@ -87,6 +87,9 @@ const TOUCHING: f32 = 0.5;
 pub struct Paragraph {
     /// Where each line sits in the width.
     align: TextAlign,
+    /// Whether its lines start at the left in a window laid out from right
+    /// to left too.
+    left_to_right: bool,
     /// The box each span stands for, by span: `None` for text.
     boxes: Vec<Option<InlineBox>>,
     /// How far in from the left the first line starts, in logical pixels,
@@ -146,6 +149,20 @@ pub enum TextAlign {
     Start,
 }
 
+/// Where the lines of a shaped paragraph sit in its width, by sides of the
+/// window: what a [`TextAlign`] comes to in a layout direction.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum LineAlign {
+    Center,
+    /// Against the side its own text ends at.
+    End,
+    Justify,
+    Left,
+    Right,
+    /// Against the side its own text starts at.
+    Start,
+}
+
 /// Where a paragraph's text and links landed, in the window's physical
 /// pixels: hit test links with [`ParagraphLayout::link_at`], map a point
 /// to a character with [`ParagraphLayout::offset_at`], and a character to
@@ -159,6 +176,11 @@ pub struct ParagraphLayout {
     height: f32,
     /// Its lines, relative to `origin`, shared with the cached shape.
     lines: Arc<Vec<LineGeometry>>,
+    /// What mirrors its lines about the middle of the width they were laid
+    /// out in, as [`Rect::mirrored`] takes it, in a frame that is mirrored
+    /// once drawn; `None` in one that is not. Everything a layout is asked
+    /// and answers is as the frame is drawn.
+    ends: Option<f32>,
     /// Each piece of a link on a line, with its target.
     links: Vec<LinkArea>,
     /// Its top left corner.
@@ -240,7 +262,7 @@ pub(crate) struct ParagraphQuery<'a> {
 /// What a cached [`ParagraphShape`] was shaped from.
 pub(crate) struct ParagraphKey {
     /// Where each line sits in the width.
-    align: TextAlign,
+    align: LineAlign,
     /// The line height's bits.
     line_height: u32,
     /// The paragraph's own line height multiple's bits, if it has one.
@@ -343,6 +365,9 @@ struct SpanQuads {
 pub(crate) struct ParagraphFont {
     /// The line height, in pixels.
     pub(crate) line_height: f32,
+    /// Whether the frame is mirrored once drawn, so that lines start at the
+    /// right and the layout is mirrored in its width beforehand.
+    pub(crate) mirrored: bool,
     /// Physical pixels per logical pixel, for spans sized in pixels.
     pub(crate) scale_factor: f32,
     /// The font size, in pixels.
@@ -406,6 +431,44 @@ impl Paragraph {
         Self { align, ..self }
     }
 
+    /// This paragraph with its lines starting at the left in a window laid
+    /// out from right to left too ([`LayoutDirection`](crate::LayoutDirection)),
+    /// as source code does. Otherwise they start at the right there,
+    /// whatever language they are in.
+    pub fn left_to_right(self) -> Self {
+        Self {
+            left_to_right: true,
+            ..self
+        }
+    }
+
+    /// Where its lines sit in the window when it is set in `font`.
+    fn line_align(&self, font: ParagraphFont) -> LineAlign {
+        match (self.align, self.starts_right(font)) {
+            (TextAlign::Center, _) => LineAlign::Center,
+            (TextAlign::Justify, _) => LineAlign::Justify,
+            (TextAlign::End, false) => LineAlign::End,
+            (TextAlign::End, true) => LineAlign::Left,
+            (TextAlign::Start, false) => LineAlign::Start,
+            (TextAlign::Start, true) => LineAlign::Right,
+        }
+    }
+
+    /// Whether its lines start at the right of the window whatever they say.
+    fn starts_right(&self, font: ParagraphFont) -> bool {
+        font.mirrored && !self.left_to_right
+    }
+
+    /// How far right of the paragraph's left a line starts that is indented
+    /// by `indent` pixels: not at all when it is indented from the right,
+    /// where it is only narrower.
+    fn indent_left(&self, font: ParagraphFont, indent: f32) -> f32 {
+        match self.starts_right(font) {
+            true => 0.0,
+            false => indent,
+        }
+    }
+
     /// This paragraph with each line `multiple` times its font size tall,
     /// as CSS's unitless `line-height` (`1.7` for loose reading text): the
     /// room past the text's own height is shared above and below it, a
@@ -460,6 +523,7 @@ impl Paragraph {
         let mut start = 0;
         let mut rest = Paragraph {
             align: self.align,
+            left_to_right: self.left_to_right,
             line_height: self.line_height,
             ..Paragraph::default()
         };
@@ -603,6 +667,15 @@ impl ParagraphFont {
     pub(crate) fn bits(self) -> (u32, u32) {
         (self.size.to_bits(), self.line_height.to_bits())
     }
+
+    /// The same font for measuring alone: how wide and tall text is goes by
+    /// no side.
+    fn to_measure(self) -> Self {
+        Self {
+            mirrored: false,
+            ..self
+        }
+    }
 }
 
 // ========================================================================
@@ -663,7 +736,10 @@ impl ParagraphLayout {
     /// the first line counts as on it, one below the last on the last, and
     /// one beside a line as at its nearer end. 0 for an empty paragraph.
     pub fn offset_at(&self, point: Point) -> usize {
-        let (x, y) = (point.x - self.origin.x, point.y - self.origin.y);
+        let (x, y) = (
+            self.across(point.x) - self.origin.x,
+            point.y - self.origin.y,
+        );
         let Some(line) = self
             .lines
             .iter()
@@ -738,18 +814,18 @@ impl ParagraphLayout {
             .or_else(past_end)
         {
             Some((line, x)) => Rect::new(
-                self.origin.x + x,
+                self.across(self.origin.x + x),
                 self.origin.y + line.top,
                 0.0,
                 line.height,
             ),
-            None => Rect::new(self.origin.x, self.origin.y, 0.0, self.height),
+            None => Rect::new(self.across(self.origin.x), self.origin.y, 0.0, self.height),
         }
     }
 
     /// Where the characters `range` of the `line`th line start and end
     /// across the window, the end left of the start when they read right to
-    /// left; `None` without such a line. Looks at that line only.
+    /// left (right of it in a mirrored frame); `None` without such a line. Looks at that line only.
     pub(crate) fn extent_on(&self, line: usize, range: Range<usize>) -> Option<(f32, f32)> {
         let glyphs = &self.lines.get(line)?.glyphs;
         let holds = |glyph: &&GlyphGeometry, offset| glyph.start <= offset && offset < glyph.end;
@@ -766,7 +842,10 @@ impl ParagraphLayout {
                 (edge, edge)
             }
         };
-        Some((self.origin.x + start, self.origin.x + end))
+        Some((
+            self.across(self.origin.x + start),
+            self.across(self.origin.x + end),
+        ))
     }
 
     /// The rectangles that cover the characters in `range`, one per line
@@ -799,12 +878,25 @@ impl ParagraphLayout {
 
     /// The part of `line` from `left` to `right`, in the window.
     fn line_rect(&self, line: &LineGeometry, left: f32, right: f32) -> Rect {
-        Rect::new(
+        let rect = Rect::new(
             self.origin.x + left,
             self.origin.y + line.top,
             right - left,
             line.height,
-        )
+        );
+        match self.ends {
+            Some(ends) => rect.mirrored(ends),
+            None => rect,
+        }
+    }
+
+    /// Where `x` across the lines as shaped is across the frame, and the
+    /// other way around.
+    fn across(&self, x: f32) -> f32 {
+        match self.ends {
+            Some(ends) => ends - x,
+            None => x,
+        }
     }
 }
 
@@ -850,7 +942,7 @@ impl ParagraphKey {
     /// The key of what `query` asks for.
     pub(crate) fn of(query: &ParagraphQuery<'_>) -> Self {
         Self {
-            align: query.paragraph.align,
+            align: query.paragraph.line_align(query.font),
             line_height: query.font.line_height.to_bits(),
             multiple: query.paragraph.line_height,
             runs: query.paragraph.runs(None, query.font),
@@ -863,7 +955,7 @@ impl ParagraphKey {
     /// Whether `key` is what `query` asks for.
     pub(crate) fn matches(key: &Self, query: &ParagraphQuery<'_>) -> bool {
         let spans = &query.paragraph.spans;
-        key.align == query.paragraph.align
+        key.align == query.paragraph.line_align(query.font)
             && key.multiple == query.paragraph.line_height
             && key.line_height == query.font.line_height.to_bits()
             && key.size == query.font.size.to_bits()
@@ -998,7 +1090,7 @@ impl ParagraphQuery<'_> {
     /// How the paragraph wraps and aligns.
     fn wrapping(&self) -> Wrapping {
         Wrapping {
-            align: self.paragraph.align,
+            align: self.paragraph.line_align(self.font),
             font: Some(self.font.bits()),
             line_height: self.paragraph.line_height,
             width: self.width,
@@ -1015,7 +1107,7 @@ impl Hash for ParagraphQuery<'_> {
             size_bits(span, self.font).hash(state);
             inline.hash(state);
         }
-        self.paragraph.align.hash(state);
+        self.paragraph.line_align(self.font).hash(state);
         self.paragraph.line_height.hash(state);
         self.font.line_height.to_bits().hash(state);
         self.font.size.to_bits().hash(state);
@@ -1034,6 +1126,7 @@ pub(crate) fn measure(
     paragraph: &Paragraph,
     width: f32,
 ) -> f32 {
+    let font = font.to_measure();
     if let Some(indents) = paragraph.indents(font) {
         let cached = |query: &ParagraphQuery<'_>| fonts.paragraph_shape(query).clone();
         return shape_indented(paragraph, font, width, indents, cached)
@@ -1051,6 +1144,7 @@ pub(crate) fn measure(
 /// The width of `paragraph` in `font` set on one line, unwrapped: the
 /// right edge of its last glyph.
 pub(crate) fn measure_line(fonts: &mut Fonts, font: ParagraphFont, paragraph: &Paragraph) -> f32 {
+    let font = font.to_measure();
     let right = |shape: &ParagraphShape| {
         shape
             .groups
@@ -1081,14 +1175,14 @@ pub(crate) fn layout_of(
     if let Some(indents) = paragraph.indents(font) {
         let cached = |query: &ParagraphQuery<'_>| fonts.paragraph_shape(query).clone();
         let indented = shape_indented(paragraph, font, rect.width, indents, cached);
-        return layout_from(&indented.shape, paragraph, rect);
+        return layout_from(&indented.shape, paragraph, font, rect);
     }
     let query = ParagraphQuery {
         font,
         paragraph,
         width: rect.width,
     };
-    layout_from(fonts.paragraph_shape(&query), paragraph, rect)
+    layout_from(fonts.paragraph_shape(&query), paragraph, font, rect)
 }
 
 /// Where `paragraph` in `font` lands shaped with `font_system` to fill
@@ -1103,14 +1197,14 @@ pub(crate) fn layout_alone(
     if let Some(indents) = paragraph.indents(font) {
         let alone = |query: &ParagraphQuery<'_>| query.shape(font_system);
         let indented = shape_indented(paragraph, font, rect.width, indents, alone);
-        return layout_from(&indented.shape, paragraph, rect);
+        return layout_from(&indented.shape, paragraph, font, rect);
     }
     let query = ParagraphQuery {
         font,
         paragraph,
         width: rect.width,
     };
-    layout_from(&query.shape(font_system), paragraph, rect)
+    layout_from(&query.shape(font_system), paragraph, font, rect)
 }
 
 /// `paragraph` in `font` and `theme`'s colors, shaped to fill `rect`'s
@@ -1133,7 +1227,7 @@ pub(crate) fn lay_out(
     let shape = fonts.paragraph_shape(&query);
     let runs = paragraph.runs(Some(theme), font);
     let SpanQuads { decorations, fills } = span_quads(shape, paragraph, &runs, rect, theme);
-    let layout = layout_from(shape, paragraph, rect);
+    let layout = layout_from(shape, paragraph, font, rect);
     let segment = TextSegment {
         align: SegmentAlign::Start,
         clip: Some(rect),
@@ -1168,10 +1262,10 @@ fn lay_out_indented(
     let runs = paragraph.runs(Some(theme), font);
     let SpanQuads { decorations, fills } =
         span_quads(&indented.shape, paragraph, &runs, rect, theme);
-    let layout = layout_from(&indented.shape, paragraph, rect);
+    let layout = layout_from(&indented.shape, paragraph, font, rect);
     let bottom = indented.first_bottom;
     let wrapping = |paragraph: &Paragraph, indent: f32| Wrapping {
-        align: paragraph.align,
+        align: paragraph.line_align(font),
         font: Some(font.bits()),
         line_height: paragraph.line_height,
         width: (rect.width - indent).max(0.0),
@@ -1180,7 +1274,7 @@ fn lay_out_indented(
     let mut segments = vec![TextSegment {
         align: SegmentAlign::Start,
         clip: Some(first_line),
-        origin: Point::new(rect.x + indented.first, rect.y),
+        origin: Point::new(rect.x + paragraph.indent_left(font, indented.first), rect.y),
         round_clip: None,
         runs,
         transform: None,
@@ -1196,7 +1290,7 @@ fn lay_out_indented(
         segments.push(TextSegment {
             align: SegmentAlign::Start,
             clip: Some(below),
-            origin: Point::new(rect.x + indent, rect.y + bottom),
+            origin: Point::new(rect.x + tail.indent_left(font, *indent), rect.y + bottom),
             round_clip: None,
             runs: tail.runs(Some(theme), font),
             transform: None,
@@ -1237,7 +1331,7 @@ fn shape_indented(
                 first,
                 first_bottom: whole.height,
                 rest: None,
-                shape: moved(&whole, first, 0.0, 0, 0),
+                shape: moved(&whole, paragraph.indent_left(font, first), 0.0, 0, 0),
             };
         }
     };
@@ -1264,8 +1358,14 @@ fn shape_indented(
         height: bottom,
         lines: Arc::new(vec![line.clone()]),
     };
-    let head = moved(&first_only, first, 0.0, 0, 0);
-    let tail_shape = moved(&after, rest, bottom, line.end, base);
+    let head = moved(&first_only, paragraph.indent_left(font, first), 0.0, 0, 0);
+    let tail_shape = moved(
+        &after,
+        paragraph.indent_left(font, rest),
+        bottom,
+        line.end,
+        base,
+    );
     let lines = head
         .lines
         .iter()
@@ -1439,7 +1539,7 @@ fn render_indented(
         .chain(tail.map(|(runs, tail, indent)| (runs, tail, indent, bottom, None)));
     for (runs, piece, indent, down, cut) in pieces {
         let wrap = Wrapping {
-            align: piece.align,
+            align: piece.line_align(font),
             font: Some(font.bits()),
             line_height: piece.line_height,
             width: (width - indent).max(0.0),
@@ -1453,12 +1553,13 @@ fn render_indented(
             true,
             font.weights,
         );
+        let left = piece.indent_left(font, indent);
         buffer.draw(font_system, swash_cache, default, |x, y, w, h, color| {
             if cut.is_some_and(|cut| y as f32 >= cut) {
                 return;
             }
             let color = Rgba::new(color.r(), color.g(), color.b(), color.a());
-            let at = Rect::new(x as f32 + indent, y as f32 + down, w as f32, h as f32);
+            let at = Rect::new(x as f32 + left, y as f32 + down, w as f32, h as f32);
             canvas.fill(at, color);
         });
     }
@@ -1522,20 +1623,31 @@ fn span_quads(
     SpanQuads { decorations, fills }
 }
 
-/// Where `paragraph`, shaped as `shape`, lands from `rect`'s top left.
-fn layout_from(shape: &ParagraphShape, paragraph: &Paragraph, rect: Rect) -> ParagraphLayout {
+/// Where `paragraph`, shaped as `shape` in `font`, lands from `rect`'s top
+/// left.
+fn layout_from(
+    shape: &ParagraphShape,
+    paragraph: &Paragraph,
+    font: ParagraphFont,
+    rect: Rect,
+) -> ParagraphLayout {
+    let ends = font.mirrored.then(|| rect.ends());
+    let placed = |placed: Rect| match ends {
+        Some(ends) => placed.mirrored(ends),
+        None => placed,
+    };
     let links = shape
         .groups
         .iter()
         .filter_map(|group| {
             let target = paragraph.links.get(group.span)?.as_ref()?;
             Some(LinkArea {
-                rect: Rect::new(
+                rect: placed(Rect::new(
                     rect.x + group.left,
                     rect.y + group.line_top,
                     group.right - group.left,
                     group.line_height,
-                ),
+                )),
                 target: target.clone(),
             })
         })
@@ -1544,16 +1656,17 @@ fn layout_from(shape: &ParagraphShape, paragraph: &Paragraph, rect: Rect) -> Par
         .boxes
         .iter()
         .map(|inline| {
-            Rect::new(
+            placed(Rect::new(
                 rect.x + inline.x,
                 rect.y + inline.y,
                 inline.width,
                 inline.height,
-            )
+            ))
         })
         .collect();
     ParagraphLayout {
         boxes,
+        ends,
         height: shape.height,
         lines: Arc::clone(&shape.lines),
         links,
@@ -1695,6 +1808,7 @@ mod tests {
 
     const FONT: ParagraphFont = ParagraphFont {
         line_height: 20.0,
+        mirrored: false,
         scale_factor: 1.0,
         size: 15.0,
         weights: FaceWeights::DEFAULT,

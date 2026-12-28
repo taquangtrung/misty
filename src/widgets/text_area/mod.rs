@@ -56,6 +56,7 @@ use super::super::app::control::MeasureCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::ime::{Preedit, PreeditChange};
+use super::super::app::mirror::Flip;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::bidi;
 use super::super::base::clock;
@@ -112,6 +113,9 @@ pub struct TextArea {
     dragging: bool,
     /// The text, caret, and selection.
     edit: LineEdit,
+    /// What gives the arrow keys back the way they point in a window laid
+    /// out from right to left.
+    flip: Flip,
     /// Whether the app gave the area the focus.
     focused: bool,
     /// Whether the next frame scrolls to bring the caret into sight: after
@@ -223,6 +227,9 @@ struct AreaLayout {
     caret: Rect,
     /// The cells across the text's room.
     cols: usize,
+    /// What turns the window around for text on the cell grid, which starts
+    /// at the left of a window laid out from right to left too.
+    flip: Flip,
     /// The window's cell size.
     metrics: CellMetrics,
     /// The rows in sight.
@@ -255,6 +262,7 @@ impl TextArea {
             clicks: None,
             dragging: false,
             edit: LineEdit::multiline(text),
+            flip: Flip::default(),
             focused: false,
             follow_caret: true,
             font: None,
@@ -506,6 +514,7 @@ impl TextArea {
     /// clipboard and writing a new selection to its primary selection.
     /// Hand it the keys of the window while the area is focused.
     pub(crate) fn handle_key(&mut self, key: Key, cx: &mut EventCx<'_>) -> TextAreaResponse {
+        let key = self.flip.key(key);
         let emacs = cx.key_scheme().emacs;
         let clipboard = cx.clipboard();
         let response = self.edit_by_key(key, emacs, clipboard);
@@ -853,7 +862,7 @@ impl TextArea {
         let is_in_sight = shown < layout.rows && (0.0..=layout.text.width).contains(&x);
         is_in_sight.then(|| {
             Point::new(
-                layout.text.x + x,
+                layout.flip.x(layout.text.x + x),
                 layout.text.y + shown as f32 * layout.metrics.height,
             )
         })
@@ -872,7 +881,8 @@ impl TextArea {
         let x = match lines.layout {
             Some(_) => point.x - layout.text.x + self.scroll_x,
             None => {
-                (point.x - layout.text.x) / layout.metrics.width.max(1.0) + self.scroll_col as f32
+                let across = layout.flip.x(point.x) - layout.text.x;
+                across / layout.metrics.width.max(1.0) + self.scroll_col as f32
             }
         };
         lines.offset_at(index, x)
@@ -1138,7 +1148,7 @@ impl TextArea {
                 let row = &lines.rows[line.index];
                 let edge = |offset: usize| {
                     let cells = row.cells_to(text, offset.min(row.range.end));
-                    left + cells as f32 * metrics.width
+                    layout.flip.x(left + cells as f32 * metrics.width)
                 };
                 Some((edge(range.start), edge(range.end)))
             },
@@ -1345,11 +1355,17 @@ impl Widget for TextArea {
         };
         let cols = metrics.cols_in(room.width);
         let visible = metrics.rows_in(room.height).max(1);
+        self.flip = Flip::unturned(frame, area);
+        let flip = match self.proportional {
+            true => Flip::default(),
+            false => Flip::unturned(frame, room),
+        };
         // The width wrapping follows, before the rows are measured.
         self.layout = Some(AreaLayout {
             area,
             caret: room,
             cols,
+            flip,
             metrics,
             rows: visible,
             scale_factor,
@@ -1357,7 +1373,10 @@ impl Widget for TextArea {
         });
         let caret_area = match self.proportional {
             true => self.draw_proportional(frame, room, visible, theme),
-            false => self.draw_cells(frame, room, visible, theme),
+            false => {
+                let caret = flip.drawn(frame, |frame| self.draw_cells(frame, room, visible, theme));
+                flip.caret(caret, logical(CARET_WIDTH, scale_factor))
+            }
         };
         if let Some(layout) = &mut self.layout {
             layout.caret = caret_area;

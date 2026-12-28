@@ -60,6 +60,7 @@ use super::super::app::context::EventCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::ime::Preedit;
+use super::super::app::mirror::Flip;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::bidi;
 use super::super::base::box_style::{Border, BoxStyle};
@@ -141,6 +142,9 @@ pub struct CodeView {
     editable: bool,
     /// The search, if any.
     find: Option<Find<Range<usize>>>,
+    /// What turns the window around for the view in one laid out from right
+    /// to left: code reads from the left there too.
+    flip: Flip,
     /// Whether the app gave the view the keyboard.
     focused: bool,
     /// Whether the next frame scrolls the cursor into sight, after an edit
@@ -284,6 +288,7 @@ impl CodeView {
             edit: LineEdit::default(),
             editable: false,
             find: None,
+            flip: Flip::default(),
             focused: false,
             follow_cursor: false,
             goal: None,
@@ -519,6 +524,13 @@ impl CodeView {
     /// saves), each row a text run (a child of `id`), with the selection,
     /// or the cursor of an editable view, when it lies in sight.
     pub fn access(&self, frame: &mut Frame, id: FocusId) {
+        self.flip
+            .drawn(frame, |frame| self.describe_unturned(frame, id));
+    }
+
+    /// Describes the view as [`CodeView::access`] says, from the left in
+    /// every window.
+    fn describe_unturned(&self, frame: &mut Frame, id: FocusId) {
         let Some(drawn) = self.drawn else {
             return;
         };
@@ -995,6 +1007,69 @@ impl CodeView {
         }
     }
 
+    /// Draws the view over `area`, from the left in every window.
+    fn draw_unturned(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
+        self.text_drag.note_drawn(self.selection().is_some(), theme);
+        let metrics = frame.cell_metrics();
+        let gutter = self.gutter_cells() as f32 * metrics.width;
+        let text_width = (area.width - gutter).max(0.0);
+        if self.wrap {
+            self.count_rows(metrics.cols_in(text_width));
+        }
+        let content_width = match self.wrap {
+            true => text_width,
+            false => (self.max_cells + 1) as f32 * metrics.width + gutter,
+        };
+        let content_height = self.row_count() as f32 * metrics.height;
+        self.scroll.set_content_size(content_width, content_height);
+        let follows = mem::take(&mut self.follow_cursor);
+        let shown_before = self.drawn.map(|drawn| drawn.area);
+        if follows {
+            self.reveal_cursor();
+        }
+        let viewport = self.scroll.draw_at(frame, area, theme, clock::now());
+        let text = Rect::new(
+            viewport.x + gutter,
+            viewport.y,
+            (viewport.width - gutter).max(0.0),
+            viewport.height,
+        );
+        self.drawn = Some(Drawn {
+            area: viewport,
+            metrics,
+            offset: self.scroll.offset(),
+            scale_factor: frame.scale_factor(),
+            text,
+        });
+        // An edit that brings up a scrollbar leaves less room than there was.
+        if follows && shown_before != Some(viewport) {
+            self.reveal_cursor();
+        }
+        if let Some((line, align)) = self.pending.take() {
+            self.scroll_to_line(line, align);
+            self.drawn = self.drawn.map(|drawn| Drawn {
+                offset: self.scroll.offset(),
+                ..drawn
+            });
+        }
+        let Some(drawn) = self.drawn else {
+            return;
+        };
+        self.blink.set_interval(theme.motion.caret_blink);
+        let landing = self.text_drag.landing().and_then(|at| self.place_of(at));
+        frame.clipped(viewport, |frame| {
+            for index in self.rows_in_sight(drawn) {
+                let y = viewport.y + index as f32 * metrics.height - drawn.offset.y;
+                self.draw_row(frame, index, y, drawn, theme);
+            }
+            if let Some(at) = landing {
+                let width = logical(CARET_WIDTH, drawn.scale_factor);
+                let place = Rect::new(at.x, at.y, width, metrics.height);
+                frame.fill_rect_over_text(place, theme.accent);
+            }
+        });
+    }
+
     /// Draws `row`, `index`th of the text, at `y`: its fills (the current
     /// line, the selection, the matches), its gutter, and its text.
     fn draw_row(&self, frame: &mut Frame, index: usize, y: f32, drawn: Drawn, theme: &Theme) {
@@ -1180,6 +1255,7 @@ impl Widget for CodeView {
     /// A text beam over the text of an editable view, and wherever a press
     /// made in it is held, selecting.
     fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
+        let point = self.flip.point(point);
         let text = self.drawn.filter(|_| self.editable)?.text;
         (self.dragging || text.contains(point)).then_some(CursorIcon::Text)
     }
@@ -1189,6 +1265,7 @@ impl Widget for CodeView {
     /// scrolling; an editable view also takes input method text and text
     /// dropped on it. Asks for a redraw whenever it used the input.
     fn handle(&mut self, input: &Input, cx: &mut EventCx<'_>) -> CodeViewResponse {
+        let input = &*self.flip.input(input);
         if matches!(
             input,
             Input::Ime(_) | Input::Key(_) | Input::PointerButton(_)
@@ -1229,65 +1306,9 @@ impl Widget for CodeView {
     /// Draws the view over `area` in `theme`'s colors: the gutter at the
     /// left, the rows in sight, and the scrollbars.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
-        self.text_drag.note_drawn(self.selection().is_some(), theme);
-        let metrics = frame.cell_metrics();
-        let gutter = self.gutter_cells() as f32 * metrics.width;
-        let text_width = (area.width - gutter).max(0.0);
-        if self.wrap {
-            self.count_rows(metrics.cols_in(text_width));
-        }
-        let content_width = match self.wrap {
-            true => text_width,
-            false => (self.max_cells + 1) as f32 * metrics.width + gutter,
-        };
-        let content_height = self.row_count() as f32 * metrics.height;
-        self.scroll.set_content_size(content_width, content_height);
-        let follows = mem::take(&mut self.follow_cursor);
-        let shown_before = self.drawn.map(|drawn| drawn.area);
-        if follows {
-            self.reveal_cursor();
-        }
-        let viewport = self.scroll.draw_at(frame, area, theme, clock::now());
-        let text = Rect::new(
-            viewport.x + gutter,
-            viewport.y,
-            (viewport.width - gutter).max(0.0),
-            viewport.height,
-        );
-        self.drawn = Some(Drawn {
-            area: viewport,
-            metrics,
-            offset: self.scroll.offset(),
-            scale_factor: frame.scale_factor(),
-            text,
-        });
-        // An edit that brings up a scrollbar leaves less room than there was.
-        if follows && shown_before != Some(viewport) {
-            self.reveal_cursor();
-        }
-        if let Some((line, align)) = self.pending.take() {
-            self.scroll_to_line(line, align);
-            self.drawn = self.drawn.map(|drawn| Drawn {
-                offset: self.scroll.offset(),
-                ..drawn
-            });
-        }
-        let Some(drawn) = self.drawn else {
-            return;
-        };
-        self.blink.set_interval(theme.motion.caret_blink);
-        let landing = self.text_drag.landing().and_then(|at| self.place_of(at));
-        frame.clipped(viewport, |frame| {
-            for index in self.rows_in_sight(drawn) {
-                let y = viewport.y + index as f32 * metrics.height - drawn.offset.y;
-                self.draw_row(frame, index, y, drawn, theme);
-            }
-            if let Some(at) = landing {
-                let width = logical(CARET_WIDTH, drawn.scale_factor);
-                let place = Rect::new(at.x, at.y, width, metrics.height);
-                frame.fill_rect_over_text(place, theme.accent);
-            }
-        });
+        self.flip = Flip::unturned(frame, area);
+        self.flip
+            .drawn(frame, |frame| self.draw_unturned(frame, area, theme));
     }
 
     /// Tells the view whether it has the keyboard; it takes keys and draws

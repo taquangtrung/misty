@@ -43,6 +43,7 @@ impl Place {
             anchor_size,
             corner_radius: _,
             edge,
+            from_right,
             margin: _,
             size,
         } = *attributes;
@@ -59,7 +60,11 @@ impl Place {
             (size.width.ceil() as i32).max(1),
             (size.height.ceil() as i32).max(1),
         );
-        let area = place(edge, anchor, size, room_around(anchor)?);
+        let room = room_around(anchor)?;
+        let area = match from_right {
+            true => place(edge, anchor.mirrored(), size, room.mirrored()).mirrored(),
+            false => place(edge, anchor, size, room),
+        };
         Ok(Self {
             position: PhysicalPosition::new(
                 area.left - window_position.x,
@@ -79,6 +84,22 @@ impl Place {
             self.window_position.x + self.position.x,
             self.window_position.y + self.position.y,
         )
+    }
+}
+
+// ========================================================================
+// Area Implementations
+// ========================================================================
+
+impl Area {
+    /// It with left and right the other way around, about the left edge of
+    /// the desktop.
+    fn mirrored(self) -> Self {
+        Self {
+            left: -self.right,
+            right: -self.left,
+            ..self
+        }
     }
 }
 
@@ -143,6 +164,30 @@ mod tests {
             right: left + width,
             top,
         }
+    }
+
+    #[test]
+    fn test_a_popup_of_a_window_read_from_the_right_is_the_mirror_image() {
+        let place_from = |from_right: bool, edge: PopupEdge, left: f64| {
+            let attributes = PopupAttributes {
+                anchor_position: PhysicalPosition::new(left, 100.0),
+                anchor_size: PhysicalSize::new(80.0, 24.0),
+                corner_radius: 0.0,
+                edge,
+                from_right,
+                margin: 0.0,
+                size: PhysicalSize::new(200.0, 300.0),
+            };
+            let window = PhysicalPosition::new(0, 0);
+            let room = |_| Ok::<_, ()>(area(0, 0, 1000, 800));
+            let place = Place::beside(window, &attributes, room).expect("a place");
+            place.position.x
+        };
+        assert_eq!(place_from(false, PopupEdge::Below, 400.0), 400);
+        assert_eq!(place_from(true, PopupEdge::Below, 400.0), 280);
+        assert_eq!(place_from(true, PopupEdge::Below, 50.0), 0, "slid in");
+        assert_eq!(place_from(true, PopupEdge::Right, 400.0), 200);
+        assert_eq!(place_from(true, PopupEdge::Right, 50.0), 130, "flipped");
     }
 
     #[test]

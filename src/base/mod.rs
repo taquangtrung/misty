@@ -6,7 +6,7 @@
 //! layout tree of panes, the cursor and scroll of a [`list`], [`text`]
 //! measured in cells and [`styled`] text, [`fuzzy`] matching for pickers, the easing of a smooth
 //! [`scroll`], when a [`scrollbar`] shows, the tweens, fades, and blinks of [`motion`], the [`clock`] they read the time from, the [`syntax`] colors of highlighted source text, the
-//! [`strings`] misty's widgets show, with the [`plural`] forms beside a count, how the user's [`region`] writes dates and numbers, and the vector [`path`]s, their
+//! [`strings`] misty's widgets show, with the [`plural`] forms beside a count, how the user's [`region`] writes dates and numbers, the [`direction`] a window is laid out in, and the vector [`path`]s, their
 //! [`paint`] and strokes, and the [`transform`]s a frame draws them with.
 //! `make layers` keeps the GPU, window, and other GUI crates out of it,
 //! so it can become a crate of its own again if headless code needs it.
@@ -22,6 +22,7 @@ pub(crate) mod clock;
 pub(crate) mod color;
 pub(crate) mod confirmation;
 pub(crate) mod cursor;
+pub(crate) mod direction;
 pub(crate) mod fuzzy;
 pub(crate) mod geometry;
 pub(crate) mod key;

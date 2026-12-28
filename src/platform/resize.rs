@@ -46,6 +46,19 @@ pub enum ResizeEdge {
 // ========================================================================
 
 impl ResizeEdge {
+    /// The edge or corner on the other side of a window.
+    pub(crate) fn mirrored(self) -> Self {
+        match self {
+            Self::East => Self::West,
+            Self::NorthEast => Self::NorthWest,
+            Self::NorthWest => Self::NorthEast,
+            Self::SouthEast => Self::SouthWest,
+            Self::SouthWest => Self::SouthEast,
+            Self::West => Self::East,
+            Self::North | Self::South => self,
+        }
+    }
+
     /// The edge or corner of a window covering `window` that `point` grabs,
     /// on a display scaled by `scale_factor`, or `None` when it is inside,
     /// away from the border, or outside the window. Within a corner's zone,

@@ -23,7 +23,7 @@ use super::super::base::paint::Paint;
 use super::super::base::styled::FontFamily;
 use super::super::base::transform::Transform;
 use super::image::{Blend, Image, ImageDraw, Svg};
-use super::paragraph::TextAlign;
+use super::paragraph::LineAlign;
 use super::texture::GpuTexture;
 
 // ========================================================================
@@ -217,6 +217,17 @@ pub(crate) struct Transformed {
     pub(crate) matrix: Transform,
 }
 
+/// A mirror standing upright in the coordinates a list is drawn in, which
+/// turns left and right around for what was drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Mirror {
+    /// What [`Rect::mirrored`] takes, for a mirror that stands upright in
+    /// the window too; `None` for one the list's transform turns.
+    ends: Option<f32>,
+    /// Where a point of the window is seen in it.
+    window: Transform,
+}
+
 /// Where a clip given in the coordinates a frame is drawing in falls for
 /// one draw.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -327,13 +338,13 @@ pub(crate) struct TextSegment {
 }
 
 /// What a [`Wrapping`]'s shape depends on, to key a cache with.
-pub(crate) type WrapBits = (u32, TextAlign, Option<(u32, u32)>, Option<u32>);
+pub(crate) type WrapBits = (u32, LineAlign, Option<(u32, u32)>, Option<u32>);
 
 /// How a paragraph's text wraps and aligns.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Wrapping {
     /// Where each line sits in the width.
-    pub(crate) align: TextAlign,
+    pub(crate) align: LineAlign,
     /// The font the paragraph is set in, its size and line height in
     /// physical pixels by their bits, which it is measured in and so is
     /// drawn in too; `None` for the segment's.
@@ -433,6 +444,55 @@ impl RoundClip {
 }
 
 // ========================================================================
+// Mirror Implementations
+// ========================================================================
+
+impl Mirror {
+    /// The mirror about the middle of the stretch whose ends add up to
+    /// `ends` in the coordinates `space` maps to the window; `None` where
+    /// `space` squashes them flat, so that nothing shows.
+    pub(crate) fn new(ends: f32, space: Transform) -> Option<Self> {
+        if let Some((dx, _)) = space.translation() {
+            let ends = ends + 2.0 * dx;
+            return Some(Self {
+                ends: Some(ends),
+                window: mirroring(ends),
+            });
+        }
+        Some(Self {
+            ends: None,
+            window: space.inverse()?.then(mirroring(ends)).then(space),
+        })
+    }
+
+    /// Where `rect` of the window is seen, by its bounds when it is turned.
+    pub(crate) fn rect(&self, rect: Rect) -> Rect {
+        match self.ends {
+            Some(ends) => rect.mirrored(ends),
+            None => self.window.bounds_of(rect),
+        }
+    }
+
+    /// Where `round` is seen.
+    fn round_clip(&self, round: RoundClip) -> RoundClip {
+        RoundClip {
+            rect: self.rect(round.rect),
+            ..round
+        }
+    }
+
+    /// How a draw that `transform` maps to the window lands once it is
+    /// mirrored in its own coordinates about their origin: turned the other
+    /// way, and not seen from behind.
+    fn transformed(&self, transform: Transformed) -> Transformed {
+        Transformed {
+            clip: transform.clip.map(|clip| self.rect(clip)),
+            matrix: mirroring(0.0).then(transform.matrix).then(self.window),
+        }
+    }
+}
+
+// ========================================================================
 // Quad Implementations
 // ========================================================================
 
@@ -484,6 +544,22 @@ impl Quad {
             clip: self.clip.map(|clip| offset(clip, dx, dy)),
             rect: offset(self.rect, dx, dy),
             round_clip,
+            ..self
+        }
+    }
+
+    /// The quad seen in `mirror`.
+    fn mirrored(self, mirror: Mirror) -> Self {
+        let round_clip = self.round_clip.map(|round| mirror.round_clip(round));
+        let (ends, transform) = match (self.transform, mirror.ends) {
+            (None, Some(ends)) => (ends, None),
+            (transform, _) => (0.0, Some(mirror.transformed(transform.unwrap_or_default()))),
+        };
+        Self {
+            clip: self.clip.map(|clip| clip.mirrored(ends)),
+            rect: self.rect.mirrored(ends),
+            round_clip,
+            transform,
             ..self
         }
     }
@@ -860,6 +936,32 @@ impl DrawList {
         }
     }
 
+    /// Turns everything drawn since `marks` around as `mirror` shows it, but
+    /// for what pictures show and how text reads: those are only moved.
+    /// Mirroring twice about one middle undoes it.
+    pub(crate) fn mirror_since(&mut self, marks: DrawMarks, mirror: Mirror) {
+        let start = marks.fills.min(self.fills.len());
+        for quad in &mut self.fills[start..] {
+            *quad = quad.mirrored(mirror);
+        }
+        let start = marks.decorations.min(self.decorations.len());
+        for quad in &mut self.decorations[start..] {
+            *quad = quad.mirrored(mirror);
+        }
+        let start = marks.paths.min(self.paths.len());
+        for path in &mut self.paths[start..] {
+            path.mirror(mirror);
+        }
+        let start = marks.pictures.min(self.pictures.len());
+        for picture in &mut self.pictures[start..] {
+            picture.mirror(mirror);
+        }
+        let start = marks.text.min(self.text.len());
+        for segment in &mut self.text[start..] {
+            segment.mirror(mirror);
+        }
+    }
+
     /// Moves everything drawn since `marks` right by `dx` and down by `dy`
     /// pixels, clips included.
     pub(crate) fn translate_since(&mut self, marks: DrawMarks, dx: f32, dy: f32) {
@@ -895,6 +997,16 @@ impl DrawList {
 // Transformed Implementations
 // ========================================================================
 
+impl Default for Transformed {
+    /// Drawn as it is.
+    fn default() -> Self {
+        Self {
+            clip: None,
+            matrix: Transform::IDENTITY,
+        }
+    }
+}
+
 impl Transformed {
     /// The same, moved right by `dx` and down by `dy` in the window, its
     /// window clip with it.
@@ -925,6 +1037,16 @@ impl Transformed {
 // ========================================================================
 
 impl PathDraw {
+    /// Turns the path around as `mirror` shows it.
+    fn mirror(&mut self, mirror: Mirror) {
+        self.bounds = mirror.rect(self.bounds);
+        self.clip = self.clip.map(|clip| mirror.rect(clip));
+        self.round_clip = self.round_clip.map(|round| mirror.round_clip(round));
+        for vertex in &mut self.vertices {
+            vertex.position = mirror.window.apply(vertex.position);
+        }
+    }
+
     /// The path kept inside `clip`, given in coordinates `space` maps to
     /// the window, or `None` when it lies wholly outside: clipped to it
     /// where it is drawn when it stays axis-aligned in the window, its
@@ -981,6 +1103,21 @@ impl PictureDraw {
         self.crop = self.crop.map(|crop| offset(crop, dx, dy));
     }
 
+    /// Moves the picture to where `mirror` shows it, the picture itself not
+    /// turned around.
+    fn mirror(&mut self, mirror: Mirror) {
+        self.round_clip = self.round_clip.map(|round| mirror.round_clip(round));
+        let ends = match (self.transform, mirror.ends) {
+            (None, Some(ends)) => ends,
+            (transform, _) => {
+                self.transform = Some(mirror.transformed(transform.unwrap_or_default()));
+                0.0
+            }
+        };
+        self.rect = self.rect.mirrored(ends);
+        self.crop = self.crop.map(|crop| crop.mirrored(ends));
+    }
+
     /// The picture kept inside `clip`, given in coordinates `space` maps
     /// to the window, or `None` when it lies wholly outside.
     fn clipped_in(self, clip: Rect, space: Option<Transform>) -> Option<Self> {
@@ -1027,6 +1164,24 @@ impl TextSegment {
         }
         self.origin = Point::new(self.origin.x + dx, self.origin.y + dy);
         self.clip = self.clip.map(|clip| offset(clip, dx, dy));
+    }
+
+    /// Moves the segment's origin to where `mirror` shows it. The text goes on
+    /// to the right of it all the same, however wide it is: only a second
+    /// mirror, about the middle of the text itself, puts it in its place,
+    /// which is how [`Frame::draw_text`](crate::Frame::draw_text) and the
+    /// others draw it in a mirrored frame.
+    fn mirror(&mut self, mirror: Mirror) {
+        self.round_clip = self.round_clip.map(|round| mirror.round_clip(round));
+        let ends = match (self.transform, mirror.ends) {
+            (None, Some(ends)) => ends,
+            (transform, _) => {
+                self.transform = Some(mirror.transformed(transform.unwrap_or_default()));
+                0.0
+            }
+        };
+        self.origin = self.origin.mirrored(ends);
+        self.clip = self.clip.map(|clip| clip.mirrored(ends));
     }
 
     /// The segment kept inside `clip`, given in coordinates `space` maps
@@ -1148,6 +1303,12 @@ impl BatchKind {
 // ========================================================================
 // Functions
 // ========================================================================
+
+/// What mirrors the window about the middle of the stretch across it whose
+/// ends add up to `ends`.
+fn mirroring(ends: f32) -> Transform {
+    Transform::scale(-1.0, 1.0).then(Transform::translate(ends, 0.0))
+}
 
 /// `rect` moved right by `dx` and down by `dy`.
 fn offset(rect: Rect, dx: f32, dy: f32) -> Rect {
@@ -1280,11 +1441,32 @@ fn fade(color: Rgba, opacity: f32) -> Rgba {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt;
+
     use super::*;
     use crate::app::offscreen;
 
     fn quad(rect: Rect) -> Quad {
         Quad::solid(rect, Rgba::BLACK)
+    }
+
+    /// Asserts that `drawn` and `expected` say the same, but for the last
+    /// digits of their numbers.
+    fn assert_near(drawn: &impl fmt::Debug, expected: &impl fmt::Debug) {
+        let read = |value: String| -> (String, Vec<f32>) {
+            let is_number = |c: char| c.is_ascii_digit() || matches!(c, '-' | '.');
+            let numbers = value
+                .split(|c| !is_number(c))
+                .flat_map(str::parse)
+                .collect();
+            (value.replace(is_number, ""), numbers)
+        };
+        let (words, numbers) = read(format!("{drawn:?}"));
+        let (expected_words, expected_numbers) = read(format!("{expected:?}"));
+        assert_eq!(words, expected_words);
+        for (number, expected) in numbers.iter().zip(&expected_numbers) {
+            assert!((number - expected).abs() < 1e-3, "{number} for {expected}");
+        }
     }
 
     #[test]
@@ -1309,6 +1491,38 @@ mod tests {
                 rect: clip
             })
         );
+    }
+
+    #[test]
+    fn test_mirroring_twice_leaves_everything_as_it_was_drawn() {
+        let turned = Transform::rotate(0.3).then(Transform::translate(20.0, 5.0));
+        for transform in [Transform::IDENTITY, turned] {
+            let mut list = DrawList::default();
+            list.push_fill(quad(Rect::new(0.0, 0.0, 100.0, 100.0)));
+            let marks = list.marks();
+            list.set_transform(transform);
+            list.push_fill(quad(Rect::new(10.0, 10.0, 30.0, 20.0)));
+            list.push_text(TextSegment {
+                align: SegmentAlign::Start,
+                clip: Some(Rect::new(10.0, 10.0, 30.0, 20.0)),
+                origin: Point::new(12.0, 10.0),
+                round_clip: Some(RoundClip {
+                    radius: 3.0,
+                    rect: Rect::new(10.0, 10.0, 30.0, 20.0),
+                }),
+                runs: Vec::new(),
+                transform: None,
+                wrap: None,
+            });
+            let drawn = (list.fills().to_vec(), list.text().to_vec());
+            let mirror = Mirror::new(100.0, Transform::IDENTITY).expect("a flat window");
+            list.mirror_since(marks, mirror);
+            assert_eq!(list.fills()[0], drawn.0[0], "before the marks");
+            assert_ne!(list.fills()[1], drawn.0[1]);
+            list.mirror_since(marks, mirror);
+            assert_near(&list.fills(), &drawn.0);
+            assert_near(&list.text(), &drawn.1);
+        }
     }
 
     #[test]

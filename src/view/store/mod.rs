@@ -66,6 +66,7 @@ use super::super::app::control::MeasureCx;
 use super::super::app::focus::{FocusId, FocusTree};
 use super::super::app::frame::{Frame, WrappedText};
 use super::super::app::ime::ImeFocus;
+use super::super::app::mirror::Flip;
 use super::super::app::widget::Widget;
 use super::super::base::clock;
 use super::super::base::geometry::{Point, Rect};
@@ -301,6 +302,10 @@ pub(crate) struct Store {
     revealed: Option<FocusId>,
     /// The scale factor the window was last drawn at.
     scale: Option<f64>,
+    /// How the tree was turned around when last drawn: about its area in a
+    /// theme laid out the other way than the frame, else not at all.
+    /// Everything the store keeps is as laid out, before it is.
+    flip: Flip,
     /// The theme the tree was last drawn in.
     theme: Option<Theme>,
     /// The id the tree's ids are made under, for a tree sharing its
@@ -642,8 +647,25 @@ impl Store {
 
     /// Draws `view` into `area` of `frame` in `theme`: rebuilds the tree,
     /// lays it out, draws and describes it with its layers over it, then
-    /// the tooltip and the focus ring.
+    /// the tooltip and the focus ring. In a theme laid out from right to
+    /// left, all of it is turned around then.
     pub(crate) fn render_view<A: 'static>(
+        &mut self,
+        view: Element<'_, A>,
+        theme: &Theme,
+        frame: &mut Frame,
+        area: Rect,
+    ) {
+        self.flip = match theme.direction == frame.direction() {
+            true => Flip::default(),
+            false => Flip::about(area),
+        };
+        self.flip
+            .drawn(frame, |frame| self.render_tree(view, theme, frame, area));
+    }
+
+    /// Draws `view` as [`Store::render_view`] does, turned around or not.
+    fn render_tree<A: 'static>(
         &mut self,
         view: Element<'_, A>,
         theme: &Theme,
@@ -835,7 +857,7 @@ impl Store {
     /// frame, which the input method follows, or `None` when no focused
     /// element takes text.
     pub(crate) fn ime_caret(&self) -> Option<Rect> {
-        self.caret
+        self.caret.map(|caret| self.flip.caret(caret, 0.0))
     }
 
     /// Steps every kept widget's animation and the tooltip's delay through
@@ -859,7 +881,7 @@ impl Store {
         host: &mut H,
         cx: &mut EventCx<'_>,
     ) -> Option<Instant> {
-        self.ime.follow(cx, self.caret);
+        self.ime.follow(cx, self.ime_caret());
         // The widgets step first, so what one took in on its own reaches
         // the app through the tick below in the same wake-up.
         let stepped = self

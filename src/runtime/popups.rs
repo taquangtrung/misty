@@ -254,6 +254,7 @@ impl ShownPopup {
 fn attributes_of(request: &PopupRequest, look: PopupLook) -> PopupAttributes {
     let PopupRequest {
         anchor,
+        from_right,
         height,
         side,
         width,
@@ -267,6 +268,7 @@ fn attributes_of(request: &PopupRequest, look: PopupLook) -> PopupAttributes {
             PopupSide::Below => PopupEdge::Below,
             PopupSide::Right => PopupEdge::Right,
         },
+        from_right,
         margin: look.margin.into(),
         size: PhysicalSize::new(width.into(), height.into()),
     }

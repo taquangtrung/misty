@@ -12,6 +12,7 @@ use std::f32::consts::SQRT_2;
 use super::box_style::{Border, BoxStyle, Shadow};
 use super::cell::CellColor;
 use super::color::{Rgb, Rgba};
+use super::direction::LayoutDirection;
 use super::geometry::{Point, Rect};
 use super::look::{Roles, StateLayers};
 use super::motion::Motion;
@@ -311,6 +312,8 @@ pub struct Theme {
     /// How the user's region writes dates and numbers and starts weeks:
     /// [`Region::ISO`] in the built-in themes.
     pub region: Region,
+    /// Which side windows are read from: the left in the built-in themes.
+    pub direction: LayoutDirection,
     /// The words misty's widgets show and tell screen readers (a title
     /// bar's button names, a tree's loading row), English in the built-in
     /// themes; set them to translate every widget.
@@ -573,6 +576,7 @@ impl Theme {
             shape: Shape::MODERN,
             spacing: Spacing::STANDARD,
             region: Region::ISO,
+            direction: LayoutDirection::LeftToRight,
             strings: Strings::english(),
             surface: Rgb::new(0x18, 0x18, 0x25),
             busy: None,
@@ -625,6 +629,7 @@ impl Theme {
             shape: Shape::MODERN,
             spacing: Spacing::STANDARD,
             region: Region::ISO,
+            direction: LayoutDirection::LeftToRight,
             strings: Strings::english(),
             surface: Rgb::new(0xe6, 0xe9, 0xef),
             busy: None,

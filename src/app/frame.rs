@@ -14,17 +14,20 @@ use accesskit::Node;
 use super::super::base::box_style::{Border, BoxStyle};
 use super::super::base::cell::CellSource;
 use super::super::base::color::{Rgb, Rgba};
+use super::super::base::direction::LayoutDirection;
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::look::Look;
 use super::super::base::paint::{LineCap, Paint, Stroke};
 use super::super::base::path::VectorPath;
 use super::super::base::spinner;
 use super::super::base::styled::{FontFamily, StyledText};
+use super::super::base::text::width;
 use super::super::base::theme::{LabelFont, Theme};
 use super::super::base::transform::Transform;
 use super::super::render::Fonts;
 use super::super::render::draw::{
-    DrawList, DrawMarks, DrawPhases, Face, PathDraw, PictureDraw, PictureSource, Quad, RunStyle,
+    DrawList, DrawMarks, DrawPhases, Face, Mirror, PathDraw, PictureDraw, PictureSource, Quad,
+    RunStyle,
 };
 use super::super::render::font::{CellMetrics, FaceWeights, Font};
 use super::super::render::grid::lay_out_cells;
@@ -36,7 +39,8 @@ use super::super::render::text_layout::{LineRun, lay_out_line};
 use super::super::render::texture::GpuTexture;
 use super::access::AccessTree;
 use super::focus::FocusId;
-use super::popup_places::PopupPlaces;
+use super::mirror::Lands;
+use super::popup_places::{PopupPlaces, PopupRequest};
 
 // ========================================================================
 // Constants
@@ -107,6 +111,8 @@ pub struct Frame {
     font_size: f32,
     /// The fonts every window shares, for measuring paragraphs.
     fonts: Arc<Mutex<Fonts>>,
+    /// Where what is drawn now ends up across the window.
+    lands: Lands,
     /// The height of proportional text's lines as a multiple of its size,
     /// or `None` for the cell's height scaled by `ui_ratio`.
     ui_line_ratio: Option<f32>,
@@ -217,6 +223,7 @@ impl Frame {
             ui_ratio: 1.0,
             ui_weights: font_weights,
             fonts,
+            lands: Lands::AS_DRAWN,
             frameless: false,
             in_overlay: false,
             maximized: false,
@@ -384,7 +391,16 @@ impl Frame {
             underline: None,
         };
         let font = (self.metrics, self.run_style.clone());
-        lay_out_line(&[run], origin, font, None, self.target());
+        let area = self.cells_at(origin, width(text));
+        self.left_to_right(area, |frame| {
+            lay_out_line(&[run], origin, font, None, frame.target());
+        });
+    }
+
+    /// The room `cells` cells take on the line from `origin`.
+    fn cells_at(&self, origin: Point, cells: usize) -> Rect {
+        let CellMetrics { height, width, .. } = self.metrics;
+        Rect::new(origin.x, origin.y, cells as f32 * width, height)
     }
 
     /// Draws the spinner started at `epoch` in `color`, its glyph from the
@@ -423,7 +439,7 @@ impl Frame {
     /// The whole window, at 0, 0 and as large as the window, in physical
     /// pixels.
     pub fn bounds(&self) -> Rect {
-        self.bounds
+        self.lands.rect_at(self.bounds)
     }
 
     /// The radius misty cuts the window's corners out by, in physical
@@ -514,16 +530,7 @@ impl Frame {
         theme: &Theme,
     ) {
         let (metrics, style) = (self.metrics, self.run_style.clone());
-        let scale_factor = self.scale_factor;
-        lay_out_cells(
-            source,
-            origin,
-            metrics,
-            style,
-            theme,
-            scale_factor,
-            self.target(),
-        );
+        self.draw_cells_as(source, origin, (metrics, style), theme);
     }
 
     /// The size of a cell in `font` on the window's display, for laying out
@@ -554,16 +561,37 @@ impl Frame {
             inline: None,
             size: Some(font.physical_size(self.scale_factor).to_bits()),
         };
+        self.draw_cells_as(source, origin, (metrics, run_style), theme);
+    }
+
+    /// Draws `source` from `origin` in cells of `metrics`, its glyphs in
+    /// `style`: the first cell at the left of the room they all take, in a
+    /// mirrored frame too.
+    fn draw_cells_as(
+        &mut self,
+        source: &(impl CellSource + ?Sized),
+        origin: Point,
+        (metrics, style): (CellMetrics, RunStyle),
+        theme: &Theme,
+    ) {
         let scale_factor = self.scale_factor;
-        lay_out_cells(
-            source,
-            origin,
-            metrics,
-            run_style,
-            theme,
-            scale_factor,
-            self.target(),
+        let area = Rect::new(
+            origin.x,
+            origin.y,
+            source.cols() as f32 * metrics.width,
+            source.rows() as f32 * metrics.height,
         );
+        self.left_to_right(area, |frame| {
+            lay_out_cells(
+                source,
+                origin,
+                metrics,
+                style,
+                theme,
+                scale_factor,
+                frame.target(),
+            );
+        });
     }
 
     /// Draws `text` on one line, its first cell's top left corner at
@@ -599,7 +627,14 @@ impl Frame {
             })
             .collect();
         let font = (metrics, self.run_style.clone());
-        lay_out_line(&runs, origin, font, Some(clip), self.target());
+        let area = self.cells_at(origin, fitted.width());
+        let clip = match self.lands.mirrored {
+            true => clip.mirrored(area.ends()),
+            false => clip,
+        };
+        self.left_to_right(area, |frame| {
+            lay_out_line(&runs, origin, font, Some(clip), frame.target());
+        });
         fitted.width()
     }
 
@@ -674,14 +709,14 @@ impl Frame {
             fills: shaped.fills,
             ..DrawPhases::default()
         };
-        backgrounds.append_to(self.target());
+        self.left_to_right(rect, |frame| backgrounds.append_to(frame.target()));
         under(self);
         let glyphs = DrawPhases {
             decorations: shaped.decorations,
             text: shaped.segments,
             ..DrawPhases::default()
         };
-        glyphs.append_to(self.target());
+        self.left_to_right(rect, |frame| glyphs.append_to(frame.target()));
         shaped.layout
     }
 
@@ -706,6 +741,7 @@ impl Frame {
     pub(crate) fn paragraph_font(&self) -> ParagraphFont {
         ParagraphFont {
             line_height: self.ui_line_height(),
+            mirrored: self.lands.mirrored,
             scale_factor: self.scale_factor as f32,
             size: self.ui_font_size(),
             weights: self.ui_weights,
@@ -762,7 +798,8 @@ impl Frame {
     pub fn draw_box(&mut self, rect: Rect, style: &BoxStyle) {
         let radius = style.corner_radius;
         if self.in_overlay {
-            self.popup_places.get_mut().note_corners(rect, radius);
+            let landed = self.lands.rect(rect);
+            self.popup_places.get_mut().note_corners(landed, radius);
         }
         if let Some(shadow) = style.shadow {
             if self.in_overlay {
@@ -975,6 +1012,76 @@ impl Frame {
         self.then_since(draw, |layer, marks| {
             layer.translate_since(marks, offset.x, offset.y);
         });
+    }
+
+    /// Which side what is drawn now starts from: the theme's
+    /// ([`Theme::direction`]) in a [`view`](crate::view) tree, and the left
+    /// inside [`Frame::left_to_right`] and in an
+    /// [`Application`](crate::Application) that draws its frames itself.
+    ///
+    /// From the right, everything is turned around once the tree is drawn,
+    /// text and pictures only moved, so a widget draws, and is told where
+    /// the pointer is, as if it started from the left.
+    pub fn direction(&self) -> LayoutDirection {
+        match self.lands.mirrored {
+            true => LayoutDirection::RightToLeft,
+            false => LayoutDirection::LeftToRight,
+        }
+    }
+
+    /// Whether what is drawn now is turned around once it is done.
+    pub(crate) fn is_mirrored(&self) -> bool {
+        self.lands.mirrored
+    }
+
+    /// Runs `draw`, which draws in `area`, with what it draws left as it is
+    /// in a window laid out from right to left: a check mark, a ruler, a
+    /// chart, which are the same in every language. `area` itself is where
+    /// it was laid out, and a point of the pointer in it is still counted
+    /// from the side the window starts from.
+    pub fn left_to_right<R>(&mut self, area: Rect, draw: impl FnOnce(&mut Frame) -> R) -> R {
+        match self.lands.mirrored {
+            true => self.mirrored(area, draw),
+            false => draw(self),
+        }
+    }
+
+    /// Runs `draw` with everything it draws and describes to screen readers
+    /// mirrored about the middle of `area` once it is done.
+    pub(crate) fn mirrored<R>(&mut self, area: Rect, draw: impl FnOnce(&mut Frame) -> R) -> R {
+        let ends = area.ends();
+        let outer = self.lands;
+        self.lands = outer.mirrored(ends);
+        let (base, overlay) = (self.draw.marks(), self.overlay.marks());
+        let described = self.access.len();
+        #[cfg(any(test, feature = "testing"))]
+        let pressables = self.pressables.len();
+        let drawn = draw(self);
+        self.lands = outer;
+        if let Some(mirror) = Mirror::new(ends, self.transform) {
+            self.draw.mirror_since(base, mirror);
+            self.overlay.mirror_since(overlay, mirror);
+            self.access.move_since(described, |rect| mirror.rect(rect));
+            #[cfg(any(test, feature = "testing"))]
+            for (rect, _, _) in self.pressables.iter_mut().skip(pressables) {
+                *rect = mirror.rect(*rect);
+            }
+        }
+        drawn
+    }
+
+    /// Asks for `request`, a popup that the window has room for only at
+    /// `inside`, both as drawn now, and gives where it is outside, as
+    /// [`PopupPlaces::place`] does.
+    pub(crate) fn place_popup(&self, request: PopupRequest, inside: Rect) -> Option<Rect> {
+        let request = PopupRequest {
+            anchor: self.lands.rect(request.anchor),
+            from_right: self.lands.mirrored,
+            ..request
+        };
+        let inside = self.lands.rect(inside);
+        let placed = self.popup_places.borrow_mut().place(request, inside);
+        placed.map(|rect| self.lands.rect_at(rect))
     }
 
     /// Runs `draw` with everything it draws going to the overlay: painted

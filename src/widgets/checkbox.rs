@@ -495,9 +495,12 @@ pub(crate) fn draw_check_box(
         true => {
             frame.draw_box(mark, &theme.shape.highlight(on, scale_factor));
             let stroke = logical(CHECK_STROKE, scale_factor);
-            for step in check_mark(mark, stroke) {
-                frame.fill_rect(step, theme.background);
-            }
+            // A check mark is not turned around with its window.
+            frame.left_to_right(mark, |frame| {
+                for step in check_mark(mark, stroke) {
+                    frame.fill_rect(step, theme.background);
+                }
+            });
         }
         false => frame.draw_box(mark, &empty_mark(empty, theme.border, scale_factor, theme)),
     }

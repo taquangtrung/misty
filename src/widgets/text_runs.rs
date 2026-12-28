@@ -103,7 +103,7 @@ impl<'a> TextRuns<'a> {
                 );
                 node.set_word_starts(word_starts(text, &self.text[..run.range.start]));
                 if line.range.len() <= PLACED_BYTES {
-                    set_places(&mut node, text, rect, |range| {
+                    set_places(&mut node, text, rect, frame.is_mirrored(), |range| {
                         let start = run.range.start;
                         extent(line, start + range.start..start + range.end)
                     });
@@ -240,11 +240,13 @@ fn word_starts(text: &str, before: &str) -> Vec<u8> {
 }
 
 /// Sets where the characters of `text` are in `rect` on `node`, when
-/// `extent` knows it of each.
+/// `extent` knows it of each; both are the other way around than they will
+/// be seen in a frame that is `mirrored`.
 fn set_places(
     node: &mut Node,
     text: &str,
     rect: Rect,
+    mirrored: bool,
     extent: impl Fn(Range<usize>) -> Option<(f32, f32)>,
 ) {
     let mut at = 0;
@@ -263,7 +265,7 @@ fn set_places(
         .iter()
         .find(|(start, end)| start != end)
         .is_some_and(|(start, end)| end < start);
-    node.set_text_direction(match goes_left {
+    node.set_text_direction(match goes_left != mirrored {
         true => TextDirection::RightToLeft,
         false => TextDirection::LeftToRight,
     });
@@ -469,7 +471,7 @@ mod tests {
         let mut node = Node::new(Role::TextRun);
         let rect = Rect::new(10.0, 0.0, 100.0, 20.0);
         // Two characters eight pixels wide, the first at the right edge.
-        set_places(&mut node, "אב", rect, |range| {
+        set_places(&mut node, "אב", rect, false, |range| {
             let start = 110.0 - range.start as f32 * 4.0;
             Some((start, start - 8.0))
         });

@@ -81,6 +81,42 @@ pub enum CursorIcon {
 // ========================================================================
 
 impl CursorIcon {
+    /// The icon for the same edge or corner seen in a mirror.
+    pub(crate) fn mirrored(self) -> Self {
+        match self {
+            Self::EResize => Self::WResize,
+            Self::NeResize => Self::NwResize,
+            Self::NeswResize => Self::NwseResize,
+            Self::NwResize => Self::NeResize,
+            Self::NwseResize => Self::NeswResize,
+            Self::SeResize => Self::SwResize,
+            Self::SwResize => Self::SeResize,
+            Self::WResize => Self::EResize,
+            Self::Alias
+            | Self::ColResize
+            | Self::ContextMenu
+            | Self::Copy
+            | Self::Crosshair
+            | Self::Default
+            | Self::EwResize
+            | Self::Grab
+            | Self::Grabbing
+            | Self::Help
+            | Self::Move
+            | Self::NResize
+            | Self::NotAllowed
+            | Self::NsResize
+            | Self::Pointer
+            | Self::Progress
+            | Self::RowResize
+            | Self::SResize
+            | Self::Text
+            | Self::Wait
+            | Self::ZoomIn
+            | Self::ZoomOut => self,
+        }
+    }
+
     /// Whether the shape says that what is under the pointer is moved or
     /// resized by dragging it.
     pub(crate) fn is_handle(self) -> bool {

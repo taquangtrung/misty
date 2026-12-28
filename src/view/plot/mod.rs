@@ -22,6 +22,7 @@ use super::super::app::context::EventCx;
 use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
+use super::super::app::mirror::Flip;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
@@ -78,6 +79,9 @@ pub struct Plot<'a, A> {
 pub(crate) struct PlotBox<A> {
     /// The press a drag pans from, while the left button is held.
     drag: Option<Drag>,
+    /// What turns the window around for the plot in one laid out from right
+    /// to left.
+    flip: Flip,
     /// Whether it has the keyboard.
     focused: bool,
     /// Where it was drawn last, if it had points to show.
@@ -279,6 +283,7 @@ impl<A: 'static> Spec<A> for Plot<'_, A> {
     fn create(&self) -> PlotBox<A> {
         PlotBox {
             drag: None,
+            flip: Flip::default(),
             focused: false,
             layout: None,
             pending: Cell::new(None),
@@ -295,10 +300,13 @@ impl<A: 'static> Spec<A> for Plot<'_, A> {
 
     fn draw(&self, widget: &mut PlotBox<A>, frame: &mut Frame, rect: Rect, theme: &Theme) -> Drawn {
         widget.rect = rect;
+        widget.flip = Flip::unturned(frame, rect);
         let mut layout = None;
         let pointer = widget.pointer;
-        frame.clipped(rect, |frame| {
-            layout = draw_plot(self, frame, rect, theme, pointer);
+        widget.flip.drawn(frame, |frame| {
+            frame.clipped(rect, |frame| {
+                layout = draw_plot(self, frame, rect, theme, pointer);
+            });
         });
         widget.layout = layout;
         rect.into()
@@ -329,6 +337,7 @@ impl<A: 'static> Spec<A> for Plot<'_, A> {
         let Some(apply) = &self.on_change else {
             return Handled(false);
         };
+        let input = &*widget.flip.input(input);
         let pointer = widget.pointer_after(input);
         if pointer != widget.pointer {
             widget.pointer = pointer;
@@ -348,6 +357,11 @@ impl<A: 'static> Spec<A> for Plot<'_, A> {
                 .set(Some(Box::new(move |app: &mut A| apply(app, view))));
         }
         Handled(true)
+    }
+
+    /// Its points go on to the right in every language.
+    fn is_left_to_right(&self) -> bool {
+        true
     }
 
     fn grows(&self) -> bool {
@@ -400,6 +414,7 @@ impl<A> Widget for PlotBox<A> {
 
     /// The data, which a drag pans.
     fn drags_at(&self, point: Point) -> bool {
+        let point = self.flip.point(point);
         self.layout
             .is_some_and(|layout| layout.data.contains(point))
     }

@@ -84,12 +84,8 @@ impl CodeView {
         let drawn = self.drawn.filter(|_| self.editable)?;
         let index = self.row_of(self.cursor());
         let at = self.place_at(index, self.cursor_cells(self.row(index)))?;
-        Some(Rect::new(
-            at.x,
-            at.y,
-            drawn.metrics.width,
-            drawn.metrics.height,
-        ))
+        let cell = Rect::new(at.x, at.y, drawn.metrics.width, drawn.metrics.height);
+        Some(self.flip.caret(cell, 0.0))
     }
 
     /// Where the cursor before `offset` would be, its top left corner, as

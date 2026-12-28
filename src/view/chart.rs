@@ -67,6 +67,7 @@ pub fn sparkline<'a, A: 'static>(
         let points = spark_points(area, values, capacity, ceiling);
         draw_trace(frame, area, &points, theme.color(tone));
     })
+    .left_to_right()
     .into();
     line.height(Extent::Text(SPARKLINE_ROWS))
 }
@@ -81,6 +82,7 @@ pub fn trendline<'a, A: 'static>(values: &'a [f32], tone: ThemeToken) -> Element
         let points = trend_points(area, values);
         draw_trace(frame, area, &points, theme.color(tone));
     })
+    .left_to_right()
     .into();
     line.height(Extent::Text(SPARKLINE_ROWS))
 }

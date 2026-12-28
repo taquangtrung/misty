@@ -63,6 +63,7 @@ use super::super::app::control::MeasureCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
 use super::super::app::ime::{Preedit, PreeditChange};
+use super::super::app::mirror::Flip;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::bidi;
 use super::super::base::box_style::{Border, BoxStyle};
@@ -160,6 +161,9 @@ pub struct TextField {
     clicks: Option<Clicks>,
     /// Whether a left press in the field is held, selecting as it moves.
     dragging: bool,
+    /// What gives the arrow keys back the way they point in a window laid
+    /// out from right to left.
+    flip: Flip,
     /// Whether the app gave the field the focus.
     focused: bool,
     /// Whether the field draws its own background and border.
@@ -249,6 +253,9 @@ struct FieldLayout {
     caret: Rect,
     /// The button clearing a search field's text, while it shows.
     clear: Option<Rect>,
+    /// What turns the window around for text on the cell grid, which starts
+    /// at the left of a window laid out from right to left too.
+    flip: Flip,
     /// Where each glyph of the text landed, in the proportional font;
     /// `None` on the cell grid or while the placeholder shows.
     glyphs: Option<ShownLine>,
@@ -499,11 +506,18 @@ impl TextField {
     /// clipboard and writing a new selection to its primary selection.
     /// Hand it the keys of the window while the field is focused.
     pub(crate) fn handle_key(&mut self, key: Key, cx: &mut EventCx<'_>) -> TextFieldResponse {
+        let key = self.typed(key);
         let emacs = cx.key_scheme().emacs;
         let clipboard = cx.clipboard();
         let response = self.edit_by_key(key, emacs, clipboard);
         self.publish_primary(clipboard);
         response
+    }
+
+    /// The key the user typed when the field is handed `key`: text goes the
+    /// way an arrow points, whichever side the window starts from.
+    pub(crate) fn typed(&self, key: Key) -> Key {
+        self.flip.key(key)
     }
 
     /// Carries out `key` as [`TextField::handle_key`] does, but for the
@@ -806,7 +820,7 @@ impl TextField {
             Some(shown) => shown.glyphs.caret_rect(offset).x,
             None => {
                 let cells = line.cells_to(offset) as f32 - self.scroll as f32;
-                layout.text.x + cells * layout.metrics.width
+                layout.flip.x(layout.text.x + cells * layout.metrics.width)
             }
         };
         (layout.text.x..=layout.text.x + layout.text.width)
@@ -824,7 +838,8 @@ impl TextField {
         let shown = match &layout.glyphs {
             Some(shown) => shown.line_offset(shown.glyphs.offset_at(point)),
             None => {
-                let cells = (point.x - layout.text.x) / layout.metrics.width.max(1.0);
+                let across = layout.flip.x(point.x) - layout.text.x;
+                let cells = across / layout.metrics.width.max(1.0);
                 line.offset_at_cells(cells + self.scroll as f32)
             }
         };
@@ -1112,7 +1127,7 @@ impl TextField {
                     let left = layout.text.x - self.scroll as f32 * layout.metrics.width;
                     let edge = |offset| {
                         let cells = bidi::cells_to(text, offset) as f32;
-                        left + cells * layout.metrics.width
+                        layout.flip.x(left + cells * layout.metrics.width)
                     };
                     Some((edge(range.start), edge(range.end)))
                 }
@@ -1228,14 +1243,23 @@ impl Widget for TextField {
         let y = (room.y + (room.height - metrics.height) / 2.0).round();
         let room = Rect::new(room.x, y, room.width, metrics.height);
         let (room, clear) = self.draw_adornments(frame, room, theme);
+        self.flip = Flip::unturned(frame, area);
+        let flip = match self.monospace {
+            true => Flip::unturned(frame, room),
+            false => Flip::default(),
+        };
         let (caret_area, glyphs) = match self.monospace {
-            true => (self.draw_cells(frame, room, theme), None),
+            true => {
+                let caret = flip.drawn(frame, |frame| self.draw_cells(frame, room, theme));
+                (flip.caret(caret, logical(CARET_WIDTH, scale_factor)), None)
+            }
             false => self.draw_proportional(frame, room, theme),
         };
         self.layout = Some(FieldLayout {
             area,
             caret: caret_area,
             clear,
+            flip,
             glyphs,
             metrics,
             scale_factor,
@@ -1777,6 +1801,7 @@ mod tests {
             area: room,
             caret: room,
             clear: None,
+            flip: Flip::default(),
             glyphs: None,
             metrics: CellMetrics {
                 baseline: 15.0,

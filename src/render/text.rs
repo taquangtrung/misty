@@ -26,7 +26,7 @@ use super::draw::{
 use super::font::{CellMetrics, FaceWeights, Font};
 use super::gpu::GpuContext;
 use super::inline_font;
-use super::paragraph::{ParagraphKey, ParagraphQuery, ParagraphShape, TextAlign};
+use super::paragraph::{LineAlign, ParagraphKey, ParagraphQuery, ParagraphShape};
 use super::shape_cache::{ShapeCache, Slot};
 
 // ========================================================================
@@ -590,10 +590,12 @@ pub(crate) fn shape_text(
         buffer.set_size(Some(wrap.width.max(0.0)), None);
         buffer.set_wrap(Wrap::WordOrGlyph);
         match wrap.align {
-            TextAlign::Center => Some(Align::Center),
-            TextAlign::End => Some(Align::End),
-            TextAlign::Justify => Some(Align::Justified),
-            TextAlign::Start => None,
+            LineAlign::Center => Some(Align::Center),
+            LineAlign::End => Some(Align::End),
+            LineAlign::Justify => Some(Align::Justified),
+            LineAlign::Left => Some(Align::Left),
+            LineAlign::Right => Some(Align::Right),
+            LineAlign::Start => None,
         }
     });
     let features = font_features(ligatures, wrap.is_some(), app_fonts::is_ui_tabular());
@@ -1144,7 +1146,7 @@ mod tests {
             text: "light".to_owned(),
         }];
         let wrap = Wrapping {
-            align: TextAlign::Start,
+            align: LineAlign::Start,
             font: None,
             line_height: None,
             width: 200.0,

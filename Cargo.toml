@@ -170,6 +170,10 @@ test = true
 name = "workbench"
 test = true
 
+[[test]]
+name = "right_to_left"
+required-features = ["testing"]
+
 # Line numbers only in a debug build: backtraces keep their files and lines
 # at a fraction of the size of full debug info.
 [profile.dev]

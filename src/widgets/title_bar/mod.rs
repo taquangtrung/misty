@@ -216,7 +216,9 @@ pub enum TitleAlign {
     Start,
 }
 
-/// Where a [`TitleBar`] puts the window buttons.
+/// Where a [`TitleBar`] puts the window buttons, in a window laid out from
+/// left to right; from right to left they are on the other side, as the
+/// systems have them.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum WindowButtons {
     /// At the left edge, as macOS and GNOME's left layout place them:

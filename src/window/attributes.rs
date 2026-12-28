@@ -82,6 +82,9 @@ pub(crate) struct PopupAttributes {
     /// The edge of that it opens at, or at the opposite one when only there
     /// the display has room.
     pub(crate) edge: PopupEdge,
+    /// Whether left and right are the other way around for `edge`, in a
+    /// window read from right to left.
+    pub(crate) from_right: bool,
     /// The room its shadow takes on every side of it, past its size.
     pub(crate) margin: f64,
     /// The size it would have, given less where the display is smaller.

@@ -255,6 +255,12 @@ pub(crate) trait Spec<A> {
         true
     }
 
+    /// Whether the element is the same in a window laid out from right to
+    /// left, so that a point in it counts from its left there too.
+    fn is_left_to_right(&self) -> bool {
+        false
+    }
+
     /// Whether the pointer's shape over the element, where its widget has
     /// none of its own, is what is under it rather than the arrow: a canvas,
     /// which only paints, leaves it to the element it fills.
@@ -349,6 +355,10 @@ pub(crate) trait Node<A> {
 
     /// Whether the focus ring outlines the element.
     fn draws_focus_ring(&self) -> bool;
+
+    /// Whether the element is the same in a window laid out from right to
+    /// left.
+    fn is_left_to_right(&self) -> bool;
 
     /// Whether the pointer's shape over it falls through to what is under
     /// it where its widget has none.
@@ -482,6 +492,10 @@ impl<A, S: Spec<A>> Node<A> for S {
 
     fn draws_focus_ring(&self) -> bool {
         Spec::draws_focus_ring(self)
+    }
+
+    fn is_left_to_right(&self) -> bool {
+        Spec::is_left_to_right(self)
     }
 
     fn shape_through(&self) -> bool {

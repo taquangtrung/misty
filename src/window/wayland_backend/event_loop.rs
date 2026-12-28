@@ -382,7 +382,13 @@ impl ActiveLoop<'_> {
             size.width = size.width.min(width);
             size.height = size.height.min(height);
         }
-        let positioner = positioner(&state.shell, attributes.edge, anchor, parent_rect, size)?;
+        let positioner = positioner(
+            &state.shell,
+            (attributes.edge, attributes.from_right),
+            anchor,
+            parent_rect,
+            size,
+        )?;
         let surface = state.compositor.create_surface(&handle);
         let viewport = state
             .viewporter

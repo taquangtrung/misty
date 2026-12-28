@@ -12,6 +12,7 @@ use super::super::app::context::EventCx;
 use super::super::app::control::{Control, MeasureCx};
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
+use super::super::app::mirror::Flip;
 use super::super::app::widget::{Response, Widget};
 use super::super::base::geometry::{Point, Rect};
 use super::super::base::key::{Key, KeyCode, Mods};
@@ -43,6 +44,9 @@ pub struct KeyCapture {
     conflicted: bool,
     /// Where it was drawn last, for a click.
     drawn: Option<Rect>,
+    /// What gives the arrow keys back as they were pressed in a window laid
+    /// out from right to left.
+    flip: Flip,
     /// Whether it has the keyboard.
     focused: bool,
     /// The keys shown, as the app writes them (`C-S-t`).
@@ -139,7 +143,7 @@ impl Widget for KeyCapture {
     /// focused, or a click on it, starts capturing.
     fn handle(&mut self, input: &Input, _cx: &mut EventCx<'_>) -> KeyCaptureResponse {
         match input {
-            Input::Key(key) if self.capturing => self.capture(*key),
+            Input::Key(key) if self.capturing => self.capture(self.flip.key(*key)),
             Input::Key(key)
                 if self.focused
                     && key.mods == Mods::NONE
@@ -167,6 +171,7 @@ impl Widget for KeyCapture {
     /// capturing, the prompt to press one in the accent color.
     fn draw(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
         self.drawn = Some(area);
+        self.flip = Flip::unturned(frame, area);
         let metrics = frame.cell_metrics();
         let top = area.y + ((area.height - metrics.height) / 2.0).round();
         if self.capturing {

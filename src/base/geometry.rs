@@ -38,6 +38,15 @@ impl Point {
     pub const fn new(x: f32, y: f32) -> Self {
         Self { x, y }
     }
+
+    /// The point seen in a mirror standing in the middle of the stretch
+    /// across the window whose ends add up to `ends` ([`Rect::ends`]).
+    pub(crate) fn mirrored(self, ends: f32) -> Self {
+        Self {
+            x: ends - self.x,
+            ..self
+        }
+    }
 }
 
 // ========================================================================
@@ -53,6 +62,21 @@ impl Rect {
             width,
             x,
             y,
+        }
+    }
+
+    /// Its left and right edges added up: what [`Rect::mirrored`] mirrors
+    /// about the middle of this rectangle with.
+    pub(crate) fn ends(&self) -> f32 {
+        2.0 * self.x + self.width
+    }
+
+    /// The rectangle seen in a mirror standing in the middle of the stretch
+    /// across the window whose ends add up to `ends`.
+    pub(crate) fn mirrored(self, ends: f32) -> Self {
+        Self {
+            x: ends - self.x - self.width,
+            ..self
         }
     }
 

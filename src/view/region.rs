@@ -15,6 +15,7 @@ use super::super::app::context::DragContents;
 use super::super::app::context::EventCx;
 use super::super::app::focus::FocusId;
 use super::super::app::frame::Frame;
+use super::super::app::mirror::Flip;
 use super::super::app::widget::Widget;
 use super::super::base::cursor::CursorIcon;
 use super::super::base::geometry::{Point, Rect};
@@ -50,6 +51,9 @@ pub(crate) struct RegionBox {
     /// The pointer's shape over it, as its element asks
     /// ([`Element::cursor`](crate::view::Element::cursor)).
     cursor: Option<CursorIcon>,
+    /// What turns the pointer around for an element that is the same in a
+    /// window laid out from right to left.
+    flip: Flip,
     /// Where, from its top left, a press that a drag source asking for
     /// modifiers took landed, and the modifiers held, until it starts a
     /// drag or is released as a click.
@@ -101,8 +105,9 @@ pub(crate) struct RegionCx<'c, 'w> {
 
 impl RegionBox {
     /// Notes that the region of the element with `extras` was drawn at
-    /// `rect`.
-    pub(crate) fn place<A>(&mut self, rect: Rect, extras: &Extras<'_, A>) {
+    /// `rect`, and what turns the pointer around for it.
+    pub(crate) fn place<A>(&mut self, rect: Rect, flip: Flip, extras: &Extras<'_, A>) {
+        self.flip = flip;
         self.rect = rect;
         self.cursor = extras.cursor;
         self.drags = extras.on_pointer_drag.is_some();
@@ -139,14 +144,14 @@ impl RegionBox {
                     // A drag that asked for modifiers takes the press alone;
                     // released without dragging, it is a click after all.
                     if drag.mods.is_some() {
-                        self.held_click = Some((local(button.position, origin), button.mods));
+                        self.held_click = Some((self.local(button.position), button.mods));
                         return answer;
                     }
                 }
                 if extras.on_pointer_drag.is_some()
                     && matches!(button.button, PointerButton::Left | PointerButton::Middle)
                 {
-                    self.dragging_from = Some((local(button.position, origin), button.button));
+                    self.dragging_from = Some((self.local(button.position), button.button));
                     answer.used = true;
                 }
                 let press = Press {
@@ -154,7 +159,7 @@ impl RegionBox {
                     by_key: false,
                     clicks: rcx.cx.click_count().max(1),
                     mods: button.mods,
-                    point: local(button.position, origin),
+                    point: self.local(button.position),
                 };
                 for apply in [&extras.on_pointer_press, &extras.on_press] {
                     if let Some(apply) = call(apply.as_ref(), press) {
@@ -166,7 +171,7 @@ impl RegionBox {
             Input::PointerButton(_) | Input::PointerMoved(_) => {
                 if let Input::PointerMoved(point) = input {
                     self.follow_hover(extras, self.rect.contains(*point), &mut answer);
-                    self.follow_move(extras, *point, origin, &mut answer);
+                    self.follow_move(extras, *point, &mut answer);
                 }
                 let mods = rcx.cx.mods();
                 self.follow_pointer_drag(extras, input, origin, mods, rcx, &mut answer);
@@ -190,7 +195,7 @@ impl RegionBox {
             }
             Input::Wheel(wheel) => {
                 let wheel = WheelInput {
-                    position: local(wheel.position, origin),
+                    position: self.local(wheel.position),
                     ..*wheel
                 };
                 if let Some(apply) = call(extras.on_scroll.as_ref(), wheel) {
@@ -201,7 +206,7 @@ impl RegionBox {
             Input::FileDropped(file) => {
                 let file = FileDropped {
                     path: file.path.clone(),
-                    position: file.position.map(|point| local(point, origin)),
+                    position: file.position.map(|point| self.local(point)),
                 };
                 if let Some(apply) = call(extras.file_drop.as_ref(), file) {
                     answer.calls.push(apply);
@@ -211,7 +216,7 @@ impl RegionBox {
             Input::ImageDropped(dropped) => {
                 let dropped = ImageInput {
                     image: dropped.image.clone(),
-                    position: dropped.position.map(|point| local(point, origin)),
+                    position: dropped.position.map(|point| self.local(point)),
                 };
                 if let Some(apply) = call(extras.image_drop.as_ref(), dropped) {
                     answer.calls.push(apply);
@@ -245,6 +250,12 @@ impl RegionBox {
             | Input::KeyReleased(_) => {}
         }
         answer
+    }
+
+    /// `point` in the window as a point from the region's top left.
+    fn local(&self, point: Point) -> Point {
+        let point = self.flip.point(point);
+        Point::new(point.x - self.rect.x, point.y - self.rect.y)
     }
 
     /// The press a key or a screen reader makes: the left button at its
@@ -326,7 +337,7 @@ impl RegionBox {
             area: rcx.area,
             mods,
             origin,
-            point: local(point, origin),
+            point: self.local(point),
             scale: rcx.scale,
             start,
         };
@@ -337,12 +348,11 @@ impl RegionBox {
     }
 
     /// Reports the pointer at `point` to `on_pointer_move` into `answer`,
-    /// from `origin`, while it is over the region, and its leaving once.
+    /// from the region's top left, while it is over it, and its leaving once.
     fn follow_move<A: 'static>(
         &mut self,
         extras: &Extras<'_, A>,
         point: Point,
-        origin: Point,
         answer: &mut RegionAnswer<A>,
     ) {
         if !self.rect.contains(point) {
@@ -350,7 +360,7 @@ impl RegionBox {
             return;
         }
         self.moving = true;
-        let local = local(point, origin);
+        let local = self.local(point);
         answer
             .calls
             .extend(call(extras.on_pointer_move.as_ref(), Some(local)));
@@ -447,11 +457,6 @@ pub(crate) fn describe_image(frame: &mut Frame, id: FocusId, rect: Rect, name: &
     let mut node = AccessNode::new(Role::Image);
     node.set_label(name);
     frame.access(id, rect, node);
-}
-
-/// `point` in the window as a point from `origin`.
-fn local(point: Point, origin: Point) -> Point {
-    Point::new(point.x - origin.x, point.y - origin.y)
 }
 
 // ========================================================================

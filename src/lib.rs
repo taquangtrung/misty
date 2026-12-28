@@ -207,6 +207,7 @@ pub use base::box_style::{Border, BoxStyle, Shadow};
 pub use base::color::{HexColorError, Rgb, Rgba};
 pub use base::confirmation::Confirmation;
 pub use base::cursor::CursorIcon;
+pub use base::direction::LayoutDirection;
 pub use base::fuzzy::{
     FuzzyMatch, highlight as fuzzy_highlight, ranges as fuzzy_ranges, score as fuzzy_score,
 };

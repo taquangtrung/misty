@@ -871,7 +871,7 @@ impl<'a> Placer<'a> {
         let pad = self.lines(PADDING_LINES);
         let fill = self.out.decor.len();
         let bottom = self.text(
-            paragraph,
+            paragraph.left_to_right(),
             self.role(cx),
             x + pad,
             width - 2.0 * pad,

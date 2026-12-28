@@ -91,6 +91,7 @@ impl ParagraphMeasurer {
     pub fn for_font(font: &Font, scale_factor: f64) -> Self {
         Self::new(ParagraphFont {
             line_height: font.cell_metrics(scale_factor).height,
+            mirrored: false,
             scale_factor: scale_factor as f32,
             size: font.physical_size(scale_factor),
             weights: font.weights(),

@@ -1064,8 +1064,8 @@ impl<A: 'static> Spec<A> for TextField<'_, A> {
 
     /// Enter with `on_submit`, Esc with `on_cancel`, and a key the app
     /// takes with `on_key`.
-    fn unused(&self, _widget: &text_field::TextField, input: &Input) -> Option<Call<A>> {
-        let key = input.key()?;
+    fn unused(&self, widget: &text_field::TextField, input: &Input) -> Option<Call<A>> {
+        let key = widget.typed(input.key()?);
         if let Some(keys) = &self.on_key
             && (keys.accepts)(key)
         {

@@ -3,6 +3,7 @@
 
 use super::super::super::app::focus::FocusId;
 use super::super::super::app::frame::Frame;
+use super::super::super::app::mirror::Flip;
 use super::super::super::app::widget::Widget;
 use super::super::super::base::box_style::{Border, BoxStyle};
 use super::super::super::base::clock;
@@ -534,7 +535,16 @@ impl Store {
         }
         let region = region_id(node.id);
         if let Some(kept) = self.widgets.get::<RegionBox>(region) {
-            kept.place(rect, extras);
+            let flip = match &node.kind {
+                FlatKind::Control(control) if control.is_left_to_right() => {
+                    Flip::unturned(frame, rect)
+                }
+                FlatKind::Container(_)
+                | FlatKind::Control(_)
+                | FlatKind::Split(_)
+                | FlatKind::Text(_) => Flip::default(),
+            };
+            kept.place(rect, flip, extras);
         }
         if extras.lights_on_hover() {
             self.lights.push((rect, region));

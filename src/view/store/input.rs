@@ -58,10 +58,16 @@ impl Store {
         &mut self,
         host: &mut H,
         input: &Input,
-        mut cx: EventCx<'_>,
+        cx: EventCx<'_>,
     ) -> (Asks, bool) {
         // A pointer passing over what does not react to it leaves the
         // window as it was; any other input may change anything.
+        // The tree takes it as it was laid out, the app as it came.
+        let came = input;
+        let input = self.flip.input(came);
+        let input = &*input;
+        let mut host_cx = cx;
+        let mut cx = host_cx.flipped(self.flip);
         let mut changed = !matches!(input, Input::PointerMoved(_))
             || self.drag.is_dragging()
             || self.control_drag.is_some()
@@ -271,12 +277,12 @@ impl Store {
                 Route::Moved => !self.focus.tab_stops().is_empty(),
                 Route::Unhandled => false,
             };
-        let mut app_cx = AppCx::new(cx);
+        let mut app_cx = AppCx::new(host_cx);
         let asked_close = close || matches!(input, Input::CloseRequested);
         if asked_close && host.close_requested(&mut app_cx) {
             app_cx.close_window();
         }
-        match input {
+        match came {
             Input::AppearanceChanged(appearance) => host.follow_appearance(*appearance),
             Input::FocusGained => host.focus_changed(true),
             Input::FocusLost => host.focus_changed(false),
@@ -378,6 +384,7 @@ impl Store {
     /// or every one for `None` (a key), none under a modal layer, each
     /// named once.
     pub(crate) fn app_regions_at(&self, point: Option<Point>) -> Vec<u32> {
+        let point = point.map(|point| self.flip.point(point));
         let mut keys: Vec<u32> = Vec::new();
         for (key, rect) in self.app_regions.iter().rev() {
             let over = point.is_none_or(|point| rect.contains(point));
@@ -393,6 +400,12 @@ impl Store {
     /// one with none of its own; `None` where nothing that takes the
     /// pointer was drawn.
     pub(crate) fn cursor_at(&self, point: Point) -> Option<CursorIcon> {
+        self.shape_at(self.flip.point(point))
+            .map(|icon| self.flip.icon(icon))
+    }
+
+    /// The pointer's shape over `point`, as laid out.
+    fn shape_at(&self, point: Point) -> Option<CursorIcon> {
         let ask = |shaped: &Shaped| self.widgets.stored(shaped.id)?.cursor_at(point);
         let held = self
             .shapes
@@ -417,6 +430,7 @@ impl Store {
     /// Whether a finger moved from `point` drags what the last frame drew
     /// there rather than scrolling it.
     pub(crate) fn drags_at(&self, point: Point) -> bool {
+        let point = self.flip.point(point);
         let mut under = self
             .shapes
             .iter()
