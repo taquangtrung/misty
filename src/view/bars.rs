@@ -919,7 +919,9 @@ impl<A: 'static, K: Clone + PartialEq + 'static> Spec<A> for TabStrip<'_, A, K> 
     /// Builds the strip with its style, and with a new-tab button only
     /// when the app handles one.
     fn create(&self) -> TabsBox<K> {
-        let strip = tab_strip::TabStrip::new().with_new_tab_button(self.on_new.is_some());
+        let strip = tab_strip::TabStrip::new()
+            .with_new_tab_button(self.on_new.is_some())
+            .with_tab_list_button(true);
         let strip = match self.style {
             Some(style) => strip.with_tab_style(style),
             None => strip,

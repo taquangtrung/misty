@@ -86,7 +86,8 @@ pub(crate) struct TabStripLayout {
     pub(crate) scale_factor: f64,
     /// The tabs shown, left to right.
     pub(crate) slots: Vec<TabSlot>,
-    /// The tab list button when tabs overflow, or `None` when all tabs fit.
+    /// The tab list button when tabs overflow, or `None` when all tabs fit
+    /// or the strip goes without one.
     pub(crate) tab_list: Option<Rect>,
 }
 
@@ -109,6 +110,8 @@ pub(crate) struct TabOptions {
     pub(crate) shrink_min_width: Option<f32>,
     /// How the tabs that are not active are drawn.
     pub(crate) style: TabStyle,
+    /// Whether the strip has a tab list button when its tabs overflow.
+    pub(crate) tab_list: bool,
     /// How wide each tab is.
     pub(crate) width: TabWidth,
 }
@@ -224,7 +227,8 @@ impl TabStripLayout {
         let step_buttons = BOTH_STEP_BUTTONS as f32 * button_width;
         // The buttons after the tabs however far an overflowing strip is
         // scrolled: the tab list button and the new-tab button.
-        let fixed_buttons = button_width + new_tab_width;
+        let tab_list_width = if options.tab_list { button_width } else { 0.0 };
+        let fixed_buttons = tab_list_width + new_tab_width;
         // Part of the next tab shows at the right end only where a whole tab
         // still fits before it. At the left end the previous-tab button says
         // tabs are hidden, so the first tab shown is shown whole.
@@ -334,8 +338,9 @@ impl TabStripLayout {
         let right_x = x.min(tabs_x + viewport).round();
         let next_tab = has_next.then(|| Rect::new(right_x, bar.y, button_width, bar.height));
         let tab_list_x = right_x + if has_next { button_width } else { 0.0 };
-        let tab_list = overflowing.then(|| Rect::new(tab_list_x, bar.y, button_width, bar.height));
-        let new_tab_x = tab_list_x + if overflowing { button_width } else { 0.0 };
+        let tab_list = (overflowing && options.tab_list)
+            .then(|| Rect::new(tab_list_x, bar.y, button_width, bar.height));
+        let new_tab_x = tab_list_x + tab_list.map_or(0.0, |rect| rect.width);
         Self {
             bar,
             first,
@@ -670,6 +675,7 @@ mod tests {
     /// The default options at [`RATIO`].
     fn options() -> TabOptions {
         TabOptions {
+            tab_list: true,
             height_ratio: Some(RATIO),
             ..TabOptions::default()
         }
@@ -1127,6 +1133,24 @@ mod tests {
         assert!(layout.slots.is_empty());
         assert_eq!(layout.new_tab.expect("a new-tab button").x, 0.0);
         assert_eq!(layout.last_first, 0);
+    }
+
+    #[test]
+    fn test_a_strip_without_a_tab_list_button_gives_its_room_to_the_tabs() {
+        let tabs = tabs(&[10; 5]);
+        let options = TabOptions {
+            tab_list: false,
+            ..options()
+        };
+        let without = layout_with(options, 425.0, &tabs);
+        let with = layout(457.0, &tabs, 0, None);
+        assert_eq!(without.tab_list, None);
+        assert_eq!(without.slots, with.slots, "the room of one button less");
+        assert_eq!(without.next_tab, with.next_tab);
+        assert_eq!(
+            without.new_tab, with.tab_list,
+            "right after the next-tab button"
+        );
     }
 
     #[test]

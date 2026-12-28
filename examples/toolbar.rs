@@ -146,8 +146,6 @@ enum Event {
     Crumb(usize),
     /// The breadcrumb's address was submitted.
     Address(String),
-    /// A menu or a popup opened: trap the focus in it.
-    Opened(FocusId),
     /// The options menu's item was chosen.
     Chosen(Choice),
     /// The options button was clicked.
@@ -308,14 +306,9 @@ impl Demo {
                 self.go_to(&path);
                 format!("went to {path}")
             }
-            Event::Opened(id) => {
-                self.focus.open_trap(id);
-                return;
-            }
             Event::Options => {
                 self.controls.menu = Menu::new(self.menu_entries());
                 self.controls.menu.open(self.options_rect, PopupSide::Below);
-                self.focus.open_trap(OPTIONS_MENU);
                 return;
             }
             Event::Said(text) => text,
@@ -361,17 +354,7 @@ impl Application for Demo {
         for event in events {
             self.settle(event);
         }
-        // A menu that closed gives the focus back.
         let c = &self.controls;
-        if !c.toolbar.is_menu_open() {
-            self.focus.close_trap(TOOLBAR_MENU);
-        }
-        if !c.breadcrumb.is_menu_open() {
-            self.focus.close_trap(CRUMBS_MENU);
-        }
-        if !c.menu.is_open() {
-            self.focus.close_trap(OPTIONS_MENU);
-        }
         let hover = c.toolbar.tooltip_hover().or_else(|| {
             c.options
                 .tooltip_hover()
@@ -404,8 +387,10 @@ impl Application for Demo {
         let c = &mut self.controls;
         let event = match c.toolbar.access_action(TOOLBAR, action.clone()) {
             ToolbarResponse::Activated(id) => Some(Event::Tool(id)),
-            ToolbarResponse::Opened => Some(Event::Opened(TOOLBAR_MENU)),
-            ToolbarResponse::Closed | ToolbarResponse::Handled | ToolbarResponse::Ignored => None,
+            ToolbarResponse::Closed
+            | ToolbarResponse::Handled
+            | ToolbarResponse::Ignored
+            | ToolbarResponse::Opened => None,
             _ => None,
         }
         .or_else(|| crumb(c.breadcrumb.access_action(CRUMBS, action.clone())).1)
@@ -481,16 +466,11 @@ impl Application for Demo {
         focus.register(OPTIONS, rect);
         c.options.access(frame, OPTIONS);
 
-        // The popups go last: above every control for the pointer.
-        if let Some(rect) = toolbar_menu {
-            focus.register(TOOLBAR_MENU, rect);
-        }
-        if let Some(rect) = crumbs_menu {
-            focus.register(CRUMBS_MENU, rect);
-        }
-        if let Some(rect) = c.menu.draw(frame, area, theme) {
-            focus.register(OPTIONS_MENU, rect);
-        }
+        // The popups go last: above every control for the pointer, and with
+        // the focus for as long as they show.
+        focus.trap_popup(TOOLBAR_MENU, toolbar_menu);
+        focus.trap_popup(CRUMBS_MENU, crumbs_menu);
+        focus.trap_popup(OPTIONS_MENU, c.menu.draw(frame, area, theme));
         c.menu.access(frame, OPTIONS_MENU);
 
         let status = StyledText::new()
@@ -543,7 +523,6 @@ impl Controls {
 fn tool(response: ToolbarResponse<&'static str>) -> (bool, Option<Event>) {
     match response {
         ToolbarResponse::Activated(id) => (true, Some(Event::Tool(id))),
-        ToolbarResponse::Opened => (true, Some(Event::Opened(TOOLBAR_MENU))),
         response => (!response.is_ignored(), None),
     }
 }
@@ -552,7 +531,6 @@ fn tool(response: ToolbarResponse<&'static str>) -> (bool, Option<Event>) {
 fn crumb(response: BreadcrumbResponse) -> (bool, Option<Event>) {
     match response {
         BreadcrumbResponse::Activated(index) => (true, Some(Event::Crumb(index))),
-        BreadcrumbResponse::Opened => (true, Some(Event::Opened(CRUMBS_MENU))),
         BreadcrumbResponse::Submitted(address) => (true, Some(Event::Address(address))),
         BreadcrumbResponse::Cancelled => (true, Some(Event::Said(String::from("gave up editing")))),
         response => (!response.is_ignored(), None),

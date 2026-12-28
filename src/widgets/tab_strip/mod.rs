@@ -54,10 +54,14 @@
 //! Tabs never shrink below a legible width. When they do not all fit, the
 //! strip scrolls by whole tabs (the wheel scrolls it, and activating a tab
 //! brings it into view); a tab that would be cut by the edge is not drawn.
-//! A tab list button then shows after the tabs, opening a [`Menu`] of all of
-//! them with the active one marked, so any tab is two clicks away; an app's
-//! key opens it with [`TabStrip::open_tab_list`]. While it is open it takes
-//! every input, as an open menu does ([`TabStrip::is_tab_list_open`]).
+//! With [`TabStrip::with_tab_list_button`], a tab list button then shows
+//! after the tabs, opening a [`Menu`] of all of them with the active one
+//! marked, so any tab is two clicks away; an app's key opens it with
+//! [`TabStrip::open_tab_list`]. While it is open it takes every input, keys
+//! and presses outside the strip too, as an open menu does
+//! ([`TabStrip::is_tab_list_open`]):
+//! [`FocusTree::trap_popup`](crate::FocusTree::trap_popup) with
+//! [`TabStrip::tab_list_rect`] sees to it.
 
 mod layout;
 
@@ -601,6 +605,22 @@ impl TabStrip {
         Self { options, ..self }
     }
 
+    /// This strip with a button after its tabs, when they do not all fit,
+    /// that opens a menu of all of them, or without one. Off by default,
+    /// since the app must hand the open menu every input, those outside the
+    /// strip and the keys too: with
+    /// [`FocusTree::trap_popup`](crate::FocusTree::trap_popup), or by
+    /// offering the strip every input first while
+    /// [`TabStrip::is_tab_list_open`]. The [`view`](crate::view) strip does
+    /// so itself, and always has the button.
+    pub fn with_tab_list_button(self, shown: bool) -> Self {
+        let options = TabOptions {
+            tab_list: shown,
+            ..self.options
+        };
+        Self { options, ..self }
+    }
+
     /// This strip never shrinking any tab below `min_width` logical pixels.
     pub fn with_min_tab_width(self, min_width: f32) -> Self {
         let options = TabOptions {
@@ -906,8 +926,9 @@ impl TabStrip {
 
     /// Opens the menu of all tabs under the tab list button, as a click on
     /// it does, the active tab marked and highlighted, for an app's key;
-    /// ask for a redraw after. `false` when every tab fits, so there is no
-    /// button, or before the first frame.
+    /// ask for a redraw after. `false` when there is no button, as every tab
+    /// fits or the strip goes without one ([`TabStrip::with_tab_list_button`]),
+    /// or before the first frame.
     pub fn open_tab_list(&mut self) -> bool {
         let Some(anchor) = self.layout.as_ref().and_then(|layout| layout.tab_list) else {
             return false;
@@ -941,7 +962,8 @@ impl TabStrip {
     }
 
     /// Where the open menu of all tabs was last drawn, over the window, for
-    /// a [`FocusTree`](crate::FocusTree) trap; `None` while it is closed.
+    /// [`FocusTree::trap_popup`](crate::FocusTree::trap_popup); `None` while
+    /// it is closed.
     pub fn tab_list_rect(&self) -> Option<Rect> {
         self.tab_list_rect
     }
@@ -3531,7 +3553,9 @@ mod tests {
     /// A strip of the tabs `one` to `six` drawn in `window`, too wide for
     /// it, the first active; and the tabs.
     fn overflowing(window: &crate::testing::TestWindow) -> (TabStrip, [TabId; 6]) {
-        let mut strip = TabStrip::new().with_min_tab_width(150.0);
+        let mut strip = TabStrip::new()
+            .with_min_tab_width(150.0)
+            .with_tab_list_button(true);
         let ids = ["one", "two", "three", "four", "five", "six"].map(|title| strip.push(title));
         strip.activate(ids[0]);
         drawn(&mut strip, window);
@@ -3581,6 +3605,18 @@ mod tests {
         assert_eq!(strip.active(), Some(ids[5]));
         assert!(strip.tab_rect(ids[5]).is_some(), "scrolled into view");
         assert_eq!(strip.tab_list_rect(), None);
+    }
+
+    #[test]
+    fn test_an_overflowing_strip_has_no_tab_list_unless_the_app_asks_for_it() {
+        let window = crate::testing::TestWindow::new(600, 300);
+        let mut strip = TabStrip::new().with_min_tab_width(150.0);
+        let ids = ["one", "two", "three", "four", "five", "six"].map(|title| strip.push(title));
+        strip.activate(ids[0]);
+        drawn(&mut strip, &window);
+        assert_eq!(strip.tab_rect(ids[5]), None, "the tabs overflow");
+        assert!(strip.layout.as_ref().expect("drawn").tab_list.is_none());
+        assert!(!strip.open_tab_list(), "nor does a key open it");
     }
 
     #[test]

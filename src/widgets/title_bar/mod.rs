@@ -1487,7 +1487,9 @@ mod tests {
     #[test]
     fn test_an_open_tab_list_in_the_bar_takes_inputs_outside_the_bar() {
         let mut window = TestWindow::new(800, 600);
-        let mut tabs = TabStrip::new().with_min_tab_width(150.0);
+        let mut tabs = TabStrip::new()
+            .with_min_tab_width(150.0)
+            .with_tab_list_button(true);
         let ids = ["1", "2", "3", "4", "5", "6"].map(|title| tabs.push(title));
         tabs.activate(ids[0]);
         let mut bar = TitleBar::new("misty").with_tabs(tabs);

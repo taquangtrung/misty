@@ -31,7 +31,10 @@
 //!   it, a click outside it focuses nothing, and keys never bubble past
 //!   it. [`FocusTree::close_trap`] (or simply no longer drawing the
 //!   trapped widget) gives the focus back to the widget that had it
-//!   before.
+//!   before. A popup a widget opens and closes itself (a menu, a select's
+//!   list, a tab strip's list of tabs) needs neither call:
+//!   [`FocusTree::trap_popup`], made each frame with where the popup was
+//!   drawn, traps the focus for as long as it shows.
 //! - **Popovers** ([`FocusTree::open_popover`]) hold the focus as a trap
 //!   does, for a layer the user puts away by clicking elsewhere (a
 //!   floating panel, a peek): a press outside closes it, gives the focus
@@ -488,6 +491,26 @@ impl FocusTree {
         self.traps.truncate(index);
         self.focused = trap.restore;
         self.ring_visible = trap.restore_ring;
+    }
+
+    /// Registers the popup `id`, drawn in `rect`, and keeps the focus in it
+    /// as [`FocusTree::open_trap`] does for as long as it shows: call it
+    /// every frame, after what the popup lies over is registered, with what
+    /// the widget says of where its popup is, `None` while it is closed
+    /// ([`Menu`](crate::widgets::Menu)'s `draw`,
+    /// [`TabStrip::tab_list_rect`](crate::widgets::TabStrip::tab_list_rect)). In
+    /// [`FocusTree::dispatch`], hand the input for `id` to that widget. The
+    /// first frame that shows the popup opens the trap, and the first that
+    /// does not gives the focus back.
+    pub fn trap_popup(&mut self, id: FocusId, rect: Option<Rect>) {
+        let Some(rect) = rect else {
+            self.close_trap(id);
+            return;
+        };
+        self.register(id, rect);
+        if !self.traps.iter().any(|trap| trap.id == id) {
+            self.open_trap(id);
+        }
     }
 
     /// Whether a trap is open.
@@ -1271,6 +1294,40 @@ mod tests {
         frame(&mut tree, false);
         assert!(!tree.is_trapped());
         assert_eq!(tree.focused(), Some(LIST));
+    }
+
+    #[test]
+    fn test_a_popup_takes_every_input_while_it_shows_then_gives_the_focus_back() {
+        let mut tree = FocusTree::new();
+        let frame = |tree: &mut FocusTree, popup: Option<Rect>| {
+            tree.begin_frame();
+            tree.register(TABS, row(0.0));
+            tree.register(EDITOR, row(2.0));
+            tree.trap_popup(POPOVER, popup);
+            tree.end_frame();
+        };
+        frame(&mut tree, None);
+        tree.focus(EDITOR);
+        frame(&mut tree, None);
+        assert!(!tree.is_trapped());
+
+        // Shown over several frames, it is one trap: the focus it gives back
+        // is the one from before the first.
+        frame(&mut tree, Some(row(1.0)));
+        frame(&mut tree, Some(row(1.0)));
+        let on_popup = left(true, 5.0, 15.0);
+        for input in [key("RET"), on_popup, left(true, 5.0, 25.0)] {
+            let (route, offered) = offer(&mut tree, &input, &[POPOVER]);
+            assert_eq!(route, Route::Delivered(POPOVER));
+            assert_eq!(offered, [(POPOVER, input)]);
+            tree.dispatch(&left(false, 5.0, 15.0), |_, _| true);
+        }
+
+        frame(&mut tree, None);
+        assert!(!tree.is_trapped());
+        assert_eq!(tree.focused(), Some(EDITOR));
+        let (route, _) = offer(&mut tree, &key("RET"), &[EDITOR]);
+        assert_eq!(route, Route::Delivered(EDITOR));
     }
 
     #[test]
