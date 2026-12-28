@@ -46,6 +46,16 @@ pub(crate) struct Find<M> {
 // ========================================================================
 
 impl FindCase {
+    /// The case a search goes to from this one as the user cycles it:
+    /// smart, sensitive, insensitive, and round again.
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::Insensitive => Self::Smart,
+            Self::Sensitive => Self::Insensitive,
+            Self::Smart => Self::Sensitive,
+        }
+    }
+
     /// Whether letters of `query` match only in the same case.
     fn is_exact(self, query: &str) -> bool {
         match self {
@@ -262,6 +272,11 @@ pub fn highlight_matches(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::offscreen;
+    use crate::base::color::Rgba;
+    use crate::base::geometry::{Point, Rect};
+    use crate::base::theme::{LabelFont, Theme};
+    use crate::widgets::label::draw_styled_label;
 
     #[test]
     fn test_case_folding_matches_whole_characters() {
@@ -342,5 +357,37 @@ mod tests {
             ]
         );
         assert!(lit.has_ellipsis(), "still cut with an ellipsis");
+    }
+
+    #[test]
+    fn test_a_lit_match_shows_in_a_row_in_either_font_selected_or_not() {
+        for theme in [Theme::dark(), Theme::light()] {
+            for color in [theme.search_match, theme.search_current] {
+                for row in [theme.background, theme.selected_row] {
+                    let apart = color.contrast(row);
+                    assert!(apart > 1.05, "{color:?} on {row:?}: {apart}");
+                }
+            }
+            let line = StyledText::plain("a needle", ThemeToken::Foreground.into());
+            let matches = find_matches("a needle", "needle", FindCase::Smart);
+            let lit = highlight_matches(&line, &matches, None);
+            for font in [LabelFont::Cells, LabelFont::Proportional] {
+                let theme = Theme {
+                    label_font: font,
+                    ..theme.clone()
+                };
+                let drawn = offscreen::render(200, 40, |frame| {
+                    frame.clear(Rgba::from(theme.selected_row));
+                    let bounds = frame.bounds();
+                    draw_styled_label(frame, &theme, &lit, Point::new(0.0, 0.0), bounds);
+                });
+                let Some(snapshot) = drawn else {
+                    return;
+                };
+                let whole = Rect::new(0.0, 0.0, 200.0, 40.0);
+                let is_lit = snapshot.contains_color(whole, theme.search_match);
+                assert!(is_lit, "{font:?}");
+            }
+        }
     }
 }

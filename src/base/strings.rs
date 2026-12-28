@@ -91,6 +91,14 @@ pub struct Strings {
     pub command_palette: Cow<'static, str>,
     /// A stepper's minus button, for screen readers.
     pub decrease: Cow<'static, str>,
+    /// The find card's case button while letters match in either case.
+    pub find_any_case: Cow<'static, str>,
+    /// The find card's case button while letters match only in the same
+    /// case.
+    pub find_match_case: Cow<'static, str>,
+    /// The find card's case button while only an uppercase letter in the
+    /// query makes the case count.
+    pub find_smart_case: Cow<'static, str>,
     /// What screen readers say while hint labels show over targets.
     pub hints: Cow<'static, str>,
     /// A stepper's plus button, for screen readers.
@@ -259,6 +267,9 @@ impl Strings {
             close: Cow::Borrowed("Close"),
             command_palette: Cow::Borrowed("Commands"),
             decrease: Cow::Borrowed("Decrease"),
+            find_any_case: Cow::Borrowed("Any case"),
+            find_match_case: Cow::Borrowed("Match case"),
+            find_smart_case: Cow::Borrowed("Smart case"),
             hints: Cow::Borrowed("Hint mode: type a label to choose, Esc cancels"),
             increase: Cow::Borrowed("Increase"),
             inspector: Cow::Borrowed("Element Inspector"),
@@ -365,6 +376,9 @@ impl Strings {
             "close" => Some(&mut self.close),
             "command-palette" => Some(&mut self.command_palette),
             "decrease" => Some(&mut self.decrease),
+            "find-any-case" => Some(&mut self.find_any_case),
+            "find-match-case" => Some(&mut self.find_match_case),
+            "find-smart-case" => Some(&mut self.find_smart_case),
             "hints" => Some(&mut self.hints),
             "increase" => Some(&mut self.increase),
             "inspector" => Some(&mut self.inspector),
@@ -583,6 +597,9 @@ mod tests {
             "close",
             "command-palette",
             "decrease",
+            "find-any-case",
+            "find-match-case",
+            "find-smart-case",
             "hints",
             "increase",
             "inspector",
@@ -671,6 +688,9 @@ mod tests {
             close: "x".into(),
             command_palette: "x".into(),
             decrease: "x".into(),
+            find_any_case: "x".into(),
+            find_match_case: "x".into(),
+            find_smart_case: "x".into(),
             hints: "x".into(),
             increase: "x".into(),
             inspector: "x".into(),

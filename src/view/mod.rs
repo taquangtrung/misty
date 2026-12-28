@@ -76,7 +76,8 @@
 //!   ([`Element::on_context_menu`](crate::Element::on_context_menu), a
 //!   right click or Shift+F10, reports where), the [`key_hint`] hints of
 //!   a prefix the app's keymap waits on, a [`floating`] panel the user
-//!   moves and resizes, a [`gallery`] of tiles to choose from, or
+//!   moves and resizes, a [`gallery`] of tiles to choose from,
+//!   the [`find_card`] a search of the element is typed on, or
 //!   elements made with [`overlay()`].
 //!   A modal layer, like a select's open list or an open menu, keeps the
 //!   keyboard until it goes, then gives the focus back.
@@ -108,6 +109,7 @@ pub(crate) mod element;
 pub(crate) mod embed;
 pub(crate) mod fields;
 pub(crate) mod figures;
+pub(crate) mod find;
 pub(crate) mod floating;
 pub(crate) mod gallery;
 pub(crate) mod host;
@@ -154,6 +156,7 @@ pub use element::{
 pub use embed::{HostedView, ScrollStep, ViewHost};
 pub use fields::{ColorField, KeyCapture, NamesField, color_field, key_capture, names_field};
 pub use figures::{Figure, figure, figures};
+pub use find::{FindCard, find_card};
 pub use floating::{Floating, floating};
 pub use gallery::{Gallery, gallery};
 pub use launcher::search_launcher;

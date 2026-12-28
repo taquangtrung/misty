@@ -3,8 +3,8 @@
 //! bytes.
 //!
 //! Keys: Tab moves the keyboard between the two views, `w` turns soft wrap
-//! on and off, `f` searches the source for `fn` and `n` and `N` step
-//! through the matches, `e` edits the source (nothing is saved) until Esc,
+//! on and off, `f` searches the source as you type, and after Enter
+//! `n` and `N` step through the matches, `e` edits the source (nothing is saved) until Esc,
 //! `t` switches between the dark and the light theme,
 //! and Esc or the window's close button quits. In the views: Shift and the
 //! arrows select, Ctrl+C copies (Ctrl+Shift+C copies the hex view's
@@ -18,7 +18,7 @@ use std::time::Instant;
 
 #[cfg(feature = "highlight")]
 use misty::widgets::Highlighter;
-use misty::widgets::{CodeView, CodeViewResponse, FindCase, GutterMark, HexView};
+use misty::widgets::{CodeView, CodeViewResponse, FindCard, FindCardResponse, GutterMark, HexView};
 use misty::{
     AppContext, Application, Error, EventCx, Frame, Icon, ImeFocus, Input, Key, KeyCode, Mods,
     Rect, Rgba, Theme, ThemeToken, Widget, WindowId, WindowOptions,
@@ -38,9 +38,6 @@ const SOURCE: &str = include_str!("code.rs");
 #[cfg(feature = "highlight")]
 const LANGUAGE: &str = "rs";
 
-/// What `f` searches for.
-const QUERY: &str = "fn";
-
 /// The share of the window's height the code view takes.
 const CODE_SHARE: f32 = 0.65;
 
@@ -56,6 +53,8 @@ struct Demo {
     code_focused: bool,
     /// Whether the source is being edited, taking every key.
     editing: bool,
+    /// The card a search of the source is typed on.
+    find: FindCard,
     /// The bytes of the source.
     hex: HexView,
     /// Colors the source.
@@ -93,6 +92,7 @@ impl Demo {
             code,
             code_focused: true,
             editing: false,
+            find: FindCard::new("/").with_monospace_font(),
             hex: HexView::new(),
             #[cfg(feature = "highlight")]
             highlighter,
@@ -115,6 +115,35 @@ impl Demo {
         self.editing = editing;
         self.code.set_editable(editing);
         self.focus_code(true);
+    }
+
+    /// Hands `input` to the find card: whether it was its.
+    fn find_with(&mut self, input: &Input, cx: &mut EventCx<'_>) -> bool {
+        match self.find.handle(input, cx) {
+            FindCardResponse::Ignored => {
+                // A press elsewhere ends the typing and does what it does.
+                if matches!(input, Input::PointerButton(button) if button.pressed) {
+                    self.find.submit();
+                }
+                return false;
+            }
+            FindCardResponse::Cancelled => self.code.set_find("", self.find.case()),
+            FindCardResponse::CaseChanged(_) | FindCardResponse::Changed => {
+                self.code.set_find(self.find.query(), self.find.case());
+            }
+            _ => {}
+        }
+        self.count_matches();
+        true
+    }
+
+    /// Has the find card say which match is the current one.
+    fn count_matches(&mut self) {
+        let count = self
+            .code
+            .current_match()
+            .map(|current| format!("{} of {}", current + 1, self.code.match_count()));
+        self.find.set_count(count.as_deref());
     }
 
     /// Hands `input` to the source while it is edited: whether it was its.
@@ -154,23 +183,32 @@ impl Application for Demo {
         let shifted = |code| Input::Key(Key::new(code, Mods::SHIFT));
         match input {
             Input::CloseRequested => return cx.exit(),
+            _ if self.find_with(input, &mut cx.event_cx(window)) => {}
             Input::Key(_) | Input::Ime(_) if self.editing => {
                 if !self.edit_with(input, &mut cx.event_cx(window)) && *input == key(KeyCode::Esc) {
                     self.edit(false);
                 }
             }
             input if *input == key(KeyCode::Char('e')) => self.edit(true),
+            input if *input == key(KeyCode::Esc) && self.find.is_open() => {
+                self.find.close();
+                self.code.set_find("", self.find.case());
+            }
             input if *input == key(KeyCode::Esc) => return cx.exit(),
             input if *input == key(KeyCode::Tab) => self.focus_code(!self.code_focused),
             input if *input == key(KeyCode::Char('w')) => {
                 self.wrap = !self.wrap;
                 self.code.set_wrap(self.wrap);
             }
-            input if *input == key(KeyCode::Char('f')) => {
-                self.code.set_find(QUERY, FindCase::Sensitive)
+            input if *input == key(KeyCode::Char('f')) => self.find.open(),
+            input if *input == key(KeyCode::Char('n')) => {
+                self.code.next_match();
+                self.count_matches();
             }
-            input if *input == key(KeyCode::Char('n')) => self.code.next_match(),
-            input if *input == shifted(KeyCode::Char('N')) => self.code.previous_match(),
+            input if *input == shifted(KeyCode::Char('N')) => {
+                self.code.previous_match();
+                self.count_matches();
+            }
             input if *input == key(KeyCode::Char('t')) => {
                 self.theme = match self.theme == Theme::dark() {
                     true => Theme::light(),
@@ -198,19 +236,22 @@ impl Application for Demo {
     fn about_to_wait(&mut self, cx: &mut AppContext<'_, ()>) -> Option<Instant> {
         let window = self.window?;
         let mut window_cx = cx.event_cx(window);
-        self.ime.follow(&mut window_cx, self.code.cursor_area());
+        let caret = self.find.cursor_area().or_else(|| self.code.cursor_area());
+        self.ime.follow(&mut window_cx, caret);
+        let find = self.find.about_to_wait(&mut window_cx);
         let code = self.code.about_to_wait(&mut window_cx);
         let hex = self
             .hex
             .lend(SOURCE.as_bytes())
             .about_to_wait(&mut window_cx);
-        code.into_iter().chain(hex).min()
+        code.into_iter().chain(hex).chain(find).min()
     }
 
     fn render(&mut self, _window: WindowId, frame: &mut Frame) {
         frame.clear(Rgba::from(self.theme.background));
         let (code, hex) = Self::areas(frame.bounds());
         self.code.draw(frame, code, &self.theme);
+        self.find.draw(frame, code, &self.theme);
         self.hex
             .lend(SOURCE.as_bytes())
             .draw(frame, hex, &self.theme);

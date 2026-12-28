@@ -89,6 +89,9 @@ pub struct Button {
     neutral_icon: bool,
     /// Whether a left press on it is held.
     pressed: bool,
+    /// Whether it lines itself with the accent while it has the keyboard,
+    /// as a part of a widget the focus ring does not reach.
+    rings_itself: bool,
     /// Optional label color for an inactive ghost button.
     tone: Option<ThemeToken>,
     /// The help shown while the pointer rests on it, if any.
@@ -201,6 +204,7 @@ impl Button {
             layout: None,
             neutral_icon: false,
             pressed: false,
+            rings_itself: false,
             tone: None,
             tooltip: None,
             variant: ButtonVariant::Default,
@@ -333,6 +337,23 @@ impl Button {
         self.neutral_icon = true;
     }
 
+    /// This button lining itself with the accent while it has the keyboard,
+    /// for a widget that moves the keyboard among its own parts.
+    pub(crate) fn with_own_ring(self) -> Self {
+        Self {
+            rings_itself: true,
+            ..self
+        }
+    }
+
+    /// Sets the tooltip, which names an icon-only button to screen readers,
+    /// for a widget whose button's meaning changes.
+    pub(crate) fn show_tooltip(&mut self, tooltip: &str) {
+        if self.tooltip.as_deref() != Some(tooltip) {
+            self.tooltip = Some(tooltip.to_owned());
+        }
+    }
+
     /// Sets the label tone of a ghost button, as a tree's button is told each
     /// frame.
     pub(crate) fn show_tone(&mut self, tone: Option<ThemeToken>) {
@@ -343,6 +364,11 @@ impl Button {
     /// frame.
     pub(crate) fn show_variant(&mut self, variant: ButtonVariant) {
         self.variant = variant;
+    }
+
+    /// Its tooltip, pointed at or not.
+    pub(crate) fn tooltip(&self) -> Option<&str> {
+        self.tooltip.as_deref()
     }
 
     /// Where the button was drawn last, or `None` before the first frame.
@@ -476,7 +502,7 @@ impl Button {
             active: self.is_active(),
             compact: self.compact,
             enabled: self.enabled,
-            focus_ring: false,
+            focus_ring: self.focused && self.rings_itself,
             hover: match self.animated {
                 true => self.fade.level(&(), clock::now()),
                 false => hover_light(self.hovered),

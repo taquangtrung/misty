@@ -2,7 +2,7 @@
 
 A proposal for searching what an area shows: the card a search is typed on, and the matches lit in rows. Kept for contributors.
 
-Status: decided, being built. Section 7 records the owner's decisions.
+Status: built. Section 7 records the owner's decisions, and section 8 where the build departed from the design.
 
 ## 1. The Problem
 
@@ -105,3 +105,13 @@ The owner decided:
 2. **Enter ends the typing and the card rests**, for the app to close or leave up. An app that wants the card gone calls `close()` on `Submitted`, so no setting is needed.
 3. **The history's keys** are Up and Down, and Ctrl or Alt with P and N. While a search is typed, Ctrl+P and Ctrl+N never reach the app's own commands.
 4. **The current match has a color of its own**, one more theme color, which a theme file may leave out.
+
+## 8. As Built
+
+- **`ThemeToken::SearchCurrent` was there already**, with `Theme::search_current`, so no color was added. `highlight_matches` sets the current match's text in the background's color, since the text's own color does not read on it.
+- **`highlight_matches` takes `&StyledText`**, so a row can be lit again as the search changes.
+- **The count is in the field**, as `TextField`'s status, so it shows only while there is a query.
+- **The case button is a new icon**, `Icon::CaseSensitive`: in the accent for smart case, pressed in for match case, and muted for any case. Its name says which to screen readers and in its tooltip.
+- **Tab goes to the case button** and Shift+Tab back, so the card works from the keyboard without a command of the app's. Tab from the button is left to the app.
+- **`FindCardResponse::Resumed`** says a press on a resting card's query has it typed on again, so an app that hands out the keys itself gives them to the card.
+- **`view::find_card`** keeps whether it rests, its case, and its history in misty unless the app gives them (`resting`, `case`, `history`). `on_rest` reports the first.

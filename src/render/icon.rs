@@ -120,6 +120,8 @@ icons! {
     BookmarkFilled => "bookmark-filled",
     /// A calendar page.
     Calendar => "calendar",
+    /// A capital letter and a small one, for whether their case counts.
+    CaseSensitive => "case-sensitive",
     /// A bar chart.
     ChartBar => "chart-bar",
     /// A bubble holding lines, for a conversation.

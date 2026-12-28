@@ -1074,6 +1074,12 @@ impl TextField {
     /// (`id`'s first child), its placeholder, and the selection or caret as
     /// its text selection. Nothing before the first frame.
     pub fn access(&self, frame: &mut Frame, id: FocusId) {
+        self.access_as(frame, id, Role::TextInput);
+    }
+
+    /// Describes the field as [`TextField::access`] does, as an input of
+    /// kind `role` unless it is masked.
+    pub(crate) fn access_as(&self, frame: &mut Frame, id: FocusId, role: Role) {
         let Some(layout) = &self.layout else {
             return;
         };
@@ -1086,7 +1092,7 @@ impl TextField {
         let runs = self.text_runs(id, text);
         let mut input = Node::new(match self.masked {
             true => Role::PasswordInput,
-            false => Role::TextInput,
+            false => role,
         });
         input.set_value(text);
         if let Some(label) = &self.label {
