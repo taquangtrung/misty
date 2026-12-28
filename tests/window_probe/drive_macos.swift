@@ -302,10 +302,11 @@ func tryFamily() {
         run.frame.size == CGSize(width: 420, height: 260 + title)
     }
     run.check("its top left corner stays \(run.frame)", run.frame.origin == before.origin)
-    let corner = CGPoint(x: run.frame.maxX - 1, y: run.frame.maxY - 1)
+    // Not its corner: that is round, and a press beside it is the desktop's.
+    let edge = CGPoint(x: run.frame.maxX - 1, y: run.frame.minY + title + 50)
     press("f6")
     rest(0.5)
-    drag(corner, by: 60, 40)
+    drag(edge, by: 60, 0)
     run.check("not sized by the user \(run.frame)", run.frame.width == 420)
     press("f6")
     press("f9")

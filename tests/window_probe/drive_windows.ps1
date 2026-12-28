@@ -349,6 +349,9 @@ Test-That "back from full screen $(Get-Frame)" ((Get-Frame).Width -eq $large.Wid
 Start-Sleep 2
 Save-Picture "8-second"
 Test-That "has two windows" ((Get-Windows).Count -eq 2)
+# The keys that close a window go to the one in front.
+Move-To 20 80
+Invoke-Click
 Stop-Probe
 
 Start-Probe "frameless" @("frameless")

@@ -299,6 +299,9 @@ expect_storm() {
   expect "catches up" is_at_rest
   # What a full screen window covers is reached only once it is none.
   expect "has its other windows closed" has_closed_others
+  # A right press beside the window opens the desktop's own menu, which has
+  # the keyboard until it closes.
+  xdotool key Escape
   expect "has the keyboard back" has_keyboard_back
   told="$(said)"
   xdotool key b

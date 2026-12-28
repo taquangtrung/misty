@@ -30,8 +30,8 @@ use misty::widgets::{
 };
 use misty::{
     AppContext, Application, BarMenu, ClipboardKind, Decorations, Error, FileOperation, FocusId,
-    Frame, Image, ImeFocus, Input, KeyCode, Point, PointerButton, Position, Rect, ResizeEdge, Rgba,
-    Size, StyledText, Theme, ThemeToken, Widget, WindowId, WindowLevel, WindowOptions,
+    Frame, Image, ImeFocus, Input, KeyCode, Mods, Point, PointerButton, Position, Rect, ResizeEdge,
+    Rgba, Size, StyledText, Theme, ThemeToken, Widget, WindowId, WindowLevel, WindowOptions,
 };
 
 // ========================================================================
@@ -161,7 +161,12 @@ impl Probe {
                 return true;
             }
         }
-        match input.key().map(|key| key.code) {
+        let key = input.key();
+        // Alt+F4 is the desktop's, to close the window.
+        if key.is_some_and(|key| key.code == KeyCode::F(4) && key.mods == Mods::ALT) {
+            return false;
+        }
+        match key.map(|key| key.code) {
             Some(KeyCode::F(1)) => cx.event_cx(window).toggle_maximize(),
             Some(KeyCode::F(2)) => cx.event_cx(window).toggle_fullscreen(),
             Some(KeyCode::F(3)) => {
