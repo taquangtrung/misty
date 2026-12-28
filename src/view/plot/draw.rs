@@ -679,28 +679,32 @@ fn candle_readings<'t>(
     period: &Ohlc,
 ) -> Vec<Reading<'t>> {
     let words = &theme.strings;
-    let plain = |icon| (icon, ThemeToken::Muted);
-    let close = |icons: &'t OhlcIcons| match period.is_rising() {
-        true => (&icons.rising, direction(true)),
-        false => (&icons.falling, direction(false)),
+    let muted = |icon: &'t Option<AnyIcon>| Some((icon.as_ref()?, ThemeToken::Muted));
+    let close = |icons: &'t OhlcIcons| {
+        let is_rising = period.is_rising();
+        let icon = match is_rising {
+            true => &icons.rising,
+            false => &icons.falling,
+        };
+        Some((icon.as_ref()?, direction(is_rising)))
     };
     [
         (
-            icons.map(|icons| plain(&icons.open)),
+            icons.and_then(|icons| muted(&icons.open)),
             &words.price_open,
             period.open,
         ),
         (
-            icons.map(|icons| plain(&icons.high)),
+            icons.and_then(|icons| muted(&icons.high)),
             &words.price_high,
             period.high,
         ),
         (
-            icons.map(|icons| plain(&icons.low)),
+            icons.and_then(|icons| muted(&icons.low)),
             &words.price_low,
             period.low,
         ),
-        (icons.map(close), &words.price_close, period.close),
+        (icons.and_then(close), &words.price_close, period.close),
     ]
     .map(|(icon, label, value)| Reading {
         icon,

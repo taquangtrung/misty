@@ -521,10 +521,10 @@ pub fn plot<'a, A>(view: PlotView, count: usize) -> Plot<'a, A> {
 
 #[cfg(all(test, feature = "testing"))]
 mod tests {
-    use crate::testing::TreeWindow;
-    use crate::{App, WindowId};
+    use crate::testing::{TreeWindow, own_icons};
+    use crate::{App, Icon, WindowId};
 
-    use super::model::{Ohlc, Series};
+    use super::model::{Ohlc, OhlcIcons, Series};
     use super::*;
     use crate::render::image::Svg;
 
@@ -612,13 +612,16 @@ mod tests {
 
     /// A plot of one candle counted in dollars.
     struct Candle {
+        icons: OhlcIcons,
         periods: [Ohlc; 1],
         theme: Theme,
     }
 
     impl App for Candle {
         fn view(&self, _window: WindowId) -> Element<'_, Self> {
-            let prices = Series::candles(&self.periods).named("Price");
+            let prices = Series::candles(&self.periods)
+                .named("Price")
+                .price_icons(self.icons.clone());
             plot(PlotView::new(1).with_cursor(Some(0)), 1)
                 .pane(Pane::new(1.0).series(prices).unit("USD"))
                 .point_card()
@@ -635,6 +638,7 @@ mod tests {
         let mut theme = Theme::dark();
         theme.strings.price_low = "Lowest".into();
         let app = Candle {
+            icons: OhlcIcons::new(),
             periods: [Ohlc::new(2.0, 4.0, 1.0, 3.0)],
             theme,
         };
@@ -655,6 +659,30 @@ mod tests {
         assert!(text.iter().any(|line| line == "USD"), "over the axis");
         let legend = text.iter().find(|line| line.starts_with("Price "));
         assert!(legend.is_some_and(|line| line.contains("Lowest 1.0")));
+    }
+
+    #[test]
+    fn test_the_point_card_puts_each_icon_before_its_own_price() {
+        let shown = |icons: OhlcIcons, close: f64| {
+            let app = Candle {
+                icons,
+                periods: [Ohlc::new(2.0, 4.0, 1.0, close)],
+                theme: Theme::dark(),
+            };
+            own_icons(TreeWindow::new(app, "plot", WIDTH, HEIGHT).frame())
+        };
+        let icons = OhlcIcons::new()
+            .open(Icon::Home)
+            .high(Icon::Star)
+            .low(Icon::Heart)
+            .rising(Icon::Sun)
+            .falling(Icon::Moon);
+        let rose = shown(icons.clone(), 3.0);
+        assert_eq!(rose, [Icon::Home, Icon::Star, Icon::Heart, Icon::Sun]);
+        let fell = shown(icons, 1.5);
+        assert_eq!(fell, [Icon::Home, Icon::Star, Icon::Heart, Icon::Moon]);
+        let only_high = OhlcIcons::new().high(Icon::Star);
+        assert_eq!(shown(only_high, 3.0), [Icon::Star], "the others show none");
     }
 
     /// A plot of a rising line with things that happened on it.

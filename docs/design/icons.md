@@ -196,7 +196,8 @@ The owner decided:
 ## 9. As Built
 
 - **`AnyIcon::name`** was added once an app was compiled against the build: an app that loads the icons its picker's rows name just before they are drawn has to read the names back.
-- **Fields holding an icon are `AnyIcon`s**, not `impl Into`: `GutterMark::icon`, `Tile::icon`, `Row::icon`, `Action::button`, and `OhlcIcons`. An app that sets one writes `.into()`. `TabStrip::set_icon` takes an `Option<AnyIcon>` for the same reason.
-- **`Mark` and `OhlcIcons` are no longer `Copy`**, and `OhlcIcons` has no lifetime.
+- **Fields holding an icon are `AnyIcon`s**, not `impl Into`: `GutterMark::icon`, `Tile::icon`, `Row::icon`, and `Action::button`. An app that sets one writes `.into()`. `TabStrip::set_icon` takes an `Option<AnyIcon>` for the same reason.
+- **`Mark` and `OhlcIcons` are no longer `Copy`**, and `OhlcIcons` has no lifetime. It is built with a method for each price (`OhlcIcons::new().high(icon)`), since five fields each needed `.into()`.
+- **`IconSet::get_light`** was added once an app used the build: without it, an app's test could not tell that an icon has a light version.
 - **A new icon replaces its light version too.** `IconSet::insert` drops the light version of the icon it replaces, so an old one is never left beside new artwork; `insert_light` is called after it.
 - **A lazily parsed `Svg`** (`&LazyLock<Svg>`) no longer turns into an `&Svg` by itself where a parameter is generic: write `&*ICON`.

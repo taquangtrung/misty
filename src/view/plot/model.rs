@@ -46,20 +46,33 @@ pub struct Ohlc {
     pub open: f64,
 }
 
-/// The icons a point card puts before a candle's prices, the
-/// close's saying whether the period rose, in the color it did.
-#[derive(Clone)]
+/// The icons a point card puts before a candle's prices, the close's saying
+/// whether the period rose, in the color it did. A price given none shows
+/// none.
+///
+/// ```
+/// use misty::Icon;
+/// use misty::view::OhlcIcons;
+///
+/// let icons = OhlcIcons::new()
+///     .high(Icon::ArrowUp)
+///     .low(Icon::ArrowDown)
+///     .rising(Icon::ChevronUp)
+///     .falling(Icon::ChevronDown);
+/// # let _ = icons;
+/// ```
+#[derive(Clone, Debug, Default)]
 pub struct OhlcIcons {
     /// The close of a period that fell.
-    pub falling: AnyIcon,
+    pub(crate) falling: Option<AnyIcon>,
     /// The highest price.
-    pub high: AnyIcon,
+    pub(crate) high: Option<AnyIcon>,
     /// The lowest price.
-    pub low: AnyIcon,
+    pub(crate) low: Option<AnyIcon>,
     /// The first price.
-    pub open: AnyIcon,
+    pub(crate) open: Option<AnyIcon>,
     /// The close of a period that rose.
-    pub rising: AnyIcon,
+    pub(crate) rising: Option<AnyIcon>,
 }
 
 /// A band of a [`plot`](crate::view::plot) sharing its points' positions
@@ -180,6 +193,57 @@ impl Ohlc {
     /// Whether it closed at or above where it opened.
     pub fn is_rising(&self) -> bool {
         self.close >= self.open
+    }
+}
+
+// ========================================================================
+// OhlcIcons Implementations
+// ========================================================================
+
+impl OhlcIcons {
+    /// No icons.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// These with `icon` before the first price.
+    pub fn open(self, icon: impl Into<AnyIcon>) -> Self {
+        Self {
+            open: Some(icon.into()),
+            ..self
+        }
+    }
+
+    /// These with `icon` before the highest price.
+    pub fn high(self, icon: impl Into<AnyIcon>) -> Self {
+        Self {
+            high: Some(icon.into()),
+            ..self
+        }
+    }
+
+    /// These with `icon` before the lowest price.
+    pub fn low(self, icon: impl Into<AnyIcon>) -> Self {
+        Self {
+            low: Some(icon.into()),
+            ..self
+        }
+    }
+
+    /// These with `icon` before the close of a period that rose.
+    pub fn rising(self, icon: impl Into<AnyIcon>) -> Self {
+        Self {
+            rising: Some(icon.into()),
+            ..self
+        }
+    }
+
+    /// These with `icon` before the close of a period that fell.
+    pub fn falling(self, icon: impl Into<AnyIcon>) -> Self {
+        Self {
+            falling: Some(icon.into()),
+            ..self
+        }
     }
 }
 

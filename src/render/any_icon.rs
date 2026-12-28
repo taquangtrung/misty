@@ -240,11 +240,16 @@ impl IconSet {
         self.icons.get(name).map(|icon| &icon.svg)
     }
 
+    /// The light version of the icon named `name`; `None` when it has none
+    /// of its own ([`IconSet::insert_light`]).
+    pub fn get_light(&self, name: &str) -> Option<&Svg> {
+        self.icons.get(name)?.light.as_ref()
+    }
+
     /// The icon named `name` as it is in a light theme, or in a dark one.
     pub(crate) fn get_in(&self, name: &str, is_light: bool) -> Option<&Svg> {
-        let icon = self.icons.get(name)?;
-        let light = icon.light.as_ref().filter(|_| is_light);
-        Some(light.unwrap_or(&icon.svg))
+        let light = self.get_light(name).filter(|_| is_light);
+        light.or_else(|| self.get(name))
     }
 
     /// The first name, in order, that `svg` has in the set.
@@ -290,6 +295,7 @@ mod tests {
         assert_eq!(icons.get_in("rust", true), Some(&light));
         icons.insert("rust", dark.clone());
         assert!(!icons.is_colored("rust"), "replaced by a plain icon");
+        assert_eq!(icons.get_light("rust"), None);
         assert_eq!(icons.get_in("rust", true), Some(&dark));
         assert!(!icons.is_colored("missing"));
     }
