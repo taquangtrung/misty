@@ -161,8 +161,8 @@ const ROW_COUNT_SHARE: f32 = 0.5;
 
 /// Where a spinner's lowest dots end, as a share of its line's height down
 /// from the line's top: the counts after it stand there, level with it. Its
-/// frames spread a braille cell's four rows of dots over the line, and
-/// light only the top three.
+/// ring takes the top three of the four rows of dots the line has room
+/// for.
 const SPINNER_BOTTOM_SHARE: f32 = 2.0 / 3.0;
 
 /// How far below a spinner's lowest dots its counts' bottom sits, as a
@@ -3126,8 +3126,8 @@ mod tests {
             let font = Font::new(line.height * ROW_COUNT_SHARE / frame.scale_factor() as f32);
             let small = frame.cell_metrics_of(&font);
             // Every dot a spinner's frames light, so its lowest show.
-            for glyph in spinner::FRAMES {
-                let svg = spinner_frame(glyph).expect("a frame");
+            for turn in 0..spinner::FRAMES {
+                let svg = spinner_frame(turn).expect("a frame");
                 let cell = Rect::new(10.0, top, line.width, line.height);
                 frame.draw_tinted_svg(svg, cell, white);
             }

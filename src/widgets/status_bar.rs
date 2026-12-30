@@ -1384,7 +1384,7 @@ fn cancel_task_segment(tasks: &[Task]) -> Option<StatusSegment> {
 fn progress_segment(tasks: &[Task], now: Option<Instant>, details: bool) -> Option<StatusSegment> {
     let task = tasks.first()?;
     let now = now.unwrap_or(task.started);
-    let spinner = spinner_frame(spinner::glyph_at(task.started, now));
+    let spinner = spinner_frame(spinner::frame_at(task.started, now));
     let mut text = task.title.clone();
     if let Some(fraction) = task.fraction {
         text.push_str(&format!(" {:.0}%", fraction * PERCENT));
@@ -1766,7 +1766,7 @@ mod tests {
         let mut frame = window.frame();
         bar.lend(&line, &notifier)
             .draw(&mut frame, area, &Theme::dark().with_grid_look());
-        let first = spinner_frame(spinner::glyph_at(started, started)).expect("a frame");
+        let first = spinner_frame(spinner::frame_at(started, started)).expect("a frame");
         let [picture] = frame.draw.pictures() else {
             panic!("the spinner: {:?}", frame.draw.pictures());
         };

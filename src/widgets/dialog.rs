@@ -22,8 +22,9 @@
 //! under a warning's mark.
 //!
 //! A dialog built [`Dialog::with_content`] keeps room under its body for a
-//! widget of the app's, such as a [`List`](crate::widgets::List) to choose from or
-//! toggle rows in. The dialog draws its box around the room and says where
+//! widget of the app's, such as a form or a table; a list of rows has
+//! [`ListDialog`](crate::widgets::ListDialog). A window too short for the
+//! room gives it fewer rows. The dialog draws its box around the room and says where
 //! it is ([`Dialog::content_rect`]); the app draws its widget there after
 //! the dialog, in the frame's overlay. The content has the focus when the
 //! dialog opens, and Tab and Shift+Tab move it on to the buttons and back.
@@ -83,6 +84,11 @@ const WIDTH_SPACES: f32 = 46.0;
 /// window: below it the dialog runs past the window rather than hide the
 /// whole body.
 const MIN_BODY_LINES: f32 = 2.0;
+
+/// The fewest rows the app's content is cut to in a short window, before
+/// the body scrolls instead: a list dialog's field, one row, and status
+/// line. Content asking for fewer keeps them.
+const MIN_CONTENT_ROWS: f32 = 5.0;
 
 /// The margin kept between the dialog and the window's edges, in
 /// [`label_space`] units.
@@ -334,8 +340,9 @@ impl<T: Clone> Dialog<T> {
     }
 
     /// This dialog with room `rows` rows tall under its body for a widget
-    /// of the app's (a list of rows to toggle, a table, a form), which has
-    /// the focus when the dialog opens. See the module documentation for
+    /// of the app's (a table, a form), which has the focus when the dialog
+    /// opens. A window too short for the whole dialog cuts the room to
+    /// fewer rows, down to five, before the body scrolls. See the module documentation for
     /// drawing it and routing its input.
     pub fn with_content(self, rows: usize) -> Self {
         Self {
@@ -928,13 +935,22 @@ impl<T: Clone> Widget for Dialog<T> {
                 .zip(paragraphs.last())
                 .map(|(first, last)| (first.y, last.y + last.height - first.y));
             let room = (window.height - 2.0 * margin).max(0.0);
+            // Content gives up whole rows first, staying on the cell grid.
+            let shrink = match self.content_rows {
+                Some(Room::Rows(rows)) => {
+                    let spare = (rows as f32 - MIN_CONTENT_ROWS).max(0.0);
+                    ((size.height - room).max(0.0) / row).ceil().min(spare) * row
+                }
+                Some(Room::Field) | None => 0.0,
+            };
+            let height_wanted = size.height - shrink;
             let cut = match body {
-                Some((_, height)) => (size.height - room)
+                Some((_, height)) => (height_wanted - room)
                     .max(0.0)
                     .min((height - MIN_BODY_LINES * measure.label_line).max(0.0)),
                 None => 0.0,
             };
-            let page_height = size.height - cut;
+            let page_height = height_wanted - cut;
             let y = (window.y + (window.height - page_height).max(0.0) / 2.0).round();
             let down = y - window.y;
             self.scroll = self.scroll.clamp(0.0, cut);
@@ -949,9 +965,16 @@ impl<T: Clone> Widget for Dialog<T> {
                 Rect::new(at.x, at.y + down - cut, at.width, at.height)
             };
             let buttons: Vec<Rect> = (0..self.buttons.len())
-                .map(|index| below(Part::Button(index)))
+                .map(|index| {
+                    let button = below(Part::Button(index));
+                    Rect::new(button.x, button.y - shrink, button.width, button.height)
+                })
                 .collect();
-            let content = self.content_rows.map(|_| below(Part::Content));
+            let content = self.content_rows.map(|_| {
+                let content = below(Part::Content);
+                let height = content.height - shrink;
+                Rect::new(content.x, content.y, content.width, height)
+            });
             let title = rect(Part::Title);
             let page = Rect::new(x, y, size.width, page_height);
             let title = Rect::new(title.x, title.y + down, title.width, title.height);
@@ -1523,6 +1546,25 @@ mod tests {
             DialogResponse::Activated("add")
         );
         assert!(!dialog.is_content_focused());
+    }
+
+    #[test]
+    fn test_a_short_window_cuts_the_content_by_whole_rows_before_the_body_scrolls() {
+        let window = TestWindow::new(800, 400);
+        let mut frame = window.frame();
+        let bounds = frame.bounds();
+        let row = frame.cell_metrics().height;
+        let mut dialog = dialog().with_content(40);
+        let page = dialog.draw(&mut frame, bounds, &Theme::dark());
+        let content = dialog.content_rect().expect("room");
+        let rows = content.height / row;
+        assert!((5.0..40.0).contains(&rows) && rows.fract() < 0.01, "{rows}");
+        assert!(page.y >= 0.0 && page.y + page.height <= bounds.height);
+        let layout = dialog.layout.as_ref().expect("drawn");
+        assert_eq!(layout.scroll_max, 0.0, "the body shows whole");
+        let button = layout.buttons[0];
+        assert!(content.y + content.height < button.y);
+        assert!(button.y + button.height < page.y + page.height);
     }
 
     #[test]

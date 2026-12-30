@@ -7,13 +7,11 @@
 //! of 24 units, with strokes and level edges set so that they fall on whole
 //! pixels at [`ICON_SIZE`].
 
-use std::collections::HashMap;
 use std::sync::{LazyLock, OnceLock};
 
 use super::super::base::geometry::Rect;
 use super::super::base::notice::Severity;
 use super::super::base::spinner;
-use super::grid::BRAILLE_DOTS;
 use super::image::Svg;
 
 // ========================================================================
@@ -407,40 +405,37 @@ impl Icon {
 // Functions
 // ========================================================================
 
-/// The spinner frame `glyph`, one of [`spinner::FRAMES`], as an icon a
-/// text cell large, its dots where a terminal has them; `None` for any
-/// other character.
-pub(crate) fn spinner_frame(glyph: char) -> Option<&'static Svg> {
-    static FRAMES: LazyLock<HashMap<char, Svg>> = LazyLock::new(|| {
-        let frames = spinner::FRAMES.iter();
-        frames
-            .filter_map(|&glyph| {
-                Some((glyph, Svg::parse(spinner_document(glyph).as_bytes()).ok()?))
-            })
+/// Frame `frame` of the spinner, under [`spinner::FRAMES`], as an icon a
+/// text cell large, its dots where a terminal has a braille character's;
+/// `None` past the last.
+pub(crate) fn spinner_frame(frame: usize) -> Option<&'static Svg> {
+    static FRAMES: LazyLock<Vec<Svg>> = LazyLock::new(|| {
+        (0..spinner::FRAMES)
+            .filter_map(|frame| Svg::parse(spinner_document(frame).as_bytes()).ok())
             .collect()
     });
-    FRAMES.get(&glyph)
+    FRAMES.get(frame)
 }
 
 /// Whether `svg` is a frame of a spinner.
 #[cfg(any(test, feature = "testing"))]
 pub(crate) fn is_spinner(svg: &Svg) -> bool {
-    let mut frames = spinner::FRAMES.iter();
-    frames.any(|&glyph| spinner_frame(glyph) == Some(svg))
+    (0..spinner::FRAMES).any(|frame| spinner_frame(frame) == Some(svg))
 }
 
-/// The document of the braille character `glyph`: a disc for each of its
-/// dots.
-fn spinner_document(glyph: char) -> String {
-    let dots = u32::from(glyph);
-    let discs: String = BRAILLE_DOTS
+/// The document of the spinner's frame `frame`: a disc for each dot of its
+/// ring, as bright as the frame has it.
+fn spinner_document(frame: usize) -> String {
+    let discs: String = spinner::RING
         .iter()
         .enumerate()
-        .filter(|(bit, _)| dots & (1 << bit) != 0)
-        .map(|(_, &(column, row))| {
+        .map(|(place, &(column, row))| {
             let x = SPINNER_FIRST.0 + f32::from(column) * SPINNER_STEP;
             let y = SPINNER_FIRST.1 + f32::from(row) * SPINNER_STEP;
-            format!(r#"<circle cx="{x}" cy="{y}" r="{SPINNER_RADIUS}"/>"#)
+            let opacity = spinner::brightness(frame, place);
+            format!(
+                r#"<circle cx="{x}" cy="{y}" r="{SPINNER_RADIUS}" fill-opacity="{opacity:.3}"/>"#
+            )
         })
         .collect();
     format!("{SPINNER_CELL}{discs}</svg>")
@@ -536,13 +531,12 @@ mod tests {
 
     #[test]
     fn test_a_spinner_turns_through_frames_that_differ() {
-        let frames: Vec<Vec<u8>> = spinner::FRAMES
-            .iter()
-            .map(|&glyph| coverage(spinner_frame(glyph).expect("a frame"), 10, 20))
+        let frames: Vec<Vec<u8>> = (0..spinner::FRAMES)
+            .map(|frame| coverage(spinner_frame(frame).expect("a frame"), 10, 20))
             .collect();
         for (index, frame) in frames.iter().enumerate() {
             assert!(!frames[..index].contains(frame), "frame {index}");
         }
-        assert!(spinner_frame('x').is_none());
+        assert!(spinner_frame(spinner::FRAMES).is_none());
     }
 }

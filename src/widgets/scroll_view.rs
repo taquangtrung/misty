@@ -13,6 +13,9 @@
 //! scrolls three lines a notch, a touchpad by its pixels, and with Shift
 //! held the vertical wheel scrolls sideways. Each scrollbar is a
 //! [`Scrollbar`], which says how it looks and how the pointer drags it.
+//! Where the theme shows scrollbars only when wanted
+//! ([`ScrollbarShow::Auto`]), they show while the pointer is over the view
+//! or the view has the keyboard, then fade out.
 //! Keys and wheel notches glide there (see [`SmoothScroll`]); call its
 //! [`Widget::about_to_wait`](crate::Widget::about_to_wait) so each glide
 //! gets its frames. While motion is reduced ([`EventCx::reduced_motion`])
@@ -79,6 +82,8 @@ pub struct ScrollView {
     /// How far past the view's right edge its vertical scrollbar may run,
     /// in physical pixels: the padding beside it that it sits in.
     outset: f32,
+    /// Whether the pointer is over the view, its scrollbars held in sight.
+    pointed: bool,
     /// The sideways offset, easing toward its target.
     scroll_x: SmoothScroll,
     /// The vertical offset, easing toward its target.
@@ -361,6 +366,11 @@ impl ScrollView {
             return self.handle_wheel(wheel);
         }
         let now = clock::now();
+        match input {
+            Input::PointerMoved(point) => self.set_pointed(self.is_over(*point), cx),
+            Input::PointerLeft => self.set_pointed(false, cx),
+            _ => {}
+        }
         let mut response = ScrollViewResponse::Ignored;
         for axis in [Axis::Vertical, Axis::Horizontal] {
             match self.bar_mut(axis).handle(input, now) {
@@ -382,9 +392,26 @@ impl ScrollView {
         response
     }
 
+    /// Notes whether the pointer is over the view, drawing again when that
+    /// changed and there is a scrollbar to show or fade.
+    fn set_pointed(&mut self, pointed: bool, cx: &mut EventCx<'_>) {
+        let changed = mem::replace(&mut self.pointed, pointed) != pointed;
+        let has_bar = self.bar_x.track().is_some() || self.bar_y.track().is_some();
+        if changed && has_bar && self.show == ScrollbarShow::Auto {
+            cx.request_redraw();
+        }
+    }
+
     // ------------------------------------------------------------------
     // Geometry
     // ------------------------------------------------------------------
+
+    /// Whether `point` is over the view, as the last frame laid it out.
+    fn is_over(&self, point: Point) -> bool {
+        self.layout
+            .is_some_and(|layout| layout.area.contains(point))
+            || self.pointer_area().is_some_and(|area| area.contains(point))
+    }
 
     /// Moves the offset along `axis` to `target`, held inside the content,
     /// gliding when `glide`; says whether the target changed.
@@ -476,6 +503,7 @@ impl ScrollView {
             self.scroll_y.position(now).round(),
         );
         self.show = theme.scrollbar_show;
+        let held = self.pointed || self.focused;
         for axis in [Axis::Vertical, Axis::Horizontal] {
             let metrics = ScrollMetrics::new(
                 axis.pick(self.content),
@@ -488,6 +516,7 @@ impl ScrollView {
                 Some(track) => bar.set(track, metrics, scale_factor, now),
                 None => bar.clear(),
             }
+            bar.set_held(held, now);
             bar.draw(frame, theme, now);
         }
         layout.viewport
@@ -925,6 +954,35 @@ mod tests {
         let later =
             render(&mut view, scrolled + std::time::Duration::from_secs(3)).expect("rendered");
         later.assert_pixel(at.0, at.1, theme.background, "faded out");
+    }
+
+    #[test]
+    fn test_an_auto_scrollbar_shows_while_pointed_at_or_focused_then_fades() {
+        let theme = Theme {
+            scrollbar_show: ScrollbarShow::Auto,
+            ..Theme::dark()
+        };
+        let mut window = still(400, 300);
+        let mut view = view(&window);
+        let start = clock::now();
+        let opacity = |view: &mut ScrollView, window: &TestWindow, at: Instant| {
+            view.draw_at(&mut window.frame(), AREA, &theme, at);
+            view.bar_y.opacity(ScrollbarShow::Auto, at)
+        };
+        let long = Duration::from_secs(9);
+        assert_eq!(opacity(&mut view, &window, start), 0.0, "hidden at rest");
+        // Over the content, nowhere near the bar.
+        let over = Input::PointerMoved(Point::new(AREA.x + 5.0, AREA.y + 5.0));
+        view.handle(&over, &mut window.cx());
+        assert_eq!(opacity(&mut view, &window, start), 1.0, "pointed at");
+        assert_eq!(opacity(&mut view, &window, start + long), 1.0, "it stays");
+        view.handle(&Input::PointerLeft, &mut window.cx());
+        let left = start + long;
+        assert_eq!(opacity(&mut view, &window, left), 1.0, "a moment more");
+        assert_eq!(opacity(&mut view, &window, left + long), 0.0, "faded");
+        view.set_focused(true);
+        let focused = left + long;
+        assert_eq!(opacity(&mut view, &window, focused), 1.0, "focused");
     }
 
     #[test]

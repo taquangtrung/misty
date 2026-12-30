@@ -33,8 +33,9 @@ pub enum ScrollbarShow {
     /// Always, while there is anything to scroll.
     #[default]
     Always,
-    /// While scrolling, while the pointer is over it, and for a moment
-    /// after; faded out otherwise.
+    /// While scrolling, while the pointer is over it or the view it
+    /// scrolls, while that view is focused, and for a moment after; faded
+    /// out otherwise.
     Auto,
     /// Never; the view still scrolls.
     Never,

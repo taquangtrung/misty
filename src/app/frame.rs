@@ -431,16 +431,16 @@ impl Frame {
     /// as busy work wears it wherever it shows: held on its first frame where
     /// motion is reduced.
     pub fn draw_spinner(&mut self, epoch: Instant, square: Rect, top: f32, color: Rgb) {
-        let glyph = spinner::glyph_at(epoch, self.spinner_now(epoch));
-        self.draw_spinner_glyph(glyph, square, top, color);
+        let turn = spinner::frame_at(epoch, self.spinner_now(epoch));
+        self.draw_spinner_frame(turn, square, top, color);
     }
 
     /// Draws a calm spinner as [`Frame::draw_spinner`] draws a busy one, at
-    /// half its pace ([`spinner::calm_glyph_at`]): for work left running
+    /// half its pace ([`spinner::CALM_FRAME`]): for work left running
     /// in the background, which a busy spinner would say is under way.
     pub fn draw_calm_spinner(&mut self, epoch: Instant, square: Rect, top: f32, color: Rgb) {
-        let glyph = spinner::calm_glyph_at(epoch, self.spinner_now(epoch));
-        self.draw_spinner_glyph(glyph, square, top, color);
+        let turn = spinner::calm_frame_at(epoch, self.spinner_now(epoch));
+        self.draw_spinner_frame(turn, square, top, color);
     }
 
     /// The moment a spinner started at `epoch` is drawn at: now, or its
@@ -452,12 +452,12 @@ impl Frame {
         }
     }
 
-    /// Draws the spinner frame `glyph` in `color` centered across `square` on
+    /// Draws the spinner's frame `turn` in `color` centered across `square` on
     /// the line at `top`.
-    fn draw_spinner_glyph(&mut self, glyph: char, square: Rect, top: f32, color: Rgb) {
+    fn draw_spinner_frame(&mut self, turn: usize, square: Rect, top: f32, color: Rgb) {
         let CellMetrics { height, width, .. } = self.metrics;
         let x = (square.x + (square.width - width) / 2.0).round();
-        if let Some(svg) = icon::spinner_frame(glyph) {
+        if let Some(svg) = icon::spinner_frame(turn) {
             self.draw_tinted_svg(svg, Rect::new(x, top, width, height), color);
         }
     }

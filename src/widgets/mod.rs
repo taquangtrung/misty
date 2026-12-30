@@ -39,6 +39,7 @@ pub(crate) mod info_card;
 pub(crate) mod key_capture;
 pub(crate) mod key_hint;
 pub(crate) mod label;
+pub(crate) mod list_dialog;
 pub(crate) mod list_keys;
 pub(crate) mod list_view;
 pub(crate) mod loading;
@@ -148,6 +149,7 @@ pub use label::{
     draw_keycap, draw_label, draw_styled_label, fit_label, label_space, label_width,
     styled_label_width,
 };
+pub use list_dialog::{ListDialog, ListDialogResponse};
 pub use list_keys::{FilterLayout, FilterNav, ListKeys, filter_nav};
 pub use list_view::{List, ListResponse, ListSource, RowDrop};
 pub use loading::LoadingIndicator;
