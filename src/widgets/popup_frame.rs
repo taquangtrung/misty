@@ -180,8 +180,9 @@ impl PopupFrame {
     }
 
     /// Where a box `(width, height)` goes in `area` as it is placed, before
-    /// the user's size and move: under its anchor; in the window centered
-    /// across and near the top, or in the middle when sized by a share;
+    /// the user's size and move: under its anchor; in the window, no bigger
+    /// than it, centered across and near the top (higher where it would not
+    /// fit under that), or in the middle when sized by a share;
     /// centered in a rect, no bigger than it; along a rect's bottom across
     /// its width; or filling a rect.
     pub fn placed(&self, area: Rect, (width, height): (f32, f32)) -> Rect {
@@ -190,12 +191,15 @@ impl PopupFrame {
         }
         match self.placement {
             PopupPlacement::Window => {
-                let x = (area.x + (area.width - width) / 2.0).round().max(area.x);
+                let (width, height) = (width.min(area.width), height.min(area.height));
+                let x = (area.x + (area.width - width) / 2.0).round();
                 let y = match self.share {
                     Some(_) => (area.y + (area.height - height) / 2.0).round(),
                     None => (area.y + area.height * TOP_SHARE).round(),
                 };
-                Rect::new(x, y, width, height)
+                // Up from there where the window is too short for it.
+                let lowest = area.y + area.height - height;
+                Rect::new(x, y.min(lowest), width, height)
             }
             PopupPlacement::CenteredIn(pane) => {
                 let (width, height) = (width.min(pane.width), height.min(pane.height));
@@ -642,6 +646,17 @@ mod tests {
             "in the middle"
         );
         assert!(shared.centered() && shared.backdrop());
+    }
+
+    /// Regression: a picker opened in a short window ran past its bottom.
+    #[test]
+    fn test_a_window_popup_stays_inside_a_window_too_short_for_it() {
+        let frame = PopupFrame::default();
+        let short = Rect::new(0.0, 0.0, 800.0, 400.0);
+        let fits = frame.placed(short, (500.0, 380.0));
+        assert_eq!(fits, Rect::new(150.0, 20.0, 500.0, 380.0), "moved up");
+        let taller = frame.placed(short, (900.0, 500.0));
+        assert_eq!(taller, short, "cut to the window");
     }
 
     #[test]
