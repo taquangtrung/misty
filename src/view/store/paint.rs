@@ -11,6 +11,7 @@ use super::super::super::base::geometry::{Point, Rect};
 use super::super::super::base::look::{Interaction, Look, Role as ControlRole};
 use super::super::super::base::theme::Theme;
 use super::super::super::widgets::label::{self, draw_proportional_label, styled_paragraph};
+use super::super::super::widgets::popup_frame::draw_header_band;
 use super::super::node::layer_id;
 use super::super::props::{Corners, ElementSize, Extent, Extras};
 use super::super::region::{RegionBox, describe_button, describe_image, region_id};
@@ -263,15 +264,35 @@ impl Store {
                     }
                     false => room,
                 };
-                for (place, child) in node.children.iter().enumerate() {
-                    if let Some(label) = shape.labels.get(place) {
-                        let row = rects.get(flat.len() + child);
-                        match shape.headings.get(place).copied().unwrap_or(false) {
-                            true => draw_heading(frame, label, row, theme),
-                            false => draw_label(frame, label, row, width, theme),
+                let mut children = |frame: &mut Frame| {
+                    for (place, child) in node.children.iter().enumerate() {
+                        if let Some(label) = shape.labels.get(place) {
+                            let row = rects.get(flat.len() + child);
+                            match shape.headings.get(place).copied().unwrap_or(false) {
+                                true => draw_heading(frame, label, row, theme),
+                                false => draw_label(frame, label, row, width, theme),
+                            }
                         }
+                        self.paint(flat, *child, rects, frame, theme, room, scroll, reveal);
                     }
-                    self.paint(flat, *child, rects, frame, theme, room, scroll, reveal);
+                };
+                // Inside a box's border its children keep to the border's
+                // curve too, so none squares off a corner.
+                let surface = node.extras.as_ref().map(|extras| extras.surface);
+                match surface.filter(|surface| surface.inside_border) {
+                    Some(surface) => {
+                        let border = room.border;
+                        let inside = Rect::new(
+                            rect.x + border,
+                            rect.y + border,
+                            (rect.width - 2.0 * border).max(0.0),
+                            (rect.height - 2.0 * border).max(0.0),
+                        );
+                        let outer = corner_radius(surface.corners, theme, frame.scale_factor());
+                        let radius = (outer - border).max(0.0);
+                        frame.clipped_rounded(inside, radius, children);
+                    }
+                    None => children(frame),
                 }
             }
         }
@@ -642,8 +663,20 @@ impl Store {
 /// lands on, as a card's does.
 pub(super) fn is_boxed<A>(node: &Flat<'_, A>) -> bool {
     node.extras.as_ref().is_some_and(|extras| {
-        extras.surface.background.is_some() || extras.surface.border.is_some()
+        extras.surface.background.is_some()
+            || extras.surface.border.is_some()
+            || extras.surface.header.is_some()
     })
+}
+
+/// How round `corners` are in `theme`, in physical pixels at `scale`.
+fn corner_radius(corners: Corners, theme: &Theme, scale: f64) -> f32 {
+    let radius = match corners {
+        Corners::Box => theme.shape.corner_radius,
+        Corners::Control => theme.shape.control_radius,
+        Corners::Square => 0,
+    };
+    f32::from(radius) * scale as f32
 }
 
 /// Draws a form's `label`, muted, at the left of its `row`, `width` wide,
@@ -684,6 +717,9 @@ fn draw_surface<A>(
 ) {
     let surface = extras.surface;
     let scale = frame.scale_factor();
+    if let Some(band) = surface.header {
+        draw_header_band(frame, theme, rect, band.line);
+    }
     let look = extras
         .role()
         .map(|role: ControlRole| theme.look(role, state, scale));
@@ -703,12 +739,7 @@ fn draw_surface<A>(
         frame.fill_rect(Rect::new(left, top, right - left, bottom - top), color);
         return;
     }
-    let radius = match surface.corners {
-        Corners::Box => theme.shape.corner_radius,
-        Corners::Control => theme.shape.control_radius,
-        Corners::Square => 0,
-    };
-    let corner_radius = f32::from(radius) * scale as f32;
+    let corner_radius = corner_radius(surface.corners, theme, scale);
     if fill.is_some() || border.is_some() {
         // A border asked for shows even in a theme whose boxes have none.
         let width = theme.shape.border(scale).max((scale as f32).round());

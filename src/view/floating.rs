@@ -231,9 +231,10 @@ impl<'a, A> Floating<'a, A> {
     }
 
     /// The panel with `element` across its header in place of the title,
-    /// up to the close button: a strip of tabs. The element draws its own
-    /// line under it, if it wants one; the close button keeps the
-    /// header's.
+    /// up to the close button: a strip of tabs. The header's color, a
+    /// bar's ([`Theme::surface`]), and its line run under the element and
+    /// the button alike, so an element that fills itself should fill with
+    /// that color.
     pub fn header(self, element: impl Into<Element<'a, A>>) -> Self {
         Self {
             header: Some(element.into()),
@@ -313,11 +314,14 @@ impl<'a, A: 'static> Floating<'a, A> {
             on_close,
             title,
         })));
-        // The app's header beside the close button, or every popup's.
+        // The app's header beside the close button, both on one band, or
+        // every popup's.
         let header = match app_header {
             // As tall as every popup's header, whatever the element
             // measures.
-            Some(app_header) => row([app_header.grow(1.0), frame_header]).align(Align::Stretch),
+            Some(app_header) => tight_row([app_header.grow(1.0), frame_header])
+                .align(Align::Stretch)
+                .header_band(header_line),
             None => frame_header,
         };
         let movable = placing.is_movable();
@@ -444,6 +448,7 @@ impl<A: 'static> Spec<A> for Header<'_, A> {
         FrameHeaderProps {
             closable: self.on_close.is_some(),
             line: self.line,
+            on_band: self.compact,
             title: self.title,
         }
     }
@@ -812,6 +817,8 @@ fn hold(value: f32, low: f32, high: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
     use accesskit::Role;
 
     use super::*;
@@ -819,6 +826,7 @@ mod tests {
     use crate::testing::TreeWindow;
     use crate::view::element::text;
     use crate::view::{button, canvas};
+    use crate::widgets::{TabStrip, TabStyle};
     use crate::{App, ButtonInput, Element, Input, PointerButton, WindowId};
 
     /// An app showing one panel over its window, its place its own.
@@ -1270,5 +1278,162 @@ mod tests {
             (size - expected).abs() < 0.01,
             "got {size}, expected {expected}"
         );
+    }
+
+    /// An app showing a panel whose header and body fill all their room, or
+    /// draw nothing.
+    struct Banded {
+        /// Whether the body fills its room.
+        filled: bool,
+        /// The strip across the header; an empty header without one.
+        strip: Option<RefCell<TabStrip>>,
+        /// The colors it is drawn in.
+        theme: Theme,
+    }
+
+    impl App for Banded {
+        fn view(&self, _window: WindowId) -> Element<'_, Self> {
+            let header = canvas(|frame: &mut Frame, room: Rect, theme: &Theme| {
+                if let Some(strip) = &self.strip {
+                    let mut strip = strip.borrow_mut();
+                    strip.set_height_ratio(Some(room.height / frame.cell_metrics().height));
+                    strip.draw(frame, room, theme);
+                }
+            });
+            let body = canvas(|frame: &mut Frame, room: Rect, theme: &Theme| {
+                if self.filled {
+                    frame.fill_rect(room, theme.accent);
+                }
+            });
+            let panel = floating("", body)
+                .header(header)
+                .place(Some(BANDED))
+                .on_close(|_: &mut Self| {});
+            column(Vec::new()).grow(1.0).overlay(panel)
+        }
+
+        fn theme(&self) -> &Theme {
+            &self.theme
+        }
+    }
+
+    /// Where the panel of a [`Banded`] is, in logical pixels.
+    const BANDED: Rect = Rect::new(20.0, 20.0, 160.0, 100.0);
+
+    /// The scales a panel's joins are checked at, whole and not.
+    const SCALES: [f64; 4] = [1.0, 1.25, 1.5, 2.0];
+
+    /// A theme whose boxes have round corners.
+    fn rounded() -> Theme {
+        Theme {
+            shape: crate::Shape::MODERN,
+            ..Theme::dark()
+        }
+    }
+
+    /// A strip of two tabs, the first in front.
+    fn two_tabs() -> RefCell<TabStrip> {
+        let mut strip = TabStrip::new().with_tab_style(TabStyle::Underlined);
+        let front = strip.push("one");
+        strip.push("two");
+        strip.activate(front);
+        RefCell::new(strip)
+    }
+
+    /// Regression: the close button's part of the header showed the panel's
+    /// color beside a strip of tabs, past a gap in the header's line.
+    #[test]
+    fn test_the_app_s_header_and_the_close_button_share_one_color_and_one_line() {
+        for (scale, with_strip) in SCALES.iter().flat_map(|&s| [(s, true), (s, false)]) {
+            let theme = rounded();
+            let banded = Banded {
+                filled: false,
+                strip: with_strip.then(two_tabs),
+                theme: theme.clone(),
+            };
+            let mut window = TreeWindow::new(banded, "t", 400, 300);
+            let Some(snapshot) = window.render_at(scale) else {
+                return;
+            };
+            let case = format!("at scale {scale}, strip {with_strip}");
+            let px = |logical: f32| (logical * scale as f32).round();
+            let border = theme.shape.border(scale);
+            let (left, right) = (px(BANDED.x), px(BANDED.x + BANDED.width));
+            // The line is the first row of the border's color at the
+            // header's right end, clear of the button and the round corner.
+            let edge = right - border - 2.0;
+            let line = (1..200)
+                .map(|down| px(BANDED.y + 16.0) + down as f32)
+                .find(|&y| snapshot.pixel(edge, y) == theme.border)
+                .unwrap_or_else(|| panic!("no line {case}"));
+            // From past the accent line under the tab in front to the box's
+            // edge.
+            let front = window.app().strip.as_ref().and_then(|strip| {
+                let strip = strip.borrow();
+                strip.active().and_then(|tab| strip.tab_rect(tab))
+            });
+            let start = front.map_or(left + border, |tab| tab.x + tab.width + 1.0);
+            for x in start.ceil() as u32..(right - border) as u32 {
+                snapshot.assert_pixel(x as f32, line, theme.border, &format!("the line {case}"));
+            }
+            // Just above the line, under the tabs' titles and the button.
+            for x in (right - border - px(60.0)) as u32..(right - border) as u32 {
+                let y = line - 1.0;
+                snapshot.assert_pixel(x as f32, y, theme.surface, &format!("the bar {case}"));
+            }
+        }
+    }
+
+    /// Regression: a header or a body filling its room squared off the
+    /// panel's round corners.
+    #[test]
+    fn test_what_fills_a_panel_leaves_its_round_corners() {
+        for scale in SCALES {
+            let theme = rounded();
+            let mut full = TreeWindow::new(
+                Banded {
+                    filled: true,
+                    strip: Some(two_tabs()),
+                    theme: theme.clone(),
+                },
+                "t",
+                400,
+                300,
+            );
+            let empty = Banded {
+                filled: false,
+                strip: None,
+                theme: theme.clone(),
+            };
+            let mut empty = TreeWindow::new(empty, "t", 400, 300);
+            let (Some(full), Some(empty)) = (full.render_at(scale), empty.render_at(scale)) else {
+                return;
+            };
+            let px = |logical: f32| (logical * scale as f32).round();
+            let radius = f32::from(theme.shape.corner_radius) * scale as f32;
+            let inner = radius - theme.shape.border(scale);
+            let (left, right) = (px(BANDED.x), px(BANDED.x + BANDED.width));
+            let (top, bottom) = (px(BANDED.y), px(BANDED.y + BANDED.height));
+            let mut checked = 0;
+            for down in 0..radius as u32 {
+                for across in 0..radius as u32 {
+                    let (across, down) = (across as f32, down as f32);
+                    let from_center = (radius - across - 0.5).hypot(radius - down - 0.5);
+                    // The border and what is outside it, clear of the
+                    // pixels its inner edge shares with the fill.
+                    if from_center < inner + 1.0 {
+                        continue;
+                    }
+                    checked += 1;
+                    for x in [left + across, right - 1.0 - across] {
+                        for y in [top + down, bottom - 1.0 - down] {
+                            let what = format!("the corner at scale {scale}");
+                            full.assert_pixel(x, y, empty.pixel(x, y), &what);
+                        }
+                    }
+                }
+            }
+            assert!(checked > 0, "some of the corner is outside its curve");
+        }
     }
 }

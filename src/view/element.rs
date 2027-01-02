@@ -28,7 +28,8 @@ use super::floating::Floating;
 use super::lazy::LazySource;
 use super::node::{Call, Node};
 use super::props::{
-    Corners, DragSource, DropTarget, ElementSize, Extent, Extras, PointerDrag, Press, Space,
+    Corners, DragSource, DropTarget, ElementSize, Extent, Extras, HeaderBand, PointerDrag, Press,
+    Space,
 };
 
 // ========================================================================
@@ -584,6 +585,13 @@ impl<'a, A> Element<'a, A> {
     /// along its edge, as a popup's is, so nothing inside covers the line.
     pub fn inside_border(mut self) -> Self {
         self.extras().surface.inside_border = true;
+        self
+    }
+
+    /// This element drawn as a popup's header, its color and its line, if
+    /// `line`, running under everything it holds.
+    pub(crate) fn header_band(mut self, line: bool) -> Self {
+        self.extras().surface.header = Some(HeaderBand { line });
         self
     }
 

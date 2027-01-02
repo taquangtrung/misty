@@ -229,6 +229,15 @@ pub(crate) struct Sizing {
     pub(crate) width: Option<Extent>,
 }
 
+/// A popup's header drawn under all it holds, in one piece: the bar color
+/// from edge to edge, so its parts cannot differ in color or leave a gap
+/// between them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct HeaderBand {
+    /// Whether a line runs along its bottom.
+    pub(crate) line: bool,
+}
+
 /// What is drawn under an element, in the theme's colors.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Surface {
@@ -238,8 +247,11 @@ pub(crate) struct Surface {
     pub(crate) border: Option<ThemeToken>,
     /// How round its corners are.
     pub(crate) corners: Corners,
+    /// The header of a popup it is drawn as, if it is one.
+    pub(crate) header: Option<HeaderBand>,
     /// Whether its children keep inside a border as thick as the theme's
-    /// boxes, as a popup's content does inside the box's line.
+    /// boxes and its curve at the corners, as a popup's content does inside
+    /// the box's line.
     pub(crate) inside_border: bool,
     /// Whether it floats over what is under it, lifted by the theme's
     /// shadow as every popup's box is ([`Shape::floating_box`]).

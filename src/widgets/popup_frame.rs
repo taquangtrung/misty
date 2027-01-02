@@ -123,6 +123,8 @@ pub(crate) struct FrameHeaderBar {
     close_at: Option<Rect>,
     /// Whether a line sets it off from what is under it.
     line: bool,
+    /// Whether it is its close button alone, on a header drawn under it.
+    on_band: bool,
     /// What it says.
     title: String,
 }
@@ -133,6 +135,9 @@ pub(crate) struct FrameHeaderProps<'a> {
     pub(crate) closable: bool,
     /// Whether a line sets it off from what is under it.
     pub(crate) line: bool,
+    /// Whether it is its close button alone, on a header drawn under it
+    /// ([`draw_header_band`]).
+    pub(crate) on_band: bool,
     /// What it says.
     pub(crate) title: &'a str,
 }
@@ -359,23 +364,25 @@ impl Widget for FrameHeaderBar {
             .close
             .is_some()
             .then(|| popup_close_rect(area, line, scale_factor));
-        let title = frame_title(&self.title, theme);
-        let parts = FrameParts {
-            popup: area,
-            strip: area,
-            ..FrameParts::default()
-        };
-        let header = FrameHeader {
-            close_lit: false,
-            count: None,
-            count_line: 0.0,
-            fill: None,
-            line: self.line,
-            pad: popup_title_inset(frame, theme),
-            right: close.map(|close| close.x),
-            title: &title,
-        };
-        draw_frame_header(frame, theme, &parts, &header);
+        if !self.on_band {
+            let title = frame_title(&self.title, theme);
+            let parts = FrameParts {
+                popup: area,
+                strip: area,
+                ..FrameParts::default()
+            };
+            let header = FrameHeader {
+                close_lit: false,
+                count: None,
+                count_line: 0.0,
+                fill: None,
+                line: self.line,
+                pad: popup_title_inset(frame, theme),
+                right: close.map(|close| close.x),
+                title: &title,
+            };
+            draw_frame_header(frame, theme, &parts, &header);
+        }
         if let (Some(button), Some(rect)) = (&mut self.close, close) {
             button.draw(frame, rect, theme);
         }
@@ -399,6 +406,7 @@ impl Control for FrameHeaderBar {
             self.title = props.title.to_owned();
         }
         self.line = props.line;
+        self.on_band = props.on_band;
         match (props.closable, self.close.is_some()) {
             (true, false) => self.close = Some(CloseButton::default()),
             (false, true) => self.close = None,
@@ -439,6 +447,25 @@ pub fn frame_title(title: &str, theme: &Theme) -> Paragraph {
     )
 }
 
+/// Draws a header's band across `strip` in `theme`, for the parts a header
+/// holds to sit on: the color bars have, and a line along its bottom if
+/// `line`.
+pub(crate) fn draw_header_band(frame: &mut Frame, theme: &Theme, strip: Rect, line: bool) {
+    frame.fill_rect(strip, theme.surface);
+    if line {
+        draw_header_line(frame, theme, strip);
+    }
+}
+
+/// Draws the line along the bottom of a header's `strip`.
+fn draw_header_line(frame: &mut Frame, theme: &Theme, strip: Rect) {
+    let line = logical(HEADER_LINE, frame.scale_factor());
+    frame.fill_rect(
+        Rect::new(strip.x, strip.y + strip.height - line, strip.width, line),
+        theme.border,
+    );
+}
+
 /// Draws the header `header` on `parts`' strip in `theme`: its fill, the
 /// line under it when asked, the close button (lit under the pointer), the
 /// count at the right before it, and the title at the left, cut short of
@@ -459,10 +486,7 @@ pub fn draw_frame_header(
         None => fill_popup_header(frame, theme, strip),
     }
     if header.line {
-        frame.fill_rect(
-            Rect::new(strip.x, strip.y + strip.height - line, strip.width, line),
-            theme.border,
-        );
+        draw_header_line(frame, theme, strip);
     }
     if let Some(close) = parts.close {
         let state = Interaction {
