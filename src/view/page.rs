@@ -56,7 +56,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use super::super::base::look::Role;
-use super::super::base::theme::{ControlSize, ThemeToken};
+use super::super::base::theme::{ControlSize, SMALL_TEXT_SCALE, ThemeToken};
 use super::super::render::layout::{Align, Justify};
 use super::super::widgets::tree_view::draw_chevron;
 use super::controls::Callback;
@@ -101,11 +101,10 @@ const KEYCAP_SIDE_PX: f32 = 21.0;
 /// divider is a hairline.
 const UNDERLINE_PX: f32 = 2.0;
 
-/// Spacing, padding, and font scale for a [`SectionHeader`].
+/// Spacing and padding for a [`SectionHeader`].
 const SECTION_HEADER_CHEVRON_PX: f32 = 10.0;
 const SECTION_HEADER_GAP_PX: f32 = 6.0;
 const SECTION_HEADER_PADDING_PX: (f32, f32) = (8.0, 5.0);
-const SECTION_HEADER_SCALE: f32 = 0.95;
 const SECTION_HEADER_SPACE_ABOVE_PX: f32 = 10.0;
 
 // ========================================================================
@@ -961,7 +960,7 @@ pub fn section_header<'a, A: 'static>(title: impl Into<Cow<'a, str>>) -> Section
         on_press: None,
         open: None,
         padding: SECTION_HEADER_PADDING_PX,
-        scale: SECTION_HEADER_SCALE,
+        scale: SMALL_TEXT_SCALE,
         separated: false,
         title: title.into(),
         title_color: ThemeToken::Foreground,

@@ -60,7 +60,7 @@ use super::super::base::key::KeyScheme;
 use super::super::base::list::ListState;
 use super::super::base::strings::Strings;
 use super::super::base::styled::{Span, StyledText, TextColor, TextSize};
-use super::super::base::theme::{Theme, ThemeToken};
+use super::super::base::theme::{SMALL_TEXT_SCALE, Theme, ThemeToken};
 use super::super::input::event::Input;
 use super::super::render::icon::Icon;
 use super::super::render::paragraph::TextAlign;
@@ -97,10 +97,6 @@ const QUIET_COLOR: TextColor = TextColor::Token(ThemeToken::Muted);
 
 /// The color of a failure row.
 const FAILED_COLOR: TextColor = TextColor::Token(ThemeToken::Danger);
-
-/// How large a section's title is beside the rows' labels, in the
-/// proportional font; the cell grid draws it at the labels' size.
-const SECTION_SCALE: f32 = 0.85;
 
 /// The version the next change to any [`TreeItems`] gets, so two
 /// collections never share one.
@@ -1011,10 +1007,12 @@ impl<K: Clone + Eq + Hash> Widget for TreeView<K> {
                 RowKind::Item(item) if item.is_section => {
                     let drop = match font {
                         RowFont::Cells => 0.0,
-                        RowFont::Proportional => ((1.0 - SECTION_SCALE) * metrics.height).round(),
+                        RowFont::Proportional => {
+                            ((1.0 - SMALL_TEXT_SCALE) * metrics.height).round()
+                        }
                     };
                     let title = Span::new(item.label.as_str(), QUIET_COLOR)
-                        .size(TextSize::Scale(SECTION_SCALE));
+                        .size(TextSize::Scale(SMALL_TEXT_SCALE));
                     let title = RowContent::styled(StyledText::from(title).with_ellipsis());
                     let clip = Rect::new(clip.x, clip.y + drop, clip.width, clip.height);
                     draw_content_in(frame, &title, clip, TextAlign::Start, theme, font);

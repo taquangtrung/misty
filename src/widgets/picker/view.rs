@@ -125,10 +125,6 @@ const ICON_GAP: f32 = 6.0;
 /// The share of a line's height an icon is tall.
 const ICON_SHARE: f32 = 0.85;
 
-/// How large a row's detail is drawn, as a share of its label's size: a
-/// line under the label, set smaller as it says less.
-const DETAIL_SCALE: f32 = 0.85;
-
 /// What precedes the query.
 const PROMPT: &str = "> ";
 
@@ -1362,12 +1358,10 @@ impl<O, P> Picker<O, P> {
                 detail_x,
                 top,
                 (band.x + band.width - side - detail_x).max(0.0),
-                detail_height(line_height),
+                line_height,
             );
             let at = Point::new(detail_x, top);
-            frame.with_text_scale(DETAIL_SCALE, |frame| {
-                draw_styled_label_in(frame, theme, font, &detail, at, clip);
-            });
+            draw_styled_label_in(frame, theme, font, &detail, at, clip);
         }
         drawn
     }
@@ -1919,12 +1913,12 @@ fn row_slot(units: Units) -> f32 {
 }
 
 /// How tall `row` is measured in `units`: a slot for its label, and a
-/// smaller line right under it for its detail.
+/// line right under it for its detail.
 fn row_height(row: &Row, units: Units) -> f32 {
     let slot = row_slot(units);
     match row.detail.is_empty() {
         true => slot,
-        false => slot + detail_height(units.line),
+        false => slot + units.line,
     }
 }
 
@@ -2002,11 +1996,6 @@ fn column_widths(
         }
     }
     Some(widths)
-}
-
-/// How tall a row's detail line is under labels `line` pixels high.
-fn detail_height(line: f32) -> f32 {
-    (line * DETAIL_SCALE).round().max(1.0)
 }
 
 /// Where an icon is drawn on the line at `top`, from `x`: a square

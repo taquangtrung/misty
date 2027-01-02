@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use super::super::base::theme::ThemeToken;
+use super::super::base::theme::{SMALL_TEXT_SCALE, ThemeToken};
 use super::super::render::any_icon::AnyIcon;
 use super::super::render::layout::Align;
 use super::custom::canvas;
@@ -17,9 +17,6 @@ use super::props::{Corners, Extent, Space};
 
 /// The side of the heading's icon, in logical pixels.
 const ICON_PX: f32 = 14.0;
-
-/// The scale of the heading's title against the label font.
-const TITLE_SCALE: f32 = 0.9;
 
 /// The space between the heading's parts, in text units.
 const HEADING_GAP: f32 = 0.75;
@@ -99,7 +96,7 @@ impl<'a, A: 'static> From<Card<'a, A>> for Element<'a, A> {
         heading.push(
             text(title.to_uppercase())
                 .emphasized()
-                .scale(TITLE_SCALE)
+                .scale(SMALL_TEXT_SCALE)
                 .color(ThemeToken::SectionHeading)
                 .into(),
         );

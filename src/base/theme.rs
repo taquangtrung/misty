@@ -176,6 +176,10 @@ const BACKDROP_ALPHA: u8 = 140;
 /// relative to the base UI text size.
 pub(crate) const POPUP_TITLE_SCALE: f32 = 1.0;
 
+/// The one size text that labels rather than says something is set at, such
+/// as a section's title, as a share of the text it stands beside.
+pub(crate) const SMALL_TEXT_SCALE: f32 = 0.9;
+
 /// The most room above and below a row of source code, in logical pixels.
 const CODE_ROW_PADDING: u16 = 2;
 

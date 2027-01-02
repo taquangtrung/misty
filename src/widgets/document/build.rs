@@ -15,7 +15,7 @@ use super::{
 
 /// The size of subscript and superscript text, drawn smaller in line as
 /// the layout cannot raise or lower it.
-pub(crate) const SMALL_SCALE: f32 = 0.75;
+pub(crate) const SCRIPT_SCALE: f32 = 0.8;
 
 // ========================================================================
 // Data Structures

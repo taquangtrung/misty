@@ -29,9 +29,9 @@ use html5gum::{Token, Tokenizer};
 
 use super::super::super::base::color::Rgba;
 use super::super::super::base::styled::TextColor;
-use super::super::super::base::theme::ThemeToken;
+use super::super::super::base::theme::{SMALL_TEXT_SCALE, ThemeToken};
 use super::super::super::render::image::Image;
-use super::build::{Builder, InlineStyle, OpenKind, SMALL_SCALE};
+use super::build::{Builder, InlineStyle, OpenKind, SCRIPT_SCALE};
 use super::{Block, BlockImage, Container, DataLink, Document, Link};
 
 // ========================================================================
@@ -483,7 +483,8 @@ impl Reader<'_, '_> {
             "code" | "kbd" | "tt" => style.monospace = true,
             "del" | "s" | "strike" => style.strike = true,
             "em" | "i" => style.italic = true,
-            "small" | "sub" | "sup" => style.scale = Some(SMALL_SCALE),
+            "small" => style.scale = Some(SMALL_TEXT_SCALE),
+            "sub" | "sup" => style.scale = Some(SCRIPT_SCALE),
             "u" => style.underline = true,
             _ => {}
         }
