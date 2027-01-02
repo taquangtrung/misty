@@ -122,6 +122,7 @@ impl<'a, A: 'static> From<Card<'a, A>> for Element<'a, A> {
         }
         column(parts)
             .gap(Space::Text(0.0))
+            .inside_border()
             .background(ThemeToken::Surface)
             .border(ThemeToken::Border)
             .corners(Corners::Box)

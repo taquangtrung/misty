@@ -64,7 +64,7 @@ const DETAIL_GAP_SPACES: f32 = 2.0;
 const MAX_SOURCE_SPACES: f32 = 12.0;
 
 /// Maximum corner radius of the completion popup, in logical pixels.
-const POPUP_CORNER_RADIUS: u16 = 2;
+pub(crate) const POPUP_CORNER_RADIUS: u16 = 2;
 
 /// How tall a kind letter's chip is, as a share of a row's line.
 const CHIP_SHARE: f32 = 0.9;

@@ -262,6 +262,12 @@ impl Snapshot {
         self.metrics
     }
 
+    /// How many pixels across and down the frame is.
+    #[cfg(test)]
+    pub(crate) fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
     /// The color of the pixel covering `x`, `y`.
     pub fn pixel(&self, x: f32, y: f32) -> Rgb {
         let (column, row) = (x.floor() as u32, y.floor() as u32);

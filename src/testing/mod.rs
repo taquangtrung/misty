@@ -62,6 +62,8 @@ pub use app::TestApp;
 pub use tree::TreeWindow;
 
 mod app;
+#[cfg(test)]
+mod boxes;
 mod tree;
 
 /// What the tests of an app's picker sources build on: a [`picker::FakeSource`]
