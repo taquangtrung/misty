@@ -58,8 +58,8 @@ use super::super::base::key::{Key, KeyCode, Mods};
 use super::super::base::list::{ListState, scroll_to_show};
 use super::super::base::look::{Interaction, Role as LookRole};
 use super::super::base::spinner;
-use super::super::base::styled::{Span, StyledText, TextColor};
-use super::super::base::theme::{LabelFont, Theme, ThemeToken};
+use super::super::base::styled::{Span, StyledText, TextColor, TextSize};
+use super::super::base::theme::{LabelFont, SMALL_TEXT_SCALE, Theme, ThemeToken};
 use super::super::input::click::is_double_click;
 use super::super::input::event::{Input, PointerButton, WheelDelta};
 use super::super::render::any_icon::AnyIcon;
@@ -924,10 +924,20 @@ impl TileGrid {
             for heading in &layout.headings {
                 let rect = layout.heading_rect(heading);
                 if rect.y + rect.height >= area.y && rect.y <= area.y + area.height {
-                    let content = RowContent::styled(StyledText::new().with(
-                        Span::new(heading.label.as_str(), TITLE_COLOR).emphasized(theme.emphasis),
-                    ));
-                    draw_content_in(frame, &content, rect, TextAlign::Start, theme, font);
+                    // A label's size, at the foot of its line, so it stays as
+                    // near its tiles.
+                    let drop = match font {
+                        RowFont::Cells => 0.0,
+                        RowFont::Proportional => {
+                            ((1.0 - SMALL_TEXT_SCALE) * frame.cell_metrics().height).round()
+                        }
+                    };
+                    let title = Span::new(heading.label.as_str(), TITLE_COLOR)
+                        .emphasized(theme.emphasis)
+                        .size(TextSize::Scale(SMALL_TEXT_SCALE));
+                    let content = RowContent::styled(StyledText::from(title));
+                    let at = Rect::new(rect.x, rect.y + drop, rect.width, rect.height);
+                    draw_content_in(frame, &content, at, TextAlign::Start, theme, font);
                 }
             }
             for index in layout.indices_in_sight() {
